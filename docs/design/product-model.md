@@ -1,0 +1,196 @@
+# Product model proposal: managed backups, households and mirrors
+
+Status: **proposal, not approved.** Written 2026-12-04 after the owner asked for:
+a two-person pairing as the simplest case; some management capability; no
+restic configuration by the user; one view of friends, usage and quotas in
+both directions; a home box that collects laptop backups and mirrors them,
+plus a file server's backup, to one or more friends, with "critical" data
+going to every friend.
+
+Several of these reverse decided plan items (marked **[decided]**) or touch
+§15 (marked **[§15]**). Nothing here is built until the owner approves.
+
+## 1. The key fact that makes this cheap
+
+A restic repository can be copied file by file without its password
+(restic `doc/design.rst`):
+
+- "All files in a repository are only written once and never modified
+  afterwards."
+- Every file except `config` is named by the SHA-256 of its stored bytes, so
+  a copy can be **verified without the key**.
+- restic writes packs, then indexes, then snapshots, so a copy made in that
+  order (`config`, `keys/`, `data/`, `index/`, `snapshots/`) is a valid
+  repository at every step.
+- Only prune deletes: it writes new indexes and packs first, then deletes
+  superseded ones.
+
+So a box can **mirror** a repository to a friend, and a friend's box can
+**scrub** (re-hash) what it stores, with no password anywhere off-site.
+restic itself cannot be imported as a Go library (its packages are under
+`internal/` on purpose), so bwf runs the official `restic` binary
+(BSD-2-Clause), bundled in the Docker image.
+
+## 2. Nouns
+
+| Noun | Meaning |
+|---|---|
+| **Box** | The always-on bwf machine at home (as today). |
+| **Backup set** | One restic repository. Its source is either the box itself (folders on the box or mounted from a file server) or a **device** (a laptop) that backs up to the box over the LAN. |
+| **Protection level** | Per backup set: **Home only**, **Off-site** (mirrored to one chosen friend) or **Critical** (mirrored to every friend). |
+| **Friend** | A pairing (as today). Each side offers the other a quota. Everything one household stores on the other counts against that one quota. |
+| **Mirror** | The copy of a backup set on a friend's box: ciphertext only, add-only, deletes delayed (§5). |
+
+## 3. The three scenarios
+
+**A. Two people, one box each (the default path).**
+
+1. Run the box and set the admin password.
+2. Choose folders on the box to protect. This creates one backup set at the
+   Off-site level.
+3. Save the recovery sheet. This step is mandatory (§4).
+4. Invite the friend, or accept their invite.
+
+Backups and mirroring then run on a schedule. Nobody types a restic command.
+Compared with plan §18, this adds "choose folders" and "save the sheet" and
+removes "set up restic by hand".
+
+**B. Home network.** Each laptop is a device with its own backup set, stored
+on the box (append-only for the laptop). The file server is a backup set run
+by the box over a read-only mount. The user sets each set's level: for
+example laptops Off-site to Bob, the file server Off-site to Carol, and
+"Photos" Critical.
+
+**C. Several friends.** Off-site sets go to the chosen friend and Critical
+sets go to every friend. The Friends page shows, per friend:
+
+- connection state;
+- **what they store for me:** each set, its size, the last mirrored snapshot
+  and how far behind it is;
+- **what I store for them:** their total use against the quota I offered
+  (set labels are hidden from me, §6).
+
+Most of this view is the M5 status work already running, plus the M6 pages.
+
+## 4. Who holds which secret
+
+| Operation | Runs where, unattended | Needs the restic password? |
+|---|---|---|
+| Back up the box's own folders | box | yes (box) |
+| Back up a laptop | laptop | yes (that laptop's set only) |
+| Mirror a set to a friend | box | **no** |
+| Scrub a mirror | friend's box | **no** |
+| Prune / retention | box | yes (box) |
+| Restore after disaster | wherever the user is | yes (recovery sheet) |
+
+The proposal is one **household recovery key**, generated at setup and
+printed on the recovery sheet. Every set's restic password is derived from
+it (HKDF with the set ID). The box stores the household key, and each laptop
+stores only its own set's password.
+
+- **What this changes [decided, §11 and §2 "No backup engine"]:** today bwf
+  never runs restic and never sees the password. Under this proposal the
+  home box can decrypt the household's own backups. That box sits in the
+  same house as the data, so this adds little exposure at home.
+- **What stays true:** **friends never get a key.** Off-site copies remain
+  ciphertext, and a friend's box can verify but not read them.
+- **Recovery:** the sheet becomes mandatory. Setup does not finish until the
+  user confirms the sheet, for example by re-typing 4 random words of the
+  key. If the sheet is lost along with the house, the off-site copies cannot
+  be decrypted by anyone. That is the same outcome as losing a restic
+  password today.
+
+## 5. Retention without giving up ransomware protection
+
+Managed backups need pruning, but plan §9.1 and §15.5 make off-site storage
+append-only except during a manually opened 24-hour window **[§15]**. The
+proposal replaces that window with **delayed deletion** on the friend's box:
+
+- A mirror accepts deletes, but each deleted file moves to a holding area
+  for **30 days** (configurable by the storing friend) before it is really
+  removed. Held files still count against the quota.
+- A burst of deletes raises an alert on **both** boxes, for example when
+  more than 20% of a set is deleted in a day. Either owner can
+  **freeze** the holding area, which keeps everything until they unfreeze
+  it.
+- Result: a compromised laptop cannot delete anything (laptops only append).
+  A compromised home box can at worst mark data for deletion, which stays
+  recoverable on the friend's box for 30 days, and both people are told.
+  Normal pruning just works, with no phone call.
+
+Locally, laptops' sets on the box are append-only for the laptop; the box
+runs retention itself (§4). The default retention (for example 7 daily, 4
+weekly, 12 monthly, then yearly) is set per set.
+
+## 6. Storage layout and privacy
+
+- A partner's area becomes `<data>/repos/<pairing_id>/<set_id>/`. `set_id`
+  is 16 random bytes chosen by the source box. The storing box checks that it
+  is 32 lowercase hex characters and allows at most N sets per partner. The
+  request path still never leaves that partner's area, which keeps the M4
+  isolation guarantee one level down. The quota, file cap and accounting
+  remain **per pairing**, summed over that partner's sets.
+- **Set labels** ("Alice's laptop") are never sent to the friend. The
+  friend sees "3 sets, 412 GB of 500 GB". The source box keeps the labels;
+  for recovery they are also written into the mirror encrypted with a key
+  derived from the household key, so a restore can list them.
+- The box's **local store** for devices has its own disk accounting and an
+  optional overall cap, separate from partner quotas.
+
+## 7. Laptops: the biggest scope choice
+
+"No restic configuration" on a laptop needs something on the laptop. The
+options are:
+
+1. **Copy-paste installer (v1-sized).** The box UI enrols a device and shows
+   a one-line command per OS. The command installs restic, stores that set's
+   password in the OS keychain or a protected file, and schedules backups
+   (launchd, Task Scheduler or a systemd timer). Backups run when the laptop
+   is on the home LAN, as the plan already says.
+2. **A `bwf` device agent.** The same binary in a device mode, enrolled with
+   a code from the box. It bundles restic, has a small status UI, and could
+   later reach the box from outside the home (plan §14). This is roughly a
+   new milestone of cross-platform work: service installation and
+   permissions on macOS and Windows.
+3. **No laptops in v1.** Laptops keep using their own tools (Time Machine,
+   File History) onto a share, and the box backs up that share as a set.
+
+**Recommendation:** option 1 for v1 and option 2 after v1. If v1 must be as
+small as possible, option 3.
+
+## 8. Plan changes this implies
+
+| Plan item | Today | Proposed | Marker |
+|---|---|---|---|
+| §2 non-goal "No backup engine" | bwf never runs restic | bwf runs restic for the box's sets, laptops via installer | **[decided]** |
+| §11 "never stores or asks for the restic password" | the user holds it | household key on the box and the sheet; derived per set | **[decided]** |
+| §9.1 prune window, §15.5 append-only | manual 24-hour window | delayed deletion (30 days), burst alerts, freeze | **[§15]** |
+| §8.1 one repository per partner | `repos/<pairing_id>/` | `repos/<pairing_id>/<set_id>/`, quota per pairing | addition |
+| §14 "wrapper that schedules restic" | later | v1 | moved |
+| §10 health | per partner | per partner and per set (mirror lag, last snapshot) | addition |
+| §12.1 pages | as listed | Friends, Backup sets, Devices, Recovery sheet in setup | addition |
+| Dependencies | none for restic | bundled `restic` binary (BSD-2-Clause) | new dependency |
+
+## 9. Suggested order
+
+- **M5** (running): control status, liveness, health and alerts. Its status
+  types already report a list of repositories per partner.
+- **M5b, product model:** sets, mirroring engine (add-only copy in the safe
+  order, hash-verified), multi-set storage, household key and recovery
+  sheet, box-run restic with retention, delayed deletion and freeze, scrub.
+- **M6, web UI:** built on M5b's model, with the first-run wizard of
+  scenario A.
+- **M7, lifecycle:** unpair, replace device (now also "restore household
+  from friends"), grace periods.
+- **M7b, laptops:** the option chosen in §7.
+- **M8, packaging.**
+
+## 10. Decisions needed
+
+1. **Make bwf a backup engine with a household key** (reverses §2 "No backup
+   engine" and §11): yes or no.
+2. **Replace the manual prune window with 30-day delayed deletion, burst
+   alerts and freeze** (§15.5): yes or no.
+3. **Laptops in v1:** the copy-paste installer, the device agent, or none.
+4. **Protection levels:** Home only, Off-site to one chosen friend, and
+   Critical to every friend. Or should each set simply list its friends?
