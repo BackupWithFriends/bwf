@@ -97,6 +97,9 @@ type Repo struct {
 
 	connMu sync.Mutex
 	conns  map[*trackedConn]struct{}
+
+	// snaps caches the newest snapshot time for Status (status.go).
+	snaps snapshotCache
 }
 
 // policyHandler is a rest-server handler together with the policy it was

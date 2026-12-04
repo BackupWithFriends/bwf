@@ -7,9 +7,11 @@
 // that partner's own derived /128 (AllowedIPs), so the address names the
 // partner. No passwords are used inside the tunnel.
 //
-// Milestone M2 implements POST /v1/hello, which exchanges software versions
-// and agrees on the highest common control API version. GET /v1/status
-// (M5) and POST /v1/unpair (M7) answer 501 until then.
+// POST /v1/hello (M2) exchanges software versions and agrees on the
+// highest common control API version; the daemon also uses it as its
+// liveness ping (contracts §18.2). GET /v1/status (M5) reports the
+// caller's repositories on this box (contracts §18.1). POST /v1/unpair
+// answers 501 until M7.
 //
 // This package imports no other bwf package (contracts §0.2). It never logs
 // secrets: nothing it handles is secret.

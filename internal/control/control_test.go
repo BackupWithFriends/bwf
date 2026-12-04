@@ -124,7 +124,8 @@ func TestHelloErrors(t *testing.T) {
 		{"control char in software", "POST", "/v1/hello", `{"control_versions":[1],"software":"bwf\u001b[31m"}`, 400, "bad_request"},
 		{"too large", "POST", "/v1/hello", `{"control_versions":[1],"software":"bwf/x","pad":"` + strings.Repeat("x", 5000) + `"}`, 413, "too_large"},
 		{"GET hello", "GET", "/v1/hello", "", 405, "method_not_allowed"},
-		{"status", "GET", "/v1/status", "", 501, "not_implemented"},
+		{"status without a report", "GET", "/v1/status", "", 503, "unavailable"},
+		{"POST status", "POST", "/v1/status", "", 405, "method_not_allowed"},
 		{"unpair", "POST", "/v1/unpair", "", 501, "not_implemented"},
 		{"unknown path", "GET", "/v2/hello", "", 404, "unknown_api"},
 	}

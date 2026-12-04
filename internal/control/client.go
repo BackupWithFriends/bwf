@@ -104,21 +104,23 @@ func (c *Client) Hello(ctx context.Context, partner netip.Addr) (HelloResponse, 
 		return HelloResponse{}, fmt.Errorf("control hello to %s: read response: %w", partner, err)
 	}
 	if len(body) > maxBody {
-		return HelloResponse{}, fmt.Errorf("control hello to %s: response larger than %d bytes", partner, maxBody)
+		return HelloResponse{}, &ResponseError{Op: "hello", Partner: partner, Status: resp.StatusCode,
+			reason: fmt.Sprintf("response larger than %d bytes", maxBody)}
 	}
 
 	switch resp.StatusCode {
 	case http.StatusOK:
 		var hr HelloResponse
 		if err := json.Unmarshal(body, &hr); err != nil {
-			return HelloResponse{}, fmt.Errorf("control hello to %s: malformed response", partner)
+			return HelloResponse{}, &ResponseError{Op: "hello", Partner: partner, Status: resp.StatusCode, reason: "malformed response"}
 		}
 		// The partner must pick a version from both lists.
 		if !slices.Contains(c.cfg.Versions, hr.ControlVersion) || !slices.Contains(hr.ControlVersions, hr.ControlVersion) {
-			return HelloResponse{}, fmt.Errorf("control hello to %s: partner chose control API version %d, which is not offered", partner, hr.ControlVersion)
+			return HelloResponse{}, &ResponseError{Op: "hello", Partner: partner, Status: resp.StatusCode,
+				reason: fmt.Sprintf("partner chose control API version %d, which is not offered", hr.ControlVersion)}
 		}
 		if !validSoftware(hr.Software) {
-			return HelloResponse{}, fmt.Errorf("control hello to %s: invalid software string in response", partner)
+			return HelloResponse{}, &ResponseError{Op: "hello", Partner: partner, Status: resp.StatusCode, reason: "invalid software string in response"}
 		}
 		return hr, nil
 	case http.StatusConflict:
@@ -133,12 +135,7 @@ func (c *Client) Hello(ctx context.Context, partner netip.Addr) (HelloResponse, 
 	}
 	// Any other answer. The partner's message text is not shown: it is
 	// another box's free text.
-	var eb errorBody
-	_ = json.Unmarshal(body, &eb)
-	if eb.Error != "" && isCode(eb.Error) {
-		return HelloResponse{}, fmt.Errorf("control hello to %s: HTTP %d (%s)", partner, resp.StatusCode, eb.Error)
-	}
-	return HelloResponse{}, fmt.Errorf("control hello to %s: HTTP %d", partner, resp.StatusCode)
+	return HelloResponse{}, responseError("hello", partner, resp.StatusCode, body)
 }
 
 // isCode reports whether s looks like one of our error codes (lowercase

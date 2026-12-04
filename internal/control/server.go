@@ -24,6 +24,11 @@ type ServerConfig struct {
 	// OnHello, if non-nil, is called after a successful hello, for example
 	// to record the partner's software string and the agreed version.
 	OnHello func(pairingID string, req HelloRequest, agreed int)
+	// Status, if non-nil, reports the caller's repositories on this box
+	// for GET /v1/status (contracts §18.1). nil, or an error, answers 503:
+	// the repository is not being served yet. The control package imports
+	// no storage code (contracts §0.2); the daemon supplies this.
+	Status func(pairingID string) (StatusResponse, error)
 	// Logger receives one debug line per refused request; nil discards.
 	Logger *slog.Logger
 }
@@ -76,7 +81,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !allowMethod(w, r, http.MethodGet) {
 			return
 		}
-		writeError(w, http.StatusNotImplemented, "not_implemented", "status is not implemented yet (milestone M5)")
+		s.status(w, pairingID)
 	case "/v1/unpair":
 		if !allowMethod(w, r, http.MethodPost) {
 			return
@@ -130,6 +135,26 @@ func (s *server) hello(w http.ResponseWriter, r *http.Request, pairingID string)
 		ControlVersions: slices.Clone(s.cfg.Versions),
 		Software:        s.cfg.Software,
 	})
+}
+
+// status handles GET /v1/status: the caller's own repositories only. The
+// caller was identified by its tunnel source address, so it cannot ask
+// about another partner.
+func (s *server) status(w http.ResponseWriter, pairingID string) {
+	if s.cfg.Status == nil {
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "storage status is not available")
+		return
+	}
+	sr, err := s.cfg.Status(pairingID)
+	if err != nil {
+		s.log.Debug("control status not available", "partner_id", pairingID, "err", err)
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "your repository on this box is not being served yet; try again later")
+		return
+	}
+	if sr.Repositories == nil {
+		sr.Repositories = []RepoStatus{}
+	}
+	writeJSON(w, http.StatusOK, sr)
 }
 
 // remoteAddr parses the caller's IP address from r.RemoteAddr.
