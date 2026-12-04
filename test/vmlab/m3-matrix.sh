@@ -33,7 +33,8 @@
 #
 # Environment
 #   BWF_DEADLINE          seconds to wait for a connection per row (default 120)
-#   BWF_RECOVER_DEADLINE  seconds to wait after an address change (default 240)
+#   BWF_RECOVER_DEADLINE  seconds to wait after an address change (default 180; M5 measured
+#                         101-106 s with the liveness ping, 205 s before it)
 #   BWF_FAST_TIMERS       1 (default) exports BWF_TEST_FAST_TIMERS=1 to bwfd (ignored if bwfd
 #                         does not know it); 0 turns it off
 #   BWF_DIAG_RE_UNSUPPORTED  regexp (grep -E) both boxes' explanations must match in the unsupported row
@@ -44,7 +45,7 @@ set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 DEADLINE=${BWF_DEADLINE:-120}
-RECOVER_DEADLINE=${BWF_RECOVER_DEADLINE:-240}
+RECOVER_DEADLINE=${BWF_RECOVER_DEADLINE:-180}
 FAST=${BWF_FAST_TIMERS:-1}
 # The per-partner explanations (status "last_error") of discovery.NotConnected: the both-sides-
 # restrictive wording, and the "forward a port" fix. bwf diagnose's general advice is not used:

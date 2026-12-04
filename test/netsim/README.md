@@ -28,7 +28,7 @@ Environment variables:
 |---|---|---|
 | `BWF_NETSIM_DEADLINE` | `150s` | per-test budget to connect (or to show a diagnostic). With the daemon's `BWF_TEST_FAST_TIMERS=1` (set for every bwfd here) 30-60s is enough |
 | `BWF_NETSIM_WINDOW` | `60s` | how long the "must not connect" case (CGNAT/CGNAT) watches |
-| `BWF_NETSIM_RECOVER` | `240s` | budget for a new handshake after an address change (see below) |
+| `BWF_NETSIM_RECOVER` | `180s` | budget for a new handshake after an address change (see below) |
 | `BWF_NETSIM_LOGDIR` | (temp) | keep the daemon and rendezvous logs under this directory |
 | `BWF_NETSIM_BIN` | (build) | directory with prebuilt `bwfd`, `bwf`, `bwf-rendezvous` |
 
@@ -96,13 +96,18 @@ each bwfd log (wireguard-go worker chatter filtered), and the rendezvous log.
   (`last_error`, shown once the connectivity check has given up), not on
   `bwf diagnose`: diagnose prints general "forward a port" advice for any
   restrictive NAT, even while a connection attempt is still running.
-- Address changes take about 3 minutes to recover, by design: plan §7.3 counts
-  the tunnel as up while its last handshake is under 180 s old and does nothing
-  else meanwhile, and the unchanged side's NAT (Linux conntrack, address and port
-  dependent filtering) drops the changed side's packets, so WireGuard roaming
-  cannot help. Recovery = 180 s after the last handshake + one fetch and
-  handshake. Hence the 240 s `BWF_NETSIM_RECOVER` default, and a full run takes
-  about 9 minutes.
+- Address changes take about 1.5 minutes to recover. The unchanged side's NAT
+  (Linux conntrack, address and port dependent filtering) drops the changed
+  side's packets, so WireGuard roaming cannot help, and the old path is dead
+  without WireGuard noticing. Since M5 the in-tunnel liveness ping (a hello
+  every 25 s, ±10 % jitter, 10 s timeout; contracts §18.2) declares the tunnel
+  down after 3 unanswered pings in a row, about 55 to 92 s after the change,
+  and the down-path (fetch, install, handshake) takes a few seconds more.
+  Measured at M5: 84-88 s (one side) and 86-93 s (both sides); before M5 it
+  waited for plan §7.3's 180 s handshake window, 192 s. The liveness values
+  stay at production under `BWF_TEST_FAST_TIMERS=1`, so this is the real
+  figure. The 180 s `BWF_NETSIM_RECOVER` default leaves a margin and still
+  fails if recovery falls back to the handshake window.
 - Timestamps come from the host clock; "reconnects" means a handshake later than
   the moment the address was changed and both boxes reporting `connected`.
 - Not covered: UPnP/PCP, IPv6 address changes, real double-NAT (CGNAT is modelled

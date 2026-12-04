@@ -19,18 +19,22 @@ import (
 const (
 	envDeadline = "BWF_NETSIM_DEADLINE" // per-test connect budget, a Go duration (default 150s)
 	envWindow   = "BWF_NETSIM_WINDOW"   // how long the "must not connect" case watches (default 60s)
-	envRecover  = "BWF_NETSIM_RECOVER"  // budget to reconnect after an address change (default 240s)
+	envRecover  = "BWF_NETSIM_RECOVER"  // budget to reconnect after an address change (default 180s)
 	envLogDir   = "BWF_NETSIM_LOGDIR"   // keep the daemon and rendezvous logs under this directory
 )
 
-// defaultRecover is the reconnect budget after an address change. Plan §7.3
-// counts a tunnel as up while its last handshake is under 3 minutes old,
-// and does nothing else meanwhile; when the unchanged side's NAT drops
-// packets from the new address (ordinary Linux conntrack NAT does), the
-// daemons only start exchanging addresses again once that window has run
-// out. So recovery takes up to 180 s after the last handshake plus one
-// fetch-and-handshake round; 240 s leaves a minute of margin.
-const defaultRecover = 240 * time.Second
+// defaultRecover is the reconnect budget after an address change. Behind
+// ordinary Linux conntrack NAT the unchanged side drops packets from the
+// new address, so WireGuard roaming does not help and the daemons must
+// notice the dead tunnel and exchange addresses through the rendezvous
+// again. Since M5 the in-tunnel liveness ping (contracts §18.2: 25 s
+// interval, 10 s timeout, 3 misses) declares the tunnel down about 55 to
+// 92 s after the path breaks (with jitter), instead of waiting for plan
+// §7.3's 180 s handshake window; one fetch-and-handshake round follows.
+// Measured at M5: 84 to 88 s (one side) and 86 to 93 s (both sides),
+// against 192 s before. 180 s leaves over a minute of margin and still fails if recovery
+// falls back to the 180 s handshake window.
+const defaultRecover = 180 * time.Second
 
 func envDuration(name string, def time.Duration) time.Duration {
 	if v := os.Getenv(name); v != "" {

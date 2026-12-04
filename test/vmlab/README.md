@@ -133,7 +133,7 @@ so it does not change; use `--no-ipv6` on the routers to exercise the IPv4 path.
 ## M3 matrix (m3-matrix.sh)
 
 ```
-./m3-matrix.sh [--no-build] [--rows cone-cone,cgnat-cgnat,...] [--deadline 120] [--recover-deadline 240]
+./m3-matrix.sh [--no-build] [--rows cone-cone,cgnat-cgnat,...] [--deadline 120] [--recover-deadline 180]
 ```
 
 Builds bwfd/bwf/bwf-rendezvous (CGO_ENABLED=0), deploys, restarts bwf-rendezvous (http :8080), and for
@@ -156,9 +156,11 @@ both are `connected` or the deadline passes. Boxes reach the rendezvous as `rv.b
 IPv6 is off on the IPv4 rows: with it on, the boxes connect over IPv6 and the row would not test
 what it names. Diagnostics are matched on the partner explanation in `bwf status` (`last_error`) of a
 box that has given up, not on `bwf diagnose`, whose general advice for a restrictive NAT appears
-whatever the connection does. Address changes recover in about 200 s: plan 7.3 counts the tunnel as
-up for 180 s after the last handshake, and the unchanged side's NAT drops packets from the new
-address, so the boxes re-exchange addresses only after that window (see DECISIONS.md, M3).
+whatever the connection does. Address changes recover in about 100 s (M5: 101 s one side, 106 s
+both): the unchanged side's NAT drops packets from the new address, so the boxes re-exchange
+addresses through the rendezvous once the in-tunnel liveness ping (25 s, 3 misses) declares the
+tunnel down. Before M5 they waited for plan 7.3's 180 s handshake window, about 205 s in all (see
+DECISIONS.md, M3 and M5).
 
 Prints a summary table, exits 1 if any row deviates. Per-row diagnostics (status, partner
 `last_error`, `bwf diagnose`) and both bwfd logs go to `results/<timestamp>/` (gitignored). On
