@@ -1,0 +1,388 @@
+package tunnel
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"strconv"
+	"sync"
+
+	"golang.zx2c4.com/wireguard/conn"
+
+	"github.com/bwf/bwf/internal/echo"
+)
+
+// ProbeHandler receives rendezvous echo packets (plan §5.1) that arrive on
+// the shared WireGuard socket. src is the sender's address with any
+// IPv4-mapped IPv6 address unmapped. payload is a private copy that the
+// handler may keep.
+//
+// The handler is called synchronously on a WireGuard receive goroutine, so
+// it must return quickly: hand the packet to a channel or similar and do the
+// real work elsewhere. It may call SharedBind.SendProbe.
+type ProbeHandler func(src netip.AddrPort, payload []byte)
+
+// SharedBind is a wireguard-go conn.Bind that owns one UDP socket per
+// address family and shares it between WireGuard and our rendezvous probes
+// (plan §7.1):
+//
+//   - packets that start with echo.Magic are given to the ProbeHandler and
+//     are never seen by WireGuard;
+//   - every other packet is given to WireGuard;
+//   - SendProbe sends from the same socket, so the rendezvous sees the same
+//     public address and port that peers will see for WireGuard traffic.
+//
+// For simplicity and auditability SharedBind uses a batch size of 1: each
+// receive call returns at most one packet and each socket write sends one
+// packet. Throughput for backup traffic over home links does not need the
+// GSO/GRO and recvmmsg optimisations of wireguard-go's StdNetBind.
+//
+// wireguard-go calls Close and then Open again whenever the listen port
+// changes (BindUpdate), so a SharedBind can be reopened after Close.
+//
+// All methods are safe for concurrent use.
+type SharedBind struct {
+	// mu guards the sockets and the port. It is never held while blocking
+	// on a socket read or while calling the probe handler.
+	mu   sync.RWMutex
+	v4   *net.UDPConn // nil if closed or if IPv4 is unavailable
+	v6   *net.UDPConn // nil if closed or if IPv6 is unavailable
+	port uint16       // actual local port while open, 0 when closed
+
+	handlerMu sync.RWMutex
+	handler   ProbeHandler
+}
+
+// Compile-time check that SharedBind implements conn.Bind.
+var _ conn.Bind = (*SharedBind)(nil)
+
+// NewSharedBind returns a closed SharedBind. wireguard-go opens it when the
+// device is brought up.
+func NewSharedBind() *SharedBind {
+	return &SharedBind{}
+}
+
+// SetProbeHandler registers h to receive probe packets. A nil h discards
+// probe packets (they are still kept away from WireGuard).
+func (b *SharedBind) SetProbeHandler(h ProbeHandler) {
+	b.handlerMu.Lock()
+	b.handler = h
+	b.handlerMu.Unlock()
+}
+
+// LocalPort returns the UDP port the bind is listening on, or 0 if it is
+// closed. When both families are open they share this port.
+func (b *SharedBind) LocalPort() uint16 {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return b.port
+}
+
+// Open implements conn.Bind. It listens on port for udp4 and udp6. If port
+// is 0 a random port is chosen and, where possible, both families use the
+// same port. A family whose sockets cannot be created at all on this host is
+// skipped; any other failure is an error. At least one family must open.
+func (b *SharedBind) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	if b.v4 != nil || b.v6 != nil {
+		return nil, 0, conn.ErrBindAlreadyOpen
+	}
+
+	v4, v6, actual, err := openSockets(port)
+	if err != nil {
+		return nil, 0, err
+	}
+	b.v4, b.v6, b.port = v4, v6, actual
+
+	// Each receive func captures the socket of this Open call. After Close
+	// those sockets are closed, so a stale receive func can only ever
+	// return net.ErrClosed; it can never read from a later generation.
+	var fns []conn.ReceiveFunc
+	if v4 != nil {
+		fns = append(fns, b.makeReceiveFunc(v4))
+	}
+	if v6 != nil {
+		fns = append(fns, b.makeReceiveFunc(v6))
+	}
+	return fns, actual, nil
+}
+
+// maxPortTries bounds how often Open retries a random port that turned out
+// to be free for IPv4 but taken for IPv6. StdNetBind uses the same bound.
+const maxPortTries = 100
+
+// openSockets opens the udp4 and udp6 sockets for Open. See Open for the
+// rules.
+func openSockets(port uint16) (v4, v6 *net.UDPConn, actual uint16, err error) {
+	for try := 0; ; try++ {
+		var err4, err6 error
+
+		v4, err4 = listenUDP("udp4", port)
+		p := port
+		if v4 != nil {
+			p = localPort(v4)
+		}
+		// IPv6 tries the IPv4 port so both families share one port. Go
+		// sets IPV6_V6ONLY on "udp6" sockets, so the two do not collide.
+		v6, err6 = listenUDP("udp6", p)
+		if v6 != nil && v4 == nil {
+			p = localPort(v6)
+		}
+
+		switch {
+		case err4 == nil && err6 == nil:
+			return v4, v6, p, nil
+
+		case err4 != nil && err6 != nil:
+			return nil, nil, 0, fmt.Errorf("tunnel: cannot open UDP port %d: %w", port, errors.Join(err4, err6))
+
+		case err6 != nil: // IPv4 open, IPv6 failed.
+			if !familyAvailable("udp6") {
+				return v4, nil, p, nil
+			}
+			v4.Close()
+			// With a random port, the port IPv4 picked may simply be in
+			// use for IPv6. Pick another one.
+			if port == 0 && try < maxPortTries {
+				continue
+			}
+			return nil, nil, 0, fmt.Errorf("tunnel: cannot open UDP port %d for IPv6: %w", p, err6)
+
+		default: // IPv6 open, IPv4 failed.
+			if !familyAvailable("udp4") {
+				return nil, v6, p, nil
+			}
+			v6.Close()
+			return nil, nil, 0, fmt.Errorf("tunnel: cannot open UDP port %d for IPv4: %w", port, err4)
+		}
+	}
+}
+
+// socketBufferSize is the kernel send and receive buffer size requested for
+// the shared sockets. It matches wireguard-go's StdNetBind
+// (conn/controlfns.go). With the kernel default (about 208 KiB on Linux) a
+// busy transfer overflows the receive queue: WireGuard data and probe
+// responses are dropped and TCP inside the tunnel slows to a crawl.
+const socketBufferSize = 7 << 20
+
+// listenUDP listens on all addresses of one family ("udp4" or "udp6").
+func listenUDP(network string, port uint16) (*net.UDPConn, error) {
+	pc, err := net.ListenPacket(network, ":"+strconv.Itoa(int(port)))
+	if err != nil {
+		return nil, err
+	}
+	c := pc.(*net.UDPConn)
+	// Best effort, like StdNetBind. The kernel may silently cap the size
+	// (Linux: net.core.rmem_max / wmem_max). StdNetBind additionally tries
+	// SO_RCVBUFFORCE, which needs CAP_NET_ADMIN; we do not, to stay within
+	// the portable net package.
+	_ = c.SetReadBuffer(socketBufferSize)
+	_ = c.SetWriteBuffer(socketBufferSize)
+	return c, nil
+}
+
+// localPort returns the local port of an open UDP socket.
+func localPort(c *net.UDPConn) uint16 {
+	return c.LocalAddr().(*net.UDPAddr).AddrPort().Port()
+}
+
+// familyAvailable reports whether this host can open any socket of the
+// given network ("udp4" or "udp6"). It distinguishes "this family does not
+// exist here" (tolerated) from "this port is taken" (an error).
+func familyAvailable(network string) bool {
+	c, err := net.ListenPacket(network, ":0")
+	if err != nil {
+		return false
+	}
+	c.Close()
+	return true
+}
+
+// makeReceiveFunc returns the conn.ReceiveFunc for one socket.
+//
+// Batch contract (BatchSize is 1): the func reads into packets[0], and for a
+// WireGuard packet sets sizes[0] and eps[0] and returns 1. Probe packets are
+// handled internally and the func keeps reading, so it never returns 0
+// packets with a nil error. When the socket is closed it returns
+// net.ErrClosed, which tells wireguard-go to stop the receive goroutine.
+func (b *SharedBind) makeReceiveFunc(c *net.UDPConn) conn.ReceiveFunc {
+	return func(packets [][]byte, sizes []int, eps []conn.Endpoint) (int, error) {
+		for {
+			n, src, err := c.ReadFromUDPAddrPort(packets[0])
+			if err != nil {
+				if errors.Is(err, net.ErrClosed) {
+					return 0, net.ErrClosed
+				}
+				return 0, err
+			}
+			src = unmapAddrPort(src)
+			payload := packets[0][:n]
+
+			if echo.IsProbe(payload) {
+				b.deliverProbe(src, payload)
+				continue
+			}
+
+			sizes[0] = n
+			// A fresh Endpoint per packet: wireguard-go may store it on
+			// the peer, so it must not be reused or mutated later.
+			eps[0] = &Endpoint{AddrPort: src}
+			return 1, nil
+		}
+	}
+}
+
+// deliverProbe gives a copy of a probe packet to the registered handler.
+func (b *SharedBind) deliverProbe(src netip.AddrPort, payload []byte) {
+	b.handlerMu.RLock()
+	h := b.handler
+	b.handlerMu.RUnlock()
+	if h == nil {
+		return
+	}
+	// The receive buffer belongs to wireguard-go and is reused for the next
+	// packet, so the handler gets its own copy.
+	h(src, append([]byte(nil), payload...))
+}
+
+// Close implements conn.Bind. It closes both sockets, which makes every
+// outstanding receive func return net.ErrClosed. Closing a closed bind is
+// not an error. The bind may be opened again afterwards.
+func (b *SharedBind) Close() error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	var errs []error
+	if b.v4 != nil {
+		errs = append(errs, b.v4.Close())
+		b.v4 = nil
+	}
+	if b.v6 != nil {
+		errs = append(errs, b.v6.Close())
+		b.v6 = nil
+	}
+	b.port = 0
+	return errors.Join(errs...)
+}
+
+// SetMark implements conn.Bind. Firewall marks (Linux SO_MARK) are only
+// needed to keep a kernel tunnel's own traffic out of the tunnel's routes.
+// Our tunnel lives in a netstack with no host routes, so this is a no-op.
+func (b *SharedBind) SetMark(mark uint32) error { return nil }
+
+// BatchSize implements conn.Bind. See the SharedBind comment.
+func (b *SharedBind) BatchSize() int { return 1 }
+
+// Send implements conn.Bind. It writes every buffer in bufs, in order, to
+// ep from the socket of ep's address family.
+func (b *SharedBind) Send(bufs [][]byte, ep conn.Endpoint) error {
+	e, ok := ep.(*Endpoint)
+	if !ok {
+		return conn.ErrWrongEndpointType
+	}
+	c, dst, err := b.socketFor(e.AddrPort)
+	if err != nil {
+		return err
+	}
+	for _, buf := range bufs {
+		if _, err := c.WriteToUDPAddrPort(buf, dst); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// SendProbe writes one probe packet to dst from the shared socket of dst's
+// address family. payload should start with echo.Magic; SendProbe does not
+// check, because the echo package owns the wire format.
+func (b *SharedBind) SendProbe(dst netip.AddrPort, payload []byte) error {
+	c, dst, err := b.socketFor(dst)
+	if err != nil {
+		return err
+	}
+	_, err = c.WriteToUDPAddrPort(payload, dst)
+	return err
+}
+
+// socketFor picks the socket for dst's family and returns dst unmapped.
+// It returns net.ErrClosed if the bind is closed.
+func (b *SharedBind) socketFor(dst netip.AddrPort) (*net.UDPConn, netip.AddrPort, error) {
+	dst = unmapAddrPort(dst)
+	if !dst.IsValid() {
+		return nil, dst, fmt.Errorf("tunnel: invalid destination %v", dst)
+	}
+
+	b.mu.RLock()
+	v4, v6 := b.v4, b.v6
+	b.mu.RUnlock()
+
+	if v4 == nil && v6 == nil {
+		return nil, dst, net.ErrClosed
+	}
+	if dst.Addr().Is4() {
+		if v4 == nil {
+			return nil, dst, fmt.Errorf("tunnel: no IPv4 socket for destination %v", dst)
+		}
+		return v4, dst, nil
+	}
+	if v6 == nil {
+		return nil, dst, fmt.Errorf("tunnel: no IPv6 socket for destination %v", dst)
+	}
+	return v6, dst, nil
+}
+
+// ParseEndpoint implements conn.Bind. s has the form "ip:port" or
+// "[ipv6]:port".
+func (b *SharedBind) ParseEndpoint(s string) (conn.Endpoint, error) {
+	ap, err := netip.ParseAddrPort(s)
+	if err != nil {
+		return nil, err
+	}
+	return &Endpoint{AddrPort: unmapAddrPort(ap)}, nil
+}
+
+// unmapAddrPort turns an IPv4-mapped IPv6 address (::ffff:a.b.c.d) into a
+// plain IPv4 address, so it is sent from and compared as IPv4.
+func unmapAddrPort(ap netip.AddrPort) netip.AddrPort {
+	return netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port())
+}
+
+// Endpoint is a peer's UDP address as seen by SharedBind.
+//
+// For now it is a single address. Milestone M3 (plan §7.2) will extend it to
+// hold a set of candidate addresses and the one currently in use; keep the
+// type a pointer-identified struct so that change stays local to this file.
+//
+// Endpoint does not track a local source address (the "sticky socket"
+// feature of StdNetBind on Linux); the kernel picks the source address.
+type Endpoint struct {
+	AddrPort netip.AddrPort
+}
+
+// Compile-time check that *Endpoint implements conn.Endpoint.
+var _ conn.Endpoint = (*Endpoint)(nil)
+
+// ClearSrc implements conn.Endpoint. There is no cached source to clear.
+func (e *Endpoint) ClearSrc() {}
+
+// SrcToString implements conn.Endpoint. No source address is tracked.
+func (e *Endpoint) SrcToString() string { return "" }
+
+// SrcIP implements conn.Endpoint. No source address is tracked.
+func (e *Endpoint) SrcIP() netip.Addr { return netip.Addr{} }
+
+// DstToString implements conn.Endpoint.
+func (e *Endpoint) DstToString() string { return e.AddrPort.String() }
+
+// DstIP implements conn.Endpoint.
+func (e *Endpoint) DstIP() netip.Addr { return e.AddrPort.Addr() }
+
+// DstToBytes implements conn.Endpoint. wireguard-go uses these bytes as the
+// source identity in mac2 cookie calculations.
+func (e *Endpoint) DstToBytes() []byte {
+	b, _ := e.AddrPort.MarshalBinary()
+	return b
+}
