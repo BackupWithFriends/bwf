@@ -2,10 +2,11 @@
 # Deploy the backupwithfriends.com website and the rv rendezvous to a host
 # that already runs nginx (nginxconfig.io layout) and certbot.
 #
-# Usage: deploy/install.sh <ssh-host> [--cert-email you@example.org]
+# Usage: deploy/install.sh <ssh-host> [--rev <git-rev>] [--cert-email you@example.org]
 #
 # Run from the repository on a machine with Go. It builds bwf-rendezvous
-# from the committed HEAD (not the working tree), copies it and the files
+# from a committed revision (--rev, default HEAD; never the working tree),
+# copies it and the files
 # in deploy/ to the host, and installs them with sudo:
 #
 #   /usr/local/bin/bwf-rendezvous
@@ -20,11 +21,13 @@
 # and says so. Running it again is safe.
 set -euo pipefail
 
-HOST=${1:?usage: install.sh <ssh-host> [--cert-email EMAIL]}
+HOST=${1:?usage: install.sh <ssh-host> [--rev REV] [--cert-email EMAIL]}
 shift
 CERT_EMAIL=""
+GITREV=HEAD
 while [ $# -gt 0 ]; do
   case $1 in
+    --rev) GITREV=${2:?}; shift 2 ;;
     --cert-email) CERT_EMAIL=${2:?}; shift 2 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
@@ -39,8 +42,8 @@ trap 'git -C "$REPO" worktree remove --force "$WORK/src" 2>/dev/null || true; rm
 
 say() { printf '\033[1m[deploy]\033[0m %s\n' "$*"; }
 
-# --- build from HEAD -----------------------------------------------------
-REV=$(git -C "$REPO" rev-parse --short HEAD)
+# --- build from the chosen revision -----------------------------------------------------
+REV=$(git -C "$REPO" rev-parse --short "$GITREV^{commit}")
 ARCH=$(ssh "$HOST" uname -m)
 case $ARCH in
   x86_64) GOARCH=amd64 ;;
@@ -48,7 +51,7 @@ case $ARCH in
   *) echo "unsupported architecture $ARCH" >&2; exit 1 ;;
 esac
 say "building bwf-rendezvous at $REV for linux/$GOARCH"
-git -C "$REPO" worktree add --detach -q "$WORK/src" HEAD
+git -C "$REPO" worktree add --detach -q "$WORK/src" "$REV"
 (cd "$WORK/src" && CGO_ENABLED=0 GOOS=linux GOARCH=$GOARCH go build -trimpath \
   -ldflags "-s -w -X github.com/bwf/bwf/internal/version.Version=0.0.0-$REV" \
   -o "$WORK/bwf-rendezvous" ./cmd/bwf-rendezvous)
@@ -72,13 +75,28 @@ STAGE=$HOME/$1; DOMAIN=$2; CERT_EMAIL=$3; shift 3; NAMES=("$@")
 say() { printf '\033[1m[%s]\033[0m %s\n' "$(hostname)" "$*"; }
 
 # Rendezvous binary and service.
-sudo install -m 0755 -o root -g root "$STAGE/bwf-rendezvous" /usr/local/bin/bwf-rendezvous.new
-sudo mv -f /usr/local/bin/bwf-rendezvous.new /usr/local/bin/bwf-rendezvous
-sudo install -m 0644 -o root -g root "$STAGE/bwf-rendezvous.service" /etc/systemd/system/bwf-rendezvous.service
-sudo systemctl daemon-reload
+# A restart forgets every mailbox and endpoint blob held in memory (boxes
+# republish within minutes; pairings in progress need a new invite), so
+# restart only when the binary or the unit actually changed.
+changed=0
+if ! sudo cmp -s "$STAGE/bwf-rendezvous" /usr/local/bin/bwf-rendezvous; then
+  sudo install -m 0755 -o root -g root "$STAGE/bwf-rendezvous" /usr/local/bin/bwf-rendezvous.new
+  sudo mv -f /usr/local/bin/bwf-rendezvous.new /usr/local/bin/bwf-rendezvous
+  changed=1
+fi
+if ! sudo cmp -s "$STAGE/bwf-rendezvous.service" /etc/systemd/system/bwf-rendezvous.service; then
+  sudo install -m 0644 -o root -g root "$STAGE/bwf-rendezvous.service" /etc/systemd/system/bwf-rendezvous.service
+  sudo systemctl daemon-reload
+  changed=1
+fi
 sudo systemctl enable -q bwf-rendezvous
-sudo systemctl restart bwf-rendezvous
-sleep 1
+if [ $changed = 1 ] || ! systemctl is-active -q bwf-rendezvous; then
+  say "restarting bwf-rendezvous (in-memory mailboxes and blobs are dropped)"
+  sudo systemctl restart bwf-rendezvous
+  sleep 1
+else
+  say "bwf-rendezvous unchanged; not restarted"
+fi
 systemctl is-active -q bwf-rendezvous || { sudo journalctl -u bwf-rendezvous -n 30 --no-pager; exit 1; }
 say "bwf-rendezvous running"
 
@@ -104,11 +122,20 @@ if ! sudo test -f "$CERT"; then
   say "no certificate yet; HTTP-only bootstrap site installed"
   # Every name must resolve here, or certbot fails (and counts against the
   # Let's Encrypt failure limit).
-  MINE4=$(ip -4 -o route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')   # host with a public address on its interface
+  # The host must have its public addresses on its interface. AAAA is
+  # required too: boxes find their IPv6 path through rv's AAAA record, and
+  # Let's Encrypt prefers IPv6 when an AAAA record exists.
+  MINE4=$(ip -4 -o route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')
+  MINE6=$(ip -6 -o route get 2606:4700:4700::1111 | sed -n 's/.* src \([0-9a-f:]*\).*/\1/p')
   for n in "${NAMES[@]}"; do
-    got=$(getent ahostsv4 "$n" | awk 'NR==1{print $1}')
-    if [ -z "$MINE4" ] || [ "$got" != "$MINE4" ]; then
-      say "DNS for $n is '${got:-none}', not this host (${MINE4:-unknown}); fix DNS and run again"
+    a=$(getent ahostsv4 "$n" | awk '{print $1}' | sort -u | tr '\n' ' ')
+    aaaa=$(getent ahostsv6 "$n" | awk '$1 !~ /^::ffff:/ {print $1}' | sort -u | tr '\n' ' ')
+    if [ -z "$MINE4" ] || [ "$a" != "$MINE4 " ]; then
+      say "A for $n is '${a:-none}', want exactly $MINE4; fix DNS and run again"
+      exit 3
+    fi
+    if [ -z "$MINE6" ] || [ "$aaaa" != "$MINE6 " ]; then
+      say "AAAA for $n is '${aaaa:-none}', want exactly $MINE6; fix DNS and run again"
       exit 3
     fi
   done

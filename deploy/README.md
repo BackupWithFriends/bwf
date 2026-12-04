@@ -44,14 +44,18 @@ Remove Porkbun's parking and URL-forwarding records for these names.
 ## Install or update
 
 ```sh
-deploy/install.sh HOST
+deploy/install.sh HOST [--rev <commit-or-tag>] [--cert-email you@example.org]
 ```
 
 The SSH user needs passwordless sudo. The script builds `bwf-rendezvous`
-from the committed `HEAD` (not uncommitted changes), copies it and these
-files to the host, installs them, and restarts the service. On the first
-run it installs the bootstrap site, checks that all three names resolve
-to the host, and runs `certbot certonly --webroot` for one certificate
+from a committed revision (`--rev`, default `HEAD`; uncommitted changes are
+never deployed), copies it and these files to the host and installs them.
+Pin `--rev` to a tested commit or tag: `main` moves. The build is
+reproducible, so the service is restarted only when the binary or the unit
+changed; a restart drops the mailboxes and endpoint blobs held in memory
+(boxes republish within minutes; a pairing in progress needs a new invite). On the first
+run it installs the bootstrap site, checks that all three names have exactly the host's
+A and AAAA addresses, and runs `certbot certonly --webroot` for one certificate
 named `backupwithfriends.com`. If DNS is not ready it stops with exit code
 3; run it again later. Renewal uses the host's existing certbot timer and
 its nginx reload hook.
