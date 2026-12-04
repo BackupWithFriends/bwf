@@ -23,13 +23,60 @@ type diskState struct {
 	Settings       diskSettings        `json:"settings"`
 	Pairings       []diskPairing       `json:"pairings"`
 	PendingInvites []diskPendingInvite `json:"pending_invites"`
+	AlertOutbox    []diskAlertNotice   `json:"alert_outbox"` // schema v2
 }
 
 type diskSettings struct {
-	Rendezvous     string `json:"rendezvous"`
-	UDPPort        uint16 `json:"udp_port"`
-	ManualEndpoint string `json:"manual_endpoint"`
-	ForwarderBind  string `json:"forwarder_bind"`
+	Rendezvous     string            `json:"rendezvous"`
+	UDPPort        uint16            `json:"udp_port"`
+	ManualEndpoint string            `json:"manual_endpoint"`
+	ForwarderBind  string            `json:"forwarder_bind"`
+	Alerts         diskAlertSettings `json:"alerts"` // schema v2
+}
+
+// diskAlertSettings: thresholds are whole seconds (contracts §18.7).
+type diskAlertSettings struct {
+	WebhookURL        string           `json:"webhook_url"` // secret
+	SMTP              diskSMTPSettings `json:"smtp"`
+	UnreachableAfterS int64            `json:"unreachable_after_s"`
+	SnapshotMaxAgeS   int64            `json:"snapshot_max_age_s"`
+	QuotaPercent      int              `json:"quota_percent"`
+}
+
+type diskSMTPSettings struct {
+	Host     string `json:"host"`
+	Port     uint16 `json:"port"`
+	Username string `json:"username"`
+	Password string `json:"password"` // secret
+	From     string `json:"from"`
+	To       string `json:"to"`
+	Insecure bool   `json:"insecure"`
+}
+
+type diskHealth struct {
+	LastSeenAt      string            `json:"last_seen_at,omitempty"`
+	InitializedSeen []string          `json:"initialized_seen"`
+	ActiveAlerts    []diskActiveAlert `json:"active_alerts"`
+}
+
+type diskActiveAlert struct {
+	Condition  string `json:"condition"`
+	Repository string `json:"repository"`
+	Since      string `json:"since"`
+	Message    string `json:"message"`
+}
+
+type diskAlertNotice struct {
+	ID         string   `json:"id"`
+	PartnerID  string   `json:"partner_id"`
+	Partner    string   `json:"partner"`
+	Condition  string   `json:"condition"`
+	Repository string   `json:"repository"`
+	State      string   `json:"state"`
+	Since      string   `json:"since"`
+	Time       string   `json:"time"`
+	Message    string   `json:"message"`
+	Pending    []string `json:"pending"`
 }
 
 type diskPairing struct {
@@ -52,6 +99,7 @@ type diskPairing struct {
 	PartnerBlobCounter uint64     `json:"partner_blob_counter"`
 	OurBlobCounter     uint64     `json:"our_blob_counter"`
 	Setup              *diskSetup `json:"setup"`
+	Health             diskHealth `json:"health"` // schema v2
 }
 
 type diskSetup struct {
@@ -89,9 +137,10 @@ func encode(s *State, schema int) ([]byte, error) {
 		SchemaVersion:  schema,
 		PrivateKey:     s.PrivateKey.Base64Secret(),
 		DisplayName:    s.DisplayName,
-		Settings:       diskSettings(s.Settings),
+		Settings:       encodeSettings(s.Settings),
 		Pairings:       []diskPairing{},
 		PendingInvites: []diskPendingInvite{},
+		AlertOutbox:    []diskAlertNotice{},
 	}
 	for _, p := range s.Pairings {
 		dp := diskPairing{
@@ -109,6 +158,7 @@ func encode(s *State, schema int) ([]byte, error) {
 			CreatedAt:          formatTime(p.CreatedAt),
 			PartnerBlobCounter: p.PartnerBlobCounter,
 			OurBlobCounter:     p.OurBlobCounter,
+			Health:             encodeHealth(p.Health),
 		}
 		if !p.FirstConnectedAt.IsZero() {
 			dp.FirstConnectedAt = formatTime(p.FirstConnectedAt)
@@ -134,6 +184,14 @@ func encode(s *State, schema int) ([]byte, error) {
 			ExpiresAt:         formatTime(p.ExpiresAt),
 		})
 	}
+	for _, n := range s.AlertOutbox {
+		d.AlertOutbox = append(d.AlertOutbox, diskAlertNotice{
+			ID: n.ID, PartnerID: n.PartnerID, Partner: n.Partner,
+			Condition: n.Condition, Repository: n.Repository, State: n.State,
+			Since: formatTime(n.Since), Time: formatTime(n.Time),
+			Message: n.Message, Pending: nonNil(n.Pending),
+		})
+	}
 	out, err := json.MarshalIndent(&d, "", "  ")
 	if err != nil {
 		return nil, fmt.Errorf("state: encode: %w", err)
@@ -157,7 +215,7 @@ func decode(data []byte) (*State, error) {
 		return nil, errors.New("state.json is damaged: trailing data")
 	}
 	var err error
-	s := &State{DisplayName: d.DisplayName, Settings: Settings(d.Settings)}
+	s := &State{DisplayName: d.DisplayName, Settings: decodeSettings(d.Settings)}
 	if s.PrivateKey, err = tunnel.ParsePrivateKey(d.PrivateKey); err != nil {
 		return nil, fmt.Errorf("state.json is damaged: %w", err)
 	}
@@ -197,6 +255,9 @@ func decode(data []byte) (*State, error) {
 			}
 			p.Setup = su
 		}
+		if p.Health, err = decodeHealth(dp.Health); err != nil {
+			return nil, fmt.Errorf("state.json is damaged: pairing %d health: %w", i, err)
+		}
 		s.Pairings = append(s.Pairings, p)
 	}
 	for i, dp := range d.PendingInvites {
@@ -222,5 +283,103 @@ func decode(data []byte) (*State, error) {
 		}
 		s.PendingInvites = append(s.PendingInvites, p)
 	}
+	for i, dn := range d.AlertOutbox {
+		n := AlertNotice{
+			ID: dn.ID, PartnerID: dn.PartnerID, Partner: dn.Partner,
+			Condition: dn.Condition, Repository: dn.Repository, State: dn.State,
+			Message: dn.Message,
+		}
+		if len(dn.Pending) > 0 {
+			n.Pending = dn.Pending
+		}
+		if n.Since, err = parseTime(dn.Since); err != nil {
+			return nil, fmt.Errorf("state.json is damaged: alert notification %d: since: %w", i, err)
+		}
+		if n.Time, err = parseTime(dn.Time); err != nil {
+			return nil, fmt.Errorf("state.json is damaged: alert notification %d: time: %w", i, err)
+		}
+		s.AlertOutbox = append(s.AlertOutbox, n)
+	}
 	return s, nil
+}
+
+// nonNil returns s, or an empty slice for nil, so that JSON shows [].
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}
+
+func encodeSettings(s Settings) diskSettings {
+	a := s.Alerts
+	return diskSettings{
+		Rendezvous: s.Rendezvous, UDPPort: s.UDPPort,
+		ManualEndpoint: s.ManualEndpoint, ForwarderBind: s.ForwarderBind,
+		Alerts: diskAlertSettings{
+			WebhookURL: a.WebhookURL.Reveal(),
+			SMTP: diskSMTPSettings{
+				Host: a.SMTP.Host, Port: a.SMTP.Port, Username: a.SMTP.Username,
+				Password: a.SMTP.Password.Reveal(),
+				From:     a.SMTP.From, To: a.SMTP.To, Insecure: a.SMTP.Insecure,
+			},
+			UnreachableAfterS: int64(a.UnreachableAfter / time.Second),
+			SnapshotMaxAgeS:   int64(a.SnapshotMaxAge / time.Second),
+			QuotaPercent:      a.QuotaPercent,
+		},
+	}
+}
+
+func decodeSettings(d diskSettings) Settings {
+	a := d.Alerts
+	return Settings{
+		Rendezvous: d.Rendezvous, UDPPort: d.UDPPort,
+		ManualEndpoint: d.ManualEndpoint, ForwarderBind: d.ForwarderBind,
+		Alerts: AlertSettings{
+			WebhookURL: SecretString(a.WebhookURL),
+			SMTP: SMTPSettings{
+				Host: a.SMTP.Host, Port: a.SMTP.Port, Username: a.SMTP.Username,
+				Password: SecretString(a.SMTP.Password),
+				From:     a.SMTP.From, To: a.SMTP.To, Insecure: a.SMTP.Insecure,
+			},
+			UnreachableAfter: time.Duration(a.UnreachableAfterS) * time.Second,
+			SnapshotMaxAge:   time.Duration(a.SnapshotMaxAgeS) * time.Second,
+			QuotaPercent:     a.QuotaPercent,
+		},
+	}
+}
+
+func encodeHealth(h Health) diskHealth {
+	d := diskHealth{InitializedSeen: nonNil(h.InitializedSeen), ActiveAlerts: []diskActiveAlert{}}
+	if !h.LastSeenAt.IsZero() {
+		d.LastSeenAt = formatTime(h.LastSeenAt)
+	}
+	for _, a := range h.ActiveAlerts {
+		d.ActiveAlerts = append(d.ActiveAlerts, diskActiveAlert{
+			Condition: a.Condition, Repository: a.Repository,
+			Since: formatTime(a.Since), Message: a.Message,
+		})
+	}
+	return d
+}
+
+func decodeHealth(d diskHealth) (Health, error) {
+	h := Health{}
+	if len(d.InitializedSeen) > 0 {
+		h.InitializedSeen = d.InitializedSeen
+	}
+	var err error
+	if d.LastSeenAt != "" {
+		if h.LastSeenAt, err = parseTime(d.LastSeenAt); err != nil {
+			return Health{}, fmt.Errorf("last_seen_at: %w", err)
+		}
+	}
+	for i, da := range d.ActiveAlerts {
+		a := ActiveAlert{Condition: da.Condition, Repository: da.Repository, Message: da.Message}
+		if a.Since, err = parseTime(da.Since); err != nil {
+			return Health{}, fmt.Errorf("active alert %d: since: %w", i, err)
+		}
+		h.ActiveAlerts = append(h.ActiveAlerts, a)
+	}
+	return h, nil
 }

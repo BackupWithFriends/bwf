@@ -27,8 +27,9 @@ const tempPrefix = ".state.json.tmp-"
 var currentSchema = SchemaVersion
 
 // migrations[i] upgrades a document from schema i+1 to schema i+2.
-// v1 has none; the slice exists so the framework is tested from day one.
-var migrations []func(doc map[string]json.RawMessage) error
+var migrations = []func(doc map[string]json.RawMessage) error{
+	migrateV1toV2,
+}
 
 // afterTempWrite is a test hook, called after the temp file is written and
 // closed but before it is renamed. A non-nil error aborts the write.
@@ -121,6 +122,7 @@ func newDefaultState() (*State, error) {
 			Rendezvous:    DefaultRendezvous,
 			UDPPort:       DefaultUDPPort,
 			ForwarderBind: DefaultForwarderBind,
+			Alerts:        DefaultAlertSettings(),
 		},
 	}, nil
 }

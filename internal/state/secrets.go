@@ -133,3 +133,33 @@ func ParsePairSecret(s string) (PairSecret, error) {
 	}
 	return v, nil
 }
+
+// redactedString is what a SecretString prints as.
+const redactedString = "(secret)"
+
+// SecretString is a secret held as text: the alert webhook URL (which
+// usually carries an access token in its path) and the SMTP password
+// (contracts §18.7). It follows the §0.3 pattern: every print, log and
+// text-marshal path shows a placeholder; Reveal is the explicit accessor.
+type SecretString string
+
+// String returns a placeholder, never the secret.
+func (s SecretString) String() string { return redactedString }
+
+// Format prints the placeholder for every verb.
+func (s SecretString) Format(f fmt.State, verb rune) { io.WriteString(f, redactedString) }
+
+// LogValue makes slog record the placeholder.
+func (s SecretString) LogValue() slog.Value { return slog.StringValue(redactedString) }
+
+// MarshalText returns the placeholder so encoding/json never writes the secret.
+func (s SecretString) MarshalText() ([]byte, error) { return []byte(redactedString), nil }
+
+// IsZero reports whether s is empty.
+func (s SecretString) IsZero() bool { return s == "" }
+
+// Reveal returns the secret text.
+//
+// WARNING: this is the secret itself. Only call it where the secret must be
+// stored or used (sending an alert), never for logging or display.
+func (s SecretString) Reveal() string { return string(s) }

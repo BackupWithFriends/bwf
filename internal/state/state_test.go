@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -61,6 +62,20 @@ func populate(t *testing.T, s *State) {
 		CreatedAt: ts, FirstConnectedAt: ts.Add(time.Minute),
 		PartnerBlobCounter: 7, OurBlobCounter: 9,
 		Setup: &PairingSetup{InviteSecret: is, Rendezvous: "x.example", MessageB: []byte{1, 2, 3}},
+		Health: Health{
+			LastSeenAt:      ts.Add(2 * time.Minute),
+			InitializedSeen: []string{"my_data/default"},
+			ActiveAlerts:    []ActiveAlert{{Condition: "quota_my_data", Repository: "default", Since: ts, Message: "full"}},
+		},
+	})
+	s.Settings.Alerts.WebhookURL = "https://hooks.example.com/T000/secret-token-path"
+	s.Settings.Alerts.SMTP = SMTPSettings{Host: "smtp.example.com", Port: 465, Username: "u",
+		Password: "smtp-pw-secret", From: "a@example.com", To: "b@example.com, c@example.com"}
+	nid, _ := NewID()
+	s.AlertOutbox = append(s.AlertOutbox, AlertNotice{
+		ID: nid, PartnerID: id, Partner: "Bob's Pi", Condition: "unreachable",
+		State: AlertStarted, Since: ts, Time: ts.Add(time.Hour), Message: "gone",
+		Pending: []string{DestWebhook, DestEmail},
 	})
 	s.PendingInvites = append(s.PendingInvites, PendingInvite{
 		ID: id2, InviteSecret: is, Rendezvous: "backupwithfriends.com", Kind: KindReplace,
@@ -113,8 +128,31 @@ func TestRoundTripAndSecretsOnDisk(t *testing.T) {
 		!strings.Contains(text, want.Pairings[0].PairSecret.Base64Secret()) {
 		t.Error("secrets missing from state.json")
 	}
-	if !strings.HasSuffix(text, "}\n") || !strings.Contains(text, "\n  \"schema_version\": 1,") {
+	// The alert secrets are on disk in full (the file is 0600), but never
+	// in a printed or logged State.
+	if !strings.Contains(text, "secret-token-path") || !strings.Contains(text, "smtp-pw-secret") {
+		t.Error("alert secrets missing from state.json")
+	}
+	printed := fmt.Sprintf("%v %+v %#v", want, want, want)
+	if strings.Contains(printed, "secret-token-path") || strings.Contains(printed, "smtp-pw-secret") {
+		t.Error("a printed State shows an alert secret")
+	}
+	if !strings.HasSuffix(text, "}\n") || !strings.Contains(text, "\n  \"schema_version\": 2,") {
 		t.Error("not indented with trailing newline")
+	}
+}
+
+func TestSecretStringRedacted(t *testing.T) {
+	s := SecretString("https://hooks.example.com/very-secret")
+	var buf strings.Builder
+	slog.New(slog.NewTextHandler(&buf, nil)).Info("x", "url", s)
+	j, _ := json.Marshal(struct{ U SecretString }{s})
+	out := fmt.Sprintf("%v %+v %#v %s %q %x", s, s, s, s, s, s) + buf.String() + string(j)
+	if strings.Contains(out, "very-secret") || strings.Contains(out, "hooks.example") {
+		t.Errorf("leak: %s", out)
+	}
+	if s.Reveal() != "https://hooks.example.com/very-secret" || s.IsZero() || !SecretString("").IsZero() {
+		t.Error("Reveal or IsZero wrong")
 	}
 }
 
@@ -306,25 +344,24 @@ func TestNewerSchemaRefused(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, FileName), []byte(`{"schema_version":3}`), 0o600)
 	_, err := Open(dir, Options{})
-	want := "state.json was written by a newer bwf (schema 3); this bwf supports up to schema 1"
+	want := "state.json was written by a newer bwf (schema 3); this bwf supports up to schema 2"
 	if err == nil || err.Error() != want {
 		t.Fatalf("err %v", err)
 	}
 }
 
-// withFakeSchema2 injects a v1 -> v2 migration that renames display_name
-// to name_v1 in the "old" document, mimicking a real field rename.
-func withFakeSchema2(t *testing.T) {
+// withFakeSchema3 pretends the current schema is 3, with an injected
+// v2 -> v3 migration after the real ones that renames old_name to
+// display_name in the "old" document, mimicking a real field rename.
+func withFakeSchema3(t *testing.T) {
 	t.Helper()
 	oldM, oldC := migrations, currentSchema
-	currentSchema = 2
-	migrations = []func(map[string]json.RawMessage) error{
-		func(doc map[string]json.RawMessage) error {
-			doc["display_name"] = doc["old_name"]
-			delete(doc, "old_name")
-			return nil
-		},
-	}
+	currentSchema = 3
+	migrations = append(slices.Clone(oldM), func(doc map[string]json.RawMessage) error {
+		doc["display_name"] = doc["old_name"]
+		delete(doc, "old_name")
+		return nil
+	})
 	t.Cleanup(func() { migrations, currentSchema = oldM, oldC })
 }
 
@@ -340,27 +377,27 @@ func TestMigration(t *testing.T) {
 	old, _ := json.Marshal(doc)
 	os.WriteFile(st.Path(), old, 0o600)
 
-	withFakeSchema2(t)
+	withFakeSchema3(t)
 	st = mustOpen(t, dir)
 	if st.Get().DisplayName != "Migrated Box" {
 		t.Errorf("name %q", st.Get().DisplayName)
 	}
-	bak, err := os.ReadFile(filepath.Join(dir, "state.json.v1.bak"))
+	bak, err := os.ReadFile(filepath.Join(dir, "state.json.v2.bak"))
 	if err != nil || string(bak) != string(old) {
 		t.Errorf("backup missing or wrong: %v", err)
 	}
 	if runtime.GOOS != "windows" {
-		if fi, _ := os.Stat(filepath.Join(dir, "state.json.v1.bak")); fi.Mode().Perm() != 0o600 {
+		if fi, _ := os.Stat(filepath.Join(dir, "state.json.v2.bak")); fi.Mode().Perm() != 0o600 {
 			t.Error("backup mode")
 		}
 	}
 	saved, _ := os.ReadFile(st.Path())
-	if !strings.Contains(string(saved), `"schema_version": 2`) {
-		t.Error("not saved as v2")
+	if !strings.Contains(string(saved), `"schema_version": 3`) {
+		t.Error("not saved as v3")
 	}
 	// Reopening needs no migration and keeps the backup untouched.
 	mustOpen(t, dir)
-	bak2, _ := os.ReadFile(filepath.Join(dir, "state.json.v1.bak"))
+	bak2, _ := os.ReadFile(filepath.Join(dir, "state.json.v2.bak"))
 	if string(bak2) != string(old) {
 		t.Error("backup overwritten")
 	}
@@ -370,8 +407,8 @@ func TestMigrationFailureLeavesFile(t *testing.T) {
 	dir := t.TempDir()
 	st := mustOpen(t, dir)
 	before, _ := os.ReadFile(st.Path())
-	withFakeSchema2(t)
-	migrations[0] = func(map[string]json.RawMessage) error { return errors.New("nope") }
+	withFakeSchema3(t)
+	migrations[len(migrations)-1] = func(map[string]json.RawMessage) error { return errors.New("nope") }
 	if _, err := Open(dir, Options{}); err == nil {
 		t.Fatal("expected error")
 	}
@@ -394,21 +431,36 @@ func TestValidateTable(t *testing.T) {
 		t.Fatalf("base invalid: %v", err)
 	}
 	cases := map[string]func(*State){
-		"zero key":        func(s *State) { s.PrivateKey = tunnel.PrivateKey{} },
-		"empty name":      func(s *State) { s.DisplayName = "" },
-		"bad bind":        func(s *State) { s.Settings.ForwarderBind = "localhost" },
-		"bad manual":      func(s *State) { s.Settings.ManualEndpoint = "nohostport" },
-		"bad id":          func(s *State) { s.Pairings[0].ID = "XYZ" },
-		"bad slot":        func(s *State) { s.Pairings[0].Slot = "c" },
-		"bad kind":        func(s *State) { s.Pairings[0].Kind = "x" },
-		"bad status":      func(s *State) { s.Pairings[0].Status = "unpaired" },
-		"zero partner":    func(s *State) { s.Pairings[0].PartnerPublicKey = tunnel.PublicKey{} },
-		"own key":         func(s *State) { s.Pairings[0].PartnerPublicKey = s.PrivateKey.PublicKey() },
-		"zero pair sec":   func(s *State) { s.Pairings[0].PairSecret = PairSecret{} },
-		"zero port":       func(s *State) { s.Pairings[0].ForwarderPort = 0 },
-		"zero setup sec":  func(s *State) { s.Pairings[0].Setup.InviteSecret = InviteSecret{} },
-		"zero invite sec": func(s *State) { s.PendingInvites[0].InviteSecret = InviteSecret{} },
-		"zero share":      func(s *State) { s.PendingInvites[0].SecretShare = SecretShare{} },
+		"zero key":           func(s *State) { s.PrivateKey = tunnel.PrivateKey{} },
+		"empty name":         func(s *State) { s.DisplayName = "" },
+		"bad bind":           func(s *State) { s.Settings.ForwarderBind = "localhost" },
+		"bad manual":         func(s *State) { s.Settings.ManualEndpoint = "nohostport" },
+		"bad id":             func(s *State) { s.Pairings[0].ID = "XYZ" },
+		"bad slot":           func(s *State) { s.Pairings[0].Slot = "c" },
+		"bad kind":           func(s *State) { s.Pairings[0].Kind = "x" },
+		"bad status":         func(s *State) { s.Pairings[0].Status = "unpaired" },
+		"zero partner":       func(s *State) { s.Pairings[0].PartnerPublicKey = tunnel.PublicKey{} },
+		"own key":            func(s *State) { s.Pairings[0].PartnerPublicKey = s.PrivateKey.PublicKey() },
+		"zero pair sec":      func(s *State) { s.Pairings[0].PairSecret = PairSecret{} },
+		"zero port":          func(s *State) { s.Pairings[0].ForwarderPort = 0 },
+		"zero setup sec":     func(s *State) { s.Pairings[0].Setup.InviteSecret = InviteSecret{} },
+		"zero invite sec":    func(s *State) { s.PendingInvites[0].InviteSecret = InviteSecret{} },
+		"zero share":         func(s *State) { s.PendingInvites[0].SecretShare = SecretShare{} },
+		"negative threshold": func(s *State) { s.Settings.Alerts.UnreachableAfter = -time.Second },
+		"fractional seconds": func(s *State) { s.Settings.Alerts.SnapshotMaxAge = 1500 * time.Millisecond },
+		"quota over 100":     func(s *State) { s.Settings.Alerts.QuotaPercent = 101 },
+		"outbox bad state":   func(s *State) { s.AlertOutbox[0].State = "maybe" },
+		"outbox bad id":      func(s *State) { s.AlertOutbox[0].ID = "x" },
+		"outbox bad dest":    func(s *State) { s.AlertOutbox[0].Pending = []string{"pager"} },
+		"outbox too long": func(s *State) {
+			for len(s.AlertOutbox) <= MaxAlertOutbox {
+				s.AlertOutbox = append(s.AlertOutbox, s.AlertOutbox[0])
+			}
+		},
+		"dup active alert": func(s *State) {
+			h := &s.Pairings[0].Health
+			h.ActiveAlerts = append(h.ActiveAlerts, h.ActiveAlerts[0])
+		},
 		"dangling replace": func(s *State) {
 			s.PendingInvites[0].ReplacesPairingID = strings.Repeat("0", 32)
 		},

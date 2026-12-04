@@ -17,9 +17,9 @@ import (
 	"github.com/bwf/bwf/internal/tunnel"
 )
 
-// Schema and defaults (contracts §9.3).
+// Schema and defaults (contracts §9.3, §18.7).
 const (
-	SchemaVersion        = 1
+	SchemaVersion        = 2
 	FileName             = "state.json"
 	DefaultRendezvous    = "rv.backupwithfriends.com"
 	DefaultUDPPort       = 41820
@@ -36,6 +36,26 @@ const (
 	StatusActive = "active"
 )
 
+// Alert defaults (plan §10; provisional, plan §20.5) and limits
+// (contracts §18.5, §18.7).
+const (
+	DefaultUnreachableAfter = 3 * 24 * time.Hour
+	DefaultSnapshotMaxAge   = 7 * 24 * time.Hour
+	DefaultQuotaPercent     = 90
+	DefaultSMTPPort         = 587
+	// MaxAlertOutbox is the most undelivered notifications kept; the
+	// daemon drops the oldest beyond it.
+	MaxAlertOutbox = 100
+)
+
+// Alert notification states and delivery destinations.
+const (
+	AlertStarted = "started"
+	AlertCleared = "cleared"
+	DestWebhook  = "webhook"
+	DestEmail    = "email"
+)
+
 // State is the whole persistent state.
 type State struct {
 	PrivateKey     tunnel.PrivateKey
@@ -43,6 +63,9 @@ type State struct {
 	Settings       Settings
 	Pairings       []Pairing
 	PendingInvites []PendingInvite
+	// AlertOutbox holds alert notifications not yet delivered to every
+	// destination they were queued for, oldest first (contracts §18.5).
+	AlertOutbox []AlertNotice
 }
 
 // Settings are the box-wide settings.
@@ -51,6 +74,67 @@ type Settings struct {
 	UDPPort        uint16
 	ManualEndpoint string // "" or host:port
 	ForwarderBind  string // IP literal
+	Alerts         AlertSettings
+}
+
+// AlertSettings say where alerts go and when they fire (plan §10,
+// contracts §18.4). A zero threshold turns its alert off.
+type AlertSettings struct {
+	WebhookURL       SecretString // "" = no webhook; a secret (it usually carries a token)
+	SMTP             SMTPSettings
+	UnreachableAfter time.Duration // whole seconds
+	SnapshotMaxAge   time.Duration // whole seconds
+	QuotaPercent     int           // 0 = off, else 1..100
+}
+
+// SMTPSettings configure alert email. Email is on when Host, From and To
+// are all set.
+type SMTPSettings struct {
+	Host     string
+	Port     uint16 // 0 means DefaultSMTPPort
+	Username string // "" = no AUTH
+	Password SecretString
+	From     string
+	To       string // one or more addresses, comma-separated
+	Insecure bool   // no TLS at all; the daemon allows it only for a loopback host
+}
+
+// Enabled reports whether email alerts are configured.
+func (s SMTPSettings) Enabled() bool { return s.Host != "" && s.From != "" && s.To != "" }
+
+// Health is what the daemon remembers about a pairing's health across
+// restarts (contracts §18.7).
+type Health struct {
+	// LastSeenAt is when the partner last answered, written when the
+	// tunnel goes down and at most hourly while it is up; zero if never.
+	LastSeenAt time.Time
+	// InitializedSeen lists "<side>/<repository id>" for every repository
+	// seen initialised at least once, side "my_data" or "their_data".
+	InitializedSeen []string
+	// ActiveAlerts are the alert conditions currently on.
+	ActiveAlerts []ActiveAlert
+}
+
+// ActiveAlert is one alert condition that is on.
+type ActiveAlert struct {
+	Condition  string
+	Repository string // "" for pairing-wide conditions
+	Since      time.Time
+	Message    string
+}
+
+// AlertNotice is one alert notification waiting for delivery.
+type AlertNotice struct {
+	ID         string // 32 hex; the same on every delivery attempt
+	PartnerID  string
+	Partner    string // display name when the edge happened
+	Condition  string
+	Repository string
+	State      string // AlertStarted or AlertCleared
+	Since      time.Time
+	Time       time.Time
+	Message    string
+	Pending    []string // destinations still to deliver to: DestWebhook, DestEmail
 }
 
 // Pairing is one confirmed (or being-confirmed) partnership.
@@ -74,6 +158,7 @@ type Pairing struct {
 	PartnerBlobCounter uint64
 	OurBlobCounter     uint64
 	Setup              *PairingSetup // acceptor only, until slot b is posted
+	Health             Health        // schema v2
 }
 
 // PairingSetup is kept on the acceptor until its slot b PUT succeeds.
@@ -117,9 +202,18 @@ func (s *State) Clone() *State {
 			c.Pairings[i].Setup = &cp
 		}
 	}
+	for i := range c.Pairings {
+		h := &c.Pairings[i].Health
+		h.InitializedSeen = slices.Clone(h.InitializedSeen)
+		h.ActiveAlerts = slices.Clone(h.ActiveAlerts)
+	}
 	c.PendingInvites = slices.Clone(s.PendingInvites)
 	for i := range c.PendingInvites {
 		c.PendingInvites[i].MessageA = slices.Clone(c.PendingInvites[i].MessageA)
+	}
+	c.AlertOutbox = slices.Clone(s.AlertOutbox)
+	for i := range c.AlertOutbox {
+		c.AlertOutbox[i].Pending = slices.Clone(c.AlertOutbox[i].Pending)
 	}
 	return &c
 }
@@ -178,6 +272,9 @@ func (s *State) Validate() error {
 	if _, err := netip.ParseAddr(s.Settings.ForwarderBind); err != nil {
 		return errors.New("state: settings.forwarder_bind is not an IP address")
 	}
+	if err := s.Settings.Alerts.validate(); err != nil {
+		return err
+	}
 
 	own := s.PrivateKey.PublicKey()
 	ids := map[string]bool{}
@@ -230,6 +327,9 @@ func (s *State) Validate() error {
 		if p.Status != StatusActive {
 			return fmt.Errorf("state: pairing %d: invalid status %q", i, p.Status)
 		}
+		if err := p.Health.validate(); err != nil {
+			return fmt.Errorf("state: pairing %d: %w", i, err)
+		}
 		if p.Setup != nil {
 			if p.Setup.InviteSecret.IsZero() {
 				return fmt.Errorf("state: pairing %d: setup invite secret is not set", i)
@@ -264,6 +364,57 @@ func (s *State) Validate() error {
 		if p.Rendezvous == "" {
 			return fmt.Errorf("state: pending invite %d: rendezvous is empty", i)
 		}
+	}
+
+	if len(s.AlertOutbox) > MaxAlertOutbox {
+		return fmt.Errorf("state: alert outbox holds %d notifications, at most %d", len(s.AlertOutbox), MaxAlertOutbox)
+	}
+	for i, n := range s.AlertOutbox {
+		if !validID(n.ID) {
+			return fmt.Errorf("state: alert notification %d: id must be 32 lowercase hex characters", i)
+		}
+		if n.State != AlertStarted && n.State != AlertCleared {
+			return fmt.Errorf("state: alert notification %d: invalid state %q", i, n.State)
+		}
+		if n.Condition == "" {
+			return fmt.Errorf("state: alert notification %d: no condition", i)
+		}
+		for _, d := range n.Pending {
+			if d != DestWebhook && d != DestEmail {
+				return fmt.Errorf("state: alert notification %d: invalid destination %q", i, d)
+			}
+		}
+	}
+	return nil
+}
+
+// validate checks the alert settings' ranges. It never includes the
+// webhook URL or the password in its errors.
+func (a AlertSettings) validate() error {
+	if a.UnreachableAfter < 0 || a.SnapshotMaxAge < 0 {
+		return errors.New("state: alert thresholds must not be negative")
+	}
+	if a.UnreachableAfter%time.Second != 0 || a.SnapshotMaxAge%time.Second != 0 {
+		return errors.New("state: alert thresholds must be whole seconds")
+	}
+	if a.QuotaPercent < 0 || a.QuotaPercent > 100 {
+		return errors.New("state: settings.alerts.quota_percent must be from 0 to 100")
+	}
+	return nil
+}
+
+// validate checks a pairing's health record.
+func (h Health) validate() error {
+	seen := map[string]bool{}
+	for _, a := range h.ActiveAlerts {
+		if a.Condition == "" {
+			return errors.New("active alert without a condition")
+		}
+		k := a.Condition + "/" + a.Repository
+		if seen[k] {
+			return fmt.Errorf("duplicate active alert %s", k)
+		}
+		seen[k] = true
 	}
 	return nil
 }
