@@ -3612,12 +3612,20 @@ repository that cannot be added is reported and retried; forwarder
 splice, 503 when not ready and when the dial fails, close; forwarder port
 stability across a restart and an M3-era v1 state file loading unchanged.
 
+`internal/tunnel` proves at the receivers, with UDP, the two network
+properties the source-address routing relies on:
+`TestNoForwardingBetweenPeers` (a box's netstack does not relay between
+partners, even for a partner whose WireGuard routes `::/0` to it and a
+destination that would accept the relayed packets) and
+`TestSourceAddressBoundToPeer` (a packet claiming another partner's
+address over a peer's session never reaches the netstack).
+
 End-to-end (`test/e2e/storage_*`): restic round trip both ways at once;
 append-only and quota with restic and raw requests, also after a restart of
 the storing box; forwarder URL stability across a restart with two
 partners and fail-fast with the partner down; isolation: hand-made paths
 and SHA-256-named writes aimed at other partners' repositories (each with
-a control write that succeeds in the caller's own), closed ports, and a
-hostile partner built from wireguard-go whose AllowedIPs are `::/0` (other
-partners' addresses are not forwarded) and whose source address is another
-partner's (dropped by WireGuard).
+a control write that succeeds in the caller's own), closed ports, and the
+same forwarding and spoofing probes from a hostile partner built from
+wireguard-go, as an end-to-end confirmation (a TCP probe cannot fail on
+its own there; the tunnel tests above are the proof).

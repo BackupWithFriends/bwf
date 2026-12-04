@@ -555,8 +555,9 @@ consequences are:
   8000 and 8001 of this box. The box's network stack does not forward, so
   packets a modified partner sends to another partner's tunnel address
   through this box go nowhere, and a packet whose source address is not
-  the sender's own `/128` is dropped by WireGuard. A test sends both from
-  a partner whose WireGuard routes every address to the box.
+  the sender's own `/128` is dropped by WireGuard. Tests check both at
+  the receiving side, from a partner whose WireGuard routes every address
+  to the box.
 - **Storage abuse.** A partner can fill the quota it was offered and no
   more, counted in 4 KiB blocks per file and capped in number of files,
   so tiny files cannot use more disk or inodes than the quota allows. It
