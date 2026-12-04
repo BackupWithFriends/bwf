@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/netip"
 	"strconv"
+	"strings"
 	"sync"
 
 	"golang.zx2c4.com/wireguard/conn"
@@ -278,12 +279,46 @@ func (b *SharedBind) BatchSize() int { return 1 }
 
 // Send implements conn.Bind. It writes every buffer in bufs, in order, to
 // ep from the socket of ep's address family.
+//
+// For a candidate set (see Endpoint) it writes every buffer to every
+// candidate, in candidate order. Candidates whose address family has no
+// open socket, and candidates whose write fails, are skipped. Send returns
+// nil if at least one candidate was written to, and otherwise all the
+// failures joined. This is how WireGuard's handshake initiations and
+// keepalives reach every candidate while none has answered.
 func (b *SharedBind) Send(bufs [][]byte, ep conn.Endpoint) error {
 	e, ok := ep.(*Endpoint)
 	if !ok {
 		return conn.ErrWrongEndpointType
 	}
-	c, dst, err := b.socketFor(e.AddrPort)
+	if len(e.Candidates) == 0 {
+		return b.sendTo(bufs, e.AddrPort)
+	}
+
+	var errs []error
+	sent := false
+	for _, dst := range e.Candidates {
+		err := b.sendTo(bufs, dst)
+		if errors.Is(err, net.ErrClosed) {
+			// The whole bind is closed; the other candidates would fail
+			// the same way.
+			return err
+		}
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		sent = true
+	}
+	if sent {
+		return nil
+	}
+	return errors.Join(errs...)
+}
+
+// sendTo writes every buffer in bufs, in order, to one address.
+func (b *SharedBind) sendTo(bufs [][]byte, dst netip.AddrPort) error {
+	c, dst, err := b.socketFor(dst)
 	if err != nil {
 		return err
 	}
@@ -334,14 +369,81 @@ func (b *SharedBind) socketFor(dst netip.AddrPort) (*net.UDPConn, netip.AddrPort
 	return v6, dst, nil
 }
 
-// ParseEndpoint implements conn.Bind. s has the form "ip:port" or
-// "[ipv6]:port".
+// ParseEndpoint implements conn.Bind. s is one address of the form
+// "ip:port" or "[ipv6]:port", or a candidate set: several such addresses
+// separated by commas, without spaces. Addresses are unmapped and
+// duplicates removed, keeping the first occurrence (see NormalizeCandidates).
+// One distinct address gives a plain single-address Endpoint.
+//
+// wireguard-go calls this for the UAPI "endpoint=" key, which is how
+// Tunnel.AddPeer and Tunnel.SetPeerCandidates install a candidate set.
 func (b *SharedBind) ParseEndpoint(s string) (conn.Endpoint, error) {
-	ap, err := netip.ParseAddrPort(s)
+	parts := strings.Split(s, ",")
+	cands := make([]netip.AddrPort, 0, len(parts))
+	for _, part := range parts {
+		ap, err := netip.ParseAddrPort(part)
+		if err != nil {
+			return nil, err
+		}
+		cands = append(cands, ap)
+	}
+	cands, err := NormalizeCandidates(cands)
 	if err != nil {
 		return nil, err
 	}
-	return &Endpoint{AddrPort: unmapAddrPort(ap)}, nil
+	return newEndpoint(cands), nil
+}
+
+// MaxCandidates is the largest number of addresses in a candidate set.
+// It leaves room for the daemon's set (the last confirmed address plus the
+// partner's published candidates, contracts §13.3).
+const MaxCandidates = 16
+
+// NormalizeCandidates checks and normalises a list of peer addresses: each
+// must be a valid address with a non-zero port and a specified (not
+// 0.0.0.0 or ::) IP. IPv4-mapped IPv6 addresses are unmapped, and duplicates
+// are removed, keeping the first occurrence so the caller's order (its
+// preference) is kept. The result has 1 to MaxCandidates entries and never
+// shares memory with cands.
+func NormalizeCandidates(cands []netip.AddrPort) ([]netip.AddrPort, error) {
+	out := make([]netip.AddrPort, 0, len(cands))
+	seen := make(map[netip.AddrPort]bool, len(cands))
+	for _, ap := range cands {
+		ap = unmapAddrPort(ap)
+		if !ap.IsValid() || ap.Port() == 0 || ap.Addr().IsUnspecified() {
+			return nil, fmt.Errorf("tunnel: invalid peer address %v", ap)
+		}
+		if seen[ap] {
+			continue
+		}
+		seen[ap] = true
+		out = append(out, ap)
+	}
+	if len(out) == 0 {
+		return nil, errors.New("tunnel: no peer address")
+	}
+	if len(out) > MaxCandidates {
+		return nil, fmt.Errorf("tunnel: %d peer addresses, at most %d allowed", len(out), MaxCandidates)
+	}
+	return out, nil
+}
+
+// newEndpoint makes the Endpoint for a normalised, non-empty address list.
+func newEndpoint(cands []netip.AddrPort) *Endpoint {
+	if len(cands) == 1 {
+		return &Endpoint{AddrPort: cands[0]}
+	}
+	return &Endpoint{AddrPort: cands[0], Candidates: cands}
+}
+
+// joinAddrPorts formats addresses as a comma-separated list, the form
+// ParseEndpoint accepts and UAPI "get" prints for a candidate set.
+func joinAddrPorts(aps []netip.AddrPort) string {
+	strs := make([]string, len(aps))
+	for i, ap := range aps {
+		strs[i] = ap.String()
+	}
+	return strings.Join(strs, ",")
 }
 
 // unmapAddrPort turns an IPv4-mapped IPv6 address (::ffff:a.b.c.d) into a
@@ -352,14 +454,31 @@ func unmapAddrPort(ap netip.AddrPort) netip.AddrPort {
 
 // Endpoint is a peer's UDP address as seen by SharedBind.
 //
-// For now it is a single address. Milestone M3 (plan §7.2) will extend it to
-// hold a set of candidate addresses and the one currently in use; keep the
-// type a pointer-identified struct so that change stays local to this file.
+// It has two forms:
+//
+//   - a single address: Candidates is nil and AddrPort is the address.
+//     Every endpoint made by the receive path has this form.
+//   - a candidate set (plan §7.2, contracts §13): Candidates holds 2 to
+//     MaxCandidates distinct, unmapped addresses in order of preference,
+//     and AddrPort equals Candidates[0]. Send writes to all of them.
+//
+// No bookkeeping is needed to settle on the candidate that works.
+// wireguard-go replaces a peer's endpoint with the endpoint of every
+// authenticated packet it receives from that peer (valid handshake
+// initiations and responses, and transport data; device/receive.go calls
+// peer.SetEndpointFromPacket). Our receive func makes a fresh single-address
+// Endpoint for each packet, so the first authenticated packet from one
+// candidate replaces the set with that one address. That is ordinary
+// WireGuard roaming, which also handles a later change of address.
+//
+// An Endpoint is never modified after it is made: wireguard-go may hold it
+// and use it from several goroutines.
 //
 // Endpoint does not track a local source address (the "sticky socket"
 // feature of StdNetBind on Linux); the kernel picks the source address.
 type Endpoint struct {
-	AddrPort netip.AddrPort
+	AddrPort   netip.AddrPort
+	Candidates []netip.AddrPort
 }
 
 // Compile-time check that *Endpoint implements conn.Endpoint.
@@ -374,14 +493,23 @@ func (e *Endpoint) SrcToString() string { return "" }
 // SrcIP implements conn.Endpoint. No source address is tracked.
 func (e *Endpoint) SrcIP() netip.Addr { return netip.Addr{} }
 
-// DstToString implements conn.Endpoint.
-func (e *Endpoint) DstToString() string { return e.AddrPort.String() }
+// DstToString implements conn.Endpoint. For a candidate set it is the
+// comma-separated list, which is what UAPI "get" prints for the peer.
+func (e *Endpoint) DstToString() string {
+	if len(e.Candidates) > 0 {
+		return joinAddrPorts(e.Candidates)
+	}
+	return e.AddrPort.String()
+}
 
-// DstIP implements conn.Endpoint.
+// DstIP implements conn.Endpoint. For a candidate set it is the IP of the
+// first candidate.
 func (e *Endpoint) DstIP() netip.Addr { return e.AddrPort.Addr() }
 
 // DstToBytes implements conn.Endpoint. wireguard-go uses these bytes as the
-// source identity in mac2 cookie calculations.
+// source identity in mac2 cookie calculations, and only for endpoints of
+// received packets, which are always single addresses. For a candidate set
+// it returns the bytes of the first candidate.
 func (e *Endpoint) DstToBytes() []byte {
 	b, _ := e.AddrPort.MarshalBinary()
 	return b

@@ -48,6 +48,13 @@ type PeerConfig struct {
 	// Endpoint is the partner's UDP address, if known. The zero value means
 	// none: WireGuard then waits for the partner to contact us.
 	Endpoint netip.AddrPort
+	// Candidates is an alternative to Endpoint: several addresses the
+	// partner may be reachable at, in order of preference. WireGuard sends
+	// to all of them until one answers with an authenticated packet, and
+	// then uses only that one (see Endpoint in bind.go). The list is
+	// normalised with NormalizeCandidates. Setting both Endpoint and
+	// Candidates is an error.
+	Candidates []netip.AddrPort
 	// PersistentKeepalive is the keepalive interval, rounded down to whole
 	// seconds. 0 means DefaultPersistentKeepalive; a negative value
 	// disables keepalives.
@@ -56,8 +63,15 @@ type PeerConfig struct {
 
 // PeerStats is a snapshot of a peer's state as reported by wireguard-go.
 type PeerStats struct {
-	// Endpoint is the partner's current UDP address; zero if none.
+	// Endpoint is the partner's current UDP address; zero if none, and
+	// zero while a candidate set is installed.
 	Endpoint netip.AddrPort
+	// Candidates is the installed candidate set while WireGuard is still
+	// sending to every candidate. It is nil once an authenticated packet
+	// has arrived (Endpoint is then that packet's source address) and when
+	// a single address was configured. A zero Endpoint with non-empty
+	// Candidates means "probing, nothing authenticated yet".
+	Candidates []netip.AddrPort
 	// LastHandshake is the time of the last completed handshake; zero if
 	// there has been none.
 	LastHandshake time.Time
@@ -72,12 +86,41 @@ type PeerStats struct {
 // (plan §4), and it is not connected to the host network: the only way in
 // or out is through WireGuard peers, and each peer may only use its own
 // derived /128.
+//
+// Crossed handshakes. If both boxes send a handshake initiation at nearly
+// the same moment, each one answers the other's initiation, which replaces
+// its own pending initiation (noise-protocol.go: the handshake state goes
+// from "initiation created" to "response created"). Each response then
+// arrives at a box that is no longer waiting for it and is rejected
+// (ConsumeMessageResponse requires "initiation created"). Neither side has
+// a confirmed session, and both retry after RekeyTimeout (5 s) plus up to
+// 334 ms of random jitter, which almost always separates them. This cannot
+// be fixed cleanly from outside wireguard-go:
+//
+//   - the stall cannot be shortened: SendHandshakeInitiation refuses to
+//     send again within RekeyTimeout of the previous initiation, whatever
+//     triggers it (send.go), and there is no UAPI to reset that;
+//   - preventing the crossing means one side holding back its initiation,
+//     but initiations are triggered by any outgoing packet, and hole
+//     punching (plan §7.2) needs both sides to send;
+//   - dropping or delaying one side's incoming initiation in the bind
+//     would mean parsing WireGuard messages here and guessing about
+//     packet loss: if the other initiation was lost (common while NAT
+//     holes are being opened), holding back turns a handshake that would
+//     have succeeded at once into the same 5 s stall.
+//
+// So the tunnel does nothing special. The cost is a one-off delay of about
+// 5 s when both boxes start talking at once. A caller that controls both
+// sides (tests, or the daemon when it kicks a handshake) can avoid it by
+// letting one side go first, for example the side with the smaller public
+// key, and the other side wait a second.
 type Tunnel struct {
 	addr      netip.Addr
 	tnet      *netstack.Net
 	bind      *SharedBind
 	dev       *device.Device
 	closeOnce sync.Once
+	watch     handshakeWatcher // see watch.go
 }
 
 // New creates the netstack and the WireGuard device, configures the private
@@ -128,7 +171,9 @@ func New(cfg Config) (*Tunnel, error) {
 		return nil, fmt.Errorf("tunnel: could not listen on UDP port %d (got %d)", cfg.ListenPort, got)
 	}
 
-	return &Tunnel{addr: addr, tnet: tnet, bind: bind, dev: dev}, nil
+	t := &Tunnel{addr: addr, tnet: tnet, bind: bind, dev: dev}
+	t.watch.init()
+	return t, nil
 }
 
 // newDeviceLogger adapts an slog.Logger to wireguard-go's logger.
@@ -167,6 +212,24 @@ func (t *Tunnel) AddPeer(p PeerConfig) error {
 	if p.PresharedKey.IsZero() {
 		return errors.New("tunnel: peer preshared key is required")
 	}
+	if p.Endpoint.IsValid() && len(p.Candidates) > 0 {
+		return errors.New("tunnel: set either Endpoint or Candidates, not both")
+	}
+	// Check the candidates before touching the device, so that a bad list
+	// never leaves a half-configured peer behind.
+	var cands []netip.AddrPort
+	switch {
+	case len(p.Candidates) > 0:
+		var err error
+		if cands, err = NormalizeCandidates(p.Candidates); err != nil {
+			return err
+		}
+	case p.Endpoint.IsValid():
+		var err error
+		if cands, err = NormalizeCandidates([]netip.AddrPort{p.Endpoint}); err != nil {
+			return err
+		}
+	}
 
 	keepalive := p.PersistentKeepalive
 	switch {
@@ -182,8 +245,8 @@ func (t *Tunnel) AddPeer(p PeerConfig) error {
 	// The UAPI wants hex. Use the explicit hex method: PresharedKey's
 	// Format method would print the redaction placeholder for %x.
 	fmt.Fprintf(&b, "preshared_key=%s\n", p.PresharedKey.hex())
-	if p.Endpoint.IsValid() {
-		fmt.Fprintf(&b, "endpoint=%s\n", unmapAddrPort(p.Endpoint))
+	if len(cands) > 0 {
+		fmt.Fprintf(&b, "endpoint=%s\n", joinAddrPorts(cands))
 	}
 	fmt.Fprintf(&b, "persistent_keepalive_interval=%d\n", int(keepalive/time.Second))
 	b.WriteString("replace_allowed_ips=true\n")
@@ -204,34 +267,101 @@ func (t *Tunnel) RemovePeer(pub PublicKey) error {
 	return nil
 }
 
-// ErrUnknownPeer is returned by PeerStats for a peer that is not configured.
+// SetPeerCandidates replaces the UDP address(es) of an existing peer with
+// cands, in order of preference (normalised with NormalizeCandidates). With
+// more than one address WireGuard sends to all of them until one answers
+// with an authenticated packet, and then sticks to that one.
+//
+// Installing addresses overrides whatever endpoint WireGuard learned by
+// roaming, so the daemon does this only while the tunnel is down
+// (contracts §13.3). If a confirmed address stops working, calling
+// SetPeerCandidates again makes WireGuard fan out to all candidates once
+// more.
+//
+// If the peer has persistent keepalives enabled, SetPeerCandidates also
+// makes WireGuard send a keepalive, which starts a handshake to every
+// candidate when there is no session. Without this, a peer whose handshake
+// attempts have given up (after about 90 s) would stay silent until the
+// next outgoing packet. A peer with keepalives disabled is not kicked; the
+// caller then has to send traffic itself.
+//
+// wireguard-go sends at most one handshake initiation per RekeyTimeout
+// (5 s). If one was sent in the last 5 s (to the old addresses), the new
+// candidates get the next one, up to about 5.3 s later. So a newly added
+// peer should get its candidates in AddPeer, not right after it.
+//
+// It returns ErrUnknownPeer if pub is not configured. There is no way to
+// clear a peer's address, so an empty cands is an error.
+func (t *Tunnel) SetPeerCandidates(pub PublicKey, cands []netip.AddrPort) error {
+	cands, err := NormalizeCandidates(cands)
+	if err != nil {
+		return err
+	}
+	// "update_only=true" below silently does nothing for an unknown peer,
+	// so look first. (A peer removed between the two calls is also not
+	// recreated, which is what we want.)
+	all, err := t.allPeers()
+	if err != nil {
+		return err
+	}
+	cur, ok := all[pub]
+	if !ok {
+		return ErrUnknownPeer
+	}
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "public_key=%s\n", pub.hex())
+	b.WriteString("update_only=true\n")
+	fmt.Fprintf(&b, "endpoint=%s\n", joinAddrPorts(cands))
+	if cur.keepaliveSecs > 0 {
+		// wireguard-go sends an immediate keepalive when an IpcSet turns
+		// the persistent keepalive from off to on (device/uapi.go,
+		// "pkaOn"). Turning it off and back on to the same value in one
+		// operation uses exactly that documented behaviour as a kick.
+		b.WriteString("persistent_keepalive_interval=0\n")
+		fmt.Fprintf(&b, "persistent_keepalive_interval=%d\n", cur.keepaliveSecs)
+	}
+	if err := t.dev.IpcSet(b.String()); err != nil {
+		return fmt.Errorf("tunnel: set addresses of peer %s: %w", pub, err)
+	}
+	return nil
+}
+
+// ErrUnknownPeer is returned for a peer that is not configured.
 var ErrUnknownPeer = errors.New("tunnel: unknown peer")
 
 // PeerStats returns a snapshot of one peer's state.
 func (t *Tunnel) PeerStats(pub PublicKey) (PeerStats, error) {
-	all, err := t.allPeerStats()
+	all, err := t.allPeers()
 	if err != nil {
 		return PeerStats{}, err
 	}
-	s, ok := all[pub]
+	p, ok := all[pub]
 	if !ok {
 		return PeerStats{}, ErrUnknownPeer
 	}
-	return s, nil
+	return p.stats, nil
 }
 
-// allPeerStats parses the UAPI "get" output for every peer. The output is
+// peerState is one peer's section of the UAPI "get" output: the public
+// PeerStats plus settings we need internally.
+type peerState struct {
+	stats         PeerStats
+	keepaliveSecs int // persistent_keepalive_interval; 0 means disabled
+}
+
+// allPeers parses the UAPI "get" output for every peer. The output is
 // "key=value" lines; device-level keys come first, and each "public_key="
 // line starts a new peer section.
-func (t *Tunnel) allPeerStats() (map[PublicKey]PeerStats, error) {
+func (t *Tunnel) allPeers() (map[PublicKey]peerState, error) {
 	out, err := t.dev.IpcGet()
 	if err != nil {
 		return nil, fmt.Errorf("tunnel: read device state: %w", err)
 	}
 
-	stats := make(map[PublicKey]PeerStats)
+	peers := make(map[PublicKey]peerState)
 	var (
-		cur      *PeerStats // nil while still in the device section
+		cur      *peerState // nil while still in the device section
 		curKey   PublicKey
 		hsSec    int64
 		hsNsec   int64
@@ -240,9 +370,9 @@ func (t *Tunnel) allPeerStats() (map[PublicKey]PeerStats, error) {
 				return
 			}
 			if hsSec != 0 || hsNsec != 0 {
-				cur.LastHandshake = time.Unix(hsSec, hsNsec)
+				cur.stats.LastHandshake = time.Unix(hsSec, hsNsec)
 			}
-			stats[curKey] = *cur
+			peers[curKey] = *cur
 		}
 	)
 
@@ -258,7 +388,7 @@ func (t *Tunnel) allPeerStats() (map[PublicKey]PeerStats, error) {
 			if err != nil {
 				return nil, err
 			}
-			cur, curKey, hsSec, hsNsec = &PeerStats{}, pk, 0, 0
+			cur, curKey, hsSec, hsNsec = &peerState{}, pk, 0, 0
 			continue
 		}
 		if cur == nil {
@@ -267,17 +397,17 @@ func (t *Tunnel) allPeerStats() (map[PublicKey]PeerStats, error) {
 		var err error
 		switch key {
 		case "endpoint":
-			if ap, err := netip.ParseAddrPort(value); err == nil {
-				cur.Endpoint = ap
-			}
+			cur.stats.Endpoint, cur.stats.Candidates = parseUAPIEndpoint(value)
 		case "last_handshake_time_sec":
 			hsSec, err = strconv.ParseInt(value, 10, 64)
 		case "last_handshake_time_nsec":
 			hsNsec, err = strconv.ParseInt(value, 10, 64)
 		case "rx_bytes":
-			cur.RxBytes, err = strconv.ParseUint(value, 10, 64)
+			cur.stats.RxBytes, err = strconv.ParseUint(value, 10, 64)
 		case "tx_bytes":
-			cur.TxBytes, err = strconv.ParseUint(value, 10, 64)
+			cur.stats.TxBytes, err = strconv.ParseUint(value, 10, 64)
+		case "persistent_keepalive_interval":
+			cur.keepaliveSecs, err = strconv.Atoi(value)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("tunnel: parse %s=%q: %w", key, value, err)
@@ -287,12 +417,33 @@ func (t *Tunnel) allPeerStats() (map[PublicKey]PeerStats, error) {
 		return nil, fmt.Errorf("tunnel: read device state: %w", err)
 	}
 	finalize()
-	return stats, nil
+	return peers, nil
+}
+
+// parseUAPIEndpoint interprets a UAPI "endpoint=" value: one address (the
+// configured or last authenticated one) or a comma-separated candidate set
+// (Endpoint.DstToString). Unparsable values are ignored, as in M0.
+func parseUAPIEndpoint(value string) (single netip.AddrPort, cands []netip.AddrPort) {
+	if !strings.Contains(value, ",") {
+		if ap, err := netip.ParseAddrPort(value); err == nil {
+			return ap, nil
+		}
+		return netip.AddrPort{}, nil
+	}
+	for _, part := range strings.Split(value, ",") {
+		if ap, err := netip.ParseAddrPort(part); err == nil {
+			cands = append(cands, ap)
+		}
+	}
+	return netip.AddrPort{}, cands
 }
 
 // Close shuts down the device, the netstack and the UDP sockets. It is safe
 // to call more than once.
 func (t *Tunnel) Close() error {
-	t.closeOnce.Do(t.dev.Close)
+	t.closeOnce.Do(func() {
+		t.watch.close()
+		t.dev.Close()
+	})
 	return nil
 }
