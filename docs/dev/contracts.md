@@ -2613,6 +2613,11 @@ Tests for E6:
   180 s). While it is up, WireGuard roaming handles a change on one side
   (plan §7.3), and overwriting a working endpoint would make it send to
   every candidate until the next authenticated packet.
+  Since M5 "down" here is `pathWorks()` (§18.2): after the liveness ping
+  declared the tunnel down, `tunnelUp()` stays false until the next
+  successful hello, but a handshake newer than that declaration (within
+  180 s) already counts as up for installing, in `apply` and in the larger
+  key's `FirstInstallYield` re-check.
 - The set, in order:
   1. the last endpoint that was confirmed (remembered from `PeerStats`
      while up);
