@@ -7,7 +7,8 @@ Every choice that departs from or adds to `backup-with-friends-plan.md`, with th
 - **Go module path `github.com/bwf/bwf`** — placeholder until the project name is decided (plan §20.3).
 - **Go 1.27.4** (current stable on the build host).
 - **Provisional defaults (plan §20):** tunnel UDP 41820, echo UDP 41821/41822, web UI 8420, forwarders from 8431, grace period 30 days, alert thresholds 3 days / 7 days. These are the plan's suggestions and remain open questions for the owner.
-- **No LICENSE file yet** (plan §20.1 is open). Note: wireguard-go is MIT; rest-server is BSD-2-Clause; gVisor (pulled by netstack) is Apache-2.0. All are permissive and compatible with any common choice.
+- **Licence: MIT** (owner decision, 2026-12-03; plan §20.1). Dependencies are MIT (wireguard-go), BSD-2-Clause (rest-server), BSD-3-Clause (golang.org/x/*) and Apache-2.0 (gVisor); all are compatible. Binary distributions must carry the dependencies' notices (Apache-2.0 NOTICE handling for gVisor) — handled in M8 packaging.
+- **Default public rendezvous: `backupwithfriends.com`** (owner decision, 2026-12-03; plan §20.2). Invite strings carry the host explicitly, so self-hosted servers keep working.
 
 ## Dependencies
 
