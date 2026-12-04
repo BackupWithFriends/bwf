@@ -1,0 +1,324 @@
+package state
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/bwf/bwf/internal/tunnel"
+)
+
+const tempPrefix = ".state.json.tmp-"
+
+// currentSchema is SchemaVersion; it is a variable only so that tests can
+// exercise the migration chain with a fake newer schema.
+var currentSchema = SchemaVersion
+
+// migrations[i] upgrades a document from schema i+1 to schema i+2.
+// v1 has none; the slice exists so the framework is tested from day one.
+var migrations []func(doc map[string]json.RawMessage) error
+
+// afterTempWrite is a test hook, called after the temp file is written and
+// closed but before it is renamed. A non-nil error aborts the write.
+var afterTempWrite func() error
+
+// Options configure Open.
+type Options struct {
+	Logger *slog.Logger
+	Now    func() time.Time // used for first-run timestamps; default time.Now
+}
+
+// Store holds the current state and persists every change.
+type Store struct {
+	mu   sync.Mutex
+	cur  *State
+	path string
+	dir  string
+	log  *slog.Logger
+}
+
+// Open creates the data directory if needed, removes stale temp files, and
+// loads state.json, migrating it if it is older. If there is no state file
+// it generates a private key and default settings and writes the file.
+func Open(dataDir string, opts Options) (*Store, error) {
+	log := opts.Logger
+	if log == nil {
+		log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	now := opts.Now
+	if now == nil {
+		now = time.Now
+	}
+	_ = now // reserved: the v1 first-run state has no timestamps
+
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		return nil, fmt.Errorf("state: create data directory: %w", err)
+	}
+	st := &Store{
+		dir:  dataDir,
+		path: filepath.Join(dataDir, FileName),
+		log:  log,
+	}
+	if runtime.GOOS != "windows" {
+		if fi, err := os.Stat(dataDir); err == nil && fi.Mode().Perm()&0o077 != 0 {
+			log.Warn("state: data directory is accessible by other users; leaving it alone",
+				"mode", fi.Mode().Perm().String())
+		}
+	}
+	st.removeStaleTemps()
+
+	data, err := os.ReadFile(st.path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		s, err := newDefaultState()
+		if err != nil {
+			return nil, err
+		}
+		if err := st.write(s); err != nil {
+			return nil, err
+		}
+		st.cur = s
+		return st, nil
+	case err != nil:
+		return nil, fmt.Errorf("state: read %s: %w", FileName, err)
+	}
+	if err := st.checkPermissions(); err != nil {
+		return nil, err
+	}
+	s, err := st.load(data)
+	if err != nil {
+		return nil, err
+	}
+	st.cur = s
+	return st, nil
+}
+
+func newDefaultState() (*State, error) {
+	key, err := tunnel.GeneratePrivateKey()
+	if err != nil {
+		return nil, fmt.Errorf("state: %w", err)
+	}
+	name := "bwf box"
+	if h, err := os.Hostname(); err == nil && h != "" {
+		name = truncateRunes("bwf on "+h, 64)
+	}
+	return &State{
+		PrivateKey:  key,
+		DisplayName: name,
+		Settings: Settings{
+			Rendezvous:    DefaultRendezvous,
+			UDPPort:       DefaultUDPPort,
+			ForwarderBind: DefaultForwarderBind,
+		},
+	}, nil
+}
+
+// truncateRunes cuts s to at most n code points.
+func truncateRunes(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	return string([]rune(s)[:n])
+}
+
+// checkPermissions repairs a state file with group/other bits (Unix only).
+func (st *Store) checkPermissions() error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	fi, err := os.Stat(st.path)
+	if err != nil {
+		return fmt.Errorf("state: stat %s: %w", FileName, err)
+	}
+	if !fi.Mode().IsRegular() {
+		return fmt.Errorf("state: %s is not a regular file", FileName)
+	}
+	if fi.Mode().Perm()&0o077 != 0 {
+		st.log.Warn("state: state file was accessible by other users; changing mode to 0600",
+			"mode", fi.Mode().Perm().String())
+		if err := os.Chmod(st.path, 0o600); err != nil {
+			return fmt.Errorf("state: fix permissions on %s: %w", FileName, err)
+		}
+	}
+	return nil
+}
+
+// removeStaleTemps deletes temp files left behind by a crash.
+func (st *Store) removeStaleTemps() {
+	entries, err := os.ReadDir(st.dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), tempPrefix) {
+			if err := os.Remove(filepath.Join(st.dir, e.Name())); err != nil {
+				st.log.Warn("state: could not remove stale temp file", "err", err)
+			}
+		}
+	}
+}
+
+// load parses, migrates if needed, and validates a state document.
+func (st *Store) load(data []byte) (*State, error) {
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return nil, errors.New("state.json is damaged: not a JSON object")
+	}
+	var ver int
+	if raw, ok := doc["schema_version"]; !ok || json.Unmarshal(raw, &ver) != nil || ver < 1 {
+		return nil, errors.New("state.json is damaged: no schema_version")
+	}
+	if ver > currentSchema {
+		return nil, fmt.Errorf("state.json was written by a newer bwf (schema %d); this bwf supports up to schema %d",
+			ver, currentSchema)
+	}
+	migrated := false
+	if ver < currentSchema {
+		if err := st.backup(data, ver); err != nil {
+			return nil, err
+		}
+		for v := ver; v < currentSchema; v++ {
+			if err := migrations[v-1](doc); err != nil {
+				return nil, fmt.Errorf("state: migrating schema %d to %d: %w", v, v+1, err)
+			}
+			doc["schema_version"] = json.RawMessage(fmt.Sprint(v + 1))
+		}
+		var err error
+		if data, err = json.Marshal(doc); err != nil {
+			return nil, fmt.Errorf("state: migration produced invalid JSON: %w", err)
+		}
+		migrated = true
+	}
+	s, err := decode(data)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.Validate(); err != nil {
+		return nil, fmt.Errorf("state.json is invalid: %w", err)
+	}
+	if migrated {
+		if err := st.write(s); err != nil {
+			return nil, err
+		}
+	}
+	return s, nil
+}
+
+// backup copies the old file to state.json.v<old>.bak, mode 0600, unless
+// that backup already exists.
+func (st *Store) backup(data []byte, ver int) error {
+	name := filepath.Join(st.dir, fmt.Sprintf("%s.v%d.bak", FileName, ver))
+	f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, fs.ErrExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("state: write backup: %w", err)
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return fmt.Errorf("state: write backup: %w", err)
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return fmt.Errorf("state: write backup: %w", err)
+	}
+	return f.Close()
+}
+
+// write validates and atomically replaces state.json with s.
+func (st *Store) write(s *State) (err error) {
+	if err := s.Validate(); err != nil {
+		return err
+	}
+	data, err := encode(s, currentSchema)
+	if err != nil {
+		return err
+	}
+	var rnd [4]byte
+	if _, err := rand.Read(rnd[:]); err != nil {
+		return fmt.Errorf("state: random: %w", err)
+	}
+	tmp := filepath.Join(st.dir, tempPrefix+hex.EncodeToString(rnd[:]))
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return fmt.Errorf("state: create temp file: %w", err)
+	}
+	defer func() {
+		if err != nil {
+			os.Remove(tmp)
+		}
+	}()
+	if _, err = f.Write(data); err != nil {
+		f.Close()
+		return fmt.Errorf("state: write temp file: %w", err)
+	}
+	if err = f.Sync(); err != nil {
+		f.Close()
+		return fmt.Errorf("state: sync temp file: %w", err)
+	}
+	if err = f.Close(); err != nil {
+		return fmt.Errorf("state: close temp file: %w", err)
+	}
+	if afterTempWrite != nil {
+		if err = afterTempWrite(); err != nil {
+			return err
+		}
+	}
+	if err = os.Rename(tmp, st.path); err != nil {
+		return fmt.Errorf("state: rename temp file: %w", err)
+	}
+	// The rename is done; a failure below cannot undo it, so do not remove
+	// anything. Sync the directory so the rename survives a crash.
+	if runtime.GOOS != "windows" {
+		d, derr := os.Open(st.dir)
+		if derr != nil {
+			return fmt.Errorf("state: open data directory: %w", derr)
+		}
+		defer d.Close()
+		if derr := d.Sync(); derr != nil {
+			return fmt.Errorf("state: sync data directory: %w", derr)
+		}
+	}
+	return nil
+}
+
+// Get returns a deep copy of the current state.
+func (st *Store) Get() *State {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.cur.Clone()
+}
+
+// Update calls fn with a deep copy, under the store mutex. If fn returns an
+// error, nothing changes. Otherwise the copy is validated and written
+// atomically, and only then does it become the current state. fn must not
+// block on the network: do I/O before or after Update, not inside it.
+func (st *Store) Update(fn func(*State) error) error {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	next := st.cur.Clone()
+	if err := fn(next); err != nil {
+		return err
+	}
+	if err := st.write(next); err != nil { // validates first
+		return err
+	}
+	st.cur = next
+	return nil
+}
+
+// Path returns the path of state.json.
+func (st *Store) Path() string { return st.path }
