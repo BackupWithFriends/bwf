@@ -75,3 +75,77 @@ Every choice that departs from or adds to `backup-with-friends-plan.md`, with th
 - **New tests from the review:** a scripted acceptor in `test/e2e/protocol_test.go` built only from `internal/pairing` and the rendezvous client checks the daemon against the contract (pair secret, `wg_psk` via a real WireGuard handshake, blob keys, replay rejection, counters across a clock step back); plus conflict, wrong-kind, late-reply, crossed-invite, cancel-after-reply, unconfirmed-acceptor, async-expiry and second-daemon tests, and a wider secret scan of the logs. Each was checked to fail against a hand-made mutant of the code it guards (for example PSK = pair_id, the counter not stored, the conflict ignored).
 - No new modules: `crypto/ecdh` is in the standard library.
 - **M7 actions** (`allow-prune`, `replace`, `unpair`) answer 501 "… is not implemented yet (milestone M7)"; the control API's `/v1/status` and `/v1/unpair` answer 501 naming M5 and M7.
+
+### M3 — discovery and hole punching
+
+#### Decisions
+
+- **Candidates are observed addresses only** (plus the manual endpoint first), IPv6 first; never LAN or interface addresses. Loopback, link-local and unspecified observed addresses are dropped; private and unique-local ones are kept (the labs use them as their "internet"). Behind a NAT whose mapping varies, both echo answers are published.
+- **The partner's NAT type is inferred from its candidates, not a blob field:** two different observed IPv4 addresses mean a restrictive NAT, a manual candidate means a port forward, a routable IPv6 address means IPv6. A blob field (`"net":{"v4":…,"v6":…}`, about 30 bytes) remains possible if this proves too weak.
+- **Crossed handshakes:** the box with the larger public key waits 1 s before *every* install (not only the first), because after a both-sided address change both tunnels go down at the same moment and both checks fetch in step again.
+- **One discovery loop per daemon:** probes every 25 s while any partner is down, every 30 min otherwise, every 5 min after a failed round, and at once when a pairing starts or a tunnel goes down. A round in which no echo answered keeps the previously published addresses.
+- **`daemon.Timing` and `BWF_TEST_FAST_TIMERS=1`** (environment only, not a flag; bwfd warns when it is on) shorten the daemon's own intervals for netsim and the VM lab. WireGuard-tied values are not shortened, and neither is the 180 s "tunnel up" window.
+- **Diagnostics:** `discovery.NotConnected` / `Summary` replace the contract's `Explain` (contracts §13.4). The partner's explanation is shown as `last_error` once the connectivity check gives up; the both-sides-restrictive case says it is not supported and names carrier-grade NAT. The daemon keeps the last 200 events in memory (`GET /v1/events`); `bwf diagnose` shows the last 20.
+- **IPv6 discovery needs a rendezvous name with an AAAA record** (or an IPv6 literal): echo targets come from the rendezvous host. The netsim suite and the VM matrix address the rendezvous as `rv.bwf.lab`, mapped to both addresses in `/etc/hosts`.
+- **Rendezvous echo answers from the request's destination address (bug fix, found in the VM lab).** On a wildcard socket the kernel picked the answer's source by route; `bwf-rv` has a static IPv6 address (the one in DNS) and a SLAAC address, answered from the SLAAC one, and the boxes' firewalls and probers (correctly) dropped the answers, so no box ever had IPv6. Hosts with several addresses per family are common with IPv6. `internal/echo` now reads each request's destination with `IP_PKTINFO` / `IPV6_PKTINFO` and sends the answer from it (`golang.org/x/net/ipv4`, `ipv6`: x/net was already required and allowed by contracts §0.2, now a direct dependency; same version). Where that is unsupported (Windows) or the socket is bound to one address, plain reads and writes are used. Test: a wildcard server answering a client connected to 127.0.0.2 (fails without the fix).
+
+#### Changes after the M3 review
+
+- **Tunnel up/down is measured on the monotonic clock.** wireguard-go reports the last handshake as Unix seconds (no monotonic reading). Comparing it with `time.Now()` broke on clock steps (typical: a box without a real-time clock whose NTP sync steps the clock after bwfd connected): a forward step made a working tunnel look down, and the check loop spun, reinstalling, refetching and reprobing thousands of times a second until the next rekey. The reported value is now only a change key; each manager's `handshakeClock` notes when it changed on the monotonic clock (back-dated by the reported age when that age is shorter than the time since the previous look, so the window is exact normally and errs towards "up" by at most one poll after a step). Status and diagnose use the same judgement, and the check loop waits `UpPoll` after a successful check before it looks again.
+- **Discovery follows `bwf settings --rendezvous` at once**, like status, diagnose and new invites: each round reads the effective rendezvous, the echo-address cache is keyed by rendezvous, and the settings change wakes the loop. Before, the loop kept the address resolved at start until a restart, and a diagnose for the new rendezvous refilled the shared cache, so the "reachable"/"cannot be used" state flip-flopped. Existing pairings still publish at the rendezvous stored with them.
+- **Prefer IPv6 after an IPv4 session:** the confirmed endpoint now heads its own address family; it goes first overall only if it is IPv6 or the partner offers no IPv6 (contracts §13.3 said "confirmed first"). WireGuard keeps the first copy of an initiation that arrives, so the first address mostly wins; before, a pair that had used IPv4 once stayed on IPv4.
+- **The receiver filters a partner's addresses** (contracts §13.3): `discovery.Usable` (now also refusing `0.0.0.0/8` and `240.0.0.0/4`) applies to every address in a partner's blob and every address a manual name resolves to, so a malicious partner cannot point this box's handshakes at loopback services, link-local neighbours (including `169.254.169.254`) or broadcast. A manual name contributes at most 2 addresses per family, and at most 8 addresses are installed. Private and ULA addresses stay allowed. `Config.AcceptLoopbackPeers` (exported, no flag or env var) admits loopback for single-host tests (`test/e2e`, package daemon).
+- **A restart does not publish an empty address list:** until an echo answers in this run, a pairing that has published before reads its own previous blob back from its slot and republishes its observed candidates. A pairing's first blob is always published (the acceptor's 48-hour unconfirmed rule needs it). Chosen over persisting the addresses in `state.json` because it needs no schema change.
+- **One publish per pairing at start:** a republish request whose candidates equal the last successful publish is skipped (the first discovery round always requested one, so every restart published twice).
+- **Rendezvous overload:** fetch and publish honour Retry-After on 429/503 (capped at 10 min; 30 s without one), and the slow timers get ±10 % jitter. The 2 s check fetch keeps no jitter (its 2:1 ratio to the install yield prevents crossed handshakes).
+- **Rejected partner blobs are reported once per run** (Warn plus one `blob_rejected` event), then at Debug until a blob is accepted again; the unbounded per-counter replay map is gone.
+- **`tunnel.PeerStats.PersistentKeepalive`** is reported, so tests can check that the daemon turned the keepalive on.
+
+#### Departures from the plan
+
+- **Plan §7.3's roaming assumption does not hold behind ordinary NAT.** The plan expects WireGuard roaming to absorb a single-sided address change while the tunnel is up. That works only when the unchanged side accepts packets from the new address (public address, port forward, endpoint-independent filtering). Ordinary Linux conntrack NAT filters by address and port and its input chain drops the unsolicited packet, so a single-sided change recovers like a both-sided one: the boxes wait until the last handshake is 180 s old, then exchange addresses through the rendezvous again. Recovery therefore takes about 3 to 3.5 minutes (measured below). Shortening the window with handshake age alone is not possible: a healthy idle tunnel's last handshake gets old too (up to about 145 s; wireguard-go rekeys 120 s after a handshake, on the next packet sent).
+- **"Prefer IPv6" is best effort:** IPv6 candidates get the first copy of each initiation; whichever address answers first wins. A pair connected over IPv4 does not try to move to IPv6 while the tunnel is up.
+- **No rotation fallback** for candidate sets (plan §7.3 suggests one if sending to every candidate proves awkward): candidate sets ride on wireguard-go roaming.
+- **LAN and interface addresses are never published**, and the partner's NAT class is inferred from its candidates rather than carried in the blob (see Decisions).
+- **The probing schedule** merges plan §7.3 (every 25 s while down) and contracts §11.2 (every 30 min otherwise) in one loop per daemon.
+
+#### Test approach
+
+- **Unit and in-process tests** (`internal/discovery`, `internal/daemon`, `test/e2e`): two or more daemons on loopback with a real rendezvous and echo. A test-only hook publishes loopback observed addresses, so boxes connect through observed addresses alone. Daemon tests cover the schedule, the event ring, candidate order and filtering, the handshake clock across simulated clock steps, the not-connected explanations, and the review findings (keepalive on, fetch while down, rendezvous switch, restart without echo, one publish per restart, blob-rejection noise). Each review test was checked to fail against a mutant of the code it guards (keepalive never on; no fetch while down; republish not de-duplicated; previous observed addresses not carried; discovery fixed to the first rendezvous; every rejection reported).
+- **Network simulation** (`test/netsim`, build tag `netsim`): rootless `unshare -rnm` namespaces with nftables routers mirroring the VM lab rulesets. It covers every plan §7.5 row plus single- and both-sided address changes, with the real binaries. The "port forward" row forwards public port 51820 to the box's 41820, so only the manual endpoint reaches the box (the observed `<wan>:41820` is not forwarded). It then asserts that the partner is connected to exactly that address; a mutant that never publishes the manual endpoint now fails. The address-change cases assert the exact new address.
+- **VM lab** (`test/vmlab/m3-matrix.sh`): the same rows on five Alpine VMs with real routers, plus both address changes. The fwd-sym row uses the same 51820 forward and manual endpoint.
+- Harness fixes found during integration (round 1):
+  - The VM lab's `bwf-rv` had no IPv6 route back to the home LANs; `up.sh` now sets those routes on every run.
+  - The IPv4 rows run with IPv6 off, or they would connect over IPv6 and not test their row.
+  - Both suites match diagnostics on the explanation of a box that has given up (`disconnected`), not on `bwf diagnose`'s general advice.
+  - Netsim gives address changes their own budget (`BWF_NETSIM_RECOVER`, 240 s).
+- A pre-existing flake in `internal/tunnel` `TestSetPeerCandidatesFallback` (a packet from B still in flight from the previous request settled A's endpoint between the install and the kick) was fixed by retrying the install up to 5 times.
+
+#### Plan §7.5 results
+
+Final runs on the committed code (netsim: `go test -tags netsim -count=1 -v ./test/netsim/`, 515 s; VM lab: `m3-matrix.sh`, `results/20261203-232533`).
+
+| §7.5 row (Alice / Bob) | Plan expects | netsim | VM lab |
+|---|---|---|---|
+| ordinary NAT / ordinary NAT (IPv4 only) | works by hole punching | connected in 7.1 s | connected in 6 s |
+| port forward / anything (Bob forwards public 51820 to 41820 and publishes it as manual endpoint; Alice symmetric) | works | connected in 7.1 s, Alice at Bob's `172.31.250.12:51820` | connected in 6 s, at `172.31.250.12:51820` |
+| IPv6 / IPv6 (IPv4 symmetric on both) | works | connected over IPv6 in 3 s | connected over IPv6 in 6 s |
+| restrictive NAT, no IPv6 / ordinary NAT | may fail; diagnostic tells one side to forward a port | did not connect; Bob gave up with "… Fix: forward UDP port 41820 on your router …" | did not connect; forward diagnostic |
+| CGNAT, no IPv6 / CGNAT, no IPv6 | unsupported; clear message | never connected in 60 s; both boxes: "… it is not supported; carrier-grade NAT … is a common cause …" plus the forward fix | never connected; both boxes show the "not supported" diagnostic |
+| address change, one side (cone/cone, IPv4) | WireGuard roaming (plan §7.3) | new handshake 192 s after the change; Bob reaches Alice at her new address | recovered in 206 s |
+| address change, both sides | reconnect via the rendezvous | 192 s; each reaches the other at its new address | recovered in 205 s |
+
+Rows that do not behave as the plan expects:
+
+- **Restrictive / ordinary without IPv6** never connects in either lab. The plan allows this ("may fail"). The NAT that maps per destination gives the partner a port it cannot predict, and the ordinary NAT on the other side filters by address and port. The diagnostic tells the right side to forward a port.
+- **The single-sided address change** recovers through the rendezvous after the 180 s window, not by roaming (see Departures). Both labs show each box declaring the tunnel down 180 s after the last handshake and reconnecting seconds later at the new address.
+
+#### Known gaps
+
+- **Address changes recover in about 3 minutes** (see Departures). Possible later improvement: an in-tunnel liveness check (for example a periodic control `hello`, M5) to declare a dead tunnel sooner.
+- **First connection without IPv6 takes about 7 s:** the IPv4 result waits for the 5 s IPv6 probe timeout before the first publish. Publishing the IPv4 result first would save about 5 s.
+- **No daemon-wide budget for rendezvous requests.** Each pairing fetches every 2 s during its 90 s check. With the default limit (5/s, burst 60 per IPv4 address), more than about 10 pairings checking at once can be rate-limited. Retry-After is now honoured and timers are jittered, but there is no shared token bucket.
+- **Partner-chosen handshake targets are bounded in rate (at most 8 addresses, one initiation each per 5 s) but not in time or variety:** a malicious partner can keep a down tunnel sending to new addresses of its choosing. A later version may slow down addresses that never answer. Documented in `docs/protocol.md` §12.3.
+- **The echo answer is not authenticated beyond nonce and source address.** The rendezvous operator, an on-path attacker or a DNS attacker (the echo address comes from a plain DNS lookup) can make a box publish a false address and NAT mapping, which misdirects partners' handshakes while tunnels are down and falsifies diagnostics (`docs/protocol.md` §12.1, §12.3). Not done: tying the echo address to the address the TLS connection used.
+- **Tight timing margins:** the netsim suite takes about 8.5 minutes against `go test`'s default 10-minute timeout (address changes run in sequence, because the topology uses fixed namespace names). The VM address-change rows take 205 to 206 s of their 240 s budget.
+- **The handshake clock notices a handshake up to one poll late after a clock step** (5 s in production), which errs towards "up".

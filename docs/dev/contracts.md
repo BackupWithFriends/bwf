@@ -12,10 +12,12 @@ Reference documents: `backup-with-friends-plan.md` (cited as "plan §N"),
 The user- and auditor-facing description is `docs/protocol.md`. It is derived
 from this file, and this file wins where the two differ.
 
-**Status (M2 integration):** M1 and M2 are built, together with the §13.2
-tunnel hooks. Paragraphs marked "As built" record where the code settled a
-detail this text left open or departed from it; they are the contract now.
-`internal/discovery` (§13.4) is not built yet.
+**Status (M3):** M1 and M2 are built, together with the §13.2 tunnel
+hooks. M3's connection logic is built: `internal/discovery` (§13.4), the
+daemon's discovery loop, reconnect schedule and diagnostics (§11, §12.5,
+§13.3). The M3 network-simulation suite (`test/netsim`) is separate work.
+Paragraphs marked "As built" record where the code settled a detail this
+text left open or departed from it; they are the contract now.
 
 Conventions used here:
 
@@ -1670,6 +1672,12 @@ connection) and HTTP/2, and ignores proxy environment variables, so that
 | `--socket` | `BWF_SOCKET` | `<data>/bwfd.sock` | local API socket |
 | `--log-level` | `BWF_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
 
+As built (M3), one more variable, for tests only and without a flag (so
+that it stays out of `--help`): `BWF_TEST_FAST_TIMERS=1` runs the daemon
+with `daemon.FastTiming()` (§12.5); `0` or empty means production; any
+other value is a configuration error (exit 2). bwfd logs a warning when it
+is on.
+
 Precedence is flag, then environment variable, then state setting, then
 built-in default. Flags and variables do not write to state. They override
 for this run, and `GET /v1/status` reports `"rendezvous_source":
@@ -1694,9 +1702,15 @@ type Config struct {
     // Test hooks. Zero values mean production behaviour.
     ProtoVersions   []int         // overrides pairing.ProtoVersions (version-mismatch test)
     ControlVersions []int         // overrides control.Versions
-    ConnectCheck    time.Duration // overrides ConnectCheckTimeout
+    ConnectCheck    time.Duration // overrides ConnectCheckTimeout (as built: overrides Timing.ConnectCheck)
     HTTPClient      *http.Client  // for the rendezvous client
     Now             func() time.Time // default time.Now; invite expiry tests
+    // As built (M3): the connection schedule; nil means DefaultTiming(),
+    // zero fields take their DefaultTiming value (§12.5).
+    Timing *Timing
+    // As built (M3 review): admit loopback partner addresses (§13.3) for
+    // tests with several boxes on one host. No flag or env var sets it.
+    AcceptLoopbackPeers bool
 }
 // Crash-injection hooks (for example "stop after §12.3 step 8") are
 // unexported fields set only by tests in package daemon itself.
@@ -1718,6 +1732,32 @@ context:
    fetching, peer endpoint updates, connectivity check and hello (§12.5).
 8. From M3, `discovery.Prober` and a network classifier that runs at
    startup and every 30 minutes.
+
+   As built: one **discovery loop** per daemon (`netwatch.go`) owns the
+   prober (created right after the tunnel, closed before it). It replaces
+   step 7's separate rendezvous check: each round fetches `/v1/info` when
+   it has no echo addresses (or they are older than `ProbeUp`), resolves
+   the rendezvous host (`discovery.ResolveEchoServers`) and runs
+   `discovery.Classify`. Rounds run at startup, every `ProbeDown` (25 s)
+   while any pairing's tunnel is down or being checked (plan §7.3; this
+   also keeps the socket's NAT mapping alive), every `ProbeUp` (30 min)
+   otherwise (but at most `ProbeFailed`, 5 min, after a round in which the
+   rendezvous could not be used or no echo answered), and at once when a
+   manager starts or a tunnel goes down.
+   When the usable observed addresses change, every pairing republishes
+   (`republishAll`). A round in which no echo port answered keeps the
+   addresses published before. A failed round forgets the echo
+   addresses, so the next one asks `/v1/info` again.
+
+   Each round uses the **effective rendezvous at that moment**
+   (`Daemon.rendezvous()`: the flag or environment override, else the
+   state setting), like status, diagnose and new invites, so a
+   `bwf settings --rendezvous` change applies to discovery at once; the
+   settings handler also wakes the loop. The echo-address cache is keyed
+   by the rendezvous it came from (`serversFor`) and never used for
+   another one, and the first result for a new rendezvous is always
+   logged and recorded. Existing pairings keep publishing at the
+   rendezvous stored with them (§12.5).
 9. Later milestones add storage (M4), forwarders (M4), health (M5) and web
    (M6).
 
@@ -1795,7 +1835,8 @@ logic.
 | `POST /v1/partners/{ref}/unpair` | M7; 501 | `{}` | `Partner` |
 | `GET /v1/settings` | sync | none | `Settings` |
 | `PUT /v1/settings` | sync. Fields present are set; absent fields are unchanged | `Settings` (partial) | `Settings` |
-| `GET /v1/diagnose` | sync, may take up to 10 s | none | `Diagnosis` |
+| `GET /v1/diagnose` | sync, may take up to 10 s (as built: up to about 15 s, a fresh rendezvous check plus echo probes) | none | `Diagnosis` |
+| `GET /v1/events` (as built, M3) | sync | none | `EventList` |
 
 `{ref}` is a pairing ID, a unique ID prefix of at least 4 hex characters, an
 alias, or a partner display name (case-insensitive, exact). If it is
@@ -1909,10 +1950,56 @@ a §5.1 `manual` candidate (`host:port`, IPv6 bracketed, a DNS name allowed,
 port not 0, not unspecified), and the forwarder bind as an IP literal. A
 changed manual endpoint republishes every pairing's blob at once.
 
-`GET /v1/diagnose` in M2 is a stub: it checks the rendezvous (`Info` and
-`CheckVersion`), reports the UDP port and the manual endpoint, and its
-`Summary` says that address discovery and the NAT check arrive in M3. Both
-families report `mapping: "unknown"`.
+`GET /v1/diagnose` in M2 was a stub. **As built (M3)** it runs a
+discovery round with a fresh `/v1/info` (§11.2 item 8) and answers:
+
+```go
+type Diagnosis struct {
+    Rendezvous     RendezvousDiagnosis `json:"rendezvous"` // as above; Reachable/Error from this round's /v1/info
+    UDPPort        uint16              `json:"udp_port"`
+    ManualEndpoint string              `json:"manual_endpoint,omitempty"`
+    IPv4, IPv6     FamilyDiagnosis     // "ipv4", "ipv6"
+    Network        string              `json:"network"`    // discovery.Report.Describe(), e.g. "restrictive NAT, no IPv6"
+    CheckedAt      time.Time           `json:"checked_at,omitzero"`
+    Summary        string              `json:"summary"`    // rendezvous sentence + discovery.Summary
+    Partners       []PartnerDiagnosis  `json:"partners"`   // one per pairing
+    Events         []Event             `json:"events"`     // the 20 most recent, oldest first
+}
+type FamilyDiagnosis struct {
+    Available bool     `json:"available"`
+    Observed  []string `json:"observed,omitempty"` // distinct answers
+    Mapping   string   `json:"mapping"`            // "unknown" | "stable" | "varies"
+    Direct    bool     `json:"direct,omitempty"`   // the observed address is the host's own: no NAT
+}
+type PartnerDiagnosis struct {
+    ID, Name, Connection string  // "id", "name", "connection" as in Partner
+    Endpoint string `json:"endpoint,omitempty"`
+    Message  string `json:"message,omitempty"`  // "" when connected; discovery.NotConnected otherwise
+}
+type Event struct {
+    At        time.Time `json:"at"`
+    Kind      string    `json:"kind"`
+    PartnerID string    `json:"partner_id,omitempty"` // the local pairing ID, never pair_id
+    Partner   string    `json:"partner,omitempty"`    // display name
+    Message   string    `json:"message"`              // one plain sentence
+}
+type EventList struct{ Events []Event `json:"events"` } // oldest first, at most 200
+```
+
+`Client.Events(ctx) (EventList, error)` calls `GET /v1/events`. The daemon
+keeps the last 200 connection events in memory (lost on restart), for
+`bwf diagnose` and the M6 diagnostics page (plan §12.1). Kinds:
+`started`, `rendezvous` (became usable or unusable), `network` (the
+classification changed), `address` (our observed addresses changed),
+`publish_failed` (first failure of a run), `installed` (partner addresses
+given to WireGuard), `connected`, `disconnected` (no handshake for 180 s),
+`not_connected` (the check gave up; the message is the explanation),
+`blob_rejected`. Events hold names, local pairing IDs and UDP addresses,
+the same as Info-level logs (§0.5).
+
+`Partner.LastError` (as built, M3) is `discovery.NotConnected` once the
+connectivity check has given up, refreshed on every later retry, or the
+"not confirmed yet" text for an unconfirmed acceptor pairing (§12.3).
 
 Invite outcomes (`paired`, `failed`, `expired`, `cancelled`) are kept in
 memory for 24 h after the pending invite is removed from state. After a
@@ -1946,14 +2033,14 @@ parse in a loop that collects positional arguments and parses again.
 
 | Command | Behaviour |
 |---|---|
-| `bwf status [--json]` | box line, partners (name, connection, quotas, forwarder), pending invites |
+| `bwf status [--json]` | box line, partners (name, connection, quotas, forwarder), pending invites. As built (M3): after the table, `<name>: <last_error>` for each partner that is not connected and has one |
 | `bwf invite --quota 500G [--wait]` | prints the invite string on its own line and its expiry. With `--wait`, polls `GET /v1/invites/{id}` every 2 s and then prints the partner, the verification phrase and the connection result |
 | `bwf invite --cancel <id>` | cancels a pending invite |
 | `bwf accept [<invite>\|-] --quota 500G [--no-wait]` | if `<invite>` is missing or `-`, reads it from stdin, which keeps it out of `ps`. Prints partner name, phrase and quotas, then polls the partner every 2 s for up to 95 s and prints "Connected" or the diagnosis summary |
 | `bwf partner <ref>` | partner detail, phrase, and the repo URL with a `restic -r <url> init` example (or `restore` for kind `replace`) |
 | `bwf partner <ref> allow-prune\|replace\|unpair` | calls the action. 501 prints "not available in this version yet" |
 | `bwf settings [--display-name S] [--manual-endpoint H:P] [--forwarder-bind IP] [--rendezvous A] [--udp-port N]` | with no flags, prints the settings |
-| `bwf diagnose [--json]` | prints `Summary` and the details |
+| `bwf diagnose [--json]` | prints `Summary` and the details (as built, M3: then each partner's `Message`, the per-family lines with the observed addresses, the partners' connection lines and the recent events) |
 | `bwf version` | prints `version.Software()` |
 
 As built: after `accept` (or `invite --wait`), when the partner is not
@@ -2223,9 +2310,9 @@ M2 builds this whole loop. M3 changes only the parts marked.
   daemon reach its partner without waiting up to 10 minutes for a
   republish.
 - **Apply.** Only while the tunnel is down, and when the set changed.
-  As built, M2 already installs the whole §13.3 candidate set (the
-  confirmed address, then IPv6, then IPv4; unmapped, filtered, deduplicated,
-  at most 16), because the §13.2 hooks were ready:
+  As built, M2 already installs the whole §13.3 candidate set (unmapped,
+  filtered, deduplicated; as built in M3: IPv6 first, at most 8, local
+  and reserved targets refused), because the §13.2 hooks were ready:
   - **Silent until an address is known.** Peers are added at startup with
     keepalives off (§11.2). A wireguard-go initiation sent with no endpoint
     fails, but still blocks the next one for `RekeyTimeout` (5 s), so any
@@ -2258,14 +2345,91 @@ M2 builds this whole loop. M3 changes only the parts marked.
   3. If there is no success within `ConnectCheckTimeout` (90 s), set the
      last error to a plain-language reason and keep trying every 30 s in
      the background until a hello succeeds. As built (M2), the reason
-     names the partner and either the manual endpoint and UDP port to
-     check, or the missing public address with the `bwf settings
-     --manual-endpoint` command, and ends with "Run bwf diagnose for
-     details." M3 replaces the middle part with the network
-     classification.
+     named the partner and either the manual endpoint and UDP port to
+     check, or the missing public address. **As built (M3)** it is
+     `discovery.NotConnected` (§13.4), refreshed on every retry.
 
   A hello `VersionError` is recorded as the last error and shown, and is not
   retried quickly (once an hour).
+
+  **As built (M3):**
+
+  - **Schedule.** Every interval above is a field of `daemon.Timing`
+    (`timing.go`), set per daemon through `Config.Timing`:
+    `DefaultTiming()` is the production schedule (90 s check, 5 s hello,
+    30 s hello retry, 10 min publish, 30 s publish retry, 2 s/30 s/5 min
+    fetch with the 5 min step after one hour, 10 min fetch while up, 25 s
+    and 30 min echo probes, 1 s yield) and `FastTiming()` the test
+    schedule. `TunnelUpWindow` (180 s) is not part of it: a live tunnel's
+    last handshake is up to about 145 s old, so a shorter window would
+    report working tunnels as down. FastTiming also keeps the waits tied
+    to wireguard-go's 5 s `RekeyTimeout` (hello interval and attempt
+    timeout) and the 2 s check fetch with its 1 s yield (their 2:1 ratio
+    keeps the boxes' installs apart; with 1 s and 1 s, half of the
+    loopback pairings crossed). FastTiming: check 15 s, hello retry 5 s,
+    publish 1 min, publish retry 3 s, fetch down 3 s, long-down 30 s after
+    6 min, fetch up 1 min, up poll 1 s, probes 2.5 s down, 3 min up and
+    30 s after a failed round.
+  - **Candidates published** (`localCandidates`): the manual endpoint,
+    then the observed addresses from the discovery loop (§11.2 item 8),
+    IPv6 first, at most 8 in all. Never LAN or interface addresses. See
+    §13.3.
+  - **First publish** waits for the daemon's first discovery round, at
+    most `FirstPublishWait` (6 s), so the first blob carries the observed
+    addresses. If no echo has answered yet in this run (the echo is
+    unreachable, or the round is slow), a pairing that has published
+    before reads its own previous blob back from its slot (it holds that
+    slot's seal key) and republishes its observed candidates with the
+    current manual endpoint, so that a restart never replaces the
+    partner-visible addresses with none. A pairing's first blob ever is
+    published in any case (the acceptor's §12.3 confirmation needs it).
+  - **Republish requests that change nothing are skipped:** a wake-up
+    from `republishAll` publishes only if the candidates differ from the
+    last successful publish (the first discovery round of a run always
+    requests one). The periodic publish always goes out.
+  - **Overload and jitter:** when the rendezvous answers 429 or 503, the
+    next publish or fetch of that manager waits at least its Retry-After
+    (capped at 10 min; 30 s if absent), and the slow timers (publish,
+    publish retry, fetch while down and long down) get ±10 % random
+    jitter so that many pairings spread out. The 2 s check fetch has no
+    jitter (its 2:1 ratio to the install yield matters).
+  - **Rejected blobs are reported once per run:** a partner slot that
+    keeps serving a blob that does not open, or a replay, is logged at
+    Warn and recorded as a `blob_rejected` event the first time only,
+    then at Debug, until a blob is accepted again. Garbage at the slot
+    cannot flood the logs or push real events out of the 200-event ring.
+  - **Up or down is measured on the monotonic clock.** wireguard-go
+    reports the last handshake as a wall-clock time (no monotonic
+    reading), so comparing it with `time.Now()` breaks when the system
+    clock is stepped (a box without a real-time clock, when NTP first
+    syncs): a forward step made a working tunnel look down and the check
+    loop spun (reinstalling, refetching, reprobing) until the next rekey.
+    The manager's `handshakeClock` uses the reported value only as a
+    change key and notes on the monotonic clock when it changed (trusting
+    the reported age only when it is younger than the previous look, so
+    the age is exact in the normal case). Status and diagnose use the
+    same judgement. After a check succeeds, the next up/down look comes
+    only after `UpPoll`, so the check loop cannot go round faster than
+    that whatever the test says.
+  - **The yield applies to every install**, not only the first: after an
+    address change on both sides, both tunnels go down at the same
+    handshake's 180 s mark and both checks fetch in step again.
+  - **Re-resolving names:** on `ErrUnchanged` the candidates are applied
+    again (while down; `apply` skips an unchanged set) when they contain
+    a DNS name, so a changed dynamic-DNS address is picked up without a
+    republish.
+  - **Up to down:** the manager records a `disconnected` event and wakes
+    the discovery loop, which probes at once and republishes if our own
+    address changed (plan §7.3, both-sided changes).
+  - **Partner hints:** every opened blob updates
+    `discovery.PartnerHints` (§13.4) for the explanation.
+  - **Keeping handshakes going** needs nothing extra: once an address is
+    installed the peer's persistent keepalive is on, and wireguard-go
+    re-arms that timer whenever it sends an initiation
+    (`SendHandshakeInitiation` calls `timersAnyAuthenticatedPacketTraversal`),
+    so a keepalive, and with it a new initiation, goes out at least every
+    25 s even after its own 90 s of retries; the hello retry adds one
+    every 30 s.
 
   The "last error" is in-memory manager state, not part of the state file.
   The local API shows it as `Partner.LastError`. It is lost on restart,
@@ -2393,6 +2557,10 @@ const MaxCandidates = 16
   reports one address, `Endpoint` is set as today. A zero `Endpoint` with
   non-empty `Candidates` therefore means "probing, nothing authenticated
   yet".
+- **As built (M3 review):** `PeerStats` also reports
+  `PersistentKeepalive` (0 when off), so tests can check that the daemon
+  turned the keepalive on. `LastHandshake` has no monotonic reading;
+  measure ages from when it changes (daemon `handshakeClock`, §12.5).
 
 As built (M2), also:
 
@@ -2449,11 +2617,70 @@ Tests for E6:
   is cut to 16. IPv6 is first so that it gets the first packet. This is
   best effort towards plan §7.3 "prefer IPv6"; whichever candidate
   authenticates first wins.
+
+  **As built (M3), changed after review:**
+
+  - **Order:** IPv6 before IPv4, and the confirmed endpoint at the head
+    of *its own family*. It goes first overall only if it is IPv6 or the
+    partner offers no IPv6. WireGuard sends one initiation to every
+    candidate and keeps the first copy that arrives (later ones are
+    replays, `noise-protocol.go` timestamp check), so the first working
+    address usually wins; with an IPv4 confirmed endpoint always first,
+    a pair that had once used IPv4 would stay on IPv4 for good.
+  - **Refused targets:** every address (also each address a manual name
+    resolves to) must pass `discovery.Usable` (unicast; not loopback,
+    link-local, unspecified, multicast, `255.255.255.255`, `0.0.0.0/8`,
+    `240.0.0.0/4`, zoned). A partner's blob cannot point this box's
+    handshakes at its own services or its link-local neighbours.
+    Private, shared and unique-local addresses stay allowed (labs,
+    manual LAN endpoints). `Config.AcceptLoopbackPeers` (exported, set by
+    no flag or environment variable) admits loopback for tests that run
+    several boxes on one host; `test/e2e` and the daemon tests set it.
+  - **Caps:** a manual name contributes at most 2 addresses per family,
+    and at most 8 addresses (`pairing.MaxCandidates`) are installed,
+    the confirmed endpoint included. While a set is unconfirmed,
+    wireguard-go sends each initiation (one per 5 s `RekeyTimeout`) to
+    every address, so a partner's blob can make this box send at most
+    about 8 × 148 bytes every 5 s to addresses it chooses, for as long
+    as the tunnel is down (see protocol.md §12.1).
 - Reinstall when the set changes and each time the tunnel goes from up to
   down.
 - While down, probe the rendezvous echo every 25 s from the shared socket
   (this keeps our NAT mapping alive and detects changes). Republish if the
   observed address changed.
+
+As built (M3), **what a box publishes** (`daemon.localCandidates`):
+
+1. its manual endpoint, as typed (a DNS name is resolved by the partner);
+2. the observed addresses that `discovery.Usable` accepts, IPv6 first.
+
+Observed addresses are published as the rendezvous saw them, except
+loopback, link-local, unspecified, multicast, broadcast and reserved
+ones (`Usable`: `IsGlobalUnicast`, no zone, not `0.0.0.0/8` or
+`240.0.0.0/4`). Private (RFC 1918), shared (RFC 6598) and unique-local
+IPv6 addresses are **kept**: when the rendezvous sees them, a partner on
+the same side of the rendezvous sees them too, and the netsim and VM labs
+use exactly such addresses as their "internet". A box **never publishes
+its LAN or interface addresses**: they would describe the inside of the
+user's network to the partner, and they help only when both boxes share a
+LAN, where the router's hairpin NAT or a manual endpoint with the LAN
+address does the job. Behind a NAT whose mapping varies, both echo
+answers are published (two IPv4 addresses): useless for punching from
+this side, but harmless, they still help with NATs that filter by address
+only, and they tell the partner that this side is restrictive (§13.4
+`PartnerHints`). Tests in package daemon can publish loopback addresses
+through an unexported hook; they must also set `Config.AcceptLoopbackPeers`
+for the partner to install them (receiver filter, above).
+
+**Address changes.** A change on one side is followed by WireGuard
+roaming when the other side accepts packets from the new address (a
+public address, a port forward, or a NAT that filters by endpoint only).
+Behind ordinary conntrack NAT on both sides the unchanged side's router
+drops packets from the new address, so such a change recovers like a
+change on both sides: the tunnel is "down" at the last handshake's 180 s
+mark, both boxes probe (and republish), and the 2 s check fetches install
+the new addresses. Expect a reconnection 3 to 3.5 minutes after the last
+handshake before the change, whatever the timing schedule.
 
 ### 13.4 `internal/discovery` (E6)
 
@@ -2522,6 +2749,74 @@ func Explain(local Report, manualEndpoint string, partnerName string) string
 pairing's rendezvous. The observed address does not depend on which echo
 server is asked, except behind a NAT whose mapping varies, where it is not
 useful anyway.
+
+**As built (M3)**, with these details and additions:
+
+- `NewProber` also works with a stand-in for the bind in tests (an
+  unexported constructor). `Probe` fails at once when the first send fails
+  (no socket for the family), returns `ErrTooManyProbes` past
+  `MaxOutstanding` (64) and `net.ErrClosed` after `Close`. `handle` also
+  drops an answer whose observed family differs from the server's (NAT64)
+  or whose port is 0.
+- `ResolveEchoServers` uses at most two non-zero ports, the first address
+  of each family (skipping zoned, link-local, unspecified and multicast
+  ones), and returns `ErrNoEchoPorts` when the rendezvous advertises none.
+- `FamilyReport` has two more fields: `Probed` (an echo server of this
+  family was asked) and `Direct` (an answer equals one of the host's own
+  addresses and our port: no NAT). `Classify` gives each probe 5 s and
+  never fails.
+- `Usable(netip.Addr) bool` (see §13.3), `Report.AllObserved()` (also
+  loopback, for diagnostics and tests), `Report.HasIPv6()` (an IPv6 answer
+  with a usable address), `Report.IPv4Kind()` (`not checked`, `no answer`,
+  `public`, `ordinary NAT`, `restrictive NAT`, `unknown NAT`) and
+  `Report.Describe()` ("restrictive NAT, no IPv6"; "..., IPv6 not
+  checked" when the rendezvous has no IPv6 address, so nothing was asked).
+- **IPv6 discovery needs a rendezvous name with an AAAA record** (or an
+  IPv6 literal). The echo addresses come from the rendezvous host: with an
+  IPv4 literal such as `http://172.31.250.10:8080`, no IPv6 echo is
+  probed, no IPv6 candidate is published, and IPv6-only connectivity
+  cannot be found. A `/v1/info` field listing echo addresses per family
+  would lift this; it is a rendezvous change (E1), not done.
+- **`Explain` is replaced** by two functions over one input, because the
+  explanation needs the partner and the rendezvous state too:
+
+  ```go
+  type PartnerHints struct {
+      Name       string
+      Published  bool // a blob from the partner was read in this process
+      IPv6       bool // it publishes a usable IPv6 address (observed, or a manual literal)
+      Manual     bool // it publishes a manual address
+      IPv4Varies bool // it publishes two different observed IPv4 addresses: its NAT is restrictive
+  }
+  func NewPartnerHints(name string, observed []netip.AddrPort, manual []string) PartnerHints
+  type Situation struct {
+      Local          Report
+      RendezvousErr  string // why the rendezvous could not be used for discovery; "" if it could
+      ManualEndpoint string
+      UDPPort        uint16
+      Partner        PartnerHints
+  }
+  func NotConnected(s Situation) string // per partner, plan §7.4
+  func Summary(s Situation) string      // for bwf diagnose
+  ```
+
+  `NotConnected` always starts "Could not connect to <name>." and ends
+  "bwf keeps trying in the background." The first matching case decides
+  the middle: the rendezvous unusable and no partner blob yet; no partner
+  blob yet; our manual endpoint; the partner's manual endpoint; both have
+  IPv6; both restrictive (the unsupported row of plan §7.5: "not
+  supported", "carrier-grade NAT"); we are restrictive (the plan's
+  example); the partner is restrictive; we have a public IPv4 address; no
+  UDP answer; ordinary NAT; nothing known. Each names our network
+  ("Your network: ..."), the partner's when known, and a fix, which is
+  usually the plan's "forward UDP port N on your router to this box and
+  enter your public address under Settings (bwf settings
+  --manual-endpoint ADDRESS:N), or ask <name> to do the same."
+- **No NAT class in the endpoint blob.** The partner's class is inferred
+  from its candidates (`PartnerHints`), so the blob format is unchanged.
+  Adding an explicit field (for example `"net":{"v4":"varies","v6":true}`,
+  about 30 bytes, well within the 983-byte plaintext limit) would need a
+  change in `internal/pairing` and is left for its owner to decide.
 
 ---
 
@@ -2793,6 +3088,36 @@ daemon on a unix socket.
 - `MappingVaries` is covered by the netsim and vmlab suites (M3), not unit
   tests.
 
+  As built, the unit tests also cover it with a stand-in bind that
+  answers in-process (`TestClassifyMapping`: stable, varies, one answer,
+  no answer, direct, IPv6 first), plus spoofed sources (another port of
+  the same host, another host, a mapped form of the right server, which
+  is accepted), the other-family answer, requests arriving at the
+  handler, `Usable`, `ResolveEchoServers`, the message table
+  (`TestNotConnected`, `TestSummary`, `TestNewPartnerHints`). Package
+  daemon tests the fetch backoff schedule, the timings, the event ring,
+  keeping addresses after a silent round, the published candidate order,
+  a pairing that connects through observed addresses alone, and the
+  not-connected explanation in status and diagnose.
+
+  Added after the M3 review (`internal/daemon/reconnect_test.go`), each
+  checked to fail against a mutant of the code it guards:
+  `TestHandshakeClock` (clock steps both ways), `TestRendezvousBackoff`,
+  `TestCandidateSet` / `TestCandidateSetRefusesLocalTargets` (order and
+  receiver filter), `TestKeepaliveOnAfterConnect` (the peer's keepalive
+  is 25 s on both boxes; mutant: keepalive never on),
+  `TestReconnectFetchesWhileDown` (a short test-only up window; the
+  partner is replaced by a listener at a new address published in its
+  slot, so only the survivor's own down-fetch can find it; mutant: no
+  fetch while down), `TestDiscoveryFollowsRendezvousSetting`,
+  `TestRestartKeepsObservedAddresses` (discovery pointed at a rendezvous
+  without echo), `TestRestartPublishesOnce` and
+  `TestBlobRejectionLoggedOnce`. The netsim "port forward" row forwards
+  public port 51820 to the box's 41820, so only the manual endpoint
+  reaches the box, and asserts that the partner is connected to exactly
+  that address (mutant: manual endpoint never published, now fails); the
+  address-change cases assert the exact new address.
+
 ---
 
 ## 15. Departures from and additions to the plan
@@ -2884,6 +3209,39 @@ Added after the M1/M2 review:
 26. **One bwfd per data directory** is enforced with a lock file
     (`bwfd.lock`: `flock` on Unix, an unshared handle on Windows), not only
     by the socket check (§11.2).
+
+Added in M3:
+
+27. **Observed addresses only, never LAN addresses**, and private or
+    unique-local observed addresses are kept (§13.3).
+28. **The crossed-handshake yield applies to every install** (§12.5), and
+    the fast test schedule keeps the 2 s check fetch for it.
+29. **No NAT class in the blob**; the partner's class is inferred from its
+    published addresses (§13.4).
+30. **Probing schedule** combines plan §7.3 (25 s while down) and §11.2
+    (30 min otherwise) in one loop per daemon, and a silent round keeps
+    the published addresses (§11.2 item 8).
+31. **A connection-event list** (`GET /v1/events`, 200 in memory) and
+    per-partner explanations in `bwf status` and `bwf diagnose` (§11.3).
+32. **`BWF_TEST_FAST_TIMERS=1`** for test daemons (§11.1, §12.5).
+
+Added after the M3 review:
+
+33. **Tunnel up/down on the monotonic clock** (§12.5): the reported
+    handshake time is a change key only, so clock steps cannot make a
+    working tunnel look down or a dead one look up.
+34. **Discovery follows the rendezvous setting live** (§11.2 item 8).
+35. **IPv6 before an IPv4 confirmed endpoint** in the install order
+    (§13.3), a change to this contract's earlier "confirmed first", to
+    keep plan §7.3 "prefer IPv6" after an IPv4 session.
+36. **Receiver-side filtering and caps** on a partner's addresses
+    (§13.3): no loopback, link-local, broadcast or reserved targets, at
+    most 2 addresses per family per manual name, at most 8 installed.
+37. **Restarts keep the published observed addresses** until an echo
+    answers, by reading back the pairing's own previous blob; republish
+    requests that change nothing are skipped (§12.5).
+38. **Retry-After and jitter** for per-pairing rendezvous traffic;
+    rejected partner blobs are reported once per run (§12.5).
 
 ---
 

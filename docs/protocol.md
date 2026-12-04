@@ -211,16 +211,26 @@ informational: pairing does not wait for it.
 
 A pairing counts as connected when a WireGuard handshake has completed and
 the control `hello` (section 9) has succeeded. bwf tries for 90 seconds.
-After that it reports "not connected" with a plain-language reason (which
-address and UDP port the partner is told to use, or that no public address
-is configured) and keeps trying in the background, every 30 seconds.
+After that it reports "not connected" with a plain-language reason and
+keeps trying in the background, every 30 seconds. The reason names the
+partner, describes this box's network ("restrictive NAT, no IPv6") and,
+as far as the partner's published addresses tell, the partner's, and says
+what to do, for example:
+
+> Could not connect to Bob. A connection needs at least one of you to have
+> a public IPv4 address, or both of you to have IPv6. Your network:
+> restrictive NAT, no IPv6. Fix: forward UDP port 41820 on your router to
+> this box and enter your public address under Settings (bwf settings
+> --manual-endpoint ADDRESS:41820), or ask Bob to do the same. bwf keeps
+> trying in the background.
 
 A box adds a partner to WireGuard without any address and stays silent
 until it has read the partner's endpoint blob, because a WireGuard handshake
-attempt with no address still delays the next attempt by 5 seconds. When
-both boxes install each other's address for the first time, the one whose
-public key is larger (compared byte by byte) waits one second first, so
-that the two handshake attempts do not cross.
+attempt with no address still delays the next attempt by 5 seconds. Each
+time a box installs its partner's addresses, the one whose public key is
+larger (compared byte by byte) waits one second first, so that the two
+handshake attempts do not cross (crossed attempts cost WireGuard 5
+seconds).
 
 ## 7. Finding each other: endpoint blobs
 
@@ -237,14 +247,35 @@ ad   = "bwf-endpoint-blob" || 0x00 || 0x01 || writer slot || pair_id (32 bytes)
 
 - Candidate sources:
   - `manual`: an address or DNS name the user entered for a port forward;
-  - `observed`: the address the rendezvous echo saw;
+  - `observed`: the address the rendezvous echo saw (section 8);
   - `portmap`: from automatic port mapping, a later feature.
+
+  A box publishes its manual endpoint, if any, and then its observed
+  addresses, IPv6 first. It never publishes the addresses of its own
+  network interfaces or LAN, so a partner learns nothing about the inside
+  of the network beyond what the rendezvous saw. Observed addresses that
+  are loopback, link-local or unspecified are left out; private and
+  unique-local ones are kept, because a partner on the same side of the
+  rendezvous can use them. Behind a NAT that gives a new port for each
+  destination, both echo answers are published, and the partner reads two
+  different IPv4 addresses as "this side's NAT is restrictive" for its
+  explanations. The blob carries no other description of the network.
 
   There are at most 8 candidates. A sealed blob is at most 1024 bytes.
   `observed` and `portmap` addresses must be IP literals; IPv4-mapped IPv6
   addresses (`::ffff:a.b.c.d`) are rejected, so senders unmap them. A
   `manual` DNS name is resolved by the receiver, after lowercasing it.
   `timestamp` is required. A counter of 0 is invalid.
+- The receiver does not trust where the candidates point. Before it sends
+  handshakes there it drops loopback, link-local, unspecified, multicast
+  and broadcast addresses and the reserved ranges `0.0.0.0/8` and
+  `240.0.0.0/4` (also among the addresses a `manual` name resolves to),
+  takes at most 2 addresses per family from one name, and uses at most 8
+  addresses in all. Private and unique-local addresses are allowed: a
+  manual endpoint on the same LAN needs them.
+- After a restart, until the echo has answered again, a box republishes
+  the observed addresses of its own previous blob (it can read its own
+  slot) rather than none, so its partner does not lose track of it.
 - `counter` increases with every publication. It is `max(previous + 1,
   current Unix time in milliseconds)` and is stored before publishing. A box
   rejects a partner blob whose counter is lower than the last one it
@@ -277,14 +308,45 @@ response = "BWF" 0xEC || 0x02 || nonce(16) || family (4 or 6) || IP (4 or 16) ||
   echo cannot amplify traffic. The echo is also rate-limited per source.
 - Comparing the answers from the two ports shows whether the box's NAT
   gives a new mapping for each destination. If it does, hole punching from
-  that side will not work, and bwf tells the user to forward a port.
+  that side will not work, and bwf tells the user to forward a port. If an
+  answer equals one of the box's own addresses, there is no NAT at all.
+- Each probe carries a fresh random nonce and is sent up to five times
+  (at 0, 0.25, 0.75, 1.75 and 3.75 seconds). An answer counts only if its
+  nonce is one the box is waiting for *and* it comes from the echo address
+  that nonce was sent to; a box never answers echo requests itself, so it
+  cannot be used as a reflector.
+- The rendezvous therefore answers each request from the address the
+  request was sent to, even when its echo socket listens on all addresses
+  of a host that has several (common with IPv6). Otherwise the answer
+  would leave from whichever address the host's routing prefers, and the
+  box's NAT or firewall would drop it.
+- A box probes at startup, every 25 seconds while any of its partners is
+  not connected (this also keeps its NAT mapping open), every 30 minutes
+  otherwise, and at once when a connection drops. When its observed
+  addresses change it republishes its endpoint blobs.
 
 While two partners are not connected, each sends WireGuard handshakes to
 every candidate address of the other. The outgoing packets open each NAT
 for the reply. When an authenticated WireGuard packet arrives from one
 address, WireGuard's normal roaming makes that address the one used from
 then on. While connected, a keepalive every 25 seconds holds the NAT
-mappings open.
+mappings open. When both boxes have IPv6, the IPv6 addresses come first in
+the candidate list, so they get the first handshake; whichever address
+answers first wins. The address last used successfully goes first within
+its own address family, so a pair that once connected over IPv4 still
+tries IPv6 first when it reconnects.
+
+A connection counts as up while the last WireGuard handshake is less than
+3 minutes old (WireGuard renews the session every 2 minutes while packets
+flow). The age is measured on the box's monotonic clock, from when the box
+noticed the handshake, so setting the system clock does not make a working
+connection look down or a dead one look up. While it is up a box changes nothing: if one partner's address
+changes and the other side accepts packets from the new address,
+WireGuard follows it. Otherwise, and when both addresses change, the
+connection drops at the 3-minute mark; both boxes then probe, republish
+their new addresses, read each other's blobs every 2 seconds for 90
+seconds (then every 30 seconds, and every 5 minutes after an hour), and
+punch again.
 
 ## 9. Control API inside the tunnel
 
@@ -349,10 +411,10 @@ restic repository password is never involved and never known to bwf.
 
 | Party | Learns | Cannot |
 |---|---|---|
-| **Rendezvous operator** | both boxes' IP addresses and timing; that a mailbox's two slots, and a `pair_id`'s two slots, belong together; message and blob sizes | read pairing messages or endpoint blobs, learn any WireGuard key or the pair secret, insert itself into a pairing, read or change backup data. It *can* refuse service, delay or drop messages, serve the latest blob again (ignored, because the counter did not increase), or serve an older blob that the box has not seen yet instead of the latest (section 7); all of these only delay connecting |
+| **Rendezvous operator** | both boxes' IP addresses and timing; that a mailbox's two slots, and a `pair_id`'s two slots, belong together; message and blob sizes | read pairing messages or endpoint blobs, learn any WireGuard key or the pair secret, insert itself into a pairing, read or change backup data. It *can* refuse service, delay or drop messages, serve the latest blob again (ignored, because the counter did not increase), or serve an older blob that the box has not seen yet instead of the latest (section 7); all of these only delay connecting. Its echo can also answer with a false observed address and a false mapping (see "Lying echo" in 12.3) |
 | **Network observer** | that a box talks to the rendezvous (TLS) and to its partner (WireGuard); the echo exchange, which is unencrypted (the nonce and the observed address) | read anything inside TLS or WireGuard |
-| **On-path attacker near a box** | the above; it can forge echo responses for requests it saw | make a box accept a false partner, because WireGuard authenticates every packet. A forged echo answer can only publish a wrong address, which is a denial of service |
-| **Partner** | your display name, public key, addresses (from the endpoint blob) and repository metadata (size, timestamps) | read your backup contents (restic encrypts them before upload), reach anything but the two in-tunnel ports, reach other partners |
+| **On-path attacker near a box** | the above; it can forge echo responses for requests it saw, and so can whoever controls the DNS answer for the rendezvous host (the echo address comes from DNS, which TLS does not protect) | make a box accept a false partner, because WireGuard authenticates every packet. A forged echo answer can publish a wrong address (a denial of service) and misdirect handshakes as under "Lying echo" (12.3) |
+| **Partner** | your display name, public key, addresses (from the endpoint blob) and repository metadata (size, timestamps) | read your backup contents (restic encrypts them before upload), reach anything but the two in-tunnel ports, reach other partners. A malicious partner *can* make your box send WireGuard handshake packets to addresses it names while your tunnel to it is down (see "Where handshakes go" in 12.3) |
 | **Someone who sees the invite string** (before or after it is used) | the display names, public keys, offered quotas and software versions in both pairing messages, while the mailbox exists (at most 24 hours) | learn the pair secret, `wg_psk`, the endpoint keys or the partners' addresses without replacing a key share, which the verification phrase shows (12.2). Before the invite is used, it *can* answer it first and so become the partner, visibly |
 
 ### 12.2 The invite string is the root secret
@@ -418,6 +480,30 @@ consequences are:
   It is written atomically with mode 0600 in a 0700 directory. Secrets are
   never written to logs. The software's types print a placeholder in place
   of any secret.
+- **Where handshakes go.** While a tunnel is down, a box sends each
+  WireGuard handshake initiation (148 bytes, one every 5 seconds, for as
+  long as the tunnel stays down) to every address in its partner's blob.
+  A malicious or compromised partner chooses those addresses. The box
+  refuses loopback, link-local, broadcast, multicast and reserved
+  addresses, and uses at most 8 addresses (at most 2 per family from a
+  DNS name), so the partner can direct at most about 8 initiations every
+  5 seconds (under 250 bytes per second) from the victim box's address to
+  hosts it chooses, including hosts on the victim's own private LAN. It
+  controls neither the content (a WireGuard initiation) nor any reply,
+  and by publishing new blobs it can change the targets on every fetch.
+  This is a nuisance, not a breach; a later version may slow down
+  addresses that never answer.
+- **Lying echo.** The observed address a box publishes is whatever the
+  echo answered, checked only by the probe nonce and the echo's source
+  address. The rendezvous operator, an on-path attacker that sees the
+  probes, or whoever controls the DNS answer for the rendezvous host can
+  therefore make a box publish a false address and a false NAT mapping.
+  The effects: partners whose tunnel is down send handshakes there (as
+  above, bounded), and the "not connected" explanations on both sides may
+  be wrong. The last address that worked is still tried, and the
+  partner's own published addresses are unaffected. The operator can
+  refuse service anyway; this adds the ability to misdirect handshakes
+  and diagnostics, not to read or join anything.
 - **Hostile display names.** Display names with control characters or
   bidirectional-override characters are rejected, so a partner cannot
   inject terminal escape sequences or spoof text in the UI.
