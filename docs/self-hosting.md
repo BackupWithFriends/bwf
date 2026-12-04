@@ -1,0 +1,142 @@
+# Running your own rendezvous
+
+The public rendezvous is `backupwithfriends.com`. You can run your own: it
+is one small binary, `bwf-rendezvous`, that keeps everything in memory.
+
+## What it does and what it sees
+
+- **UDP address echo** on two ports (default 41821 and 41822). A box sends a
+  small probe and learns the public address and port it appears as. Two
+  ports let it detect NATs that hole punching cannot get through. A reply
+  is never larger than the probe, so it cannot be used to amplify attacks.
+- **HTTP API**: write-once pairing mailboxes (4 KB, 24 hours) and encrypted
+  endpoint blobs (1 KB, 30 days). Every body is encrypted by the boxes; the
+  server cannot read it. See `docs/protocol.md` for what the server can and
+  cannot learn.
+- **Nothing is persisted.** A restart forgets everything. Boxes publish
+  their endpoints again within minutes; a pairing that was in progress
+  needs a new invite.
+- **Logs** contain startup settings, shutdown, and one line per hour of
+  aggregate counts. They never contain request paths (which contain the
+  IDs that act as passwords), client IP addresses, or bodies. There is no
+  option to turn path logging on.
+
+## Firewall
+
+Open the two UDP echo ports, and TCP 443 (or whatever your HTTPS port is).
+
+## Option A: behind a reverse proxy (recommended)
+
+Let your existing web server terminate TLS and forward to plain HTTP:
+
+```sh
+bwf-rendezvous --http 127.0.0.1:8080 --trusted-proxies 127.0.0.1/32
+```
+
+`--trusted-proxies` lists the addresses of your proxy. Only requests coming
+from those addresses have their `X-Forwarded-For` header used, and only to
+tell clients apart for rate limiting. Without it, every request seems to
+come from the proxy and all clients share one rate-limit bucket.
+
+Caddy example:
+
+```
+rv.example.org {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+nginx: `proxy_pass http://127.0.0.1:8080;` with
+`proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` and
+`proxy_read_timeout 75s;` (long polls last up to 60 seconds). Make sure the
+proxy does not log request paths either: in nginx use a `log_format` without
+`$request`, or `access_log off;` for this site.
+
+**Connection limits behind a proxy.** `bwf-rendezvous` limits open
+connections per client address, but behind a proxy every connection comes
+from the proxy, so it can only apply its total limit (below). Slow or idle
+clients are then the proxy's job. Give the proxy a per-client connection
+limit (nginx: `limit_conn_zone $binary_remote_addr zone=bwf:10m;` and
+`limit_conn bwf 64;`), short header and idle timeouts
+(`client_header_timeout 10s; keepalive_timeout 30s;`), and keep its total
+connection count within what the machine can hold (each open connection
+costs tens of kilobytes in the proxy and in `bwf-rendezvous`).
+
+## Option B: built-in automatic certificates
+
+```sh
+bwf-rendezvous --acme-domain rv.example.org --acme-email you@example.org \
+    --acme-cache /var/lib/bwf-rendezvous/acme
+```
+
+It listens on `:443` (`--https` to change) and obtains a certificate from
+Let's Encrypt with the TLS-ALPN-01 challenge, so port 80 is not needed but
+port 443 must be reachable from the internet. Keep the cache directory: it
+holds the account key and certificates (created with mode 0700).
+
+Automatic certificates need a binary built with `-tags bwf_autocert`; see
+"Building" below.
+
+## Flags
+
+Every flag has an environment variable; a flag wins over its variable.
+
+| Flag | Variable | Default | Meaning |
+|---|---|---|---|
+| `--http` | `BWF_RV_HTTP` | | plain-HTTP listen address |
+| `--acme-domain` | `BWF_RV_ACME_DOMAIN` | | domain for built-in HTTPS |
+| `--https` | `BWF_RV_HTTPS` | `:443` | HTTPS listen address |
+| `--acme-cache` | `BWF_RV_ACME_CACHE` | `./acme-cache` | certificate cache directory |
+| `--acme-email` | `BWF_RV_ACME_EMAIL` | | contact address for the CA |
+| `--echo-ports` | `BWF_RV_ECHO_PORTS` | `41821,41822` | the two UDP echo ports |
+| `--advertise-echo-ports` | `BWF_RV_ADVERTISE_ECHO_PORTS` | | ports to announce, if mapped (Docker) |
+| `--trusted-proxies` | `BWF_RV_TRUSTED_PROXIES` | | comma-separated CIDRs |
+| `--max-memory` | `BWF_RV_MAX_MEMORY` | `256MiB` | memory cap (`G` = 10^9, `GiB` = 2^30) |
+| `--rate` / `--burst` | `BWF_RV_RATE` / `BWF_RV_BURST` | 5 / 60 | HTTP requests per second and burst, per IPv4 address or IPv6 /64 |
+
+At least one of `--http` and `--acme-domain` is required. When the memory
+cap is reached, new writes get "try again later" (503) while reads keep
+working; stored data expires on its own.
+
+Built-in limits, not configurable by flag (the defaults suit a small VPS
+with the default 256 MiB cap):
+
+- **Connections:** at most 64 open per client (IPv4 address or IPv6 /64)
+  and 20000 in total; a connection over the limit is closed at once. Idle
+  connections close after 30 seconds, and a client has 10 seconds to send
+  its request headers. Requests from `--trusted-proxies` count towards the
+  total only. Make sure the process may open enough files (`ulimit -n`,
+  or `LimitNOFILE=` in a systemd unit) for 20000 connections plus a few
+  hundred; otherwise accepting fails before the limit is reached.
+- **Storage per client:** 4 MiB of stored mailboxes and endpoint entries
+  per IPv4 address or IPv6 /48 (thousands of pairings' worth). Endpoint
+  entries, which last 30 days, may fill at most three quarters of the
+  memory cap, so pairing keeps working even if someone fills the rest.
+- **Long polls:** 16 at once per IPv4 address or IPv6 /64, 64 per IPv6
+  /48, 10000 in total, and only on mailboxes that exist.
+- **Rate-limit tables** hold up to 100000 clients each (HTTP and echo,
+  about 8 MiB each). When a table is full, new clients share one large
+  bucket until old entries can be dropped, so a flood of addresses slows
+  new clients down instead of locking them out.
+
+The memory cap covers stored data and parked long polls. Open connections
+and the rate-limit tables come on top: plan on roughly the cap plus 16 MiB
+plus about 20 KB per open connection.
+
+## Pointing boxes at it
+
+On each box, set the rendezvous to your host (`--rendezvous rv.example.org`
+or the `rendezvous` setting). Invites made by that box carry the host, so a
+partner who uses another rendezvous still meets you at yours. A plain
+`http://host:port` rendezvous is only for tests and trusted LANs: a box uses
+plain HTTP only if it is itself configured with exactly that `http://` URL.
+
+## Building
+
+```sh
+CGO_ENABLED=0 go build -ldflags "-X github.com/bwf/bwf/internal/version.Version=1.2.3" ./cmd/bwf-rendezvous
+```
+
+For built-in certificates add `-tags bwf_autocert`. That code path needs the
+module `golang.org/x/text` (pulled in by `golang.org/x/crypto/acme/autocert`)
+to be listed in `go.mod`.

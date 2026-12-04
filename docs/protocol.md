@@ -1,0 +1,442 @@
+# Backup With Friends: protocol description
+
+Status: first version, written alongside milestones M1 to M3. It describes
+protocol version 1 of every part. The engineering contract with exact Go
+APIs is `docs/dev/contracts.md`. Where the two differ, the contract is
+authoritative until this document is corrected.
+
+This document is for people who want to check what bwf does on the network
+before trusting it with their backups. It covers:
+
+- every message bwf sends;
+- every key it derives;
+- what each party learns;
+- what each party could do if it misbehaved.
+
+## 1. Parties
+
+- **Box:** a user's always-on machine running `bwfd`. Each box has one
+  WireGuard (Curve25519) key pair, generated locally on first run. The
+  public key is the box's identity. The private key never leaves the box's
+  state file (`state.json`, mode 0600).
+- **Partner:** another box paired with this one. Two boxes are paired after
+  their owners exchange one invite string.
+- **Rendezvous:** a small public server (by default `backupwithfriends.com`,
+  or self-hosted) that stores small encrypted blobs and echoes UDP source
+  addresses. It is never on the data path.
+- **Chat app:** whatever the two people use to send the invite string. bwf
+  does not control it.
+
+## 2. Primitives
+
+bwf uses only standard, maintained implementations. There are no custom
+primitives.
+
+| Use | Primitive | Implementation |
+|---|---|---|
+| Tunnel | WireGuard (Noise IK, Curve25519, ChaCha20-Poly1305, BLAKE2s), with a preshared key | `golang.zx2c4.com/wireguard` (userspace, on an in-process gVisor network stack) |
+| Pairing key agreement | X25519 (RFC 7748) with ephemeral keys | Go `crypto/ecdh` |
+| Key derivation | HKDF-SHA256 (RFC 5869), empty salt | Go `crypto/hkdf` |
+| Message encryption | XChaCha20-Poly1305 with random 24-byte nonces | `golang.org/x/crypto/chacha20poly1305` |
+| Randomness | operating system CSPRNG | Go `crypto/rand` |
+| Rendezvous transport | HTTPS (TLS 1.2 or later) | Go `net/http`, `crypto/tls` |
+
+## 3. Identity and tunnel addresses
+
+Each box's address inside the tunnel is the IPv6 unique-local address made
+of the byte `fd` followed by the first 15 bytes of `SHA-256("bwf-addr-v1"
+|| public_key)`.
+
+Each partner is configured as one WireGuard peer. Its only allowed address
+is that partner's derived `/128`. Inside the tunnel a box listens on exactly
+two TCP ports:
+
+- 8000: storage, the restic REST protocol;
+- 8001: control.
+
+The network stack is not connected to the host. A partner can therefore
+reach those two ports on this box and nothing else: not the host, not the
+LAN, not other partners.
+
+## 4. Invite strings
+
+```
+bwf1:<26 base32 characters>@<rendezvous host>[:<port>]
+```
+
+Example: `bwf1:aaaqeayeaudaocajbifqydiob4@backupwithfriends.com`
+
+- The 26 characters encode 16 random bytes, the **invite secret**, using
+  RFC 4648 base32 without padding, written in lowercase. Parsing ignores
+  case, spaces, line breaks and zero-width characters, because chat apps add
+  them. It rejects any non-canonical encoding.
+- The host is the inviter's rendezvous. Both boxes meet there, even if the
+  acceptor normally uses a different one. The port defaults to 443 and the
+  connection is HTTPS. An IPv6 host is written in brackets. The unspecified
+  and multicast addresses are rejected, and so is a DNS name whose last
+  label is all digits (resolvers may read it as an IPv4 address). Plain
+  HTTP is used only when the accepting box itself is configured with
+  `http://` for exactly the same host and port (self-hosting and tests).
+- Only ASCII is accepted after the prefix. An unknown format such as
+  `bwf2:` gives "this invite uses invite format 2, but this version of bwf
+  understands format 1; update bwf on this box". Errors about an invite
+  never repeat its secret part (or its host).
+- The invite secret is never sent to the rendezvous. Anyone who holds the
+  invite string can take part in the pairing it starts. Send it only to the
+  intended partner, over a channel you trust.
+- An invite is single-use and expires after 24 hours:
+  - **Single use.** The inviter's box accepts exactly one reply and then
+    deletes the mailbox. The rendezvous keeps a deletion marker until the
+    mailbox's original expiry, so a later attempt gets HTTP 410 and the
+    message "this invite has already been used or cancelled, or it has
+    expired". If two boxes race, the second reply gets HTTP 409 and "this
+    invite has already been used by another box". A box that is already
+    paired with the inviter gets "already paired with <name>", and a box
+    cannot accept its own invite.
+  - **Expiry.** The inviting box stores the expiry (creation + 24 h),
+    stops waiting at that moment, and deletes the mailbox. The rendezvous
+    forgets the mailbox 24 hours after its first write in any case. An
+    acceptor that finds no mailbox is told "invite not found: it may have
+    expired (invites last 24 hours), been cancelled, or the rendezvous may
+    have restarted; ask for a new invite".
+  - **Cancelling** an invite first reads slot `b` once. If a reply is
+    already there, the other box has already stored the pairing, so the
+    cancel completes the pairing instead and says so. Otherwise it deletes
+    the mailbox the same way. A box keeps at most 10 invites pending.
+- An invite to replace a lost box (section 11) has the same format.
+
+## 5. Key schedule
+
+Every derivation is `HKDF-SHA256(ikm, salt = empty, info, length = 32)`
+unless stated otherwise:
+
+```
+invite_secret (16 random bytes)
+ ├─ mailbox_id   = HKDF(invite_secret, "bwf-mailbox-id-v1")      sent to the rendezvous (hex)
+ └─ pairing_key  = HKDF(invite_secret, "bwf-pairing-key-v1")     encrypts the two pairing messages
+
+secret_share (32 random bytes, an X25519 private key; one per box, kept secret)
+key_share    = X25519(secret_share, 9)                          the public half, sent in the pairing message
+dh           = X25519(own secret_share, partner key_share)      the same on both boxes
+ └─ pair_secret  = HKDF(dh || key_share_a || key_share_b, "bwf-pair-v1")
+     ├─ pair_id              = HKDF(pair_secret, "bwf-pair-id-v1")              sent to the rendezvous (hex)
+     ├─ endpoint_key_a_to_b  = HKDF(pair_secret, "bwf-endpoint-key-a-to-b-v1")
+     ├─ endpoint_key_b_to_a  = HKDF(pair_secret, "bwf-endpoint-key-b-to-a-v1")
+     └─ wg_psk               = HKDF(pair_secret, "bwf-wg-psk-v1")               WireGuard preshared key
+```
+
+Slot `a` is the inviter and slot `b` the acceptor. `key_share_a` is
+always the inviter's key share. A box makes a new `secret_share` for every
+invite and every accept. A key share that gives an all-zero `dh` (a
+low-order point) is rejected.
+
+The Diffie-Hellman step is what keeps `pair_secret` from someone who
+only *reads* the invite string: the pairing messages are encrypted with a
+key derived from the invite, so such a reader can open them, but they carry
+only the public key shares (section 12.2).
+
+## 6. Pairing exchange
+
+### 6.1 Messages
+
+Each box writes one message into its slot of the mailbox
+`/v1/mailbox/<mailbox_id>/<slot>` at the rendezvous. The message is a JSON
+object:
+
+| Field | Meaning |
+|---|---|
+| `kind` | `"pair"` or `"replace"` |
+| `wg_public_key` | the sender's box public key (base64) |
+| `display_name` | chosen by the user, for example "Alice's NAS"; 1 to 64 characters, no control or bidirectional-override characters |
+| `offered_quota` | bytes the sender will store for the other side |
+| `proto_versions` | pair protocol versions the sender supports, currently `[1]` |
+| `key_share` | the sender's X25519 key share for this exchange (base64 of 32 bytes; section 5) |
+| `software` | for example `bwf/0.1.0` |
+
+It is sealed as:
+
+```
+body = 0x01 || nonce(24) || XChaCha20-Poly1305(pairing_key, nonce, json, ad)
+ad   = "bwf-pairing-msg" || 0x00 || 0x01 || slot ('a' or 'b') || mailbox_id (32 bytes)
+```
+
+The associated data binds the message to its slot, so it cannot be
+reflected back to its sender as if the other side had written it. It also
+binds the mailbox and the format version. A sealed message is at most 4096
+bytes.
+
+### 6.2 Order
+
+1. The inviter creates the invite, writes slot `a`, shows the invite
+   string, and waits for slot `b`. The wait is an HTTP long poll.
+2. The acceptor pastes the invite. It reads slot `a` first and checks the
+   kind, that it is not already paired with that key, and the protocol
+   versions. Only then does it write slot `b`.
+3. Both boxes compute `pair_secret` and store the pairing. Each adds the
+   other as a WireGuard peer with `wg_psk` as the preshared key.
+4. The inviter deletes the mailbox. The rendezvous keeps a marker until
+   the mailbox's original 24-hour expiry, so the invite cannot be used
+   again; a second use gets "already used".
+
+Writes to a slot are write-once at the rendezvous. Exact repeats are
+accepted, so that a box can retry after a crash.
+
+### 6.3 Version negotiation
+
+Each side picks the highest version in both `proto_versions` lists. If there
+is none, both boxes stop, store nothing, and show a message naming both
+lists, for example "no common pair protocol version: this box supports [1],
+the partner's box supports [2]; update the older box".
+
+### 6.4 Verification phrase
+
+Both boxes show six words derived from the two public keys:
+
+```
+lo, hi = the two public keys in byte order
+bytes  = HKDF-SHA256(lo || hi, salt = empty, info = "bwf-verify-v1", length = 6)
+phrase = words[bytes[0]] ... words[bytes[5]]
+```
+
+`words` is the fixed list of 256 words in `internal/pairing/wordlist.txt`
+(one lowercase word per line, sorted), whose SHA-256 is
+`4369eccb0d38a1e4575746f1aed982d7dc999205144a7bfaec3ce13b9eb56670` and is
+pinned in the tests. Example: the bytes `232 150 238 228 61 244` give
+`tiger noodle tractor tennis cotton violin` (the vector in contracts §16). If the phrases on the two screens
+match, no one substituted keys during pairing, unless the attacker spent
+a large amount of computing on it (section 12.2). The check is
+informational: pairing does not wait for it.
+
+### 6.5 Connectivity check
+
+A pairing counts as connected when a WireGuard handshake has completed and
+the control `hello` (section 9) has succeeded. bwf tries for 90 seconds.
+After that it reports "not connected" with a plain-language reason (which
+address and UDP port the partner is told to use, or that no public address
+is configured) and keeps trying in the background, every 30 seconds.
+
+A box adds a partner to WireGuard without any address and stays silent
+until it has read the partner's endpoint blob, because a WireGuard handshake
+attempt with no address still delays the next attempt by 5 seconds. When
+both boxes install each other's address for the first time, the one whose
+public key is larger (compared byte by byte) waits one second first, so
+that the two handshake attempts do not cross.
+
+## 7. Finding each other: endpoint blobs
+
+Each box publishes where it can be reached, encrypted so that only its
+partner can read it:
+
+```
+PUT /v1/endpoints/<pair_id>/<my slot>
+plaintext = {"candidates":[{"addr":"198.51.100.7:41820","source":"observed"}, ...],
+             "timestamp":<unix seconds>, "counter":<n>}
+body = 0x01 || nonce(24) || XChaCha20-Poly1305(endpoint key for my direction, nonce, plaintext, ad)
+ad   = "bwf-endpoint-blob" || 0x00 || 0x01 || writer slot || pair_id (32 bytes)
+```
+
+- Candidate sources:
+  - `manual`: an address or DNS name the user entered for a port forward;
+  - `observed`: the address the rendezvous echo saw;
+  - `portmap`: from automatic port mapping, a later feature.
+
+  There are at most 8 candidates. A sealed blob is at most 1024 bytes.
+  `observed` and `portmap` addresses must be IP literals; IPv4-mapped IPv6
+  addresses (`::ffff:a.b.c.d`) are rejected, so senders unmap them. A
+  `manual` DNS name is resolved by the receiver, after lowercasing it.
+  `timestamp` is required. A counter of 0 is invalid.
+- `counter` increases with every publication. It is `max(previous + 1,
+  current Unix time in milliseconds)` and is stored before publishing. A box
+  rejects a partner blob whose counter is lower than the last one it
+  accepted, so nobody can make it go back to an address list *older than
+  the last one it saw*. The rendezvous can still serve a blob that is newer
+  than that but older than the partner's latest, just as it can withhold
+  blobs. To keep that window short, a box reads its partner's blob every 10
+  minutes even while connected. Either way the effect is only a delay in
+  connecting: WireGuard authenticates every packet, so a wrong address
+  never lets anyone else in.
+- Boxes republish every 10 minutes and whenever their addresses change.
+  Entries expire at the rendezvous after 30 days.
+
+## 8. UDP address echo and hole punching
+
+The rendezvous answers UDP probes on two ports (default 41821 and 41822):
+
+```
+request  = "BWF" 0xEC || 0x01 || nonce(16) || zero padding to 40 bytes
+response = "BWF" 0xEC || 0x02 || nonce(16) || family (4 or 6) || IP (4 or 16) || port (2, big-endian)
+```
+
+- A box sends probes from the same UDP socket it uses for WireGuard (port
+  41820 by default). The answer is therefore the public address its
+  partner should send to.
+- The magic's first byte (`0x42`) can never be a WireGuard message type
+  (1 to 4). This lets the box separate the two kinds of packet on one
+  socket.
+- A request is always at least as long as the largest response, so the
+  echo cannot amplify traffic. The echo is also rate-limited per source.
+- Comparing the answers from the two ports shows whether the box's NAT
+  gives a new mapping for each destination. If it does, hole punching from
+  that side will not work, and bwf tells the user to forward a port.
+
+While two partners are not connected, each sends WireGuard handshakes to
+every candidate address of the other. The outgoing packets open each NAT
+for the reply. When an authenticated WireGuard packet arrives from one
+address, WireGuard's normal roaming makes that address the one used from
+then on. While connected, a keepalive every 25 seconds holds the NAT
+mappings open.
+
+## 9. Control API inside the tunnel
+
+`POST http://[partner tunnel address]:8001/v1/hello`:
+
+```
+request:  {"control_versions":[1],"software":"bwf/0.1.0"}
+response: {"control_version":1,"control_versions":[1],"software":"bwf/0.1.0"}
+```
+
+- If there is no common version, the reply is HTTP 409 with the server's
+  list, and both sides show a message naming both lists.
+- The caller is identified by its tunnel source address, which WireGuard
+  ties to the partner's key. No passwords are used inside the tunnel.
+- `GET /v1/status` and `POST /v1/unpair` come in later milestones.
+
+## 10. Rendezvous HTTP API
+
+| Request | Result |
+|---|---|
+| `PUT /v1/mailbox/{mailbox_id}/{a\|b}` | 201 when stored, 200 for an exact repeat, 409 when the slot holds other content, 410 when deleted; at most 4096 bytes; expires 24 h after the first write |
+| `GET /v1/mailbox/{mailbox_id}/{a\|b}?wait=N` | 200 with the body, 410 when deleted, 404 when absent: at once if the mailbox does not exist, otherwise after waiting up to N ≤ 60 seconds for the slot |
+| `DELETE /v1/mailbox/{mailbox_id}` | 204 always; if the mailbox existed, leaves a deletion marker until its expiry |
+| `PUT /v1/endpoints/{pair_id}/{a\|b}` | 204; at most 1024 bytes; expires after 30 days |
+| `GET /v1/endpoints/{pair_id}/{a\|b}` | 200 with the body, or 404 |
+| `GET /v1/info` | software, version, `api_versions`, `echo_ports`, limits |
+
+- Errors are JSON `{"error": code, "message": text}`, with the statuses
+  400, 404, 405, 409, 410, 413, 429 (with `Retry-After`), 500 and 503.
+  Clients never follow redirects, because the URL carries a bearer ID.
+- The two IDs are 256-bit bearer tokens. Knowing one is what allows reading
+  or writing that entry.
+- State is held in memory only, with a memory cap and per-IP rate limits.
+  Each client (an IPv4 address or an IPv6 /48) may store at most 4 MiB,
+  endpoint entries may fill at most three quarters of the memory cap, and
+  long polls are held only on mailboxes that exist. Open connections are
+  limited per client (64) and in total (20000), and idle ones close after
+  30 seconds. A refused request gets 429 or 503 with `Retry-After`.
+- The server logs no request paths, IDs or client IP addresses. It logs
+  only hourly aggregate counts.
+
+## 11. Replacing a lost box
+
+The surviving partner (Bob) opens Alice's entry and chooses "Replace
+device". This creates an ordinary-looking invite. Its slot `a` message has
+`kind: "replace"`, and Bob's box remembers locally which pairing it
+replaces. Alice pastes it into her new box and the exchange in section 6
+runs.
+
+Bob's box then:
+
+- puts the new public key and the new `pair_secret` in the existing pairing,
+  and keeps Alice's repository and quota;
+- removes the old key from WireGuard, so the old box can no longer connect.
+
+Alice's box sees `kind: "replace"` and shows the restore command. Her
+restic repository password is never involved and never known to bwf.
+
+## 12. Security properties and limits
+
+### 12.1 What each party learns
+
+| Party | Learns | Cannot |
+|---|---|---|
+| **Rendezvous operator** | both boxes' IP addresses and timing; that a mailbox's two slots, and a `pair_id`'s two slots, belong together; message and blob sizes | read pairing messages or endpoint blobs, learn any WireGuard key or the pair secret, insert itself into a pairing, read or change backup data. It *can* refuse service, delay or drop messages, serve the latest blob again (ignored, because the counter did not increase), or serve an older blob that the box has not seen yet instead of the latest (section 7); all of these only delay connecting |
+| **Network observer** | that a box talks to the rendezvous (TLS) and to its partner (WireGuard); the echo exchange, which is unencrypted (the nonce and the observed address) | read anything inside TLS or WireGuard |
+| **On-path attacker near a box** | the above; it can forge echo responses for requests it saw | make a box accept a false partner, because WireGuard authenticates every packet. A forged echo answer can only publish a wrong address, which is a denial of service |
+| **Partner** | your display name, public key, addresses (from the endpoint blob) and repository metadata (size, timestamps) | read your backup contents (restic encrypts them before upload), reach anything but the two in-tunnel ports, reach other partners |
+| **Someone who sees the invite string** (before or after it is used) | the display names, public keys, offered quotas and software versions in both pairing messages, while the mailbox exists (at most 24 hours) | learn the pair secret, `wg_psk`, the endpoint keys or the partners' addresses without replacing a key share, which the verification phrase shows (12.2). Before the invite is used, it *can* answer it first and so become the partner, visibly |
+
+### 12.2 The invite string is the root secret
+
+There is no password-authenticated key exchange in v1 (plan §14). The
+consequences are:
+
+- **Before use, the invite is a bearer credential.** Whoever pastes it
+  first becomes the inviter's partner. The inviter sees that box's display
+  name and the verification phrase.
+- **Man in the middle.** An attacker who can read *and replace* the invite
+  in the chat can pair with both people, each separately. The six-word
+  verification phrase detects this. The acceptor reads the inviter's
+  message before sending its own, so the attacker must fix the key it shows
+  the acceptor before learning the acceptor's key. Matching the two phrases
+  then takes a second-preimage search over 48 bits, a large amount of key
+  generation, while the invite is still valid. Comparing the phrase over a
+  phone call is recommended.
+  This does not hold against a well-funded attacker: about 2^48 X25519 key
+  generations within the invite's lifetime is a lot of computing, but it
+  can be rented, and faster methods (incremental key generation, GPUs)
+  exist. The phrase makes the attack large and deliberate, not impossible.
+  A future version may add a commit-then-reveal step to close this.
+- **Passive attacker holding the invite and the rendezvous traffic.**
+  Someone who holds the invite string *and* the stored mailbox contents
+  (for example, a rendezvous operator who can also read the chat, or anyone
+  who reads the invite and polls the mailbox) can decrypt both pairing
+  messages. That gives them the display names, public keys and the two
+  public key shares, but **not** `pair_secret`: that needs one of the two
+  private key shares, which never leave the boxes (section 5). So they
+  cannot derive `wg_psk` or the endpoint keys, cannot read the partners'
+  addresses, and cannot forge endpoint blobs. To get the pair secret they
+  must replace a key share during pairing, which is the man-in-the-middle
+  case above. Even with the pair secret they could not read or join the
+  tunnel, because WireGuard's handshake also requires each box's private
+  key. The preshared key is also a hedge against a future quantum attack on
+  Curve25519 by someone who recorded the traffic; such an attacker, if it
+  also recorded the pairing messages, could compute the X25519 step too.
+
+### 12.3 Other properties
+
+- **Single use and expiry.** The inviter accepts exactly one reply and then
+  deletes the mailbox; the rendezvous marks it as used. Invites expire
+  after 24 hours on both the box and the rendezvous; a reply read after
+  that is not used. An acceptor's pairing that the inviter never confirms
+  (its partner never publishes an address) is removed after 48 hours.
+  Cancelling an invite whose reply has already arrived completes the
+  pairing instead, and says so.
+- **Crossed invites.** If two people invite each other and each accepts
+  the other's invite at the same time, both boxes keep the pairing made
+  from the invite of the box whose public key is smaller.
+- **Authenticated encryption.** Pairing messages and endpoint blobs are
+  authenticated. Changing any byte, or moving a message to the other slot or
+  to another mailbox or pairing, is detected and rejected, and so is
+  replaying an endpoint blob older than the last one the box accepted
+  (section 7).
+- **Secrets at rest.** `state.json` holds:
+  - the box private key;
+  - each pairing's `pair_secret`;
+  - for pending invites, the invite secret and this box's secret share
+    (the private half of its key share, used once when the reply arrives).
+
+  It is written atomically with mode 0600 in a 0700 directory. Secrets are
+  never written to logs. The software's types print a placeholder in place
+  of any secret.
+- **Hostile display names.** Display names with control characters or
+  bidirectional-override characters are rejected, so a partner cannot
+  inject terminal escape sequences or spoof text in the UI.
+
+## 13. Versioning
+
+| Part | Version marker | Negotiation |
+|---|---|---|
+| Invite string | prefix `bwf1:` | `bwf<N>:` gives "this invite uses invite format N, but this version of bwf understands format 1; update bwf on this box" |
+| Pairing message and endpoint blob envelope | leading format byte `0x01`, bound in the AD | an unknown byte is rejected with a message naming it |
+| Pair protocol (key schedule after pairing, blob format) | `proto_versions` in the pairing message | highest common version; a clear error naming both lists |
+| Control API | `control_versions` in `POST /v1/hello` | highest common version; 409 naming both lists |
+| Rendezvous API | path prefix `/v1/`; `api_versions` from `/v1/info` (kept at that path forever) | the box checks for 1 and otherwise names both lists |
+| State file | `schema_version` | automatic migration forward, with a backup; a newer file is refused |
+
+## 14. Test vectors
+
+Known-answer vectors for every derivation and both envelopes are in
+`docs/dev/contracts.md` §16. They come from the Go standard library HKDF and
+X25519 (the key shares are the RFC 7748 §6.1 test keys) and
+`x/crypto` XChaCha20-Poly1305, and the unit tests check them. An
+independent implementation should reproduce them byte for byte.

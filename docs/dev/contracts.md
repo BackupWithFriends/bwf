@@ -1,0 +1,2950 @@
+# Implementation contracts for M1, M2 and the M3 hooks
+
+This file is the single source of truth for the engineers who build M1
+(rendezvous), M2 (pairing) and the parts of M3 (discovery and hole punching)
+that M2 must leave room for. Several people implement it at the same time, so
+it fixes names, signatures, byte layouts and constants exactly. If you must
+depart from it, stop and say so in your handback. Do not quietly do something
+different, because another engineer is coding against this text.
+
+Reference documents: `backup-with-friends-plan.md` (cited as "plan §N"),
+`DECISIONS.md`, and the code in `internal/tunnel` and `internal/echo` (M0).
+The user- and auditor-facing description is `docs/protocol.md`. It is derived
+from this file, and this file wins where the two differ.
+
+**Status (M2 integration):** M1 and M2 are built, together with the §13.2
+tunnel hooks. Paragraphs marked "As built" record where the code settled a
+detail this text left open or departed from it; they are the contract now.
+`internal/discovery` (§13.4) is not built yet.
+
+Conventions used here:
+
+- "MUST" means the contract. "Suggested" means you choose, but write down why.
+- Hex is always lowercase. Base64 is always standard base64 with padding
+  (`encoding/base64.StdEncoding`), as WireGuard uses for keys.
+- `||` means byte concatenation.
+- Sizes are in bytes unless stated otherwise.
+
+---
+
+## 0. Ownership, dependencies and shared rules
+
+### 0.1 Who owns what
+
+Each engineer edits only their own paths. Files owned by "orchestrator" are
+changed only by the person who merges the work.
+
+| Owner | Paths | Milestone |
+|---|---|---|
+| E1 rendezvous | `internal/rendezvous/**`, `cmd/bwf-rendezvous/**`, `internal/echo/server.go` (rate-limit hook only, §7.3), `internal/version/**` | M1 |
+| E2 pairing | `internal/pairing/**`, including `internal/pairing/wordlist.txt` | M2 |
+| E3 state | `internal/state/**` | M2 |
+| E4 control | `internal/control/**` | M2 |
+| E5 daemon and CLI | `internal/daemon/**`, `internal/localapi/**`, `cmd/bwfd/**`, `cmd/bwf/**`, `test/e2e/**` | M2 (starts after E1 to E4 have compiled APIs) |
+| E6 tunnel and discovery | `internal/tunnel/**` (bind.go, tunnel.go and tests), `internal/discovery/**` | M3 (the §13 hooks may be done in parallel with M2) |
+| orchestrator | `go.mod`, `go.sum`, `deps.go`, `DECISIONS.md`, `docs/**` | all |
+
+`internal/version` is tiny, and E1 creates it with exactly this content:
+
+```go
+// Package version holds the software version, set at build time with
+//   -ldflags "-X github.com/bwf/bwf/internal/version.Version=1.2.3"
+package version
+
+// Version is the release version, or "0.0.0-dev" for development builds.
+var Version = "0.0.0-dev"
+
+// Software returns the software string sent to partners and the rendezvous,
+// for example "bwf/1.2.3".
+func Software() string { return "bwf/" + Version }
+```
+
+(As built: gofmt turns the `-ldflags` line of the doc comment into an
+indented code line after a blank `//` line. The content is otherwise as
+above.)
+
+Library packages (`internal/rendezvous`, `internal/control`) do not import
+`internal/version`. They take version strings in their config structs, so
+that tests can set them. Only `cmd/*` and `internal/daemon` import it.
+
+### 0.2 Import rules (so that parallel work compiles)
+
+The M2 packages written in parallel MUST NOT import each other. Each may
+import only the standard library, the allowed modules, and the packages that
+already exist (`internal/tunnel`, `internal/echo`).
+
+| Package | May import (internal) |
+|---|---|
+| `internal/pairing` | `internal/tunnel` |
+| `internal/rendezvous` | `internal/echo` |
+| `internal/state` | `internal/tunnel` |
+| `internal/control` | none |
+| `internal/discovery` | `internal/tunnel`, `internal/echo` |
+| `internal/localapi` | none |
+| `internal/daemon` | all of the above, plus `internal/version` |
+| `cmd/bwfd` | `internal/daemon`, `internal/localapi` (default data directory), `internal/version` |
+| `cmd/bwf` | `internal/localapi`, `internal/version` |
+
+Test files (`_test.go`) may also import `internal/tunnel` and
+`internal/echo`, for example to run hello across a real tunnel.
+`test/e2e` imports everything.
+
+For this reason some small types appear in more than one package. Each has
+the same underlying type and the same values, and the daemon converts between
+them:
+
+- `pairing.Slot`, `rendezvous.Slot`: `byte`, with values `'a'` and `'b'`.
+- `pairing.PairSecret` and `state.PairSecret`: `[32]byte`.
+- `pairing.SecretShare` and `state.SecretShare`: `[32]byte`.
+- `pairing.InviteSecret` and `state.InviteSecret`: `[16]byte`.
+- `pairing.MailboxID` and `pairing.PairID`: `[32]byte`. The rendezvous client
+  takes a plain `[32]byte`, which a named array type is assignable to without
+  a conversion.
+
+Allowed modules: the standard library, `golang.org/x/crypto`,
+`golang.org/x/net` and `golang.zx2c4.com/wireguard`. `golang.org/x/time` is
+only an indirect dependency, so do not use it. Write the token bucket in §6.7
+yourself. Use the standard library's `crypto/hkdf` for HKDF, which is what
+`x/crypto/hkdf` now wraps anyway. Use `golang.org/x/crypto/chacha20poly1305`
+(`NewX`) for XChaCha20-Poly1305. No cgo. Everything must build for
+linux, darwin and windows.
+
+As built (M2): `deps.go` is deleted, because every module it pinned is now
+imported by real code, except `x/crypto/hkdf`, which this section replaces
+with `crypto/hkdf` (the module stays required through `chacha20poly1305`).
+`x/crypto/acme/autocert` needs `golang.org/x/text`, which is not in
+`go.mod`; see §7.4.
+
+### 0.3 Secret types
+
+Plan §15.10 says secrets never reach logs or error strings. Every new secret
+type follows the pattern of `tunnel.PrivateKey` (`internal/tunnel/keys.go`):
+
+- `String()` returns a fixed placeholder such as `"(pair secret)"`.
+- `Format(fmt.State, rune)` writes the placeholder for every verb.
+- `LogValue() slog.Value` returns the placeholder.
+- `MarshalText()` returns the placeholder. As a result, embedding a secret
+  type in a struct that goes through `encoding/json` writes the placeholder,
+  not the secret. Persisting a secret therefore needs an explicit encoding.
+- There is NO `UnmarshalText`.
+- `Base64Secret() string` returns the real encoding (`Hex()` for the two IDs
+  below). Its doc comment carries the same WARNING as in `keys.go`.
+- A `Parse...` function never includes its input in an error.
+- `IsZero() bool`.
+
+The following are secrets and MUST use this pattern:
+
+| Type | What it is |
+|---|---|
+| `tunnel.PrivateKey`, `tunnel.PresharedKey` | already exist |
+| `pairing.InviteSecret` (16 bytes) | root secret of an invite |
+| `pairing.PairingKey` (32) | AEAD key for pairing messages |
+| `pairing.SecretShare` (32) | each side's ephemeral X25519 private key for one exchange (§2.1). Its public half, `pairing.KeyShare`, is not secret and prints as base64 |
+| `pairing.PairSecret` (32) | per-pairing root secret |
+| `pairing.EndpointKey` (32) | AEAD key for one direction of endpoint blobs |
+| `pairing.MailboxID`, `pairing.PairID` (32) | bearer tokens at the rendezvous. Placeholders are `"(mailbox id)"` and `"(pair id)"`. The explicit accessor is `Hex() string`, not `Base64Secret` |
+| `pairing.Invite` | the whole invite contains the secret. `SecretString()` is the explicit accessor (§3) |
+| `state.InviteSecret`, `state.SecretShare`, `state.PairSecret` | the mirrors in §0.2 |
+
+The rendezvous server never decodes IDs into these types. It keeps them as
+`[32]byte` map keys and MUST NOT log them.
+
+### 0.4 Errors that cross the network
+
+- Go's `*url.Error` embeds the full request URL, and our URLs contain
+  `mailbox_id` and `pair_id`. The rendezvous client MUST unwrap
+  `*url.Error` and report only `op`, `host` and the inner error, for example
+  `rendezvous backupwithfriends.com: get mailbox: context deadline exceeded`.
+  Add a test that the error string of a failed request contains no 64-hex-
+  character run.
+- Error messages from the server and from our own packages never contain IDs,
+  keys, invite strings or blob contents.
+
+### 0.5 Logging
+
+Use `log/slog` everywhere and pass a `*slog.Logger` in config; nil means
+discard. Never log: invite strings, `invite_secret`, `mailbox_id`,
+`pair_id`, any key, secret share or pair secret, blob or message bytes, or
+rendezvous request paths. The daemon may log partner display names, partner
+public keys, tunnel addresses and UDP endpoint addresses, because these are
+the user's own logs about their own pairings. The rendezvous server logs no
+client IPs and no paths at all (§6.8).
+
+---
+
+## 1. Constants
+
+Put each constant in the package listed. Other packages copy the value and
+add a comment naming the source, so that no extra imports are needed.
+
+| Name | Value | Package |
+|---|---|---|
+| `pairing.InvitePrefix` | `"bwf1:"` | pairing |
+| `pairing.InviteSecretSize` | 16 | pairing |
+| `pairing.InviteTTL` | 24 h | pairing |
+| `pairing.DefaultRendezvousPort` | 443 | pairing |
+| `pairing.DefaultRendezvousHost` | `"backupwithfriends.com"` | pairing |
+| `pairing.ProtoVersions` | `[]int{1}` | pairing |
+| `pairing.MaxMessageSize` | 4096 (sealed size) | pairing |
+| `pairing.MaxBlobSize` | 1024 (sealed size) | pairing |
+| `pairing.MaxCandidates` | 8 | pairing |
+| `pairing.VerificationWords` | 6 | pairing |
+| `rendezvous.APIVersions` | `[]int{1}` | rendezvous |
+| `rendezvous.DefaultEchoPorts` | 41821, 41822 | rendezvous |
+| `rendezvous.MaxMailboxBody` | 4096 | rendezvous |
+| `rendezvous.MaxEndpointBody` | 1024 | rendezvous |
+| `rendezvous.MailboxTTL` | 24 h | rendezvous |
+| `rendezvous.EndpointTTL` | 30 days (720 h) | rendezvous |
+| `rendezvous.MaxWait` | 60 s | rendezvous |
+| `control.Port` | 8001 | control |
+| `control.Versions` | `[]int{1}` | control |
+| storage port (M4) | 8000 | storage |
+| `state.SchemaVersion` | 1 | state |
+| `state.DefaultUDPPort` | 41820 | state |
+| `state.DefaultForwarderBind` | `"127.0.0.1"` | state |
+| `state.FirstForwarderPort` | 8431 | state |
+| `state.DefaultRendezvous` | `"backupwithfriends.com"` | state |
+| `daemon.ConnectCheckTimeout` | 90 s | daemon |
+| `daemon.TunnelUpWindow` | 180 s (a handshake within this means "up") | daemon |
+| `daemon.PublishInterval` | 10 min | daemon |
+| fetch interval while the tunnel is up (`upFetchInterval`, unexported) | 10 min (= `PublishInterval`, §12.5) | daemon |
+| unconfirmed acceptor pairing removed after (`unconfirmedGiveUp`, unexported) | 48 h (§12.3) | daemon |
+| cancel's final read of slot b (`cancelReadTimeout`, unexported) | 10 s (§12.2) | daemon |
+| rendezvous defaults: `MaxBytesPerClient`, `MaxWaitersPerNet`, `MaxConnsPerClient`, `MaxConns` | 4 MiB, 64, 64, 20000 (§6.5, §7.4) | rendezvous (`Config`) |
+| rendezvous memory charges (unexported) | 512 + `cap(body)` per item, 256 per tombstone, 24 KiB per long poll (§6.5) | rendezvous |
+| rendezvous `IdleTimeout` | 30 s (§7.4) | rendezvous (`HTTPServer`) |
+| web UI port (M6) | 8420 | web |
+
+---
+
+## 2. Key schedule
+
+### 2.1 HKDF
+
+Every derivation is a single call:
+
+```go
+k, err := hkdf.Key(sha256.New, ikm, nil /* salt */, info, 32)   // crypto/hkdf
+```
+
+- **Salt: none** (nil). RFC 5869 then uses a string of zero bytes as long as
+  the hash output. The input keying material is uniformly random or an
+  X25519 output in every case (invite secret, the DH of the key shares,
+  pair secret), so a salt adds nothing.
+  Separation between outputs comes from the distinct `info` strings.
+- Each output is its own `hkdf.Key` call with its own `info`. Outputs are
+  NOT slices of one long expansion.
+- The `info` strings are ASCII and are written here exactly. The `-v1` is
+  part of the string.
+- The only possible error from `hkdf.Key` is for an over-long output, which
+  cannot happen with these lengths. Wrap it in a panic with a fixed message,
+  as `tunnel.PrivateKey.PublicKey` does.
+
+| Output | IKM | info | Length | Encoding where it leaves the box |
+|---|---|---|---|---|
+| `mailbox_id` | `invite_secret` (16) | `bwf-mailbox-id-v1` | 32 | hex, in rendezvous URL paths |
+| `pairing_key` | `invite_secret` | `bwf-pairing-key-v1` | 32 | never leaves the box |
+| `pair_secret` | `X25519(own secret_share, partner key_share) \|\| key_share_a \|\| key_share_b` (96) | `bwf-pair-v1` | 32 | never leaves the box |
+| `pair_id` | `pair_secret` | `bwf-pair-id-v1` | 32 | hex, in rendezvous URL paths |
+| `endpoint_key_a_to_b` | `pair_secret` | `bwf-endpoint-key-a-to-b-v1` | 32 | never |
+| `endpoint_key_b_to_a` | `pair_secret` | `bwf-endpoint-key-b-to-a-v1` | 32 | never |
+| `wg_psk` | `pair_secret` | `bwf-wg-psk-v1` | 32 | handed to wireguard-go as the peer's preshared key |
+| verification bytes | `lo \|\| hi` (64), see §2.2 | `bwf-verify-v1` | 6 | words, shown to users |
+
+**Key shares.** Each box makes a fresh `secret_share` (32 random bytes, used
+as an X25519 private key, RFC 7748) for each invite or accept, and sends
+only its public half, `key_share = X25519(secret_share, 9)`, in its pairing
+message (§4.2). The X25519 output is the same on both sides, and
+`key_share_a` is always slot a's key share, whichever side computes it, so
+both sides get the same `pair_secret`. An X25519 output of all zeros (the
+partner sent a low-order point) is rejected (`crypto/ecdh` does this) and
+fails the pairing with `ErrInvalidMessage`. Use `crypto/ecdh`'s `X25519()`;
+there is no hand-written curve code.
+
+Why a Diffie-Hellman step: the pairing messages are sealed with
+`pairing_key`, which anyone holding the invite string can derive, and the
+mailbox can be read by anyone who knows `mailbox_id`. If the pair secret
+were made from values carried in those messages, someone who only *reads*
+the invite string (and long-polls the mailbox next to the inviter) would
+learn `pair_id`, both endpoint keys and `wg_psk`, could forge endpoint
+blobs, and would be invisible to both users. With the DH step, such a
+passive invite holder learns only the two public key shares. To learn the
+pair secret it must substitute its own key share, that is, run an active
+man-in-the-middle, which the verification phrase shows (§2.2).
+
+"a to b" means that slot a seals the blob and slot b opens it.
+
+`pair_id` is a bearer token at the rendezvous. It is not the local pairing
+ID used in `<data>/repos/<id>/` (see §9.2). A replace (plan §11) derives a
+new `pair_secret` and therefore a new `pair_id`, while the local ID and the
+repository stay the same.
+
+### 2.2 Verification phrase
+
+Plan §6.2 step 4.
+
+1. Let `pk1` and `pk2` be the two WireGuard public keys (32 bytes each).
+   If they are equal, return an error ("cannot pair a box with itself").
+2. `lo, hi` = the two keys ordered by `bytes.Compare` (lexicographic,
+   unsigned). This makes the phrase independent of order, so both sides get
+   the same words without knowing slots.
+3. `v = hkdf.Key(sha256.New, lo || hi, nil, "bwf-verify-v1", 6)`.
+4. The phrase is `words[v[0]] + " " + words[v[1]] + ... + " " + words[v[5]]`:
+   six words, lowercase, separated by single ASCII spaces.
+
+**Why six words, and what they do not stop.** The phrase only helps against
+someone who can read *and replace* the invite string, and who then runs a
+man-in-the-middle pairing with both sides. The acceptor reads slot a before
+writing slot b (§12), so the attacker must fix the key it shows the acceptor
+before it learns the acceptor's key. Toward the inviter, though, the
+attacker plays the acceptor and moves last: it has seen the inviter's key,
+its own key toward the acceptor, and the acceptor's key before it picks the
+key it shows the inviter. Matching the two phrases is therefore a
+second-preimage search over the phrase bits, which the attacker must finish
+within the invite's 24 hours and before the acceptor gives up waiting.
+
+The cost is one X25519 key generation per guess: about 2^32 guesses for
+four words and 2^48 for six. 2^48 full scalar multiplications are tens of
+thousands of CPU-days, so six words rule out a casual or single-machine
+attacker. They do **not** rule out a well-funded one: renting that many
+cores for a day is possible, and incremental key generation (adding a fixed
+point to the previous key, as vanity-key tools do) or GPUs are much faster
+than full scalar multiplications. We have not measured those. So the
+phrase raises the cost of the attack from nothing to "large and
+deliberate", but it is not a guarantee, and contracts and docs must not call
+it one. Closing the gap needs a commit-then-reveal step (the acceptor first
+posts a hash of its key, so no party picks its key after seeing all the
+others), which costs another mailbox round and a protocol change; it is
+recorded as a possible later improvement (DECISIONS.md). The phrase stays
+informational, not blocking (plan §6.2).
+
+### 2.3 Word list
+
+The list is `internal/pairing/wordlist.txt`, embedded with `//go:embed`.
+Licence concerns rule out copying an existing list, so E2 writes it. The rules:
+
+- Exactly 256 lines. Each line is one word followed by `\n`, including the
+  last. No blank lines, no comments, no carriage returns.
+- Each word is 3 to 7 ASCII lowercase letters `a`-`z`.
+- Common, concrete, easy-to-spell English words. No homophone pairs (for
+  example not both "sea" and "see"), no offensive words, no word that is a
+  prefix of another word in the list, and no two words that share their
+  first four letters. The four-letter rule keeps the words apart when read
+  aloud.
+- Sorted alphabetically, so that review is easy.
+- Line `i` (0-based) is the word for byte value `i`.
+
+The list is part of the protocol: both users compare words computed on two
+boxes. A test MUST pin the SHA-256 of the file, so that any edit fails the
+test and is a deliberate protocol change. A test MUST also check every rule
+above. `docs/protocol.md` will publish the final list's SHA-256.
+
+---
+
+## 3. Invite string
+
+### 3.1 Grammar
+
+```
+invite      = "bwf1:" secret "@" host [ ":" port ]
+secret      = 26 * b32char          ; base32 of the 16-byte invite_secret
+b32char     = ALPHA / "2"-"7"       ; RFC 4648 §6 alphabet, no padding
+host        = dns-name / ipv4 / "[" ipv6 "]"
+port        = 1*5DIGIT              ; 1..65535, default 443
+```
+
+- Base32 uses the standard alphabet (`A-Z2-7`) from RFC 4648 §6 with no
+  padding: `base32.StdEncoding.WithPadding(base32.NoPadding)`. 16 bytes give
+  26 characters, and the last character holds 3 data bits and 2 zero bits.
+- **Output form:** the whole string is lowercase. `:443` is omitted. IPv6
+  hosts are always bracketed. Example (test vector §16):
+  `bwf1:aaaqeayeaudaocajbifqydiob4@backupwithfriends.com`.
+- `dns-name`: 1 to 253 characters after the trailing dot is removed. It is
+  made of dot-separated labels of 1 to 63 characters from `[a-z0-9-]`, and a
+  label does not start or end with `-`. Single labels such as `localhost`
+  are allowed. Non-ASCII names must be given in punycode. A name that parses
+  as an IPv4 address is treated as IPv4.
+- An IPv6 literal MUST be bracketed, with or without a port. Zones
+  (`%eth0`) are rejected.
+
+### 3.2 Parsing (`pairing.ParseInvite`)
+
+Be lenient about what chat apps do to text, strict about everything else:
+
+1. Remove every rune for which `unicode.IsSpace` is true, plus U+200B, U+200C,
+   U+200D, U+2060 and U+FEFF, anywhere in the string. Chat apps wrap long
+   lines and insert zero-width characters.
+2. Match the prefix case-insensitively. Then:
+   - `bwf1:` continues.
+   - `bwf<digits>:` with other digits returns `*InviteVersionError{Got: n}`,
+     whose message is: `this invite uses invite format N, but this version of
+     bwf understands format 1; update bwf on this box` (or "...the box that
+     made the invite..." when N < 1, which cannot happen today).
+   - Anything else returns `ErrNotInvite` ("this is not a bwf invite; it
+     should start with bwf1:").
+3. Split at the first `@`. A missing `@` or an empty host returns
+   `ErrInvalidInvite`.
+4. Secret: uppercase it. It must be exactly 26 characters and decode with the
+   no-padding encoding. It must also be **canonical**: re-encoding the 16
+   bytes gives the same 26 characters. Go's base32 has no strict mode, so
+   without this check four different strings would decode to the same
+   secret. A failure returns `ErrInvalidInvite`. No error ever includes the
+   secret part. The digits 0, 1 and 8 are not in the alphabet; the error for
+   them is the same, and no mapping is attempted.
+5. Host: lowercase it, strip one trailing `.`, and parse as in §3.1. As
+   built, errors do **not** name the host: every `ParseInvite` error wraps
+   `ErrInvalidInvite` with a fixed reason, so no odd input can leak the
+   secret into an error.
+6. Port: a decimal number from 1 to 65535 with no sign and no leading zero.
+   The default is 443.
+
+`ParseInvite(inv.SecretString())` MUST return `inv`, and `SecretString` of a
+parsed invite MUST be the canonical lowercase form (round-trip tests).
+
+Edge cases settled while building (M2):
+
+- `bwf:`, `bwf01:` (leading zero) and format numbers longer than 9 digits
+  are `ErrNotInvite`. Only `bwf<1-9 digits, no leading zero>:` gives
+  `InviteVersionError`.
+- After the prefix only ASCII is accepted, and case folding is ASCII-only
+  (so U+017F and the Kelvin sign cannot pass as letters).
+- Hosts (`ParseInvite` and `NewInvite`): the unspecified and multicast
+  addresses are rejected; a DNS name whose last label is all digits
+  (`1.2.3`) is rejected, because resolvers may read it as IPv4; IPv6 hosts
+  are stored in `netip` canonical form.
+- `NewInvite` errors are plain `pairing: cannot make an invite ...` errors
+  (they may name the configured host) and do not wrap `ErrInvalidInvite`.
+
+### 3.3 Scheme: https, with one exception
+
+An invite never carries a URL scheme. The rendezvous is reached over
+`https://host:port`, except in this case, which exists only for tests and
+self-hosting on a trusted LAN:
+
+> A box uses plain `http://host:port` for an invite host only if its own
+> configured rendezvous (the `--rendezvous` flag, the `BWF_RENDEZVOUS`
+> variable or the `rendezvous` setting) is exactly `http://<same host>:<same
+> port>`.
+
+When a box is configured with `http://host:port`, its invites say
+`@host:port`. The decision is made when the invite is accepted. The result is
+stored in the pairing (`state.Pairing.Rendezvous`, §9.2) as either
+`host[:port]` or `http://host:port`. `rendezvous.ParseAddress` (§7.2) parses
+that stored form.
+
+### 3.4 Pair and replace invites
+
+Pair and replace invites have the same format. The kind is inside the
+encrypted slot a message (`kind: "pair"` or `"replace"`, §4.2), so the string
+does not tell an attacker which it is. This matches plan §11, step 2:
+"produces an invite string of `kind: "replace"`".
+
+The inviter links a replace invite to an existing pairing locally: its
+`state.PendingInvite` has `Kind: "replace"` and `ReplacesPairingID: <local
+pairing id>` (§9.2). Nothing on the wire names the old pairing. When slot b
+arrives, the inviter checks that the acceptor also sent `kind: "replace"`
+and then rewrites that pairing (§12.4).
+
+---
+
+## 4. Pairing message
+
+### 4.1 Envelope
+
+The rendezvous stores the sealed message as the body of
+`PUT /v1/mailbox/{mailbox_id}/{slot}`:
+
+```
+body = format (1 byte, 0x01) || nonce (24 bytes) || ciphertext-with-tag (len(plaintext) + 16)
+```
+
+- AEAD: XChaCha20-Poly1305 (`chacha20poly1305.NewX(pairing_key)`).
+- The nonce comes from `crypto/rand`, fresh for every seal.
+- Associated data is 50 bytes in this fixed layout. It is not a formatted
+  string:
+
+  ```
+  ad = "bwf-pairing-msg"   (15 ASCII bytes)
+    || 0x00
+    || format              (1 byte, 0x01, the same as body[0])
+    || slot                (1 byte, 'a' = 0x61 or 'b' = 0x62: the slot this message is written to)
+    || mailbox_id          (32 raw bytes)
+  ```
+
+  The slot binding means a message cannot be reflected into the other slot.
+  The mailbox binding means a message cannot be replayed into another
+  mailbox. The label separates pairing messages from endpoint blobs.
+- `len(body)` MUST be at most 4096 (`MaxMessageSize`), so the plaintext is
+  at most 4055 bytes. `SealMessage` returns `ErrTooLarge` beyond that.
+- Opening: if `len(body) < 41` the result is `ErrMalformed`. If
+  `body[0] != 0x01` the result is `ErrUnsupportedFormat`, whose message is
+  "pairing message format N is not supported by this version of bwf
+  (supports 1)". If authentication fails the result is `ErrDecrypt`, with the
+  message "could not decrypt the partner's pairing message (the invite is
+  wrong, or the message was altered)". A body over 4096 bytes is
+  `ErrTooLarge`. Format errors wrap `ErrUnsupportedFormat` and validation
+  errors wrap `ErrInvalidMessage` ("invalid pairing message: invalid
+  <field>", never a value), so callers test with `errors.Is`.
+- Decoding uses `json.Unmarshal`: unknown fields are ignored, trailing
+  bytes are rejected, numbers must be plain non-negative integers, and a
+  missing or `null` required field is rejected. An all-zero
+  `key_share` is rejected. Display names are trimmed with
+  `strings.TrimSpace` on seal and open, and invalid UTF-8 is rejected.
+- There is no padding. The rendezvous therefore sees the message length,
+  which depends mainly on the display name. This is acceptable.
+
+### 4.2 Plaintext
+
+UTF-8 JSON object. The sender writes the fields in this order. The receiver
+ignores unknown fields, which is how later versions add fields.
+
+| Field | JSON type | Rules |
+|---|---|---|
+| `kind` | string | `"pair"` or `"replace"` |
+| `wg_public_key` | string | base64 of 32 bytes; not all zeros |
+| `display_name` | string | see below |
+| `offered_quota` | number | bytes this side will store for the other; integer from 0 to 2^53-1 |
+| `proto_versions` | array of numbers | 1 to 16 integers, each from 1 to 65535 |
+| `key_share` | string | base64 of the sender's 32-byte X25519 public key share (§2.1); not all zeros. The private `secret_share` it comes from is never sent |
+| `software` | string | 1 to 64 bytes of printable ASCII (0x20 to 0x7E), for example `bwf/0.1.0` |
+
+Display name rules apply both when sending (reject) and when receiving
+(reject the message with `ErrInvalidMessage`):
+
+- Measured after `strings.TrimSpace`, it is 1 to 64 Unicode code points.
+- It contains no rune for which `unicode.IsControl` is true, and none of
+  U+061C, U+200E, U+200F, U+2028, U+2029, U+202A to U+202E, or U+2066 to
+  U+2069 (bidirectional controls and line separators). This protects
+  terminals and the web UI from a hostile partner name.
+
+A zero `offered_quota` is valid: the side stores nothing and gets backup
+space only. `ErrInvalidMessage` errors name the field ("invalid
+display_name") but never echo a value.
+
+### 4.3 Version negotiation (`proto_versions`)
+
+`proto_versions` lists the **pair protocol** versions a box supports. A pair
+protocol version fixes the key schedule after pairing (§2.1, pair_secret and
+below) and the endpoint blob format (§5). The control API has its own
+negotiation in `hello` (§10). This box supports `pairing.ProtoVersions =
+[1]`.
+
+```go
+// NegotiateVersion returns the highest version present in both lists.
+func NegotiateVersion(ours, theirs []int) (int, error)   // error is *VersionError
+```
+
+```go
+type VersionError struct {
+    Protocol string // "pair protocol", "control API", "rendezvous API"
+    Ours     []int
+    Theirs   []int
+}
+// Error, for example:
+// "no common pair protocol version: this box supports [1], the partner's box supports [2]; update the older box"
+```
+
+The same type is used by `control` and `rendezvous`. Each package defines its
+own copy with this exact message format, because of §0.2. Both sides check
+versions in the flow:
+
+- The acceptor reads slot a first. If there is no common version, it still
+  posts its slot b message, so that the inviter learns the versions and can
+  show the same error. It then fails without storing anything, showing the
+  `VersionError`.
+- The inviter, on reading slot b, computes the negotiation and, if it fails,
+  shows the error, deletes the mailbox and drops the pending invite.
+
+The agreed version is stored per pairing (`ProtoVersion`).
+
+---
+
+## 5. Endpoint blob
+
+### 5.1 Plaintext
+
+```json
+{"candidates":[{"addr":"198.51.100.7:41820","source":"observed"}],"timestamp":1764790000,"counter":1764790000123}
+```
+
+| Field | Type | Rules |
+|---|---|---|
+| `candidates` | array | 0 to 8 (`MaxCandidates`) entries |
+| `candidates[].addr` | string | `host:port` (IPv6 hosts bracketed). For `observed` and `portmap` the host MUST be an IP literal (`netip.ParseAddrPort`; not unspecified, not multicast, port not 0, no zone). IPv4-mapped IPv6 is **rejected** for every source, so the writer MUST `Unmap()` addresses from dual-stack sockets. For `manual` it may be a DNS name (plan §7.2, dynamic DNS), in any letter case with one optional trailing dot; it is returned as written, and the receiver lowercases it before resolving |
+| `candidates[].source` | string | `"manual"`, `"observed"` or `"portmap"` |
+| `timestamp` | number | Unix seconds when sealed; informational only, but **required**: `Validate` rejects values before 1970 or above 2^53-1, including a zero `time.Time`, so the writer always sets it |
+| `counter` | number | integer from 1 to 2^53-1; see §5.3 |
+
+Unknown fields are ignored. An empty `candidates` list is valid: it says "I
+am alive but know no address".
+
+**Resolving manual names:** the receiving side resolves a DNS name (A and
+AAAA, `net.DefaultResolver.LookupNetIP`) each time it builds a candidate set
+(§13.3). The sender does not resolve its own name, because the partner may
+see different DNS than the sender does.
+
+### 5.2 Envelope
+
+```
+body = format (1 byte, 0x01) || nonce (24) || ciphertext-with-tag
+key  = endpoint_key_a_to_b when slot a writes, endpoint_key_b_to_a when slot b writes
+ad   = "bwf-endpoint-blob"   (17 ASCII bytes)
+    || 0x00
+    || format                (0x01)
+    || writer slot           ('a' or 'b')
+    || pair_id               (32 raw bytes)
+```
+
+`ad` is 52 bytes. The sealed `len(body)` is at most 1024 (`MaxBlobSize`), so
+the plaintext is at most 983 bytes. Eight bracketed IPv6 candidates fit with
+room to spare. The opening errors are the same as in §4.1.
+
+### 5.3 Counter and replay rule
+
+- **Writer:** `counter = max(our_last_counter + 1, now_unix_milliseconds)`.
+  Persist the new value in state (`OurBlobCounter`) **before** the PUT.
+  Using the clock as a floor means that restoring an old state file does not
+  make the partner reject our blobs for ever.
+- **Reader**, with `last = PartnerBlobCounter` from state:
+  - `counter > last`: accept, use the candidates, and persist `counter`.
+  - `counter == last`: the blob is the one we already accepted. This is not
+    an error, and nothing is persisted. If the pairing manager has **no
+    candidate set installed in memory** (for example right after a daemon
+    restart), it still uses these candidates. Otherwise it ignores the
+    blob.
+  - `counter < last`: a replay or a rollback. Reject it with
+    `ErrReplay`, log once per distinct counter value, and keep the current
+    candidates.
+
+What this does and does not stop. The rule rejects any blob **older than
+the last one this box accepted**. It cannot reject a blob that is older
+than the partner's latest but newer than our last accepted one: the
+rendezvous could keep such a blob and serve it later instead of the latest
+(an address list that is out of date). To keep that window short, the
+pairing manager fetches the partner's blob every 10 minutes even while the
+tunnel is up (installing nothing), so the stored counter stays close to the
+partner's latest. Like withholding or delaying blobs, which the rendezvous
+can always do, this affects only availability: WireGuard still
+authenticates every packet. The receiver does not check the `timestamp` for
+freshness (the two clocks may differ), and does not reject counters far in
+the future: a single blob with a huge counter would lock out every later
+genuine blob, but only the partner can seal a blob (the endpoint keys come
+from the pair secret, §2.1), and a partner can stop answering anyway.
+
+`pairing.CheckCounter(last, got uint64) error` returns nil, `ErrUnchanged` or
+`ErrReplay`. `NextCounter` treats a clock before 1970 as 0 and does not cap
+its result (a value above 2^53-1 fails `Validate` at seal time). Blob
+decrypt failures wrap `ErrDecrypt` with the text "could not decrypt the
+partner's endpoint blob (the keys are wrong, or the endpoint blob was
+altered)"; a body over 1024 bytes is `ErrTooLarge`. The caller handles `ErrUnchanged` as described above. A replace resets both counters to 0, because the keys change.
+
+---
+
+## 6. Rendezvous HTTP API (version 1)
+
+The base URL is `https://host[:port]` (or `http://` under §3.3). Every path
+starts with `/v1/`. IDs in paths are exactly 64 lowercase hex characters.
+Anything else (uppercase too) gets `400 bad_request`. A slot is exactly `a`
+or `b`.
+
+### 6.1 Common rules
+
+- Request bodies for PUT are raw bytes (`Content-Type:
+  application/octet-stream`; the server does not check this header). The
+  server reads at most limit+1 bytes (`http.MaxBytesReader`) and answers 413
+  when the body is bigger than the limit. An empty body gets 400.
+- Every response carries `Cache-Control: no-store` and
+  `X-Content-Type-Options: nosniff`.
+- A successful GET of a blob returns `200`, `Content-Type:
+  application/octet-stream`, and the exact bytes stored.
+- Every error response is JSON, `Content-Type: application/json`:
+  `{"error":"<code>","message":"<human text>"}`. Messages never repeat IDs.
+- A 429 or 503 answer carries `Connection: close`, so that a refused client
+  does not keep an idle connection open.
+- Codes and statuses:
+
+| Status | `error` | When |
+|---|---|---|
+| 400 | `bad_request` | malformed ID, slot, `wait`, or empty body |
+| 404 | `not_found` | the blob is not there (now, or when the long poll ends) |
+| 404 | `unknown_api` | path or version not served |
+| 405 | `method_not_allowed` | wrong method (sets `Allow`) |
+| 409 | `conflict` | the mailbox slot was already written with different bytes |
+| 410 | `gone` | the mailbox was deleted (tombstone, §6.2) |
+| 413 | `too_large` | the body is over the limit |
+| 429 | `rate_limited` | rate, concurrency or per-client storage limit hit; `Retry-After: <seconds>` |
+| 500 | `internal` | a recovered handler panic (§6.8) |
+| 503 | `unavailable` | memory cap reached, or any request after `Close`; `Retry-After: 60` |
+
+### 6.2 Mailbox
+
+`PUT /v1/mailbox/{mailbox_id}/{slot}`, with a body of 1 to 4096 bytes:
+
+- If the slot is empty: store the body and answer `201 Created`. The first
+  write to a mailbox creates it, with `expires = now + 24h`. Later writes do
+  not extend that.
+- If the slot already holds **identical** bytes: `200 OK`. This makes a
+  retried PUT idempotent, which the crash recovery in §12 relies on.
+- If the slot holds different bytes: `409 conflict`. Slots are write-once.
+- If the mailbox is tombstoned: `410 gone`.
+
+`GET /v1/mailbox/{mailbox_id}/{slot}?wait=N`:
+
+- `wait` is an optional decimal integer number of seconds. It defaults to 0
+  and values above 60 are clamped to 60. A negative or non-integer value
+  gets 400.
+- If the slot is present, return 200 with the body at once.
+- If the mailbox is tombstoned, return 410 at once.
+- Otherwise wait up to N seconds. If the slot is written, return 200 at once
+  with the body. If the mailbox is deleted, return 410. On timeout return
+  404. On server shutdown return 503. The server may end a wait early, and
+  clients loop.
+- On a mailbox that does not exist, the server answers 404 at once, even
+  with `wait`: a long poll is held only on a mailbox that exists. The
+  inviter writes slot a before it waits for slot b, so nobody needs to wait
+  on a missing mailbox, and refusing it keeps idle clients from occupying
+  the waiter caps (§6.5) for free. (Before this rule, 625 addresses could
+  hold all 10000 waiter slots with 16 waits each, at no storage cost.)
+
+`DELETE /v1/mailbox/{mailbox_id}`:
+
+- Always answers `204 No Content`, whether or not the mailbox existed, so it
+  is idempotent.
+- If the mailbox exists, removes both slots and leaves a **tombstone**
+  until the mailbox's original expiry. If it does not exist, nothing is
+  created. Otherwise random-ID DELETEs, which are always served, could grow
+  memory past the cap. While the tombstone
+  exists, GET and PUT return 410. This gives an acceptor who pastes a used
+  invite a clear "already used" error, instead of a wait that never ends. It
+  also enforces single use at the server. Waiters on that mailbox wake with
+  410.
+
+### 6.3 Endpoints
+
+`PUT /v1/endpoints/{pair_id}/{slot}`, with a body of 1 to 1024 bytes:
+overwrite allowed. It answers `204 No Content` and sets `expires = now + 30
+days`. An entry counts against the storage quota of its last writer (§6.5);
+it may be refused with 429 (quota) or 503 (the endpoint share of the memory
+cap is full).
+
+`GET /v1/endpoints/{pair_id}/{slot}`: `200` with the body, or `404`. There is
+no long poll, and `wait` is ignored.
+
+There is no DELETE for endpoints in v1. Entries expire. Unpairing (M7) may
+add one later as `DELETE /v1/endpoints/{pair_id}`.
+
+### 6.4 Info
+
+`GET /v1/info` returns `200`, `Content-Type: application/json`:
+
+```json
+{
+  "software": "bwf-rendezvous",
+  "version": "0.1.0",
+  "api_versions": [1],
+  "echo_ports": [41821, 41822],
+  "limits": {
+    "mailbox_bytes": 4096,
+    "endpoint_bytes": 1024,
+    "max_wait_seconds": 60,
+    "mailbox_ttl_seconds": 86400,
+    "endpoint_ttl_seconds": 2592000
+  }
+}
+```
+
+`echo_ports` are the ports clients should probe: `Config.AdvertiseEchoPorts`
+if set (for Docker or NAT port mapping), otherwise the ports actually bound.
+`/v1/info` is the permanent discovery endpoint. Later API versions MUST keep
+serving it at this path, with `api_versions` listing what they support.
+Clients check that `1` is in `api_versions` and otherwise fail with the
+`VersionError` message ("no common rendezvous API version: this box supports
+[1], the rendezvous at HOST supports [2]").
+
+### 6.5 Expiry, memory cap, concurrency
+
+- A sweeper runs every minute and removes expired mailboxes, tombstones and
+  endpoint entries.
+- **Memory accounting:** the server keeps a running total of
+  - `cap(body) + 512` per stored mailbox slot or endpoint entry,
+  - `256` per tombstone,
+  - `24 KiB` per parked long poll (two goroutines and the connection's
+    buffers).
+
+  These are upper bounds on the real heap cost (map entry, struct, slice
+  header and allocator rounding): `TestMemoryChargesCoverHeap` measures
+  them (about 175 bytes for a 1-byte endpoint entry, 210 for a mailbox slot,
+  207 for a tombstone); a review measured about 22 KB for a parked long poll
+  over real TCP. A stored body is copied to exactly its own length first,
+  because `io.ReadAll` returns a slice backed by at least 512 bytes. If a
+  write or a new long poll would push the total past
+  `Config.MaxMemoryBytes` (default 256 MiB), refuse it with `503
+  unavailable` and `Retry-After: 60`. Reads that are not long polls, and
+  DELETEs, are always served. The rate-limiter tables (about 84 bytes per
+  tracked client, at most `MaxTrackedClients` per limiter, so about 8 MiB
+  each) and open connections (bounded by `LimitListener`, §7.4) are outside
+  this total.
+- **Endpoint share:** endpoint entries may use at most 3/4 of
+  `MaxMemoryBytes`. Endpoint entries live for 30 days, so without this
+  someone who filled the store with them would block every new pairing for
+  a month; the remaining quarter is kept for mailboxes and long polls.
+- **Per-client storage quota:** the bytes charged for stored mailbox slots
+  and endpoint entries are also counted per writer, keyed by the IPv4
+  address or the IPv6 /48 (a site is often given a whole /48, so /64s alone
+  would be easy to multiply). A write that would take one key past
+  `MaxBytesPerClient` (default 4 MiB, about 2700 full endpoint entries) gets
+  `429 rate_limited` with `Retry-After: 600`. An endpoint entry belongs to
+  whoever wrote it last (boxes change addresses), so an overwrite moves it
+  between quotas; overwriting one's own entry is not counted twice.
+  Tombstones and long polls are not counted per client.
+- **Long polls:** at most `MaxWaitersPerIP` (default 16) per IPv4 address or
+  IPv6 /64, `MaxWaitersPerNet` (default 64) per IPv6 /48 (for IPv4 the same
+  key as the per-IP cap), and `MaxWaitersTotal` (default 10000) parked at
+  once. Beyond that answer `429` with `Retry-After: 5`.
+
+### 6.6 Clients behind a proxy
+
+`Config.TrustedProxies []netip.Prefix`. If the connection's remote address is
+inside one of these prefixes, the client IP is the right-most address in
+`X-Forwarded-For` that is not itself trusted. Otherwise the client IP is the
+TCP remote address, and the header is ignored. The default is empty, which
+trusts nobody.
+
+### 6.7 Rate limiting
+
+A token bucket per client key. The key is the IPv4 address (/32), or for
+IPv6 the /64 prefix. The bucket uses `float64` tokens and is refilled lazily
+from `time.Since(last)` on each request, so no timers are needed.
+
+- HTTP: `RatePerSecond` (default 5) and `RateBurst` (default 60). Every
+  request costs 1 token. A request that finds less than 1 token gets `429`
+  with `Retry-After` equal to the seconds until 1 token is available,
+  rounded up and at least 1.
+- UDP echo: a separate limiter with `EchoRatePerSecond` (default 10) and
+  `EchoRateBurst` (default 20). Over the limit the request is dropped
+  silently.
+- The bucket map is bounded (`MaxTrackedClients`, default 100000 per
+  limiter). A sweeper removes buckets that have refilled completely (it
+  runs every minute; such a bucket behaves exactly like a new one). When
+  the map is full, a request from a new key first evicts every refilled
+  bucket (a scan at most once a second); if the map is still full, the key
+  shares one **overflow bucket** 100 times the size and rate of a normal
+  one (500 requests/s, burst 6000 for HTTP; 1000 packets/s, burst 2000 for
+  the echo). This fails open, but bounded. It used to fail closed, which
+  let anyone who filled the table lock new clients out: UDP source
+  addresses can be spoofed, so filling the echo table took about 100000
+  packets a minute, and every new box's probes were then dropped. Failing
+  closed bought nothing against amplification, because an echo answer is
+  never larger than its request and each key keeps its own limit.
+- `RatePerSecond < 0` (or `EchoRatePerSecond < 0`) disables that limiter.
+  Tests use this, because two daemons on 127.0.0.1 share one key.
+
+### 6.8 Logging policy (server)
+
+- **Logged:** startup (version, listen addresses, echo ports, TLS mode, and
+  the limits), shutdown, and one aggregate line per hour: counts of
+  mailboxes, tombstones, endpoint entries, parked waiters, bytes accounted,
+  and HTTP and UDP requests refused by rate limit, by concurrency limit, by
+  memory cap and by the per-client storage quota, and connections closed by
+  `LimitListener`.
+- **Never logged:** request paths, IDs, client IPs, user agents, bodies.
+- `http.Server.ErrorLog` MUST be set to a logger that discards, or one that
+  keeps only a fixed category string. The standard library's default prints
+  lines such as "http: TLS handshake error from 203.0.113.9:51234", which
+  contain client IPs.
+- A panic in a handler is recovered, answered with 500 `internal`, and
+  logged as "panic in HTTP handler" with the panic's type and the
+  function/file:line of each frame only. Neither the panic value nor a
+  full traceback is logged, because tracebacks print argument values and
+  an ID passed by value could appear.
+- As built, `Server.HTTPServer()` sets an `ErrorLog` that reduces every
+  standard-library line to a fixed category (`tls_handshake`, `accept`,
+  `panic`, `other`), logged at debug level.
+- There is no opt-in for path logging: paths are bearer tokens.
+
+---
+
+## 7. Rendezvous Go API (`internal/rendezvous`, E1)
+
+### 7.1 Server
+
+```go
+package rendezvous
+
+// Config configures a Server. The zero value of every field means its default.
+type Config struct {
+    Version            string          // reported by /v1/info; "" means "unknown"
+    EchoAddrs          []string        // exactly 0 or 2 UDP listen addresses, default [":41821", ":41822"]; ":0" picks a port (tests)
+    AdvertiseEchoPorts []uint16        // override for /v1/info echo_ports (0 or 2 entries)
+    MaxMemoryBytes     int64           // default 256 << 20
+    MaxBytesPerClient  int64           // stored bytes per IPv4 address or IPv6 /48; default 4 << 20 (§6.5)
+    MaxWaitersPerIP    int             // per IPv4 address or IPv6 /64; default 16
+    MaxWaitersPerNet   int             // per IPv6 /48; default 64
+    MaxWaitersTotal    int             // default 10000
+    MaxConnsPerClient  int             // LimitListener, per IPv4 address or IPv6 /64; default 64 (§7.4)
+    MaxConns           int             // LimitListener, in total; default 20000
+    RatePerSecond      float64         // HTTP; default 5; < 0 disables
+    RateBurst          int             // default 60
+    EchoRatePerSecond  float64         // UDP; default 10; < 0 disables
+    EchoRateBurst      int             // default 20
+    MaxTrackedClients  int             // per limiter; default 100000
+    TrustedProxies     []netip.Prefix  // §6.6
+    Now                func() time.Time // default time.Now; tests use a fake clock
+    Logger             *slog.Logger    // nil discards
+}
+
+type Server struct{ /* unexported */ }
+
+// NewServer opens the echo sockets (for each EchoAddr: a udp4 and a udp6
+// socket on the same port, like tunnel.SharedBind; a family missing on the
+// host is skipped; a taken port is an error), starts the echo goroutines and
+// the sweeper, and returns a Server ready to serve HTTP.
+// If EchoAddrs is non-nil and empty, no echo is started (HTTP-only tests).
+func NewServer(cfg Config) (*Server, error)
+
+// ServeHTTP implements http.Handler for the whole /v1 API.
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request)
+
+// EchoPorts returns the UDP ports actually bound, in EchoAddrs order.
+func (s *Server) EchoPorts() []uint16
+
+// Close closes the echo sockets, stops the sweeper and wakes every parked
+// long poll with 503. It does not stop an http.Server that uses s; call
+// http.Server.Shutdown first, then Close. Safe to call more than once.
+func (s *Server) Close() error
+```
+
+Additions (M1): `func (s *Server) HTTPServer() *http.Server` returns an
+`http.Server` with the §7.4 timeouts and the §6.8 `ErrorLog`, and
+`func (s *Server) LimitListener(ln net.Listener) net.Listener` wraps a
+listener with the §7.4 connection limits; the command
+and its tests use them (the daemon and e2e tests wrap the handler in
+`httptest.NewServer`). After `Close`, every request (not only long
+polls) gets 503. An `EchoAddr` with an explicit host (`127.0.0.1:0`) opens
+one socket; one with an empty host opens a udp4 and a udp6 socket on the
+same port. The two echo ports must differ. `X-Forwarded-For` headers are
+joined in order and read right to left; an unparseable entry where the
+client should be, or a list of only trusted addresses, falls back to the
+TCP peer.
+
+Storage is in memory: maps keyed by `[32]byte`, guarded by one
+`sync.Mutex`. Wake long polls with a per-mailbox-slot channel that is closed
+on write or delete. Nothing is persisted. Plan §5.2: a restart loses only
+data that boxes publish again.
+
+### 7.2 Client
+
+```go
+// Slot is 'a' (inviter) or 'b' (acceptor). Same values as pairing.Slot.
+type Slot byte
+const (
+    SlotA Slot = 'a'
+    SlotB Slot = 'b'
+)
+
+// Address is where a rendezvous is reached.
+type Address struct {
+    Host      string // DNS name, IPv4 or IPv6 literal (no brackets)
+    Port      uint16 // never 0 after ParseAddress
+    PlainHTTP bool   // http:// instead of https:// (tests and self-hosting only, §3.3)
+}
+
+// ParseAddress accepts "host", "host:port", "[v6]:port", "https://host[:port]"
+// and "http://host[:port]" (a trailing "/" is allowed; any other path is an
+// error). Default port: 443 for https, 80 for http. Host rules as in §3.1.
+func ParseAddress(s string) (Address, error)
+
+// String returns the canonical stored form: "host" or "host:port" for https
+// (port omitted when 443), "http://host:port" for plain HTTP. IPv6 bracketed.
+func (a Address) String() string
+
+// HostPort returns "host[:port]" as written in invites (port omitted when 443).
+func (a Address) HostPort() string
+
+// BaseURL returns "https://host:port" or "http://host:port".
+func (a Address) BaseURL() string
+
+type ClientOptions struct {
+    HTTPClient *http.Client // nil: a client cloned from http.DefaultTransport (proxy from environment, TLS 1.2 minimum)
+    UserAgent  string       // e.g. version.Software(); "" means "bwf"
+}
+
+func NewClient(addr Address, opts ClientOptions) *Client
+
+func (c *Client) Info(ctx context.Context) (Info, error)
+func (c *Client) PutMailbox(ctx context.Context, mailboxID [32]byte, slot Slot, body []byte) error
+// GetMailbox long-polls for up to wait (rounded down to whole seconds and
+// clamped to 60 s; 0 means do not wait). The HTTP request gets its own
+// timeout of wait + 15 s on top of ctx.
+func (c *Client) GetMailbox(ctx context.Context, mailboxID [32]byte, slot Slot, wait time.Duration) ([]byte, error)
+func (c *Client) DeleteMailbox(ctx context.Context, mailboxID [32]byte) error
+func (c *Client) PutEndpoint(ctx context.Context, pairID [32]byte, slot Slot, body []byte) error
+func (c *Client) GetEndpoint(ctx context.Context, pairID [32]byte, slot Slot) ([]byte, error)
+
+type Info struct {
+    Software    string `json:"software"`
+    Version     string `json:"version"`
+    APIVersions []int  `json:"api_versions"`
+    EchoPorts   []uint16 `json:"echo_ports"`
+    Limits      struct {
+        MailboxBytes       int `json:"mailbox_bytes"`
+        EndpointBytes      int `json:"endpoint_bytes"`
+        MaxWaitSeconds     int `json:"max_wait_seconds"`
+        MailboxTTLSeconds  int `json:"mailbox_ttl_seconds"`
+        EndpointTTLSeconds int `json:"endpoint_ttl_seconds"`
+    } `json:"limits"`
+}
+
+// CheckVersion returns a *VersionError if APIVersions does not contain 1.
+func (i Info) CheckVersion(host string) error
+
+// VersionError is this package's copy of the §4.3 type. Protocol is
+// "rendezvous API". Host names the server in the message.
+type VersionError struct{ Protocol, Host string; Ours, Theirs []int }
+
+// Errors. Every non-2xx status maps to one of these; test with errors.Is.
+var (
+    ErrBadRequest  = errors.New("rendezvous: bad request")
+    ErrNotFound    = errors.New("rendezvous: not found")
+    ErrConflict    = errors.New("rendezvous: already written with different content")
+    ErrGone        = errors.New("rendezvous: mailbox deleted")
+    ErrTooLarge    = errors.New("rendezvous: body too large")
+    ErrRateLimited = errors.New("rendezvous: rate limited")
+    ErrUnavailable = errors.New("rendezvous: temporarily unavailable")
+    ErrUnknownAPI  = errors.New("rendezvous: API not supported by server")
+)
+
+// RetryAfter returns the server's Retry-After for a 429 or 503 error.
+func RetryAfter(err error) (time.Duration, bool)
+```
+
+The client never logs. Its errors follow §0.4. The error for a 200 response
+to `PutMailbox` (an identical re-PUT) is nil, the same as for 201.
+
+As built (M1):
+
+- Every non-2xx response returns `*StatusError{Host, Op, Status, Code,
+  RetryAfter}`, which unwraps to the matching sentinel. Its text is
+  `rendezvous HOST: OP: <sentinel> (HTTP n)`. The server's `message` is
+  never copied into client errors.
+- 405 and any 3xx map to `ErrUnknownAPI`; other 5xx to `ErrUnavailable`;
+  other 4xx to `ErrBadRequest`. **Redirects are never followed**, even with
+  a caller-supplied `HTTPClient` (it is shallow-copied to set
+  `CheckRedirect`), because following one would send the ID-bearing URL
+  elsewhere.
+- Network errors read `rendezvous HOST: OP: <inner error>` with the URL
+  stripped from `*url.Error`, wrapped with `%w` so `errors.Is(err,
+  context.DeadlineExceeded)` still works.
+- Calls that are not long polls time out after 30 s. Response bodies are
+  capped at 4096 (mailbox), 1024 (endpoint) and 64 KiB (info and error
+  JSON); a larger blob is `ErrTooLarge`.
+- `ParseAddress`: the scheme is case-insensitive and one trailing `/` is
+  allowed; paths, queries, `@` and whitespace are rejected. `http://host`
+  defaults to port 80, and `String()` then gives `http://host:80`.
+- `VersionError` reads "no common rendezvous API version: this box
+  supports [1], the rendezvous at HOST supports [2 3]" (Go `%v` lists).
+- `Slot` has a `String()` method.
+
+### 7.3 Echo rate-limit hook (edit to `internal/echo/server.go`)
+
+Add one field and keep everything else as it is:
+
+```go
+type Server struct {
+    // Allow, if non-nil, is called for every valid request before it is
+    // answered. Returning false drops the request silently (rate limiting,
+    // plan §5.2). It must be fast and safe for concurrent use.
+    Allow func(src netip.Addr) bool
+}
+```
+
+Remove the `TODO(M1)` comment. The rendezvous server sets `Allow` to its UDP
+limiter. The existing echo tests must still pass.
+
+### 7.4 `cmd/bwf-rendezvous`
+
+Flags, each with an environment variable. A flag wins over its variable.
+
+| Flag | Env | Default | Meaning |
+|---|---|---|---|
+| `--http` | `BWF_RV_HTTP` | `""` | plain-HTTP listen address, for use behind a reverse proxy (for example `127.0.0.1:8080`) |
+| `--acme-domain` | `BWF_RV_ACME_DOMAIN` | `""` | serve HTTPS on `--https` with automatic certificates (`x/crypto/acme/autocert`, TLS-ALPN-01) for this domain. **Only in builds with `-tags bwf_autocert`** (below) |
+| `--https` | `BWF_RV_HTTPS` | `:443` | HTTPS listen address when `--acme-domain` is set |
+| `--acme-cache` | `BWF_RV_ACME_CACHE` | `./acme-cache` | `autocert.DirCache` directory, mode 0700 |
+| `--acme-email` | `BWF_RV_ACME_EMAIL` | `""` | contact address given to the CA |
+| `--echo-ports` | `BWF_RV_ECHO_PORTS` | `41821,41822` | the two UDP echo ports |
+| `--advertise-echo-ports` | `BWF_RV_ADVERTISE_ECHO_PORTS` | `""` | override for `/v1/info` |
+| `--trusted-proxies` | `BWF_RV_TRUSTED_PROXIES` | `""` | comma-separated CIDRs |
+| `--max-memory` | `BWF_RV_MAX_MEMORY` | `256MiB` | memory cap |
+| `--rate` / `--burst` | `BWF_RV_RATE` / `BWF_RV_BURST` | 5 / 60 | HTTP limiter |
+
+At least one of `--http` and `--acme-domain` is required. The HTTP server
+uses `ReadHeaderTimeout` 10 s, `ReadTimeout` 30 s, `WriteTimeout` 75 s
+(longer than the 60 s long poll), `IdleTimeout` 30 s, `MaxHeaderBytes` 8
+KiB, and the discarding `ErrorLog` from §6.8.
+
+**Connection limits.** The rate limiter sees requests only after their
+headers have arrived, so on its own it does not bound connections: one
+client could hold tens of thousands of idle or half-sent connections (about
+17 KB of memory each, measured, plus a file descriptor). Every listener is
+therefore wrapped with `Server.LimitListener`: at most `MaxConns` (default
+20000) open connections in total and `MaxConnsPerClient` (default 64) per
+IPv4 address or IPv6 /64, keyed by the TCP peer. A connection over either
+limit is closed as soon as it is accepted. A peer inside `TrustedProxies`
+counts towards the total only, because a reverse proxy carries many clients.
+Behind a proxy, the proxy's own connection limits are what protect the
+deployment from slow or idle clients (docs/self-hosting.md). On SIGINT or SIGTERM it calls
+`Shutdown` with a 5 s timeout, then `Server.Close`. Logs go to stderr as text
+with slog.
+
+As built (M1):
+
+- **Automatic certificates need `golang.org/x/text`.** `autocert` imports
+  `x/net/idna`, which needs `x/text`, and that module is not in `go.mod`.
+  The autocert code is in `cmd/bwf-rendezvous/acme.go` behind the build tag
+  `bwf_autocert`. The default build has a stub that rejects
+  `--acme-domain` with an error pointing to `--http` behind a TLS proxy.
+  To enable it, the owner adds `golang.org/x/text` to `go.mod` and deletes
+  both build-tag lines. The tagged code has been vetted but has never run
+  against a real CA. Until then, the public server at
+  `backupwithfriends.com` runs `--http` behind a TLS-terminating proxy
+  (docs/self-hosting.md).
+- `srv.Close` is registered with `RegisterOnShutdown`, so parked long polls
+  get 503 at once instead of holding up the 5 s `Shutdown`.
+- On start it prints one `http ADDR` or `https ADDR` line per bound
+  listener on stdout (scripts and the smoke test read it). The startup log
+  names only our own listen addresses and echo ports.
+- `--max-memory` accepts `K`/`M`/`G` with or without `B` (SI) and
+  `KiB`/`MiB`/`GiB` (binary). `--burst` must be at least 1.
+
+---
+
+## 8. `internal/pairing` (E2): pure functions, no I/O
+
+Nothing in this package opens sockets or files, or reads the clock, except
+through arguments. Randomness comes from `crypto/rand`. The envelope is
+built from these unexported helpers, which work on raw plaintext bytes so
+that the §16 vectors (whose message plaintext is deliberately not a valid
+`Message`) can be checked directly:
+
+```go
+func messageAD(mailbox MailboxID, slot Slot) []byte // the 50-byte AD of §4.1
+func blobAD(pairID PairID, writer Slot) []byte      // the 52-byte AD of §5.2
+// sealWithNonce returns 0x01 || nonce || XChaCha20-Poly1305.Seal(plaintext, ad).
+func sealWithNonce(key [32]byte, nonce [24]byte, ad, plaintext []byte) []byte
+// openEnvelope checks the length and format byte and returns the plaintext.
+func openEnvelope(key [32]byte, ad, body []byte) ([]byte, error)
+```
+
+`SealMessage` and `SealEndpointBlob` validate, marshal, draw a random nonce
+and call `sealWithNonce`. `OpenMessage` and `OpenEndpointBlob` call
+`openEnvelope`, then unmarshal and validate.
+
+```go
+package pairing
+
+// ---- Slots
+type Slot byte
+const (
+    SlotA Slot = 'a' // inviter
+    SlotB Slot = 'b' // acceptor
+)
+func (s Slot) Valid() bool
+func (s Slot) Other() Slot      // a<->b; panics on an invalid slot
+func (s Slot) String() string   // "a" or "b"
+func ParseSlot(s string) (Slot, error)
+
+// ---- Secrets and IDs (each with the §0.3 redaction methods)
+type InviteSecret [16]byte
+type PairingKey   [32]byte
+type SecretShare  [32]byte // an X25519 private key; KeyShare() gives its public half
+type PairSecret   [32]byte
+type EndpointKey  [32]byte
+type MailboxID    [32]byte // Hex() string; String() "(mailbox id)"
+type PairID       [32]byte // Hex() string; String() "(pair id)"
+type KeyShare     [32]byte // public; String() is its base64
+
+func NewInviteSecret() (InviteSecret, error)
+func NewSecretShare() (SecretShare, error)
+func ParseSecretShare(b64 string) (SecretShare, error)
+func (s SecretShare) KeyShare() KeyShare
+func ParseKeyShare(b64 string) (KeyShare, error)
+
+// ---- Invites (§3)
+type Invite struct {
+    Secret InviteSecret
+    Host   string // lowercase, no brackets, no trailing dot
+    Port   uint16 // 443 when the string had no port
+}
+// NewInvite makes an invite with a fresh random secret. host and port are
+// validated as in §3.1.
+func NewInvite(host string, port uint16) (Invite, error)
+func ParseInvite(s string) (Invite, error)
+// SecretString returns the canonical invite string. WARNING: it contains the
+// secret; show it to the user, never log it.
+func (inv Invite) SecretString() string
+// String, Format, LogValue, MarshalText: "bwf1:(secret)@host[:port]".
+func (inv Invite) HostPort() string // "host[:port]", port omitted when 443, IPv6 bracketed
+var ErrNotInvite, ErrInvalidInvite error
+type InviteVersionError struct{ Got int }
+
+// ---- Key schedule (§2)
+func DeriveInviteKeys(s InviteSecret) (MailboxID, PairingKey)
+// DerivePairSecret: X25519 of our share and the partner's key share, then
+// HKDF over it and both key shares in slot order (§2.1). ownSlot is the
+// slot this box writes. Error: ErrInvalidMessage for a low-order key share.
+func DerivePairSecret(own SecretShare, ownSlot Slot, partner KeyShare) (PairSecret, error)
+type PairKeys struct {
+    PairID          PairID
+    EndpointKeyAToB EndpointKey
+    EndpointKeyBToA EndpointKey
+    WireGuardPSK    tunnel.PresharedKey
+}
+// PairKeys has its own Format/LogValue/String: "(pair keys)".
+func DerivePairKeys(ps PairSecret) PairKeys
+func (k PairKeys) SealKey(writer Slot) EndpointKey // a -> AToB, b -> BToA
+func VerificationPhrase(pk1, pk2 tunnel.PublicKey) (string, error)
+
+// ---- Pairing message (§4)
+type Kind string
+const (
+    KindPair    Kind = "pair"
+    KindReplace Kind = "replace"
+)
+type Message struct {
+    Kind          Kind
+    PublicKey     tunnel.PublicKey
+    DisplayName   string
+    OfferedQuota  uint64
+    ProtoVersions []int
+    KeyShare      KeyShare // the sender's public key share; nothing in Message is secret
+    Software      string
+}
+func (m Message) Validate() error // §4.2 rules; used by Seal and Open
+func SealMessage(key PairingKey, mailbox MailboxID, slot Slot, m Message) ([]byte, error)
+func OpenMessage(key PairingKey, mailbox MailboxID, slot Slot, body []byte) (Message, error)
+func NegotiateVersion(ours, theirs []int) (int, error)
+type VersionError struct{ Protocol string; Ours, Theirs []int }
+
+// ---- Endpoint blob (§5)
+type CandidateSource string
+const (
+    SourceManual   CandidateSource = "manual"
+    SourceObserved CandidateSource = "observed"
+    SourcePortmap  CandidateSource = "portmap"
+)
+type Candidate struct {
+    Addr   string // "ip:port", "[ipv6]:port", or "name:port" for manual
+    Source CandidateSource
+}
+type EndpointBlob struct {
+    Candidates []Candidate
+    Timestamp  time.Time // encoded as Unix seconds; decoded as time.Unix(n, 0).UTC()
+    Counter    uint64
+}
+func (b EndpointBlob) Validate() error
+func SealEndpointBlob(key EndpointKey, pairID PairID, writer Slot, b EndpointBlob) ([]byte, error)
+func OpenEndpointBlob(key EndpointKey, pairID PairID, writer Slot, body []byte) (EndpointBlob, error)
+func NextCounter(last uint64, now time.Time) uint64 // max(last+1, now.UnixMilli())
+func CheckCounter(last, got uint64) error          // nil, ErrUnchanged or ErrReplay
+
+// ---- Errors
+var (
+    ErrMalformed, ErrUnsupportedFormat, ErrDecrypt, ErrInvalidMessage, ErrTooLarge error
+    ErrReplay, ErrUnchanged error
+)
+```
+
+The JSON for the message and the blob uses unexported wire structs, with
+explicit string fields filled from `Base64Secret()` and `PublicKey.String()`.
+The exported types are never marshalled directly. Decoding uses
+`json.Unmarshal` (as built; trailing bytes are rejected), which ignores
+unknown fields because they are allowed. Duplicate keys follow
+`encoding/json` (the last one wins). That is acceptable, because the content
+is authenticated.
+
+As built (M2), beyond the list above:
+
+- `func ValidDisplayName(s string) bool` applies the §4.2 display-name
+  rules, so the daemon can check a name before pairing and in
+  `PUT /v1/settings`.
+- `Invite.IsZero()` and `PairKeys.MarshalText()` (prints a placeholder).
+- Secret types have `String`, `Format`, `LogValue`, `MarshalText` (all
+  print a placeholder) and `IsZero`, and no `UnmarshalText`. The real
+  value comes only from `Base64Secret()` (or `Hex()` for the two IDs).
+- `Slot.Other()` panics on an invalid slot. An invalid slot passed to a
+  Seal or Open function returns a plain error, not a sentinel.
+- Stricter values: a counter of 0 is rejected; zones in candidate
+  addresses are rejected; `ParseSecretShare` uses strict base64.
+
+---
+
+## 9. `internal/state` (E3)
+
+### 9.1 Files and permissions
+
+- The data directory is created with mode 0700 if missing. The state file
+  is `<data>/state.json`, mode 0600.
+- On load, on Unix, if the file mode has any group or other bits set, the
+  store chmods it to 0600 and logs a warning. If the directory has group or
+  other bits, it logs a warning and leaves it alone, because the user may
+  have a reason. On Windows these checks are skipped.
+- **Atomic write:**
+  1. Create `<data>/.state.json.tmp-<8 random hex>` with `O_CREATE|O_EXCL`
+     and mode 0600.
+  2. Write the file, `Sync()` it, close it.
+  3. `os.Rename` it onto `state.json`.
+  4. Open the directory, `Sync()` it, close it. On Windows skip this step,
+     because a directory sync fails there.
+
+  On any error, remove the temp file. On startup, delete leftover
+  `.state.json.tmp-*` files.
+- JSON is written with two-space indentation and a trailing newline, so it
+  is readable when someone has to repair it by hand.
+
+### 9.2 Schema v1 (on disk)
+
+```json
+{
+  "schema_version": 1,
+  "private_key": "<base64, tunnel.PrivateKey.Base64Secret()>",
+  "display_name": "Alice's NAS",
+  "settings": {
+    "rendezvous": "backupwithfriends.com",
+    "udp_port": 41820,
+    "manual_endpoint": "",
+    "forwarder_bind": "127.0.0.1"
+  },
+  "pairings": [
+    {
+      "id": "9f2c4e6a8b0d1f3e5a7c9e1b3d5f7a9c",
+      "kind": "pair",
+      "slot": "a",
+      "rendezvous": "backupwithfriends.com",
+      "partner_public_key": "<base64>",
+      "partner_display_name": "Bob's Pi",
+      "partner_software": "bwf/0.1.0",
+      "alias": "",
+      "pair_secret": "<base64, secret>",
+      "proto_version": 1,
+      "quota_offered_bytes": 500000000000,
+      "quota_received_bytes": 250000000000,
+      "forwarder_port": 8431,
+      "status": "active",
+      "created_at": "2026-12-03T18:00:00Z",
+      "first_connected_at": "2026-12-03T18:00:20Z",
+      "partner_blob_counter": 0,
+      "our_blob_counter": 0,
+      "setup": null
+    }
+  ],
+  "pending_invites": [
+    {
+      "id": "1a2b3c4d5e6f70819a2b3c4d5e6f7081",
+      "invite_secret": "<base64 of 16 bytes, secret>",
+      "rendezvous": "backupwithfriends.com",
+      "kind": "pair",
+      "replaces_pairing_id": "",
+      "offered_quota_bytes": 500000000000,
+      "secret_share": "<base64, secret: the X25519 private key share for this invite>",
+      "message_a": "<base64 of the sealed slot a body>",
+      "created_at": "2026-12-03T17:59:00Z",
+      "expires_at": "2026-12-04T17:59:00Z"
+    }
+  ]
+}
+```
+
+Field rules:
+
+- `display_name`: §4.2 rules. The default on first run is `"bwf on
+  <hostname>"`, cut to 64 code points; if the hostname is unknown, `"bwf
+  box"`.
+- `settings.rendezvous`: the `rendezvous.Address` string form (§7.2). The
+  default is `backupwithfriends.com`. `udp_port` defaults to 41820, and 0 is
+  allowed only in tests (a random port). `manual_endpoint` is empty or
+  `host:port`. `forwarder_bind` is an IP literal.
+- `pairings[].id`: 16 random bytes as 32 hex characters, made locally and
+  never sent anywhere. This is the `<pairing_id>` of plan §8.1. It is stable
+  across a replace.
+- `kind`: `"pair"`, or `"replace"` when this box joined through a replace
+  invite (the UI then shows the restore command, plan §11 step 5).
+  `slot`: `"a"` or `"b"` in the current pair_secret.
+  `rendezvous`: where this pairing's endpoint blobs live. It is the invite's
+  host, in `Address` string form.
+- `alias`: an optional local nickname. Unique among pairings when non-empty.
+- `quota_offered_bytes` is what this box stores for the partner. Storage
+  (M4) enforces it. `quota_received_bytes` is what the partner said it
+  stores for us.
+- `forwarder_port`: allocated when the pairing is created. It is the
+  smallest port ≥ 8431 not used by another pairing, and it never changes.
+- `status`: `"active"` in M2. M7 adds `"unpaired"` with grace fields. A
+  future status string is a schema change.
+- `first_connected_at`: omitted (`omitzero`) until the first successful
+  `hello`.
+- `setup`: null, or, on the acceptor only, until its slot b PUT succeeds
+  (§12.3):
+  `{"invite_secret":"<b64>","rendezvous":"<addr>","message_b":"<b64>"}`.
+  A pairing with non-null `setup` has not been confirmed to the inviter yet.
+- `pending_invites[].id`: random 16 bytes in hex, used by `bwf invite
+  --cancel` and the local API. `message_a` is kept so that a re-PUT after a
+  restart is byte-identical and therefore idempotent (§6.2).
+  `replaces_pairing_id` is non-empty only for `kind: "replace"`.
+
+**Validation** (`(*State).Validate() error`) runs before every write and
+after every load. It checks:
+
+- the private key is non-zero;
+- pairing IDs are unique, valid hex, and 32 characters long;
+- partner public keys are unique, non-zero, and not our own key;
+- slots are valid;
+- forwarder ports are unique and from 1 to 65535;
+- aliases are unique;
+- each `replaces_pairing_id` refers to an existing pairing;
+- secrets are non-zero.
+
+### 9.3 Go types
+
+```go
+package state
+
+const (
+    SchemaVersion        = 1
+    FileName             = "state.json"
+    DefaultRendezvous    = "backupwithfriends.com"
+    DefaultUDPPort       = 41820
+    DefaultForwarderBind = "127.0.0.1"
+    FirstForwarderPort   = 8431
+)
+
+// Secret mirrors of the pairing types (§0.2); each has the §0.3 methods.
+type InviteSecret [16]byte
+type SecretShare  [32]byte
+type PairSecret   [32]byte
+
+type State struct {
+    PrivateKey     tunnel.PrivateKey
+    DisplayName    string
+    Settings       Settings
+    Pairings       []Pairing
+    PendingInvites []PendingInvite
+}
+type Settings struct {
+    Rendezvous     string
+    UDPPort        uint16
+    ManualEndpoint string
+    ForwarderBind  string
+}
+type Pairing struct {
+    ID                 string
+    Kind               string // "pair" | "replace"
+    Slot               string // "a" | "b"
+    Rendezvous         string
+    PartnerPublicKey   tunnel.PublicKey
+    PartnerDisplayName string
+    PartnerSoftware    string
+    Alias              string
+    PairSecret         PairSecret
+    ProtoVersion       int
+    QuotaOfferedBytes  uint64
+    QuotaReceivedBytes uint64
+    ForwarderPort      uint16
+    Status             string
+    CreatedAt          time.Time
+    FirstConnectedAt   time.Time // zero until first hello
+    PartnerBlobCounter uint64
+    OurBlobCounter     uint64
+    Setup              *PairingSetup // acceptor only, until slot b is posted
+}
+type PairingSetup struct {
+    InviteSecret InviteSecret
+    Rendezvous   string
+    MessageB     []byte
+}
+type PendingInvite struct {
+    ID                string
+    InviteSecret      InviteSecret
+    Rendezvous        string
+    Kind              string
+    ReplacesPairingID string
+    OfferedQuotaBytes uint64
+    SecretShare       SecretShare
+    MessageA          []byte
+    CreatedAt         time.Time
+    ExpiresAt         time.Time
+}
+
+func (s *State) Clone() *State                      // deep copy (slices, Setup, byte slices)
+func (s *State) Validate() error
+func (s *State) Pairing(id string) (*Pairing, bool) // pointer into s
+func (s *State) NextForwarderPort() uint16
+func NewID() (string, error)                        // 16 random bytes, hex
+
+type Options struct {
+    Logger *slog.Logger
+    Now    func() time.Time // used for first-run timestamps; default time.Now
+}
+
+// Open creates the data directory if needed, removes stale temp files, and
+// loads state.json, migrating it if it is older. If there is no state file,
+// it generates a private key and default settings and writes the file. It
+// refuses a file with a newer schema_version:
+// "state.json was written by a newer bwf (schema 3); this bwf supports up to schema 1".
+func Open(dataDir string, opts Options) (*Store, error)
+
+type Store struct{ /* mu sync.Mutex; cur *State; path string */ }
+
+// Get returns a deep copy of the current state.
+func (s *Store) Get() *State
+// Update calls fn with a deep copy, under the store mutex. If fn returns an
+// error, nothing changes. Otherwise the copy is validated and written
+// atomically, and only then does it become the current state. If writing
+// fails, the in-memory state is unchanged too. fn must not block on the
+// network: do I/O before or after Update, not inside it.
+func (s *Store) Update(fn func(*State) error) error
+func (s *Store) Path() string
+```
+
+Persisting uses unexported `diskState` structs with string fields filled
+from `Base64Secret()` and `base64` of byte slices, and is parsed back with
+`tunnel.ParsePrivateKey` and similar functions. Decoding uses
+`DisallowUnknownFields`, because every field addition bumps
+`schema_version`. Times are RFC 3339 in UTC.
+
+### 9.4 Migrations
+
+```go
+// migrations[i] upgrades a document from schema i+1 to schema i+2.
+// v1 has none; the slice exists so the framework is tested from day one.
+var migrations []func(doc map[string]json.RawMessage) error
+```
+
+When loading:
+
+1. Decode into `map[string]json.RawMessage` and read `schema_version`. If
+   it is missing or not a positive integer, fail with "state.json is
+   damaged: no schema_version".
+2. If it is newer than `SchemaVersion`, refuse (see `Open`).
+3. If it is older:
+   1. Copy the file to `state.json.v<old>.bak` (mode 0600, not overwriting
+      an existing backup).
+   2. Apply the migrations in order, setting `schema_version` after each
+      step.
+   3. Decode the result and validate it.
+   4. Write it atomically.
+
+Tests inject a fake migration list through an unexported variable, to prove
+that the chain, the backup and the refusal all work.
+
+As built (M2):
+
+- Because `schema_version` must be positive and `migrations[i]` runs from
+  schema i+1 to i+2, a "v0 fixture" cannot exist. The unexported variable
+  `currentSchema` (= `SchemaVersion`) lets tests pretend the current
+  schema is 2; the fixture is a valid v1 file with a renamed field.
+- `Options.Now` is accepted but unused (the v1 first-run state has no
+  timestamps).
+- Extra constants: `KindPair`, `KindReplace`, `SlotA`, `SlotB`,
+  `StatusActive`.
+- Extra `Validate` rules: `display_name` and `rendezvous` are non-empty;
+  `manual_endpoint` is empty or `host:port`; `forwarder_bind` is an IP
+  literal; `kind` is `pair` or `replace`; `status` is `active` (so M7's
+  `unpaired` needs a schema bump); a `pair` invite has no
+  `replaces_pairing_id` and a `replace` invite's one exists; IDs are 32
+  lowercase hex characters; a setup has a non-zero invite secret and a
+  rendezvous; pending invite IDs are unique.
+- The default display name is `bwf on <hostname>` cut to 64 code points,
+  or `bwf box`.
+- Loading: a state file with group or other permission bits is chmod'd to
+  0600 with a warning; a loose directory only gets a warning; a state file
+  that is not a regular file is refused (all skipped on Windows).
+- On disk: times are RFC 3339 (nanoseconds) in UTC; `first_connected_at`
+  is omitted while zero; `setup` is `null` when absent; empty lists are
+  `[]`. Decoding rejects unknown fields and trailing data, and decode errors
+  never echo values from the document.
+- If the directory fsync fails after the rename, `Update` returns an error
+  and the in-memory state is unchanged, although the new file is already on
+  disk.
+- `NextForwarderPort` returns 0 when every port is taken.
+
+---
+
+## 10. `internal/control` (E4): minimal control API for M2
+
+Plan §8.2. It is served inside the netstack, on `[own tunnel address]:8001`
+only. The caller is identified by its tunnel source address, which
+WireGuard's AllowedIPs (/128) guarantees belongs to that partner's key.
+
+### 10.1 Wire
+
+`POST /v1/hello`. This path never changes, in any version, because it is how
+versions are negotiated. The request is `Content-Type: application/json`,
+with a body of at most 4096 bytes:
+
+```json
+{"control_versions":[1],"software":"bwf/0.1.0"}
+```
+
+`200 OK` response:
+
+```json
+{"control_version":1,"control_versions":[1],"software":"bwf/0.1.0"}
+```
+
+`control_version` is the highest common version. After hello, the other
+endpoints are used at `/v{control_version}/...`.
+
+Errors are JSON `{"error":"<code>","message":"..."}`, the same as in §6.1:
+
+| Status | Code | When |
+|---|---|---|
+| 400 | `bad_request` | malformed JSON, `control_versions` empty, longer than 16 entries or not positive, or `software` not 1 to 64 printable ASCII bytes |
+| 403 | `unknown_peer` | the source address is not a current partner. This cannot happen while AllowedIPs is correct; it is defence in depth |
+| 405 | `method_not_allowed` | |
+| 409 | `no_common_version` | no common version. The body also carries `"control_versions":[...]` (the server's list), so the client can build the two-sided message |
+| 404 | `unknown_api` | any other path |
+| 413 | `too_large` | body over 4096 bytes |
+| 501 | `not_implemented` | `GET /v1/status`, `POST /v1/unpair` until M5 and M7 (the message names the milestone) |
+
+`Identify` runs before anything else, so an unknown caller gets 403 for
+every path. The client checks that the agreed version is in both lists and
+that `software` is valid. A 409 becomes a `*VersionError`, whose message
+is "no common control API version: this box supports [1], the partner's
+box supports [2]; update the older box". Other failures read "control
+hello to ADDR: HTTP n (code)". Redirects are never followed.
+
+### 10.2 Go API
+
+```go
+package control
+
+const Port = 8001
+var Versions = []int{1}
+
+type HelloRequest struct {
+    ControlVersions []int  `json:"control_versions"`
+    Software        string `json:"software"`
+}
+type HelloResponse struct {
+    ControlVersion  int    `json:"control_version"`
+    ControlVersions []int  `json:"control_versions"`
+    Software        string `json:"software"`
+}
+
+type ServerConfig struct {
+    Software string
+    Versions []int // default Versions; tests override for the mismatch test
+    // Identify maps a caller's tunnel address to the local pairing ID.
+    Identify func(remote netip.Addr) (pairingID string, ok bool)
+    // OnHello, if non-nil, is called after a successful hello (the daemon
+    // records the partner's software and the agreed version).
+    OnHello func(pairingID string, req HelloRequest, agreed int)
+    Logger *slog.Logger
+}
+// NewServer returns the handler. The daemon serves it with an http.Server
+// (ReadHeaderTimeout 10 s, ReadTimeout and WriteTimeout 30 s) on
+// tunnel.Net().ListenTCPAddrPort(netip.AddrPortFrom(tunnelAddr, Port)).
+func NewServer(cfg ServerConfig) http.Handler
+
+type ClientConfig struct {
+    Software string
+    Versions []int
+    // Dial opens a TCP connection inside the tunnel, normally
+    // func(ctx, ap) { return tnet.DialContextTCPAddrPort(ctx, ap) }.
+    Dial func(ctx context.Context, addr netip.AddrPort) (net.Conn, error)
+}
+type Client struct{ /* *http.Client with a custom DialContext */ }
+func NewClient(cfg ClientConfig) *Client
+// Hello calls POST http://[partner]:8001/v1/hello. ctx bounds the whole
+// call; the daemon uses 10 s per attempt.
+func (c *Client) Hello(ctx context.Context, partner netip.Addr) (HelloResponse, error)
+
+type VersionError struct{ Protocol string; Ours, Theirs []int } // Protocol "control API"
+```
+
+The `http.Client` used by `Client` disables keep-alives (one request per
+connection) and HTTP/2, and ignores proxy environment variables, so that
+`HTTPS_PROXY` cannot redirect traffic meant for the tunnel. Its
+`Transport.DialContext` parses the `host:port` it receives with
+`netip.ParseAddrPort` and calls `Dial`.
+
+---
+
+## 11. Daemon, local API and CLI (E5)
+
+### 11.1 Configuration (`cmd/bwfd`)
+
+| Flag | Env | Default | Notes |
+|---|---|---|---|
+| `--data` | `BWF_DATA` | Linux: `$XDG_DATA_HOME/bwf` or `~/.local/share/bwf`. macOS: `~/Library/Application Support/bwf`. Windows: `%LocalAppData%\bwf`. The Docker image sets `/data` | data directory |
+| `--udp-port` | `BWF_UDP_PORT` | the state setting (41820) | tunnel and probe port. 0 means random (tests) |
+| `--web` | `BWF_WEB` | `""` (unused until M6) | web UI listen address |
+| `--rendezvous` | `BWF_RENDEZVOUS` | the state setting (`backupwithfriends.com`) | `host[:port]`, `https://...` or `http://...` (§3.3) |
+| `--socket` | `BWF_SOCKET` | `<data>/bwfd.sock` | local API socket |
+| `--log-level` | `BWF_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
+
+Precedence is flag, then environment variable, then state setting, then
+built-in default. Flags and variables do not write to state. They override
+for this run, and `GET /v1/status` reports `"rendezvous_source":
+"flag"|"env"|"config"|"state"` (`config` when a program embedding the
+daemon set `Config.Rendezvous` without a source, as the tests do). Logs go
+to stderr as slog text. `bwfd --version` prints `version.Software()`.
+`bwfd` exits 2 for a bad flag or variable (naming which one), and 1 if the
+daemon fails.
+
+### 11.2 Package `internal/daemon`
+
+```go
+type Config struct {
+    DataDir    string
+    SocketPath string        // "" means <DataDir>/bwfd.sock
+    UDPPort    *uint16       // nil means the state setting
+    Rendezvous string        // "" means the state setting
+    RendezvousSource string  // "flag" or "env" from cmd/bwfd; "" reports "config" (as built)
+    WebAddr    string        // unused in M2
+    Logger     *slog.Logger
+    Software   string        // version.Software()
+    // Test hooks. Zero values mean production behaviour.
+    ProtoVersions   []int         // overrides pairing.ProtoVersions (version-mismatch test)
+    ControlVersions []int         // overrides control.Versions
+    ConnectCheck    time.Duration // overrides ConnectCheckTimeout
+    HTTPClient      *http.Client  // for the rendezvous client
+    Now             func() time.Time // default time.Now; invite expiry tests
+}
+// Crash-injection hooks (for example "stop after §12.3 step 8") are
+// unexported fields set only by tests in package daemon itself.
+
+func New(cfg Config) (*Daemon, error) // checks the socket, locks the data directory, opens the state store; starts nothing
+func (d *Daemon) Run(ctx context.Context) error // blocks until ctx is done or a fatal error
+```
+
+**Components and goroutines**, each stopped by the cancellation of `Run`'s
+context:
+
+1. `state.Store`.
+2. `tunnel.Tunnel` (wireguard-go's own goroutines).
+3. The control server: one `http.Server` on a netstack listener.
+4. The local API server: one `http.Server` on the unix socket.
+5. One rendezvous client per distinct `Address`, cached by `String()`.
+6. One **inviter worker** per pending invite (§12.2).
+7. One **pairing manager** per pairing: endpoint publishing, partner blob
+   fetching, peer endpoint updates, connectivity check and hello (§12.5).
+8. From M3, `discovery.Prober` and a network classifier that runs at
+   startup and every 30 minutes.
+9. Later milestones add storage (M4), forwarders (M4), health (M5) and web
+   (M6).
+
+**Startup sequence (`Run`):**
+
+1. Resolve the configuration (§11.1) and open the store (migrating it).
+2. Socket: if the socket path exists and a connect succeeds, fail with
+   "another bwfd is already running with this data directory". If it exists
+   but is dead, remove it. If the path is 100 bytes or longer, fail with a
+   message saying so and suggesting `--socket`. (The limit is 108 on Linux
+   and 104 on macOS.)
+
+   As built, `New` also takes an exclusive lock on `<data>/bwfd.lock`
+   (`state.LockDir`: `flock(LOCK_EX|LOCK_NB)` on Unix, a handle opened with
+   share mode 0 on Windows) and fails with the same message if it is held.
+   The socket check alone misses a second daemon started with another
+   `--socket`; two daemons on one `state.json` would each keep their own copy
+   in memory and overwrite each other's changes. The operating system
+   releases the lock when the process exits, so a crash never leaves it
+   stale. `Run` releases it when it returns.
+3. Create the tunnel with the state private key and the UDP port. A port in
+   use is fatal, with a clear message.
+4. For every pairing with `Status == "active"`, `AddPeer` with the
+   pairing's `wg_psk`, no endpoint and **keepalives off** (as built; the
+   manager fills in the candidates and turns keepalives on, §12.5). Do
+   this for pairings whose `setup` is not null too: their keys are final.
+5. Start the control server.
+6. Listen on the unix socket and `chmod` it to 0600 (on Windows `chmod` is
+   a no-op; the directory ACL protects it). Start the local API.
+7. Fetch rendezvous `Info` for the configured rendezvous. Failure is not
+   fatal; log it and retry every 5 minutes.
+8. Resume work:
+   - Each pending invite: if it has expired, remove it and best-effort
+     DELETE its mailbox. Otherwise start an inviter worker.
+   - Each pairing with `setup`: retry the slot b PUT (§12.3).
+9. Start a pairing manager for each pairing.
+
+**Shutdown:** cancel the context, shut down the local API (2 s), stop the
+workers and managers, close the tunnel, remove the socket file. State writes
+are synchronous, so nothing needs flushing.
+
+### 11.3 Local API (`internal/localapi`, served by `internal/daemon`)
+
+JSON over HTTP/1.1 on the unix socket. The socket mode (0600) is the
+authentication. Clients use any `Host`; the server ignores it. Every path
+starts with `/v1/`. Errors use `{"error":"<code>","message":"<human
+text>"}`, with these statuses:
+
+- 400 `bad_request`
+- 404 `not_found`
+- 409 `conflict` (for example "already paired with that box")
+- 422 `pairing_failed`. `message` is the user-facing reason, for example a
+  `VersionError`, an invite already used, or a decryption failure.
+- 501 `not_implemented`
+- 502 `rendezvous_error`. `message` names the host, never the path.
+- As built: 404 `unknown_api` for a path, or a method on a path, that the
+  daemon does not serve (the CLI reads this as "different versions"; there
+  is no 405, because a catch-all route answers every unmatched request),
+  and 500 `internal`.
+
+`localapi` holds the request and response structs, the `Client` (used by
+`cmd/bwf` and by the e2e test), and the quota helpers. It has no daemon
+logic.
+
+| Method and path | Sync or async | Request | Response |
+|---|---|---|---|
+| `GET /v1/status` | sync | none | `Status` |
+| `POST /v1/invites` | sync: creates the invite and PUTs slot a before returning | `{"quota_bytes":N}` | `InviteInfo` |
+| `GET /v1/invites/{id}` | sync | none | `InviteInfo`, including the outcome |
+| `DELETE /v1/invites/{id}` | sync: reads slot b once, then cancels and DELETEs the mailbox (§12.2) | none | 204; 409 `conflict` "this invite has already been used: <name> accepted it and is now paired with this box" when a reply was already there (the pairing is then complete) |
+| `POST /v1/accept` | sync for the exchange (GET a, persist, PUT b). The connectivity check continues in the background | `{"invite":"bwf1:...","quota_bytes":N}` | `Partner` |
+| `GET /v1/partners/{ref}` | sync | none | `Partner` |
+| `POST /v1/partners/{ref}/replace` | sync (M7; 501 in M2) | `{}` | `InviteInfo` with `kind: "replace"` |
+| `POST /v1/partners/{ref}/allow-prune` | M7; 501 | `{"hours":24}` | `Partner` |
+| `POST /v1/partners/{ref}/unpair` | M7; 501 | `{}` | `Partner` |
+| `GET /v1/settings` | sync | none | `Settings` |
+| `PUT /v1/settings` | sync. Fields present are set; absent fields are unchanged | `Settings` (partial) | `Settings` |
+| `GET /v1/diagnose` | sync, may take up to 10 s | none | `Diagnosis` |
+
+`{ref}` is a pairing ID, a unique ID prefix of at least 4 hex characters, an
+alias, or a partner display name (case-insensitive, exact). If it is
+ambiguous, the response is `409` and the message lists the matches.
+
+```go
+type Status struct {
+    Box struct {
+        PublicKey        string `json:"public_key"`
+        TunnelAddress    string `json:"tunnel_address"`
+        DisplayName      string `json:"display_name"`
+        UDPPort          uint16 `json:"udp_port"`   // actual port
+        Rendezvous       string `json:"rendezvous"`
+        RendezvousSource string `json:"rendezvous_source"`
+        Software         string `json:"software"`
+    } `json:"box"`
+    Partners       []Partner    `json:"partners"`
+    PendingInvites []InviteInfo `json:"pending_invites"`
+}
+type InviteInfo struct {
+    ID         string    `json:"id"`
+    Invite     string    `json:"invite,omitempty"` // only in the POST response; never in GET or status
+    Kind       string    `json:"kind"`
+    QuotaBytes uint64    `json:"quota_bytes"`
+    ExpiresAt  time.Time `json:"expires_at"`
+    State      string    `json:"state"`               // "waiting" | "paired" | "failed" | "expired" | "cancelled"
+    PartnerID  string    `json:"partner_id,omitempty"` // when paired
+    Error      string    `json:"error,omitempty"`      // when failed
+}
+type Partner struct {
+    ID                 string    `json:"id"`
+    Slot               string    `json:"slot"` // "a" or "b" (as built; the e2e test checks it)
+    Name               string    `json:"name"` // alias if set, else the display name
+    DisplayName        string    `json:"display_name"`
+    Kind               string    `json:"kind"`
+    PublicKey          string    `json:"public_key"`
+    TunnelAddress      string    `json:"tunnel_address"`
+    VerificationPhrase string    `json:"verification_phrase"`
+    QuotaOfferedBytes  uint64    `json:"quota_offered_bytes"`
+    QuotaReceivedBytes uint64    `json:"quota_received_bytes"`
+    Forwarder          string    `json:"forwarder"` // "127.0.0.1:8431"
+    RepoURL            string    `json:"repo_url"`  // "rest:http://127.0.0.1:8431/"
+    Connection         string    `json:"connection"` // "connecting" | "connected" | "disconnected"
+    LastHandshakeAt    time.Time `json:"last_handshake_at,omitzero"`
+    Endpoint           string    `json:"endpoint,omitempty"`
+    FirstConnectedAt   time.Time `json:"first_connected_at,omitzero"`
+    PartnerSoftware    string    `json:"partner_software,omitempty"`
+    ProtoVersion       int       `json:"proto_version"`
+    LastError          string    `json:"last_error,omitempty"`
+    CreatedAt          time.Time `json:"created_at"`
+}
+type Settings struct {
+    DisplayName    *string `json:"display_name,omitempty"`
+    Rendezvous     *string `json:"rendezvous,omitempty"`
+    UDPPort        *uint16 `json:"udp_port,omitempty"` // takes effect at the next start
+    ManualEndpoint *string `json:"manual_endpoint,omitempty"`
+    ForwarderBind  *string `json:"forwarder_bind,omitempty"`
+}
+type Diagnosis struct {
+    Rendezvous struct {
+        Address     string   `json:"address"`
+        Reachable   bool     `json:"reachable"`
+        APIVersions []int    `json:"api_versions,omitempty"`
+        EchoPorts   []uint16 `json:"echo_ports,omitempty"`
+        Error       string   `json:"error,omitempty"`
+    } `json:"rendezvous"`
+    UDPPort        uint16          `json:"udp_port"`
+    ManualEndpoint string          `json:"manual_endpoint,omitempty"`
+    IPv4           FamilyDiagnosis `json:"ipv4"` // M3 fills Observed and Mapping
+    IPv6           FamilyDiagnosis `json:"ipv6"`
+    Summary        string          `json:"summary"` // plain sentences, plan §7.4
+}
+type FamilyDiagnosis struct {
+    Available bool     `json:"available"`
+    Observed  []string `json:"observed,omitempty"`
+    Mapping   string   `json:"mapping"` // "unknown" | "stable" | "varies"
+}
+
+// Client talks to bwfd over the unix socket.
+func NewClient(socketPath string) *Client
+func (c *Client) Status(ctx) (Status, error)
+func (c *Client) CreateInvite(ctx, quotaBytes uint64) (InviteInfo, error)
+func (c *Client) Invite(ctx, id string) (InviteInfo, error)
+func (c *Client) CancelInvite(ctx, id string) error
+func (c *Client) Accept(ctx, invite string, quotaBytes uint64) (Partner, error)
+func (c *Client) Partner(ctx, ref string) (Partner, error)
+func (c *Client) PartnerAction(ctx, ref, action string, body any) (json.RawMessage, error)
+func (c *Client) Settings(ctx) (Settings, error)
+func (c *Client) UpdateSettings(ctx, s Settings) (Settings, error)
+func (c *Client) Diagnose(ctx) (Diagnosis, error)
+// Errors from the daemon come back as *APIError{Status int; Code, Message string}.
+
+// Quotas
+func ParseQuota(s string) (uint64, error)
+func FormatQuota(n uint64) string
+```
+
+`Connection` (as built) is `"connected"` if the last handshake was within
+180 s **and** a hello has succeeded since the tunnel last came up. A
+handshake alone is not enough: it does not prove that the partner's
+control server answers, or that the versions agree. It is `"connecting"`
+while a connectivity check is running (which covers a new pairing for its
+first `ConnectCheckTimeout`), and `"disconnected"` otherwise.
+`Endpoint` is the confirmed address, or the comma-joined candidate list
+while nothing has authenticated yet.
+
+`PUT /v1/settings` validates every field before changing anything:
+the display name with `pairing.ValidDisplayName`, the rendezvous with
+`rendezvous.ParseAddress` (stored in canonical form), the manual endpoint as
+a §5.1 `manual` candidate (`host:port`, IPv6 bracketed, a DNS name allowed,
+port not 0, not unspecified), and the forwarder bind as an IP literal. A
+changed manual endpoint republishes every pairing's blob at once.
+
+`GET /v1/diagnose` in M2 is a stub: it checks the rendezvous (`Info` and
+`CheckVersion`), reports the UDP port and the manual endpoint, and its
+`Summary` says that address discovery and the NAT check arrive in M3. Both
+families report `mapping: "unknown"`.
+
+Invite outcomes (`paired`, `failed`, `expired`, `cancelled`) are kept in
+memory for 24 h after the pending invite is removed from state. After a
+daemon restart, `GET /v1/invites/{id}` for a finished invite returns 404,
+whose message is "unknown invite (finished, or bwfd restarted)".
+
+**Quota syntax (`ParseQuota`):** the input is case-insensitive, may have
+surrounding spaces, and may have one space between number and unit. The
+number is a decimal, optionally with a fraction (`1.5T`). The unit is one of:
+
+- none, or `B`: bytes;
+- `K`, `KB`, `M`, `MB`, `G`, `GB`, `T`, `TB`, `P`, `PB`: powers of 1000;
+- `KiB`, `MiB`, `GiB`, `TiB`, `PiB`: powers of 1024.
+
+The result is rounded down to whole bytes. It must be from 0 to 2^53-1, so
+it is exact in JSON. A negative number, an unknown unit or an overflow is an
+error. `500G` is 500 000 000 000 bytes. **Decision:** single-letter units are
+decimal (SI), because that is how disks are sold and labelled, and
+`500G` should match the label on a 500 GB disk. `FormatQuota` prints the
+largest decimal unit that gives a value of at least 1, with at most one
+decimal place and trailing `.0` removed: `500 GB`, `1.5 TB`, `0 B`.
+As built, parsing is exact (`math/big`, so `0.1T` is exactly 10^11) and
+`FormatQuota` rounds down, so it never shows more than was offered.
+
+### 11.4 CLI (`cmd/bwf`)
+
+Global flags: `--data` / `BWF_DATA` (only used to find the socket), and
+`--socket` / `BWF_SOCKET`. Flags may appear before or after positional
+arguments. Go's `flag` package stops at the first positional argument, so
+parse in a loop that collects positional arguments and parses again.
+
+| Command | Behaviour |
+|---|---|
+| `bwf status [--json]` | box line, partners (name, connection, quotas, forwarder), pending invites |
+| `bwf invite --quota 500G [--wait]` | prints the invite string on its own line and its expiry. With `--wait`, polls `GET /v1/invites/{id}` every 2 s and then prints the partner, the verification phrase and the connection result |
+| `bwf invite --cancel <id>` | cancels a pending invite |
+| `bwf accept [<invite>\|-] --quota 500G [--no-wait]` | if `<invite>` is missing or `-`, reads it from stdin, which keeps it out of `ps`. Prints partner name, phrase and quotas, then polls the partner every 2 s for up to 95 s and prints "Connected" or the diagnosis summary |
+| `bwf partner <ref>` | partner detail, phrase, and the repo URL with a `restic -r <url> init` example (or `restore` for kind `replace`) |
+| `bwf partner <ref> allow-prune\|replace\|unpair` | calls the action. 501 prints "not available in this version yet" |
+| `bwf settings [--display-name S] [--manual-endpoint H:P] [--forwarder-bind IP] [--rendezvous A] [--udp-port N]` | with no flags, prints the settings |
+| `bwf diagnose [--json]` | prints `Summary` and the details |
+| `bwf version` | prints `version.Software()` |
+
+As built: after `accept` (or `invite --wait`), when the partner is not
+connected within 95 s the CLI prints the partner's `last_error` (the
+connectivity check's plain-language reason, §12.5) instead of calling
+`/v1/diagnose`. `partner <ref> <action>` validates the action name locally
+(usage error, exit 2) and prints the JSON answer. A 501 is printed as the
+daemon's message (which names the milestone) followed by "(not available
+in this version yet)". `--help`/`-h` and `bwf help` print the usage on
+stdout and exit 0.
+
+Exit codes: 0 for success, 1 for an error (the message goes to stderr), 2
+for usage. If the socket is missing, print "bwfd is not running (no socket
+at PATH)". A 404 `unknown_api` from the daemon means the CLI and the daemon
+are different versions; say so.
+
+---
+
+## 12. Pairing flow in the daemon
+
+### 12.1 Overview
+
+```
+Inviter (slot a)                        Rendezvous                        Acceptor (slot b)
+----------------                        ----------                        -----------------
+NewInvite, secret share a, seal A (key share a)
+persist PendingInvite (with sealed A)
+PUT mailbox/a  ───────────────────────▶ store a (201)
+show invite string ─ ─ ─ ─ ─ ─ ─ ─ (chat app) ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─▶ paste invite
+GET mailbox/b?wait=60 (loop) ─────────▶ parked                     ◀───── GET mailbox/a (wait=0)
+                                                                           open A, check kind/key/version
+                                                                           secret share b, seal B (key share b),
+                                                                           derive pair_secret (X25519)
+                                                                           persist Pairing{setup: sealed B}
+                                        store b (201)              ◀───── PUT mailbox/b
+                       ◀─────────────── 200 body b                         clear setup; AddPeer
+open B, check, derive pair_secret
+persist Pairing, drop PendingInvite
+AddPeer
+DELETE mailbox ───────────────────────▶ tombstone
+both: publish endpoint blob, fetch partner blob, set endpoint, hello (connectivity check, 90 s)
+```
+
+**Order is load-bearing.** The acceptor reads slot a **before** it writes
+slot b, and only the inviter deletes the mailbox. The reasons:
+
+- The acceptor can check kind, keys and version before it uses up the
+  invite.
+- The inviter can never delete a mailbox whose slot a the acceptor has not
+  read yet.
+- The verification phrase gets the commit order assumed in §2.2.
+
+### 12.2 Inviter
+
+`POST /v1/invites {quota_bytes}`:
+
+1. Validate the quota. Refuse if 10 invites are already pending (409).
+2. `addr` = the effective rendezvous (§11.1). `inv = NewInvite(addr.Host,
+   addr.Port)`, then `mailbox, pk = DeriveInviteKeys(inv.Secret)`, `share_a
+   = NewSecretShare()`, and seal `msgA{Kind: "pair", KeyShare:
+   share_a.KeyShare(), ...}` for `SlotA`. `share_a` is stored with the
+   pending invite; it is needed when the reply arrives.
+3. `store.Update`: append a `PendingInvite` with `expires_at = now + 24h`
+   and the sealed `message_a`.
+4. `PUT mailbox/a`. On failure, remove the pending invite and answer 502.
+5. Start the inviter worker. Answer with `InviteInfo` including `invite`.
+
+Inviter worker, until its context ends, the invite expires, or it is
+cancelled:
+
+1. `PUT mailbox/a` with the stored bytes. This is idempotent (200 or 201)
+   and recreates slot a if the rendezvous restarted. A 409 or 410 means
+   someone else tampered with the mailbox: fail the invite with "the invite
+   was cancelled or tampered with at the rendezvous".
+2. `GET mailbox/b?wait=60`. A 404 goes back to step 1. Network errors and
+   429 or 503 back off (1 s doubling to 60 s, honouring `Retry-After`) and
+   go back to step 1.
+3. On 200, `OpenMessage(pk, mailbox, SlotB, body)`, then check:
+   - decryption fails: fail with "the reply to this invite could not be
+     decrypted" (someone who knows the mailbox ID wrote junk);
+   - `kind` differs from the pending invite's kind: fail;
+   - the public key is our own: fail;
+   - `NegotiateVersion` fails: fail with the `VersionError`;
+   - kind `pair` and we already have a pairing with that key: fail with
+     "already paired with <name>", unless §12.7 (crossed invites) says to
+     replace that pairing;
+   - kind `replace`: the pairing `ReplacesPairingID` must exist, and the new
+     key must differ from its current key and from every other partner's
+     key.
+4. Derive `pair_secret = DerivePairSecret(share_a, SlotA, msgB.KeyShare)`
+   and the `PairKeys`. An error (a low-order key share) fails the invite.
+5. In one `store.Update`, remove the pending invite and:
+   - for `pair`, append a new `Pairing`: new local ID, slot a, the
+     rendezvous from the invite, quotas (offered = the invite's quota,
+     received = `msgB.OfferedQuota`), the next forwarder port, status
+     active;
+   - for `replace`, see §12.4.
+6. Configure the tunnel: `AddPeer`. For a replace, `RemovePeer(old key)`
+   first.
+7. `DELETE mailbox`, best effort, up to 3 tries. If it fails, the mailbox
+   expires within 24 h anyway.
+8. Record the outcome `paired` and start (or restart) the pairing manager.
+
+On any failure in step 3: best-effort `DELETE mailbox`, remove the pending
+invite, and record the outcome `failed` with the message.
+
+As built: before step 2, `POST /v1/invites` also calls the rendezvous
+`Info` and `CheckVersion` (502 `rendezvous_error` if unreachable, 422
+`pairing_failed` with the `VersionError`), and checks that this box's
+display name is valid. In step 5 the outcome `paired` is recorded under the
+same lock as the `store.Update`, before `AddPeer` and the DELETE, so a poll
+sees the result at once.
+
+**Expiry** is strict: a reply that this box reads after `expires_at` is not
+used, however it got there (the worker's long poll never runs past
+`expires_at`; the check in step 3 covers a clock that jumps). On expiry:
+remove the pending invite, record the outcome `expired`, and `DELETE
+mailbox`. When a local API request (status, invite poll, new invite)
+notices the expiry, the state change and outcome are recorded before it
+answers, and the DELETE runs in the background under the daemon's run
+context (3 tries of at most 10 s; stopped at shutdown), so the request never
+waits on the rendezvous. An acceptor whose reply was posted but never read
+is handled on its side (§12.3, "unconfirmed").
+
+**Cancelling** (`DELETE /v1/invites/{id}`): stop the worker, then read slot b
+once (`wait=0`, at most 10 s). If a reply is there, the acceptor has already
+stored the pairing, so deleting the mailbox unread would strand it: process
+the reply as in steps 3 to 8 and answer `409` "this invite has already been
+used: <name> accepted it and is now paired with this box". Otherwise remove
+the pending invite, record the outcome `cancelled`, and `DELETE mailbox`
+before answering, so an accept that starts after the cancel answered gets
+410. A reply posted in the moment between that read and the DELETE is the
+one remaining gap; the acceptor's unconfirmed-pairing rule (§12.3) cleans
+it up.
+
+### 12.3 Acceptor
+
+`POST /v1/accept {invite, quota_bytes}` returns 422 with the quoted message
+for each failure:
+
+1. `ParseInvite`. Errors: §3.2 messages.
+2. Choose the address: https, unless §3.3 applies. `GET /v1/info` and
+   `CheckVersion`.
+3. Derive `mailbox, pk`. `GET mailbox/a` with `wait=0`.
+   - 404: "invite not found: it may have expired (invites last 24 hours),
+     been cancelled, or the rendezvous may have restarted; ask for a new
+     invite".
+   - 410: "this invite has already been used or cancelled, or it has
+     expired" (as built: an inviter that sees its invite expire DELETEs the
+     mailbox, so 410 also covers expiry).
+4. `OpenMessage(pk, mailbox, SlotA, body)`. If decryption fails: "could not
+   read the invite's message; check that the whole invite string was
+   copied".
+5. Check:
+   - the inviter's key is our own: "this invite was made by this box";
+   - we already have a pairing with that key: 409 "already paired with
+     <name>". For `replace` add "replace is for setting up a new box".
+6. Make `share_b` and seal `msgB` for `SlotB`, with `kind = msgA.kind`,
+   `key_share = share_b.KeyShare()` and offered quota = the request quota.
+7. `NegotiateVersion(ours, msgA.ProtoVersions)`. If it fails, `PUT
+   mailbox/b` best effort (so the inviter can show the same error), then
+   answer 422 with the `VersionError`. Store nothing.
+8. `pair_secret = DerivePairSecret(share_b, SlotB, msgA.KeyShare)` (an
+   error fails the accept: "the invite's message is invalid"). Then
+   `store.Update`: check again that no pairing with the inviter's key exists
+   (our own inviter worker may have paired with the same box since step 5;
+   answer 409 "already paired with <name>"), and append a `Pairing` with
+   slot b, `kind = msgA.kind`, the rendezvous, the quotas, and `setup =
+   {invite_secret, rendezvous, message_b}`. The pairing is persisted
+   **before** the PUT, so a crash cannot lose the pair secret that the
+   inviter is about to derive. `share_b` itself is not stored.
+9. `PUT mailbox/b`:
+   - 200 or 201: `store.Update` sets `setup = null`.
+   - 409 (someone else answered first) or 410: remove the pairing and answer
+     422 "this invite has already been used by another box".
+   - Network error, or 429 or 503: keep the pairing with its `setup`. The
+     daemon retries in the background (below). Answer 502 "pairing saved,
+     but the rendezvous could not be reached; bwfd will keep trying".
+10. `AddPeer`, start the pairing manager, and return `Partner` (with
+    `connection: "connecting"`).
+
+**Background retry and restart** for a pairing with `setup`: PUT the stored
+`message_b` every 30 s with backoff.
+
+- 200 or 201: clear `setup`.
+- 409: remove the pairing and log "invite was used by another box".
+- 410: this is ambiguous. The likeliest cause is that the inviter got our
+  reply and deleted the mailbox before our PUT response arrived. Keep the
+  pairing, clear `setup`, and log it. If it never connects, the user removes
+  it.
+- After 24 h since `created_at` with no success: remove the pairing.
+
+**Unconfirmed pairings.** A posted reply does not prove that the inviter
+read it: the inviter may cancel, or its invite may expire, before its box
+reads slot b (for example while that box is switched off). The acceptor
+treats an acceptor pairing as *unconfirmed* while `setup` is null, no
+partner endpoint blob has ever been accepted (`partner_blob_counter` is 0)
+and it has never connected. The inviter publishes its blob seconds after it
+stores the pairing, so this normally lasts seconds. While unconfirmed, the
+connectivity check's "not connected" message says that the partner's box
+has not confirmed the pairing yet, and why. When the pairing manager finds
+no partner blob and the pairing is still unconfirmed 48 hours after
+`created_at`, it removes the pairing and logs a warning: the inviter's
+invite ended at most 24 hours after our accept, so it will never read the
+reply.
+
+As built, the background retry waits 30 s doubling to 5 min and honours
+`Retry-After`. `POST /v1/accept` is serialized (one accept at a time), and
+the daemon allows it 2 minutes. On the inviter side, removing a pending
+invite and recording its outcome happen under one lock, so `GET
+/v1/invites/{id}` never sees an invite that is neither pending nor
+finished.
+
+### 12.4 Replace (M7; the contract is fixed now)
+
+Bob has a pairing P with Alice. Alice's box is gone.
+
+- Bob calls `POST /v1/partners/{P}/replace`. This works like §12.2, with
+  `kind: "replace"`, `ReplacesPairingID = P.ID`, and offered quota =
+  `P.QuotaOfferedBytes` (it does not change).
+- Alice accepts on her new box. Her flow is §12.3 with `kind: "replace"`.
+  She stores a new pairing with `kind: "replace"`, so her UI shows the
+  restore command.
+- Bob, on slot b, does in one `store.Update`:
+  - set `PartnerPublicKey` to Alice's new key and `PairSecret` to the new
+    secret;
+  - set `Slot = "a"`, `Rendezvous` = the invite's rendezvous, and the
+    partner's display name and software;
+  - set `ProtoVersion` to the agreed version and `QuotaReceivedBytes =
+    msgB.OfferedQuota`;
+  - reset `PartnerBlobCounter = 0`, `OurBlobCounter = 0` and
+    `FirstConnectedAt = zero`;
+  - keep `ID`, `QuotaOfferedBytes`, `ForwarderPort`, `Alias`, `CreatedAt`
+    and the repository.
+
+  Then he calls `RemovePeer(old key)` followed by `AddPeer(new key, new
+  psk)`. The old key can no longer complete a handshake (plan §15.8).
+
+### 12.5 Pairing manager (per pairing)
+
+M2 builds this whole loop. M3 changes only the parts marked.
+
+- **Keys:** `PairKeys = DerivePairKeys(p.PairSecret)`. Seal our blob with
+  `SealKey(mySlot)` and writer `mySlot`. Open the partner's blob with
+  `SealKey(mySlot.Other())` and writer `mySlot.Other()`.
+- **Publish** at start, every `PublishInterval` (10 min), and whenever our
+  candidate list changes (for example a settings update):
+  1. Build the candidates: the manual endpoint if set (source `manual`).
+     M3 adds the observed addresses; M9 adds port mappings.
+  2. `counter = NextCounter(p.OurBlobCounter, now)`.
+  3. Persist the counter.
+  4. Seal the blob.
+  5. `PUT endpoints/{pair_id}/{mySlot}`. On error, retry after 30 s.
+- **Fetch** `GET endpoints/{pair_id}/{other}`:
+  - during the connectivity check, every 2 s;
+  - while the tunnel is down, every 30 s, backing off to 5 min after one
+    hour down (plan §7.3);
+  - while it is up (a handshake within 180 s), every 10 minutes, only to
+    keep `PartnerBlobCounter` current (§5.3); nothing is installed while
+    the tunnel is up.
+
+  A 404 means "nothing yet" (and, for an unconfirmed acceptor pairing,
+  triggers the 48-hour check of §12.3). Then `OpenEndpointBlob`, then `CheckCounter`.
+  If the counter is accepted, persist `PartnerBlobCounter` and apply the
+  candidates. On `ErrUnchanged`, apply the candidates only if nothing is
+  installed yet in this process (§5.3). This is what lets a restarted
+  daemon reach its partner without waiting up to 10 minutes for a
+  republish.
+- **Apply.** Only while the tunnel is down, and when the set changed.
+  As built, M2 already installs the whole §13.3 candidate set (the
+  confirmed address, then IPv6, then IPv4; unmapped, filtered, deduplicated,
+  at most 16), because the §13.2 hooks were ready:
+  - **Silent until an address is known.** Peers are added at startup with
+    keepalives off (§11.2). A wireguard-go initiation sent with no endpoint
+    fails, but still blocks the next one for `RekeyTimeout` (5 s), so any
+    packet towards a partner with no address only adds delay.
+  - **First install:** `AddPeer` with `Candidates` and the default
+    keepalive. Switching the keepalive on makes wireguard-go send a
+    keepalive at once, which starts the handshake to every candidate.
+  - **Later installs:** `SetPeerCandidates`, which does the same kick
+    itself.
+  - **First-install yield:** on the first install, the box with the
+    larger public key (bytewise) waits `firstInstallYield` (1 s) and then
+    installs only if the tunnel is still down. Right after pairing both
+    boxes fetch on the same 2 s rhythm and would otherwise send crossed
+    initiations, which cost 5 s (DECISIONS.md).
+  - If the partner reaches us first, the first successful hello turns our
+    keepalive on (`AddPeer` without an address) and remembers the
+    confirmed address.
+- **Connectivity check** (plan §6.3): it runs whenever the manager starts
+  (daemon start, new pairing, replace) and whenever the tunnel goes from up
+  to down. While it runs, the manager is the side that sends traffic, so a
+  restarted box re-establishes the tunnel itself instead of waiting for the
+  partner.
+  1. Every 5 s, call `control.Client.Hello` (10 s timeout per attempt). The
+     TCP connection attempt is what makes wireguard-go start a handshake.
+     As built, hello is skipped (polling every 250 ms) while WireGuard knows
+     no address for the partner, for the `RekeyTimeout` reason above.
+  2. On success, `store.Update` sets `FirstConnectedAt` (if zero) and
+     `PartnerSoftware`, the manager clears its last error, and the check
+     ends.
+  3. If there is no success within `ConnectCheckTimeout` (90 s), set the
+     last error to a plain-language reason and keep trying every 30 s in
+     the background until a hello succeeds. As built (M2), the reason
+     names the partner and either the manual endpoint and UDP port to
+     check, or the missing public address with the `bwf settings
+     --manual-endpoint` command, and ends with "Run bwf diagnose for
+     details." M3 replaces the middle part with the network
+     classification.
+
+  A hello `VersionError` is recorded as the last error and shown, and is not
+  retried quickly (once an hour).
+
+  The "last error" is in-memory manager state, not part of the state file.
+  The local API shows it as `Partner.LastError`. It is lost on restart,
+  which is fine, because the check runs again.
+
+  The two boxes may start handshakes at the same moment. As M0 found
+  (`DECISIONS.md`), crossed initiations recover only after wireguard-go's 5
+  s rekey timeout. With the silent peers and the first-install yield
+  above, the e2e test measures about 2 s from accept to connected (the
+  2 s fetch interval dominates) and 0.4 to 1 s for a restart. A check
+  may still take up to about 10 s on real networks; tests allow for this.
+
+### 12.6 Restarts in the middle of pairing
+
+| When the daemon stopped | State on disk | What happens at start |
+|---|---|---|
+| Inviter, before the slot a PUT returned | pending invite | the worker re-PUTs a (201 or 200) and carries on |
+| Inviter, waiting for b | pending invite | the worker resumes the long poll |
+| Inviter, after the Update in step 5 | pairing, no pending invite | the mailbox may still exist; it expires in 24 h. The pairing manager starts. (The DELETE is not retried; acceptable.) |
+| Acceptor, before the Update in step 8 | nothing | nothing; the user runs accept again with the same invite (still unused) |
+| Acceptor, after step 8 and before the PUT returned | pairing with `setup` | background retry as in §12.3 |
+| Acceptor, after `setup` was cleared | pairing | the pairing manager starts |
+| Either side, during the connectivity check | pairing, `first_connected_at` zero | the check starts again |
+| Either side, while paired and connected | pairing | the manager installs the partner's candidates (equal counter is fine, §5.3) and runs the check, so the tunnel comes back without the partner doing anything |
+
+---
+
+### 12.7 Crossed invites
+
+Two people may invite each other and each accept the other's invite. If
+both accepts store their acceptor (slot b) pairing before either inviter
+has read its reply, each box holds a pairing made from the *other's*
+invite: different pair secrets, different `wg_psk`, a tunnel that never
+comes up, and the same verification phrase on both screens (it depends only
+on the public keys). The duplicate checks in §12.2 and §12.3 cannot prevent
+this, because both pairings are stored before either reply is read. Both
+boxes therefore settle it by the same rule: **the pairing from the invite of
+the box with the smaller public key wins** (`bytes.Compare` on the keys).
+
+- The inviter worker of the box with the smaller key gets the other box's
+  reply and finds an existing pairing with that key. If that pairing is an
+  acceptor pairing (slot b) that has **never connected**, it replaces it in
+  the same `store.Update` that stores the new slot a pairing (new local ID),
+  stops its manager and any setup retry, and removes the old WireGuard peer
+  before adding the new one. It logs a warning naming the partner.
+- The box with the larger key keeps its acceptor pairing (it came from the
+  smaller key's invite), and its own invite fails with "already paired with
+  <name>" when the reply arrives.
+
+The "never connected" condition matters: the key in a reply is vouched for
+only by the invite secret, so without it anyone holding one of our invites
+could pose as an existing partner and replace a working pairing. Crossed
+pairings can never connect (their pre-shared keys differ), so the condition
+always holds for them.
+
+## 13. M3 hooks: candidate sets, probing and discovery
+
+### 13.1 What wireguard-go does (verified in the source)
+
+In wireguard-go `v0.0.0-20261024220952-b3bc704ef0ee`, `device/receive.go`
+calls `peer.SetEndpointFromPacket(elem.endpoint)` on:
+
+- every valid handshake initiation (line 374), after
+  `ConsumeMessageInitiation`, which checks mac1, the static key and the
+  timestamp;
+- every valid handshake response (line 401);
+- every authenticated transport-data packet (lines 459 and 515).
+
+`SetEndpointFromPacket` (`device/peer.go:279`) replaces the peer's endpoint
+with the `conn.Endpoint` that our receive function made for that packet,
+unless `disableRoaming` is set. That flag is set only by the mobile-quirks
+API, which we never call. The UAPI `endpoint=` key (`device/uapi.go:340`)
+passes its value through `Bind.ParseEndpoint` and stores the result. The
+key `update_only=true` (uapi.go:306) refuses to create an unknown peer.
+
+**Consequence:** "stick to the candidate that authenticated" needs no
+bookkeeping in the bind. Our receive function already creates a fresh
+single-address `*Endpoint` for each packet, and wireguard-go installs it on
+the first authenticated packet. That is ordinary WireGuard roaming. We only
+need a way to install a multi-address endpoint, and a `Send` that sends to
+all of its addresses.
+
+### 13.2 Changes to `internal/tunnel` (E6)
+
+```go
+// Endpoint gains a candidate list. The zero-length list is the M0 single-address form.
+type Endpoint struct {
+    AddrPort   netip.AddrPort   // single address; for a candidate set, equals Candidates[0]
+    Candidates []netip.AddrPort // nil, or 2..MaxCandidates unmapped, deduplicated addresses; immutable once made
+}
+const MaxCandidates = 16
+```
+
+- **`ParseEndpoint(s)`** accepts a comma-separated list
+  (`"198.51.100.7:41820,[2001:db8::7]:41820"`). It parses each element with
+  `netip.ParseAddrPort`, unmaps it, removes duplicates and keeps the order.
+  One element gives today's single `Endpoint`. 0 elements, or more than
+  `MaxCandidates`, is an error.
+- **`Send(bufs, ep)`:** for a candidate set, write every buffer to every
+  candidate in order, skipping candidates whose address family has no open
+  socket. Return nil if at least one write succeeded, otherwise
+  `errors.Join` of the failures. Single endpoints behave as now.
+- **`DstToString()`:** the comma-joined list for a set. This is what UAPI
+  `get` prints. **`DstToBytes()`/`DstIP()`:** those of `Candidates[0]`
+  (wireguard-go uses `DstToBytes` only for received endpoints, which are
+  always single).
+- **`PeerConfig.Candidates []netip.AddrPort`:** an alternative to `Endpoint`.
+  Setting both is an error. `AddPeer` writes `endpoint=<joined list>`.
+- **`func (t *Tunnel) SetPeerCandidates(pub PublicKey, cands []netip.AddrPort) error`**
+  sends UAPI `public_key=…`, `update_only=true`, `endpoint=<joined>`. If
+  the peer is unknown it returns `ErrUnknownPeer`: check with
+  `allPeers` (as built; formerly `allPeerStats`) first, because
+  `update_only` is silently a no-op. An empty `cands` is an error; there is
+  no UAPI way to clear an endpoint. **As built**, if the peer has
+  persistent keepalives on, the same UAPI call sets
+  `persistent_keepalive_interval=0` and then the old value: wireguard-go
+  sends a keepalive when the interval goes from 0 to non-zero (`pkaOn`),
+  which starts a handshake to every candidate, so a peer whose attempts
+  gave up does not stay silent. Peers with keepalives off are not kicked.
+  wireguard-go sends at most one initiation per `RekeyTimeout`, so if one
+  went out in the last 5 s the new candidates get the next retry (up to
+  about 5.3 s later). A new peer should get its candidates in `AddPeer`.
+- **`PeerStats`** gains `Candidates []netip.AddrPort`. When UAPI reports a
+  comma list, `Endpoint` stays zero and `Candidates` is filled. When it
+  reports one address, `Endpoint` is set as today. A zero `Endpoint` with
+  non-empty `Candidates` therefore means "probing, nothing authenticated
+  yet".
+
+As built (M2), also:
+
+- **`func NormalizeCandidates(cands []netip.AddrPort) ([]netip.AddrPort,
+  error)`** is exported. It unmaps, deduplicates (keeping order) and
+  rejects the whole list on any bad entry: more than `MaxCandidates`,
+  port 0, or an unspecified address. The same rule now applies to
+  `ParseEndpoint` and to a single `PeerConfig.Endpoint`, and `AddPeer`
+  checks addresses before any UAPI call, so a bad address cannot leave a
+  half-configured peer. `Send` skips a candidate whose family has no
+  socket or whose write fails, returns nil if one write succeeded,
+  `net.ErrClosed` if the bind is closed, and the joined failures otherwise.
+- **Handshake notifications** (`watch.go`):
+  `func (t *Tunnel) NotifyHandshake(pub PublicKey) (ch <-chan struct{}, stop func())`
+  and `func (t *Tunnel) WaitHandshake(ctx context.Context, pub PublicKey,
+  after time.Time) (PeerStats, error)`. wireguard-go has no handshake
+  callback, so the tunnel polls UAPI every 500 ms while someone is
+  subscribed. Notifications are coalesced and mean "read `PeerStats`
+  again"; a rekey (about every 2 minutes) also fires one. A removed peer is
+  forgotten, `Close` closes every channel, and `WaitHandshake` returns
+  `ErrUnknownPeer`, `ctx.Err()` or `net.ErrClosed`.
+- **Fallback** is the caller's job: `SetPeerCandidates` on a peer with a
+  confirmed address makes WireGuard send to every candidate again.
+- **Crossed handshakes are not mitigated in the tunnel.** The 5 s stall
+  cannot be shortened through UAPI, and dropping incoming initiations in
+  the bind would need WireGuard message parsing and would turn a lost
+  initiation into the same stall. The daemon avoids most crossings instead
+  (§12.5).
+
+Tests for E6:
+
+- a candidate set with one dead address and one live address handshakes,
+  and afterwards `PeerStats.Endpoint` is the live one;
+- `Send` reaches all candidates (count datagrams at two listeners);
+- `SetPeerCandidates` on an unknown peer returns `ErrUnknownPeer`;
+- a single-address endpoint behaves exactly as in M0, so the M0 tests stay
+  green;
+- `ParseEndpoint` handles edge cases (whitespace is not allowed, duplicates
+  are removed, 17 elements are rejected).
+
+### 13.3 Candidate policy (daemon, M3)
+
+- Install candidates only while the tunnel is **down** (no handshake within
+  180 s). While it is up, WireGuard roaming handles a change on one side
+  (plan §7.3), and overwriting a working endpoint would make it send to
+  every candidate until the next authenticated packet.
+- The set, in order:
+  1. the last endpoint that was confirmed (remembered from `PeerStats`
+     while up);
+  2. the partner's IPv6 candidates;
+  3. its IPv4 candidates.
+
+  Manual names are resolved each time. Duplicates are removed and the list
+  is cut to 16. IPv6 is first so that it gets the first packet. This is
+  best effort towards plan §7.3 "prefer IPv6"; whichever candidate
+  authenticates first wins.
+- Reinstall when the set changes and each time the tunnel goes from up to
+  down.
+- While down, probe the rendezvous echo every 25 s from the shared socket
+  (this keeps our NAT mapping alive and detects changes). Republish if the
+  observed address changed.
+
+### 13.4 `internal/discovery` (E6)
+
+```go
+package discovery
+
+// Prober sends rendezvous echo requests from the WireGuard socket and
+// matches responses by nonce. It must be the only user of
+// SharedBind.SetProbeHandler.
+type Prober struct{ /* bind; mu; waiters map[[echo.NonceSize]byte]*waiter */ }
+// waiter{ server netip.AddrPort; ch chan netip.AddrPort /* cap 1 */ }
+
+func NewProber(bind *tunnel.SharedBind, logger *slog.Logger) *Prober // calls bind.SetProbeHandler(p.handle)
+
+// Probe asks the echo server at server (an IP:port; resolve names first)
+// what address our shared socket appears as. It sends a request with a
+// fresh nonce at 0, 250 ms, 750 ms, 1.75 s and 3.75 s (same nonce each
+// time), and returns the first matching response or ctx's error. Callers
+// use a timeout of about 5 s. At most 64 probes may be outstanding
+// (ErrTooManyProbes).
+func (p *Prober) Probe(ctx context.Context, server netip.AddrPort) (netip.AddrPort, error)
+
+// Close detaches the handler (SetProbeHandler(nil)) and fails waiting probes with net.ErrClosed.
+func (p *Prober) Close() error
+```
+
+`handle(src, payload)` runs on wireguard-go's receive goroutine and MUST NOT
+block or allocate much. It:
+
+1. runs `echo.ParseResponse`, dropping errors and requests (a box never
+   answers echo requests, so it cannot be used as a reflector);
+2. looks up the nonce under the mutex;
+3. requires `src == waiter.server`, after unmapping both;
+4. does a non-blocking send on `ch`.
+
+Unknown nonces are dropped. `Probe` removes its waiter on return.
+
+```go
+// EchoServers resolves host (A and AAAA) and returns, per family, the two
+// echo addresses in port order. Ports come from rendezvous Info.EchoPorts.
+type EchoServers struct{ V4, V6 []netip.AddrPort }
+func ResolveEchoServers(ctx context.Context, host string, ports []uint16) (EchoServers, error)
+
+type Mapping string
+const (
+    MappingUnknown Mapping = "unknown" // fewer than two answers
+    MappingStable  Mapping = "stable"  // both echo ports saw the same observed address
+    MappingVaries  Mapping = "varies"  // the NAT maps per destination: punching from this side will not work (plan §7.4)
+)
+type FamilyReport struct {
+    Available bool             // our socket for this family is open and at least one echo answered
+    Observed  []netip.AddrPort // index i is the answer from echo port i; zero if none
+    Mapping   Mapping
+}
+type Report struct{ IPv4, IPv6 FamilyReport; At time.Time }
+
+// Classify probes both echo ports on each family concurrently.
+func Classify(ctx context.Context, p *Prober, servers EchoServers) Report
+// ObservedCandidates returns the deduplicated observed addresses, for the endpoint blob.
+func (r Report) ObservedCandidates() []netip.AddrPort
+// Explain builds the plain-language summary from plan §7.4.
+func Explain(local Report, manualEndpoint string, partnerName string) string
+```
+
+`Classify` probes from the box's configured rendezvous, not from each
+pairing's rendezvous. The observed address does not depend on which echo
+server is asked, except behind a NAT whose mapping varies, where it is not
+useful anyway.
+
+---
+
+## 14. Test plan
+
+Every package runs with `go test -race ./internal/<pkg>/...`. CI should also
+run `-cpu=1` (`DECISIONS.md`, M0). Tests make no external network calls.
+They use loopback only, and IPv6 loopback tests skip when `::1` is
+unavailable.
+
+### 14.1 `internal/pairing`
+
+- **Known answers (§16):**
+  - `DeriveInviteKeys`, `DerivePairSecret` and `DerivePairKeys` match the
+    vectors;
+  - `sealWithNonce` with `messageAD` and `blobAD` gives the exact bodies in
+    §16, and `openEnvelope` returns the plaintexts;
+  - the verification bytes match. After the word list exists, also pin the
+    resulting phrase string.
+- **Invite:**
+  - round-trip;
+  - the canonical lowercase form;
+  - uppercase input, and input with embedded spaces, newlines and
+    zero-width characters;
+  - `bwf2:` gives `InviteVersionError`;
+  - non-canonical trailing bits are rejected (for example the last
+    character `5` instead of `4` for all-0xff bytes);
+  - lengths 25 and 27 are rejected;
+  - the characters `0`, `1` and `8`;
+  - IPv6 with and without a port, an unbracketed IPv6 address rejected;
+  - ports 0 and 65536 and a leading zero;
+  - a trailing dot on the host;
+  - `:443` omitted on output;
+  - **no error string contains the secret part** (check every error case);
+  - `fmt.Sprintf("%v %+v %#v %s", inv)`, slog JSON output and `json.Marshal`
+    never contain the secret.
+- **Redaction:** the same `%v`, slog and JSON check for every secret type
+  in §0.3.
+- **Message:**
+  - seal/open round-trip;
+  - wrong key, wrong slot (reflection), wrong mailbox, a flipped bit in each
+    region (version byte, nonce, ciphertext, tag), and truncation each fail
+    with the right error;
+  - the format byte set to 2 gives `ErrUnsupportedFormat`;
+  - size limits: the sealed body is 4096 at the edge, and 4097 is rejected;
+  - display names with control characters, bidi overrides, empty, 65 code
+    points;
+  - unknown JSON fields are ignored;
+  - a missing required field is rejected.
+- **Blob:** the same as for the message. Also:
+  - IP-literal rules per source;
+  - 8 candidates fit and 9 are rejected;
+  - the largest blob (8 bracketed full-length IPv6 candidates) stays at or
+    under 1024;
+  - the a-to-b key does not open a b-written blob;
+  - `NextCounter` and `CheckCounter` table tests.
+- **`NegotiateVersion`:** the highest common version is chosen; there is no
+  overlap; inputs are empty; the error message names both lists.
+- **Verification phrase:** swapping the arguments gives the same phrase;
+  equal keys give an error.
+- **Word list:** 256 lines, unique, 3 to 7 letters `a`-`z`, sorted, no
+  prefixes, no shared first four letters, and the SHA-256 is pinned.
+
+### 14.2 `internal/rendezvous`
+
+Use `httptest.NewServer(srv)` with a fake clock through `Config.Now`.
+
+- Mailbox:
+  - PUT gives 201; the identical PUT gives 200; a different PUT gives 409;
+  - 4096 bytes is accepted, 4097 gives 413, and an empty body gives 400;
+  - an invalid ID (63 characters, uppercase, non-hex) gives 400, and slot
+    `c` gives 400.
+- Long poll:
+  - on a mailbox that does not exist, `wait=30` returns 404 at once;
+  - `wait=2` on an existing mailbox with no write returns 404 after about
+    2 s;
+  - a write during the wait returns 200 at once;
+  - a DELETE during the wait returns 410;
+  - `wait=600` is clamped;
+  - `wait=-1` and `wait=x` give 400;
+  - `Server.Close` wakes waiters with 503.
+- DELETE gives 204 twice. After it, GET and PUT give 410, until the fake
+  clock passes the expiry, when they give 404 and PUT creates.
+- A DELETE of a mailbox that never existed gives 204 and creates no
+  tombstone: a following PUT gives 201, and the memory total is unchanged.
+- Expiry: a mailbox is gone after 24 h; an endpoint entry after 30 days; a
+  re-PUT of an endpoint extends it.
+- Endpoints: overwrite is allowed; 1024 bytes is accepted and 1025 is
+  rejected.
+- Info: the JSON shape and the actual echo ports, or the advertised
+  override.
+- Limits:
+  - the HTTP rate limit gives 429 with `Retry-After`;
+  - limits are per key, and a /64 is aggregated (use the `TrustedProxies`
+    path with `X-Forwarded-For` to simulate several IPs);
+  - the waiter caps give 429, per IP, per IPv6 /48 and in total;
+  - the memory cap gives 503, and reads still work;
+  - a full tracker map serves new keys from the overflow bucket, evicts
+    refilled buckets, and gives 429 once the overflow bucket is empty; the
+    same for the echo limiter with spoofed sources;
+  - the per-client storage quota (IPv4 and IPv6 /48; moves with the last
+    writer) and the endpoint share of the cap;
+  - stored bodies have capacity equal to their length, and the measured
+    heap cost per item is within its charge (skipped under `-race`);
+  - `LimitListener` closes connections over the per-client and total caps,
+    counts trusted proxies in the total only, and releases a slot on
+    close; 429 and 503 answers carry `Connection: close`.
+- Proxy: a trusted proxy's `X-Forwarded-For` is used; an untrusted one is
+  ignored.
+- Echo: real UDP on 127.0.0.1 and `::1`:
+  - a request gets the right observed address and port for both ports;
+  - the UDP rate limit drops excess requests;
+  - a response is never larger than its request.
+- Logging: capture the slog output and the `http.Server.ErrorLog` across
+  the whole suite. Assert that it contains no 64-hex-character run and no
+  `127.0.0.1:<port>` client address.
+- Client:
+  - every status maps to its sentinel error;
+  - `RetryAfter` works;
+  - an error string from a refused connection contains no ID (§0.4);
+  - `ParseAddress` table;
+  - the http-versus-https base URL.
+- `cmd/bwf-rendezvous`: a smoke test builds it, starts it with `--http
+  127.0.0.1:0` (print the bound address on stdout, or use a fixed free
+  port), and calls `/v1/info`.
+
+### 14.3 `internal/state`
+
+- First run creates the key, the defaults and mode 0600, and the directory
+  with mode 0700.
+- Load(write(x)) == x for a fully populated state, including `setup` and
+  pending invites. This is the test that catches secrets written as
+  placeholders, because the round-trip would fail.
+- `state.json` contains the base64 secrets and no `"(private key)"`
+  placeholder.
+- Atomic write:
+  - inject a failure after the temp write (unexported hook): the old file is
+    intact and the temp file is removed;
+  - a leftover temp file is cleaned up at `Open`.
+- `Update`:
+  - an error from `fn` changes nothing in memory or on disk;
+  - a `Validate` failure changes nothing;
+  - concurrent `Update`s (100 goroutines, `-race`) all apply;
+  - `Get` returns a deep copy (mutating it does not affect the store).
+- Migrations: with an injected v1→v2 step, the backup file is written, the
+  result is migrated and saved, a newer schema is refused with the exact
+  message, and a missing `schema_version` is refused.
+- Unknown fields are rejected.
+- Permissions are repaired on Unix (skipped on Windows).
+- `NextForwarderPort` and the `Validate` table.
+
+### 14.4 `internal/control`
+
+- Hello over an in-memory `net.Pipe` dialer or httptest: an agreed version;
+  no common version gives 409 and a client `VersionError` naming both lists;
+  an unknown peer gives 403; malformed JSON gives 400; a body over 4 KiB is
+  rejected; status and unpair give 501.
+- Over a real tunnel pair (copy the M0 test helpers): hello across
+  WireGuard, `Identify` gets the partner's tunnel address, and `OnHello` is
+  called.
+- The client ignores `HTTPS_PROXY` (set it in the test and still succeed).
+
+### 14.5 `internal/localapi`
+
+- `ParseQuota` and `FormatQuota` tables: `500G`, `500 GB`, `1.5T`, `2TiB`,
+  `0`, `1b`, `-1`, `5X`, `1e3`, overflow, and 2^53 rejected.
+- Client against an `httptest` unix-socket server: every method, and
+  `APIError` decoding.
+
+### 14.6 `internal/daemon` and `test/e2e` (the M2 acceptance test)
+
+`test/e2e/pairing_test.go` runs everything in one test process:
+
+1. Start `rendezvous.NewServer` (echo on `127.0.0.1:0`, rate limits
+   disabled) behind `httptest.NewServer`. The address is
+   `http://127.0.0.1:<port>`.
+2. Start daemons A and B with `daemon.New(Config{DataDir: t.TempDir(),
+   SocketPath: <short path from os.MkdirTemp("", "bwf")>/a.sock, UDPPort:
+   &zero, Rendezvous: "http://127.0.0.1:<port>"})`, each `Run` in a
+   goroutine.
+3. With `localapi.Client`, read each `Status().Box.UDPPort` and `PUT
+   /v1/settings manual_endpoint=127.0.0.1:<that port>`.
+4. A: `CreateInvite(1 GB)`. Assert the invite matches
+   `^bwf1:[a-z2-7]{26}@127\.0\.0\.1:\d+$`.
+5. B: `Accept(invite, 2 GB)`. Assert the partner name is A's display name.
+6. Poll A's `Invite(id)` until `paired` (10 s). Check:
+   - the phrases are equal on both sides;
+   - A's partner has offered 1 GB and received 2 GB, and B's is the
+     opposite;
+   - the slots are a and b.
+7. Poll both partners until `connection == "connected"` and
+   `first_connected_at` is set (60 s budget; expect under 15 s).
+8. The rendezvous `GET mailbox/a` now gives 410 (the mailbox was deleted).
+   Both endpoint slots exist.
+9. A third daemon C accepting the same invite gets 422 with "already been
+   used".
+10. Restart A: cancel its context, then `New` and `Run` with the same data
+    directory and `UDPPort` set to **the port read in step 3** (a random
+    port would invalidate the manual endpoint and B's current endpoint).
+    Within 60 s, A's partner is `connected` again with a handshake newer
+    than the restart, and the partner list is unchanged.
+11. Scan both state files: the secrets are base64, the mode is 0600, and
+    the files do not contain the invite string.
+
+Other daemon and e2e tests:
+
+- **Version mismatch:** B with `ProtoVersions: []int{2}`. Both A's invite
+  outcome and B's accept error contain "this box supports [1]" and "[2]",
+  phrased from each side's point of view. Nothing is stored on either side.
+- **Crash on the acceptor side** (in `internal/daemon`, using the unexported hook): B stops after step 8 of
+  §12.3. Restarting B completes the PUT and pairing succeeds.
+- **Expiry** (`Config.Now`): an invite created with a fake clock and moved past 24 h is
+  removed, and its mailbox is deleted.
+- **Cancel:** `CancelInvite`, after which accepting it gives "already been
+  used or cancelled".
+- **Tampered reply:** write junk to slot b directly. A's invite fails with
+  "could not be decrypted".
+- **Socket:** mode 0600, and a second daemon on the same data directory
+  refuses to start.
+- **Logs:** capture both daemons' slog output during the e2e run. Assert
+  that it contains no invite string, no 64-hex-character run, and no base64
+  of any secret.
+
+As built: `test/e2e/pairing_test.go` has `TestPairing` (steps 1 to 11 plus
+a second accept by B of a new invite from A giving 409 "already paired",
+and the log scan),
+`TestInviteExpired`, `TestVersionMismatch`, `TestCancelInvite`,
+`TestTamperedReply`, `TestBadInvites` (not an invite, a newer format, a
+non-canonical secret, an unreachable rendezvous; no error echoes the
+secret), `TestSocket`, and `TestOneSidedEndpoint` (only the inviter, or
+only the acceptor, has a manual endpoint; both still connect, because the
+box with the address learns the other's from its handshake). Setting `BWF_E2E_LOGS=1` prints
+the daemons' logs. `internal/daemon/daemon_test.go` has
+`TestAcceptCrashRecovery` (the unexported `stopAfterAcceptPersist` hook),
+`TestCandidateSet`, `TestFindPartner`, `TestSettings`,
+`TestPartnerActionsNotImplemented` and `TestSocketPathTooLong`.
+
+Added after the M1/M2 review, in `test/e2e/protocol_test.go`, each checked
+by hand against a mutant of the code it guards: `TestScriptedAcceptor` (a
+scripted acceptor built only from `internal/pairing` and the rendezvous
+client: the daemon's pair secret equals the contract derivation, a WireGuard
+handshake succeeds with the contract `wg_psk`, the daemon's blobs open with
+the a-to-b key, a replayed older blob is rejected and logged once, and the
+stored counters keep rising after the clock steps back),
+`TestInviterWrongKind`, `TestLateReply` (expiry is strict),
+`TestAcceptorConflict` (409 and 410 on the slot b PUT remove the pairing),
+`TestCrossedInvites` (§12.7), `TestCancelAfterReply` (§12.2),
+`TestUnconfirmedAcceptorRemoved` (§12.3), `TestExpiryDoesNotWaitForRendezvous`
+and `TestSecondDaemonSameDataDir` (another `--socket`, same data
+directory). `TestPairing`'s log scan now also looks for the base64 and hex
+of the pair secret, `wg_psk`, both endpoint keys, the pairing key and the
+inviter's secret share. `cmd/bwfd`
+tests flag/env precedence; `cmd/bwf` tests the commands against a fake
+daemon on a unix socket.
+
+### 14.7 `internal/tunnel` and `internal/discovery` (M3 hooks)
+
+- Tunnel: see §13.2.
+- Discovery:
+  - `Probe` against a real `rendezvous` echo through a real tunnel bind
+    returns the right address over IPv4 and IPv6;
+  - the right nonce from the wrong source is ignored;
+  - the wrong nonce is ignored;
+  - a dropped first request is retransmitted (use an echo server wrapped to
+    drop the first datagram);
+  - 64 outstanding probes are accepted and the 65th is refused;
+  - `Close` fails waiters;
+  - `Classify` gives `stable` on loopback.
+- `MappingVaries` is covered by the netsim and vmlab suites (M3), not unit
+  tests.
+
+---
+
+## 15. Departures from and additions to the plan
+
+These should go into `DECISIONS.md`.
+
+1. **Message order.** The acceptor reads slot a before writing slot b, and
+   only the inviter deletes the mailbox. Plan §6.2 says "each side deletes".
+   An acceptor cannot know when the inviter has read slot b, so its DELETE
+   could destroy the reply. The mailbox expires within 24 h anyway (§12.1).
+2. **Mailbox tombstones and idempotent PUT.** These are added to plan
+   §5.2: a deleted mailbox answers 410 until it expires, and an identical
+   re-PUT answers 200. They give a clear "invite already used" error,
+   single use enforced at the server, and safe retries after a crash.
+3. **Verification phrase of six words, not four.** The reason is in §2.2.
+4. **HKDF salt is empty, and every output has its own info string.**
+   Exact strings are in §2.1. `pair_secret` uses the plan's
+   `info="bwf-pair-v1"`, but its input is an X25519 exchange of ephemeral
+   key shares, not the plan's two random shares (item 22).
+5. **The local pairing ID is not `pair_id`.** The repository directory and
+   every local reference use a random local ID, so that a replace (which
+   changes `pair_id`) keeps the repository, and so that the bearer token
+   `pair_id` never appears in paths or logs.
+6. **The pairing message and endpoint blob carry a leading format byte**,
+   which the associated data also binds. **The AD has a fixed binary
+   layout** (§4.1, §5.2).
+7. **Endpoint blob counter = max(last + 1, Unix ms)**, persisted before
+   publishing, with a cap of 8 candidates. Manual candidates may be DNS
+   names, resolved by the receiver.
+8. **`proto_versions` means the pair protocol version** (key schedule and
+   blob format). The control API negotiates separately in `hello` with
+   `control_versions`.
+9. **`http://` rendezvous only when configured locally with the same
+   host:port** (§3.3). The invite format is unchanged.
+10. **Quota units are SI** (500G = 500 × 10^9 bytes). `KiB`-style units
+    are binary.
+11. **Rendezvous rate limiting** uses a stdlib token bucket per IPv4
+    address or IPv6 /64, fails open into one bounded overflow bucket when
+    the tracker is full (§6.7), and trusts `X-Forwarded-For` only from
+    configured proxies. The memory cap counts parked long polls.
+12. **Candidate sets ride on wireguard-go roaming** (§13.1). There is no
+    rotation fallback, because it is not needed.
+13. **`bwf accept` reads the invite from stdin** when it is omitted or `-`,
+    to keep it out of `ps`.
+14. **Rendezvous API additions:** `/v1/info` also reports limits, and
+    `410 gone` and `unknown_api` are added as error codes.
+15. **`internal/localapi`** is a new package (request and response types,
+    the CLI client, quota parsing). The plan's layout has no home for
+    these. **`internal/discovery`** is new for the prober and the
+    classifier, which the plan puts under "tunnel". **`internal/version`**
+    holds the version string.
+
+Added while building M1 and M2:
+
+16. **Automatic certificates are behind the `bwf_autocert` build tag**
+    until `golang.org/x/text` is added to `go.mod` (§7.4). The public
+    rendezvous runs `--http` behind a TLS proxy until then.
+17. **The rendezvous client never follows redirects**, and the server's
+    error `message` never reaches client errors (§7.2).
+18. **Logging redaction on the server:** the HTTP `ErrorLog` keeps only a
+    fixed category, and panic logs carry frame locations only (§6.8).
+19. **Peers stay silent until an address is known**, and on the first
+    install the box with the larger public key yields for 1 s, to avoid
+    wireguard-go's 5 s crossed-handshake stall (§12.5).
+20. **"Connected" means handshake and hello** (§11.3), not handshake
+    alone.
+21. **Invite parsing errors never name the host** (§3.2), and
+    IPv4-mapped candidates are rejected rather than unmapped (§5.1).
+
+Added after the M1/M2 review:
+
+22. **The pair secret comes from an X25519 exchange** (§2.1). Plan §6.1
+    has each side send a random `secret_share` and derives the pair secret
+    from the two. Both shares travel in messages sealed with a key derived
+    from the invite, so anyone who merely *read* the invite string could
+    compute the pair secret, forge endpoint blobs, and stay invisible. The
+    message now carries `key_share` (an ephemeral X25519 public key) in
+    place of `secret_share`. This redefines pair protocol version 1 in
+    place; nothing had been released.
+23. **Rendezvous resource limits** (§6.2, §6.5, §7.4): long polls only on
+    existing mailboxes; a per-/48 waiter cap; a per-client storage quota
+    (IPv4 address or IPv6 /48); endpoint entries limited to 3/4 of the
+    memory cap; charges raised to measured heap costs and bodies stored at
+    exact size; connection limits per client and in total; `IdleTimeout`
+    30 s; `Connection: close` on 429 and 503.
+24. **Crossed invites** are settled by a fixed rule (§12.7).
+25. **Cancel reads the reply first** and completes a pairing whose reply
+    is already posted (§12.2); acceptor pairings that the inviter never
+    confirms are removed after 48 h (§12.3).
+26. **One bwfd per data directory** is enforced with a lock file
+    (`bwfd.lock`: `flock` on Unix, an unshared handle on Windows), not only
+    by the socket check (§11.2).
+
+---
+
+## 16. Test vectors
+
+These were generated with Go 1.27.4 `crypto/hkdf`, `crypto/ecdh` and
+`golang.org/x/crypto/chacha20poly1305` v0.59.0, and the pair-key and blob
+values were recomputed by a separate program that does not use
+`internal/pairing`. Every value is hex unless
+noted. The inputs are counting sequences that start at the given byte.
+
+```
+invite_secret        000102030405060708090a0b0c0d0e0f
+invite string        bwf1:aaaqeayeaudaocajbifqydiob4@backupwithfriends.com
+mailbox_id           2d2f6c3b75a5398ea13d4bb63d3db7c0baa17fa012f834eb4f75f990f9699cbe
+pairing_key          ee8978c1dd505f137012de0805381362ee96375fd912f160a92ce6c522c00115
+
+secret_share_a       77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a   (RFC 7748 §6.1, Alice)
+secret_share_b       5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb   (RFC 7748 §6.1, Bob)
+key_share_a          8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a
+key_share_b          de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f
+X25519 output        4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742   (= RFC 7748's shared secret)
+pair_secret          cf7c438c4da5bff0dad39f649dc0c5008592ae7f58e16319280b6c0454874bc5
+                     = HKDF(X25519 output || key_share_a || key_share_b, "bwf-pair-v1")
+pair_id              d316dca045ecc880d756db71db9282e5dacd5f164c027d15cb1c671f69507204
+endpoint_key_a_to_b  748f5d82681d3efcd6a67c01909d75f84bc75ad4903a9ae212dfd0fae1289fb2
+endpoint_key_b_to_a  6cd2bba64a1519f91186a4eebeb6c2309ad777885930ce6b5391818dc3e7d416
+wg_psk               b514ac4df9dd4348f5bae0de4f80b20e0099a21758a9d64eb5759cfdbe8a6889
+
+verification: pk1 =  a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf
+              pk2 =  808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f
+              (lo = pk2, hi = pk1)
+verify bytes         e896eee43df4   -> word indices 232 150 238 228 61 244
+
+pairing message: key = pairing_key, mailbox = mailbox_id above, slot 'a',
+  nonce = 606162636465666768696a6b6c6d6e6f7071727374757677,
+  plaintext = {"kind":"pair"}  (ASCII, 15 bytes; a KAT for the envelope only,
+              not a valid message)
+ad                   6277662d70616972696e672d6d73670001612d2f6c3b75a5398ea13d4bb63d3db7c0baa17fa012f834eb4f75f990f9699cbe
+body                 01606162636465666768696a6b6c6d6e6f707172737475767785003d394c51ea76fc8e9665dcf8d2a19289e446b9163ce0abd248a6c44319
+
+endpoint blob: key = endpoint_key_a_to_b, pair_id above, writer 'a',
+  nonce = 909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7,
+  plaintext = {"candidates":[{"addr":"198.51.100.7:41820","source":"observed"}],"timestamp":1764790000,"counter":1764790000123}
+ad                   6277662d656e64706f696e742d626c6f62000161d316dca045ecc880d756db71db9282e5dacd5f164c027d15cb1c671f69507204
+body                 01909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a714f6c1fc720d15a0962ea1272c994ac90ac53e10cecc712058393fd8856573133b2284676ef9af41961f50f8afdbc0fa53d3154a0643725dfba6b06d168c21bbb089a5f6f94df5a91fbcd04d11b0b63e591bb016b543aca6ad504df82afa5ad36df1bb7cbf8206933ecc5710d9e578ec0571c467d34071c5d2a1a0947c9a23d188
+
+base32 edge: 16 bytes of 0xff encode to 77777777777777777777777774
+             ("...75" must be rejected as non-canonical)
+```
