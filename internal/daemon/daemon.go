@@ -1,0 +1,543 @@
+// Package daemon is bwfd: it ties the state file, the WireGuard tunnel, the
+// rendezvous client, the pairing flows, the in-tunnel control API and the
+// local API together (plan §3, contracts §11 and §12).
+//
+// The daemon owns these long-running parts, all stopped when Run's context
+// ends:
+//
+//   - the state store (internal/state);
+//   - one tunnel (internal/tunnel) on the box's UDP port;
+//   - the control API server inside the tunnel, on [tunnel address]:8001;
+//   - the local API server on a unix socket in the data directory;
+//   - one inviter worker per pending invite (invite.go);
+//   - one background retry per acceptor pairing whose reply is not yet
+//     posted (accept.go);
+//   - one pairing manager per pairing: endpoint publishing, partner blob
+//     fetching, peer address updates and the connectivity check
+//     (manager.go).
+//
+// Secrets never reach the logs: invite strings, mailbox and pair IDs, keys
+// and blobs are only handled through the redacting types of
+// internal/pairing, internal/state and internal/tunnel. The daemon logs
+// partner display names, public keys, tunnel addresses and UDP addresses,
+// which are the user's own information (contracts §0.5).
+package daemon
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"runtime"
+	"sync"
+	"time"
+
+	"github.com/bwf/bwf/internal/control"
+	"github.com/bwf/bwf/internal/localapi"
+	"github.com/bwf/bwf/internal/pairing"
+	"github.com/bwf/bwf/internal/rendezvous"
+	"github.com/bwf/bwf/internal/state"
+	"github.com/bwf/bwf/internal/tunnel"
+	"github.com/bwf/bwf/internal/version"
+)
+
+// Timing constants from contracts §1.
+const (
+	// ConnectCheckTimeout is how long a new or restarted pairing tries to
+	// complete a handshake and a hello before it reports "not connected"
+	// (plan §6.3). It keeps trying in the background after that.
+	ConnectCheckTimeout = 90 * time.Second
+	// TunnelUpWindow: a handshake within this window means the tunnel is
+	// up. WireGuard rekeys every two minutes while packets flow, and the
+	// 25 s keepalive keeps packets flowing, so a live tunnel always has a
+	// handshake younger than this.
+	TunnelUpWindow = 180 * time.Second
+	// PublishInterval is how often each pairing republishes its endpoint
+	// blob (plan §7.3).
+	PublishInterval = 10 * time.Minute
+)
+
+// Other limits and intervals (contracts §12). They are variables only so
+// that tests in this package can shorten them.
+var (
+	maxPendingInvites   = 10
+	inviteSweepInterval = 30 * time.Second
+	outcomeTTL          = 24 * time.Hour
+	infoRetryInterval   = 5 * time.Minute
+	apiShutdownTimeout  = 2 * time.Second
+)
+
+// Config configures a Daemon. Zero values mean production behaviour.
+type Config struct {
+	// DataDir holds state.json and, by default, the socket. Required.
+	DataDir string
+	// SocketPath is the local API socket; "" means <DataDir>/bwfd.sock.
+	SocketPath string
+	// UDPPort overrides the state setting for this run; nil means the
+	// state setting. 0 means a random port (tests).
+	UDPPort *uint16
+	// Rendezvous overrides the state setting for this run: host[:port],
+	// https://... or http://... (contracts §3.3). "" means the setting.
+	Rendezvous string
+	// RendezvousSource says where Rendezvous came from, for the status
+	// output: "flag" or "env". "" with a non-empty Rendezvous means
+	// "config" (the program embedding the daemon set it).
+	RendezvousSource string
+	// WebAddr is the web UI listen address; unused until M6.
+	WebAddr string
+	// Logger receives the daemon's logs; nil discards them.
+	Logger *slog.Logger
+	// Software is sent to partners and the rendezvous; "" means
+	// version.Software().
+	Software string
+
+	// Test hooks.
+	ProtoVersions   []int            // overrides pairing.ProtoVersions (version-mismatch test)
+	ControlVersions []int            // overrides control.Versions
+	ConnectCheck    time.Duration    // overrides ConnectCheckTimeout
+	HTTPClient      *http.Client     // for the rendezvous client
+	Now             func() time.Time // default time.Now; invite expiry tests
+
+	// hooks are crash-injection points, set only by tests in this package.
+	hooks testHooks
+}
+
+// testHooks are failure-injection points for tests in this package.
+type testHooks struct {
+	// stopAfterAcceptPersist makes an accept stop right after it stored
+	// the pairing (contracts §12.3 step 8), as if the daemon had crashed
+	// before its slot b PUT.
+	stopAfterAcceptPersist bool
+}
+
+// errTestStop is returned where a test hook stops a flow.
+var errTestStop = errors.New("stopped by a test hook")
+
+// Daemon is one bwfd instance. Make it with New and start it with Run. A
+// Daemon runs once; to restart, make a new one.
+type Daemon struct {
+	cfg             Config
+	log             *slog.Logger
+	lock            *state.DirLock // held from New until Run returns
+	store           *state.Store
+	socketPath      string
+	software        string
+	protoVersions   []int
+	controlVersions []int
+	connectCheck    time.Duration
+	now             func() time.Time
+
+	// Set at the start of Run and constant afterwards.
+	runCtx  context.Context
+	tun     *tunnel.Tunnel
+	control *control.Client
+	ownPub  tunnel.PublicKey
+
+	mu       sync.Mutex
+	started  bool
+	stopping bool                          // set once shutdown begins; no new goroutines after that
+	wg       sync.WaitGroup                // every goroutine started with spawn
+	clients  map[string]*rendezvous.Client // by Address.String()
+	invites  map[string]*inviteWorker      // by pending invite ID
+	outcomes map[string]inviteOutcome      // finished invites, by ID
+	managers map[string]*manager           // by pairing ID
+	setups   map[string]*setupRetry        // acceptor pairings still posting slot b, by pairing ID
+
+	// inviteMu makes "remove the pending invite from state" and "record
+	// its outcome" one step for readers of invite state, so that an invite
+	// is never seen as neither pending nor finished. Lock order: inviteMu,
+	// then mu.
+	inviteMu sync.Mutex
+
+	// acceptMu makes accepts run one at a time, so that two accepts of
+	// invites from the same box cannot both store a pairing.
+	acceptMu sync.Mutex
+}
+
+// New checks the configuration, checks that no other bwfd uses the socket
+// or the data directory (it takes the directory's lock, held until Run
+// returns), and opens the state store (creating the box key on first run,
+// migrating an older file). It starts nothing.
+func New(cfg Config) (*Daemon, error) {
+	if cfg.DataDir == "" {
+		return nil, errors.New("no data directory configured")
+	}
+	d := &Daemon{
+		cfg:             cfg,
+		log:             cfg.Logger,
+		socketPath:      cfg.SocketPath,
+		software:        cfg.Software,
+		protoVersions:   cfg.ProtoVersions,
+		controlVersions: cfg.ControlVersions,
+		connectCheck:    cfg.ConnectCheck,
+		now:             cfg.Now,
+		clients:         make(map[string]*rendezvous.Client),
+		invites:         make(map[string]*inviteWorker),
+		outcomes:        make(map[string]inviteOutcome),
+		managers:        make(map[string]*manager),
+		setups:          make(map[string]*setupRetry),
+	}
+	if d.log == nil {
+		d.log = slog.New(slog.DiscardHandler)
+	}
+	if d.socketPath == "" {
+		d.socketPath = localapi.DefaultSocketPath(cfg.DataDir)
+	}
+	if d.software == "" {
+		d.software = version.Software()
+	}
+	if d.protoVersions == nil {
+		d.protoVersions = pairing.ProtoVersions
+	}
+	if d.controlVersions == nil {
+		d.controlVersions = control.Versions
+	}
+	if d.connectCheck == 0 {
+		d.connectCheck = ConnectCheckTimeout
+	}
+	if d.now == nil {
+		d.now = time.Now
+	}
+	if cfg.Rendezvous != "" {
+		if _, err := rendezvous.ParseAddress(cfg.Rendezvous); err != nil {
+			return nil, err
+		}
+	}
+	if err := checkSocket(d.socketPath); err != nil {
+		return nil, err
+	}
+	// The socket check alone misses a second daemon started with another
+	// --socket on the same data directory.
+	lock, err := state.LockDir(cfg.DataDir)
+	if err != nil {
+		return nil, err
+	}
+	store, err := state.Open(cfg.DataDir, state.Options{Logger: d.log, Now: d.now})
+	if err != nil {
+		lock.Unlock()
+		return nil, err
+	}
+	d.lock = lock
+	d.store = store
+	return d, nil
+}
+
+// checkSocket refuses a socket path that is too long or that another bwfd
+// is listening on, and removes a stale socket file left by a crash.
+func checkSocket(path string) error {
+	if len(path) > localapi.MaxSocketPath {
+		return fmt.Errorf("the socket path %s is %d bytes long; the limit is %d. Use --socket to choose a shorter path",
+			path, len(path), localapi.MaxSocketPath)
+	}
+	fi, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("check socket %s: %w", path, err)
+	}
+	if runtime.GOOS != "windows" && fi.Mode()&os.ModeSocket == 0 {
+		return fmt.Errorf("%s exists and is not a socket; remove it or use --socket", path)
+	}
+	if c, err := net.DialTimeout("unix", path, time.Second); err == nil {
+		c.Close()
+		return errors.New("another bwfd is already running with this data directory (its socket " + path + " answers)")
+	}
+	// Nobody answers: a leftover from a crash.
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("remove stale socket %s: %w", path, err)
+	}
+	return nil
+}
+
+// Run starts every component and blocks until ctx is done or a fatal error
+// occurs. It returns only after everything has stopped: the tunnel is
+// closed (its UDP port is free again) and the socket is removed.
+func (d *Daemon) Run(ctx context.Context) (err error) {
+	d.mu.Lock()
+	if d.started {
+		d.mu.Unlock()
+		return errors.New("daemon: Run called twice; make a new Daemon to restart")
+	}
+	d.started = true
+	d.mu.Unlock()
+
+	// Deferred first, so it runs last: the data directory stays locked
+	// until everything below has stopped writing to it.
+	defer d.lock.Unlock()
+
+	runCtx, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
+	d.runCtx = runCtx
+
+	st := d.store.Get()
+	d.ownPub = st.PrivateKey.PublicKey()
+	port := st.Settings.UDPPort
+	if d.cfg.UDPPort != nil {
+		port = *d.cfg.UDPPort
+	}
+	rv, rvSource, err := d.rendezvous()
+	if err != nil {
+		return err
+	}
+
+	// The socket may have become stale since New.
+	if err := checkSocket(d.socketPath); err != nil {
+		return err
+	}
+
+	tun, err := tunnel.New(tunnel.Config{PrivateKey: st.PrivateKey, ListenPort: port, Logger: d.log})
+	if err != nil {
+		return fmt.Errorf("cannot start the tunnel on UDP port %d (is another program using it? choose another with --udp-port): %w", port, err)
+	}
+	d.tun = tun
+	d.control = control.NewClient(control.ClientConfig{
+		Software: d.software,
+		Versions: d.controlVersions,
+		Dial: func(ctx context.Context, ap netip.AddrPort) (net.Conn, error) {
+			c, err := tun.Net().DialContextTCPAddrPort(ctx, ap)
+			if err != nil {
+				return nil, err // not a typed nil in the interface
+			}
+			return c, nil
+		},
+	})
+	// From here on, everything started is stopped in reverse order.
+	defer tun.Close()
+
+	// Peers for every pairing, including those whose reply is still being
+	// posted: their keys are final (contracts §11.2 step 4).
+	for _, p := range st.Pairings {
+		if err := d.addPeer(p); err != nil {
+			return err
+		}
+	}
+
+	ctrlLn, err := tun.Net().ListenTCPAddrPort(netip.AddrPortFrom(tun.Address(), control.Port))
+	if err != nil {
+		return fmt.Errorf("cannot listen for the control API inside the tunnel: %w", err)
+	}
+	ctrlSrv := &http.Server{
+		Handler: control.NewServer(control.ServerConfig{
+			Software: d.software,
+			Versions: d.controlVersions,
+			Identify: d.identifyPartner,
+			OnHello:  d.onHello,
+			Logger:   d.log,
+		}),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		ErrorLog:          discardLog,
+	}
+	go ctrlSrv.Serve(ctrlLn)
+	defer ctrlSrv.Close()
+
+	apiLn, err := listenSocket(d.socketPath)
+	if err != nil {
+		return err
+	}
+	// Closing the listener normally unlinks the socket; make sure, but
+	// only for a socket this daemon created.
+	defer func() {
+		if rerr := os.Remove(d.socketPath); rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
+			d.log.Warn("could not remove the socket", "path", d.socketPath, "err", rerr)
+		}
+	}()
+	apiSrv := &http.Server{
+		Handler:           d.apiHandler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		ErrorLog:          discardLog,
+	}
+	fatal := make(chan error, 1)
+	go func() {
+		if err := apiSrv.Serve(apiLn); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			fatal <- fmt.Errorf("local API server: %w", err)
+		}
+	}()
+
+	d.log.Info("bwfd started",
+		"software", d.software,
+		"public_key", d.ownPub,
+		"tunnel_address", tun.Address(),
+		"udp_port", tun.LocalPort(),
+		"rendezvous", rv.String(),
+		"rendezvous_source", rvSource,
+		"socket", d.socketPath,
+		"partners", len(st.Pairings))
+
+	d.spawn(func() { d.checkRendezvousLoop(runCtx, rv) })
+	d.resumeInvites(runCtx, st)
+	d.spawn(func() { d.inviteSweepLoop(runCtx) })
+	for _, p := range st.Pairings {
+		if p.Setup != nil {
+			d.startSetupRetry(p)
+		}
+		d.startManager(p)
+	}
+
+	select {
+	case <-ctx.Done():
+	case err = <-fatal:
+		d.log.Error("fatal error; stopping", "err", err)
+	}
+
+	// Shutdown (contracts §11.2): the local API first, so no new work
+	// starts, then every worker and manager, then (deferred above) the
+	// control server, the tunnel and the socket file.
+	d.log.Info("bwfd stopping")
+	shutCtx, cancelShut := context.WithTimeout(context.Background(), apiShutdownTimeout)
+	_ = apiSrv.Shutdown(shutCtx)
+	cancelShut()
+	apiSrv.Close()
+
+	d.mu.Lock()
+	d.stopping = true
+	d.mu.Unlock()
+	cancelRun()
+	d.wg.Wait()
+	return err
+}
+
+// listenSocket listens on the unix socket and restricts it to the owner.
+// The data directory is 0700, which also covers the moment between listen
+// and chmod. On Windows chmod does not apply; the directory's ACL protects
+// the socket.
+func listenSocket(path string) (net.Listener, error) {
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, fmt.Errorf("cannot listen on the socket %s: %w", path, err)
+	}
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(path, 0o600); err != nil {
+			ln.Close()
+			return nil, fmt.Errorf("cannot restrict the socket %s to mode 0600: %w", path, err)
+		}
+	}
+	return ln, nil
+}
+
+// spawn runs fn in a goroutine that Run waits for at shutdown. It returns
+// false, and does not run fn, once shutdown has begun.
+func (d *Daemon) spawn(fn func()) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.stopping {
+		return false
+	}
+	d.wg.Add(1)
+	go func() {
+		defer d.wg.Done()
+		fn()
+	}()
+	return true
+}
+
+// rendezvous returns the effective rendezvous address and where it came
+// from (contracts §11.1: flag or environment, else the state setting).
+func (d *Daemon) rendezvous() (rendezvous.Address, string, error) {
+	s, source := d.cfg.Rendezvous, d.cfg.RendezvousSource
+	if s == "" {
+		s, source = d.store.Get().Settings.Rendezvous, "state"
+	} else if source == "" {
+		source = "config"
+	}
+	addr, err := rendezvous.ParseAddress(s)
+	if err != nil {
+		return rendezvous.Address{}, "", fmt.Errorf("rendezvous address (%s): %w", source, err)
+	}
+	return addr, source, nil
+}
+
+// client returns the cached rendezvous client for addr.
+func (d *Daemon) client(addr rendezvous.Address) *rendezvous.Client {
+	key := addr.String()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	c, ok := d.clients[key]
+	if !ok {
+		c = rendezvous.NewClient(addr, rendezvous.ClientOptions{
+			HTTPClient: d.cfg.HTTPClient,
+			UserAgent:  d.software,
+		})
+		d.clients[key] = c
+	}
+	return c
+}
+
+// clientFor parses a stored rendezvous address (state.Pairing.Rendezvous or
+// PendingInvite.Rendezvous) and returns its client.
+func (d *Daemon) clientFor(stored string) (*rendezvous.Client, error) {
+	addr, err := rendezvous.ParseAddress(stored)
+	if err != nil {
+		return nil, err
+	}
+	return d.client(addr), nil
+}
+
+// checkRendezvousLoop fetches /v1/info from the configured rendezvous at
+// startup and logs the result. A failure is not fatal; it retries every 5
+// minutes until it succeeds (contracts §11.2 step 7).
+func (d *Daemon) checkRendezvousLoop(ctx context.Context, addr rendezvous.Address) {
+	for {
+		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		info, err := d.client(addr).Info(cctx)
+		cancel()
+		if err == nil {
+			err = info.CheckVersion(addr.HostPort())
+		}
+		if err == nil {
+			d.log.Info("rendezvous reachable", "rendezvous", addr.String(),
+				"version", info.Version, "echo_ports", info.EchoPorts)
+			return
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		d.log.Warn("rendezvous check failed; will retry", "rendezvous", addr.String(), "err", err)
+		if !sleep(ctx, infoRetryInterval) {
+			return
+		}
+	}
+}
+
+// addPeer configures the WireGuard peer for a pairing: the partner's key,
+// the pairing's wg_psk, and (inside AddPeer) exactly the partner's /128.
+// The address is filled in later by the pairing manager.
+//
+// The peer starts with its persistent keepalive off, so that WireGuard
+// stays silent until it has an address. Otherwise it would try a handshake
+// at once, fail for lack of an address, and then (wireguard-go sends at
+// most one initiation per 5 s RekeyTimeout, counting failed sends) hold
+// back the real first handshake for 5 s. The manager turns the keepalive
+// on when it installs the first address (manager.install) or after the
+// first hello.
+func (d *Daemon) addPeer(p state.Pairing) error {
+	keys := pairing.DerivePairKeys(pairing.PairSecret(p.PairSecret))
+	if err := d.tun.AddPeer(tunnel.PeerConfig{
+		PublicKey:           p.PartnerPublicKey,
+		PresharedKey:        keys.WireGuardPSK,
+		PersistentKeepalive: -1,
+	}); err != nil {
+		return fmt.Errorf("configure WireGuard peer for %s: %w", p.PartnerDisplayName, err)
+	}
+	return nil
+}
+
+// sleep waits for d or until ctx ends. It reports whether the full time
+// passed.
+func sleep(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
+}

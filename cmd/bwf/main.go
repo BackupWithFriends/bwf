@@ -1,0 +1,643 @@
+// Command bwf is the Backup With Friends command line tool. It talks to the
+// local bwfd over its unix socket and covers what the web UI does (plan
+// §12.2, contracts §11.4).
+//
+// Global flags, accepted before or after the command:
+//
+//	--data DIR     data directory of bwfd, used to find the socket (env BWF_DATA)
+//	--socket PATH  the socket itself (env BWF_SOCKET)
+//
+// Exit codes: 0 success, 1 error (message on stderr), 2 usage.
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"strconv"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/bwf/bwf/internal/localapi"
+	"github.com/bwf/bwf/internal/version"
+)
+
+const usage = `usage: bwf [--data DIR] [--socket PATH] COMMAND [ARGS]
+
+Commands:
+  status [--json]                    this box, its partners and pending invites
+  invite --quota SIZE [--wait]       make an invite string offering SIZE (e.g. 500G)
+  invite --cancel ID                 cancel a pending invite
+  accept [INVITE|-] --quota SIZE [--no-wait]
+                                     pair using a partner's invite; with no INVITE
+                                     or "-", the invite is read from standard input
+  partner REF                        details, verification phrase, restic commands
+  partner REF allow-prune|replace|unpair
+  settings [--display-name S] [--manual-endpoint HOST:PORT]
+           [--forwarder-bind IP] [--rendezvous ADDR] [--udp-port N]
+  diagnose [--json]                  check the rendezvous and this box's network
+  version                            print the version
+
+Sizes: 500G = 500 GB = 500,000,000,000 bytes (decimal units, like disk
+labels); 200GiB = 200 x 2^30 bytes; 1.5T is allowed.
+`
+
+// pollInterval is how often invite --wait and accept poll the daemon.
+var pollInterval = 2 * time.Second
+
+// acceptWait is how long accept waits for the connection check.
+var acceptWait = 95 * time.Second
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Getenv, os.Stdin, os.Stdout, os.Stderr))
+}
+
+// cli holds one invocation's streams and the daemon client.
+type cli struct {
+	getenv func(string) string
+	stdin  io.Reader
+	out    io.Writer
+	errw   io.Writer
+	api    *localapi.Client
+	socket string
+}
+
+// globals are the flags every command accepts.
+type globals struct {
+	data, socket string
+}
+
+// register adds the global flags to fs. The current values are the
+// defaults, so that flags given before the command survive when the
+// command's own flag set registers them again.
+func (g *globals) register(fs *flag.FlagSet) {
+	fs.StringVar(&g.data, "data", g.data, "bwfd data directory (env BWF_DATA)")
+	fs.StringVar(&g.socket, "socket", g.socket, "bwfd socket (env BWF_SOCKET)")
+}
+
+// usageError is a command line mistake (exit code 2).
+type usageError struct{ msg string }
+
+func (e *usageError) Error() string { return e.msg }
+
+func usagef(format string, args ...any) error {
+	return &usageError{fmt.Sprintf(format, args...)}
+}
+
+// run is main without the process exit, for tests.
+func run(args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer) int {
+	c := &cli{getenv: getenv, stdin: stdin, out: stdout, errw: stderr}
+	err := c.dispatch(args)
+	var ue *usageError
+	switch {
+	case err == nil:
+		return 0
+	case errors.Is(err, flag.ErrHelp):
+		fmt.Fprint(stdout, usage)
+		return 0
+	case errors.As(err, &ue):
+		fmt.Fprintln(stderr, "bwf:", ue.msg)
+		fmt.Fprint(stderr, "\n"+usage)
+		return 2
+	default:
+		fmt.Fprintln(stderr, "bwf:", explain(err))
+		return 1
+	}
+}
+
+// explain turns daemon errors into text for the user.
+func explain(err error) string {
+	var ae *localapi.APIError
+	if errors.As(err, &ae) {
+		if ae.Code == localapi.CodeUnknownAPI {
+			return "bwfd does not understand this request; bwf (" + version.Software() +
+				") and bwfd are probably different versions"
+		}
+		if ae.Status == 501 {
+			return ae.Message + " (not available in this version yet)"
+		}
+		return ae.Message
+	}
+	return err.Error()
+}
+
+// parseArgs parses flags that may come before or after positional
+// arguments. Go's flag package stops at the first positional argument, so
+// this parses again after each one. Everything after "--" is positional.
+func parseArgs(fs *flag.FlagSet, args []string) ([]string, error) {
+	var pos []string
+	var rest []string
+	for i, a := range args {
+		if a == "--" {
+			rest = args[i+1:]
+			args = args[:i]
+			break
+		}
+	}
+	for {
+		if err := fs.Parse(args); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return nil, err
+			}
+			return nil, usagef("%v", err)
+		}
+		if fs.NArg() == 0 {
+			break
+		}
+		pos = append(pos, fs.Arg(0))
+		args = fs.Args()[1:]
+	}
+	return append(pos, rest...), nil
+}
+
+// newFlagSet returns a flag set for one command, with the global flags.
+func (c *cli) newFlagSet(name string, g *globals) *flag.FlagSet {
+	fs := flag.NewFlagSet("bwf "+name, flag.ContinueOnError)
+	fs.SetOutput(io.Discard) // errors are reported by run
+	g.register(fs)
+	return fs
+}
+
+// connect resolves the socket path (contracts §11.4: --socket, BWF_SOCKET,
+// then <data>/bwfd.sock with --data, BWF_DATA or the default directory).
+func (c *cli) connect(g globals) error {
+	socket := g.socket
+	if socket == "" {
+		socket = c.getenv("BWF_SOCKET")
+	}
+	if socket == "" {
+		data := g.data
+		if data == "" {
+			data = c.getenv("BWF_DATA")
+		}
+		if data == "" {
+			d, err := localapi.DefaultDataDir()
+			if err != nil {
+				return err
+			}
+			data = d
+		}
+		socket = localapi.DefaultSocketPath(data)
+	}
+	c.socket = socket
+	c.api = localapi.NewClient(socket)
+	return nil
+}
+
+func (c *cli) dispatch(args []string) error {
+	// Global flags before the command.
+	var g globals
+	top := c.newFlagSet("", &g)
+	if err := top.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return err
+		}
+		return usagef("%v", err)
+	}
+	if top.NArg() == 0 {
+		return usagef("no command given")
+	}
+	cmd, rest := top.Arg(0), top.Args()[1:]
+	switch cmd {
+	case "status":
+		return c.status(g, rest)
+	case "invite":
+		return c.invite(g, rest)
+	case "accept":
+		return c.accept(g, rest)
+	case "partner":
+		return c.partner(g, rest)
+	case "settings":
+		return c.settings(g, rest)
+	case "diagnose":
+		return c.diagnose(g, rest)
+	case "version":
+		fmt.Fprintln(c.out, version.Software())
+		return nil
+	case "help":
+		return flag.ErrHelp
+	default:
+		return usagef("unknown command %q", cmd)
+	}
+}
+
+func ctx() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), 3*time.Minute)
+}
+
+// ---- status
+
+func (c *cli) status(g globals, args []string) error {
+	fs := c.newFlagSet("status", &g)
+	asJSON := fs.Bool("json", false, "print JSON")
+	pos, err := parseArgs(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) > 0 {
+		return usagef("status takes no arguments")
+	}
+	if err := c.connect(g); err != nil {
+		return err
+	}
+	cx, cancel := ctx()
+	defer cancel()
+	s, err := c.api.Status(cx)
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		return printJSON(c.out, s)
+	}
+	b := s.Box
+	fmt.Fprintf(c.out, "This box: %s\n", b.DisplayName)
+	fmt.Fprintf(c.out, "  public key      %s\n", b.PublicKey)
+	fmt.Fprintf(c.out, "  tunnel address  %s\n", b.TunnelAddress)
+	fmt.Fprintf(c.out, "  UDP port        %d\n", b.UDPPort)
+	fmt.Fprintf(c.out, "  rendezvous      %s (%s)\n", b.Rendezvous, b.RendezvousSource)
+	fmt.Fprintf(c.out, "  software        %s\n", b.Software)
+
+	fmt.Fprintln(c.out)
+	if len(s.Partners) == 0 {
+		fmt.Fprintln(c.out, "No partners yet. Make an invite with: bwf invite --quota 500G")
+	} else {
+		fmt.Fprintln(c.out, "Partners:")
+		tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(tw, "  NAME\tCONNECTION\tTHEY STORE FOR US\tWE STORE FOR THEM\tFORWARDER")
+		for _, p := range s.Partners {
+			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\n", p.Name, p.Connection,
+				localapi.FormatQuota(p.QuotaReceivedBytes), localapi.FormatQuota(p.QuotaOfferedBytes), p.Forwarder)
+		}
+		tw.Flush()
+	}
+	if len(s.PendingInvites) > 0 {
+		fmt.Fprintln(c.out)
+		fmt.Fprintln(c.out, "Pending invites:")
+		tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(tw, "  ID\tQUOTA\tEXPIRES")
+		for _, ii := range s.PendingInvites {
+			fmt.Fprintf(tw, "  %s\t%s\t%s\n", ii.ID, localapi.FormatQuota(ii.QuotaBytes), formatTime(ii.ExpiresAt))
+		}
+		tw.Flush()
+	}
+	return nil
+}
+
+// ---- invite
+
+func (c *cli) invite(g globals, args []string) error {
+	fs := c.newFlagSet("invite", &g)
+	quotaStr := fs.String("quota", "", "space offered to the partner, e.g. 500G")
+	wait := fs.Bool("wait", false, "wait for the partner to accept")
+	cancelID := fs.String("cancel", "", "cancel the pending invite with this ID")
+	pos, err := parseArgs(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) > 0 {
+		return usagef("invite takes no arguments")
+	}
+	if *cancelID != "" {
+		if *quotaStr != "" || *wait {
+			return usagef("--cancel cannot be combined with --quota or --wait")
+		}
+		if err := c.connect(g); err != nil {
+			return err
+		}
+		cx, cancel := ctx()
+		defer cancel()
+		if err := c.api.CancelInvite(cx, *cancelID); err != nil {
+			return err
+		}
+		fmt.Fprintln(c.out, "Invite cancelled.")
+		return nil
+	}
+	if *quotaStr == "" {
+		return usagef("invite needs --quota, the space you offer the partner (for example --quota 500G)")
+	}
+	quota, err := localapi.ParseQuota(*quotaStr)
+	if err != nil {
+		return usagef("--quota: %v", err)
+	}
+	if err := c.connect(g); err != nil {
+		return err
+	}
+	cx, cancel := ctx()
+	defer cancel()
+	ii, err := c.api.CreateInvite(cx, quota)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(c.out, "Send this invite to your partner (it works once, until %s):\n\n", formatTime(ii.ExpiresAt))
+	fmt.Fprintln(c.out, ii.Invite)
+	fmt.Fprintf(c.out, "\nYou offer %s. Invite ID: %s (cancel with: bwf invite --cancel %s)\n",
+		localapi.FormatQuota(ii.QuotaBytes), ii.ID, ii.ID)
+	if !*wait {
+		return nil
+	}
+
+	fmt.Fprintln(c.out, "\nWaiting for your partner to accept...")
+	for {
+		time.Sleep(pollInterval)
+		cx, cancel := ctx()
+		cur, err := c.api.Invite(cx, ii.ID)
+		cancel()
+		if err != nil {
+			return err
+		}
+		switch cur.State {
+		case localapi.InviteWaiting:
+			continue
+		case localapi.InvitePaired:
+			return c.showNewPartner(cur.PartnerID)
+		case localapi.InviteFailed:
+			return errors.New("pairing failed: " + cur.Error)
+		default:
+			return fmt.Errorf("the invite %s", cur.State)
+		}
+	}
+}
+
+// ---- accept
+
+func (c *cli) accept(g globals, args []string) error {
+	fs := c.newFlagSet("accept", &g)
+	quotaStr := fs.String("quota", "", "space offered to the partner, e.g. 500G")
+	noWait := fs.Bool("no-wait", false, "do not wait for the connection check")
+	pos, err := parseArgs(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) > 1 {
+		return usagef("accept takes one invite")
+	}
+	if *quotaStr == "" {
+		return usagef("accept needs --quota, the space you offer the partner (for example --quota 500G)")
+	}
+	quota, err := localapi.ParseQuota(*quotaStr)
+	if err != nil {
+		return usagef("--quota: %v", err)
+	}
+	invite := ""
+	if len(pos) == 1 {
+		invite = pos[0]
+	}
+	if invite == "" || invite == "-" {
+		// Reading from stdin keeps the invite out of the process list.
+		r := bufio.NewReader(io.LimitReader(c.stdin, 64<<10))
+		b, err := io.ReadAll(r)
+		if err != nil {
+			return fmt.Errorf("reading the invite from standard input: %w", err)
+		}
+		invite = strings.TrimSpace(string(b))
+		if invite == "" {
+			return usagef("no invite given on the command line or standard input")
+		}
+	}
+	if err := c.connect(g); err != nil {
+		return err
+	}
+	cx, cancel := ctx()
+	defer cancel()
+	p, err := c.api.Accept(cx, invite, quota)
+	if err != nil {
+		return err
+	}
+	if *noWait {
+		c.printPairing(p)
+		return nil
+	}
+	return c.showNewPartner(p.ID)
+}
+
+// showNewPartner prints a new partner and waits for the connection check.
+func (c *cli) showNewPartner(id string) error {
+	cx, cancel := ctx()
+	p, err := c.api.Partner(cx, id)
+	cancel()
+	if err != nil {
+		return err
+	}
+	c.printPairing(p)
+	fmt.Fprintf(c.out, "\nConnecting to %s...\n", p.Name)
+	deadline := time.Now().Add(acceptWait)
+	for {
+		if p.Connection == localapi.Connected {
+			fmt.Fprintf(c.out, "Connected. Your restic repository on %s's box:\n  restic -r %s init\n", p.Name, p.RepoURL)
+			return nil
+		}
+		if time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(pollInterval)
+		cx, cancel := ctx()
+		p, err = c.api.Partner(cx, id)
+		cancel()
+		if err != nil {
+			return err
+		}
+	}
+	msg := p.LastError
+	if msg == "" {
+		msg = "not connected yet; bwfd keeps trying in the background. Check with: bwf status"
+	}
+	fmt.Fprintln(c.out, msg)
+	return nil
+}
+
+// printPairing prints what both people should compare.
+func (c *cli) printPairing(p localapi.Partner) {
+	fmt.Fprintf(c.out, "Paired with %s.\n", p.DisplayName)
+	fmt.Fprintf(c.out, "Verification phrase: %s\n", p.VerificationPhrase)
+	fmt.Fprintln(c.out, "  (compare it with your partner, for example on the phone; it should be the same on both boxes)")
+	fmt.Fprintf(c.out, "They store %s for you; you store %s for them.\n",
+		localapi.FormatQuota(p.QuotaReceivedBytes), localapi.FormatQuota(p.QuotaOfferedBytes))
+}
+
+// ---- partner
+
+func (c *cli) partner(g globals, args []string) error {
+	fs := c.newFlagSet("partner", &g)
+	pos, err := parseArgs(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) == 0 || len(pos) > 2 {
+		return usagef("usage: bwf partner REF [allow-prune|replace|unpair]")
+	}
+	if err := c.connect(g); err != nil {
+		return err
+	}
+	cx, cancel := ctx()
+	defer cancel()
+	if len(pos) == 2 {
+		action := pos[1]
+		switch action {
+		case "allow-prune", "replace", "unpair":
+		default:
+			return usagef("unknown partner action %q; use allow-prune, replace or unpair", action)
+		}
+		raw, err := c.api.PartnerAction(cx, pos[0], action, nil)
+		if err != nil {
+			return err
+		}
+		_, err = c.out.Write(append(raw, '\n'))
+		return err
+	}
+	p, err := c.api.Partner(cx, pos[0])
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(c.out, "%s\n", p.Name)
+	if p.Name != p.DisplayName {
+		fmt.Fprintf(c.out, "  display name         %s\n", p.DisplayName)
+	}
+	fmt.Fprintf(c.out, "  id                   %s\n", p.ID)
+	fmt.Fprintf(c.out, "  connection           %s\n", p.Connection)
+	if !p.LastHandshakeAt.IsZero() {
+		fmt.Fprintf(c.out, "  last handshake       %s\n", formatTime(p.LastHandshakeAt))
+	}
+	if p.Endpoint != "" {
+		fmt.Fprintf(c.out, "  address              %s\n", p.Endpoint)
+	}
+	fmt.Fprintf(c.out, "  verification phrase  %s\n", p.VerificationPhrase)
+	fmt.Fprintf(c.out, "  they store for us    %s\n", localapi.FormatQuota(p.QuotaReceivedBytes))
+	fmt.Fprintf(c.out, "  we store for them    %s\n", localapi.FormatQuota(p.QuotaOfferedBytes))
+	fmt.Fprintf(c.out, "  public key           %s\n", p.PublicKey)
+	fmt.Fprintf(c.out, "  tunnel address       %s\n", p.TunnelAddress)
+	if p.PartnerSoftware != "" {
+		fmt.Fprintf(c.out, "  partner software     %s\n", p.PartnerSoftware)
+	}
+	if p.LastError != "" {
+		fmt.Fprintf(c.out, "  problem              %s\n", p.LastError)
+	}
+	fmt.Fprintf(c.out, "\nYour restic repository on this partner's box: %s\n", p.RepoURL)
+	if p.Kind == "replace" {
+		fmt.Fprintf(c.out, "Restore your data with:\n  restic -r %s restore latest --target /path/to/restore\n", p.RepoURL)
+	} else {
+		fmt.Fprintf(c.out, "Set it up once with:\n  restic -r %s init\nThen back up with:\n  restic -r %s backup /path/to/data\n", p.RepoURL, p.RepoURL)
+	}
+	return nil
+}
+
+// ---- settings
+
+func (c *cli) settings(g globals, args []string) error {
+	fs := c.newFlagSet("settings", &g)
+	var s localapi.Settings
+	str := func(name, help string, dst **string) {
+		fs.Func(name, help, func(v string) error { *dst = &v; return nil })
+	}
+	str("display-name", "name partners see", &s.DisplayName)
+	str("manual-endpoint", "public HOST:PORT partners should use; \"\" to clear", &s.ManualEndpoint)
+	str("forwarder-bind", "IP address the restic forwarders listen on", &s.ForwarderBind)
+	str("rendezvous", "rendezvous address", &s.Rendezvous)
+	fs.Func("udp-port", "UDP port (takes effect when bwfd restarts)", func(v string) error {
+		n, err := strconv.ParseUint(v, 10, 16)
+		if err != nil {
+			return errors.New("use a number from 0 to 65535")
+		}
+		p := uint16(n)
+		s.UDPPort = &p
+		return nil
+	})
+	pos, err := parseArgs(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) > 0 {
+		return usagef("settings takes no arguments, only flags")
+	}
+	if err := c.connect(g); err != nil {
+		return err
+	}
+	cx, cancel := ctx()
+	defer cancel()
+	var cur localapi.Settings
+	if s == (localapi.Settings{}) {
+		cur, err = c.api.Settings(cx)
+	} else {
+		cur, err = c.api.UpdateSettings(cx, s)
+	}
+	if err != nil {
+		return err
+	}
+	deref := func(p *string) string {
+		if p == nil {
+			return ""
+		}
+		return *p
+	}
+	fmt.Fprintf(c.out, "display name     %s\n", deref(cur.DisplayName))
+	fmt.Fprintf(c.out, "rendezvous       %s\n", deref(cur.Rendezvous))
+	if cur.UDPPort != nil {
+		fmt.Fprintf(c.out, "UDP port         %d\n", *cur.UDPPort)
+	}
+	manual := deref(cur.ManualEndpoint)
+	if manual == "" {
+		manual = "(none)"
+	}
+	fmt.Fprintf(c.out, "manual endpoint  %s\n", manual)
+	fmt.Fprintf(c.out, "forwarder bind   %s\n", deref(cur.ForwarderBind))
+	if s.UDPPort != nil {
+		fmt.Fprintln(c.out, "The new UDP port takes effect when bwfd restarts.")
+	}
+	return nil
+}
+
+// ---- diagnose
+
+func (c *cli) diagnose(g globals, args []string) error {
+	fs := c.newFlagSet("diagnose", &g)
+	asJSON := fs.Bool("json", false, "print JSON")
+	pos, err := parseArgs(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) > 0 {
+		return usagef("diagnose takes no arguments")
+	}
+	if err := c.connect(g); err != nil {
+		return err
+	}
+	cx, cancel := ctx()
+	defer cancel()
+	d, err := c.api.Diagnose(cx)
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		return printJSON(c.out, d)
+	}
+	fmt.Fprintln(c.out, d.Summary)
+	fmt.Fprintln(c.out)
+	fmt.Fprintf(c.out, "rendezvous       %s (reachable: %v)\n", d.Rendezvous.Address, d.Rendezvous.Reachable)
+	if d.Rendezvous.Error != "" {
+		fmt.Fprintf(c.out, "  error          %s\n", d.Rendezvous.Error)
+	}
+	fmt.Fprintf(c.out, "UDP port         %d\n", d.UDPPort)
+	if d.ManualEndpoint != "" {
+		fmt.Fprintf(c.out, "manual endpoint  %s\n", d.ManualEndpoint)
+	}
+	fmt.Fprintf(c.out, "IPv4             available: %v, NAT mapping: %s\n", d.IPv4.Available, d.IPv4.Mapping)
+	fmt.Fprintf(c.out, "IPv6             available: %v, NAT mapping: %s\n", d.IPv6.Available, d.IPv6.Mapping)
+	return nil
+}
+
+// ---- helpers
+
+func printJSON(w io.Writer, v any) error {
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
+}
+
+func formatTime(t time.Time) string {
+	return t.Local().Format("2006-01-02 15:04 MST")
+}

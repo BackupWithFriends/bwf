@@ -1,0 +1,474 @@
+package daemon
+
+import (
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/netip"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/bwf/bwf/internal/localapi"
+	"github.com/bwf/bwf/internal/pairing"
+	"github.com/bwf/bwf/internal/rendezvous"
+	"github.com/bwf/bwf/internal/state"
+	"github.com/bwf/bwf/internal/tunnel"
+)
+
+// discardLog is the ErrorLog of the daemon's HTTP servers. The standard
+// library's lines would name remote addresses, which for the local API
+// mean nothing and for the control API are partner tunnel addresses; the
+// daemon logs what matters itself.
+var discardLog = log.New(io.Discard, "", 0)
+
+// maxRequestBody bounds local API request bodies.
+const maxRequestBody = 64 << 10
+
+// apiError is an error with a local API status and code (contracts §11.3).
+type apiError struct {
+	status int
+	code   string
+	msg    string
+}
+
+func (e *apiError) Error() string { return e.msg }
+
+func badRequest(msg string) error {
+	return &apiError{http.StatusBadRequest, localapi.CodeBadRequest, msg}
+}
+func notFound(msg string) error { return &apiError{http.StatusNotFound, localapi.CodeNotFound, msg} }
+func conflict(msg string) error { return &apiError{http.StatusConflict, localapi.CodeConflict, msg} }
+func pairingFailed(msg string) error {
+	return &apiError{http.StatusUnprocessableEntity, localapi.CodePairingFailed, msg}
+}
+func notImplemented(msg string) error {
+	return &apiError{http.StatusNotImplemented, localapi.CodeNotImplemented, msg}
+}
+
+// rendezvousError maps a rendezvous client error to the local API's 502.
+// The client's errors name the host and never the path (contracts §0.4).
+func rendezvousError(err error) error {
+	return &apiError{http.StatusBadGateway, localapi.CodeRendezvousError, err.Error()}
+}
+
+// apiHandler returns the local API (contracts §11.3).
+func (d *Daemon) apiHandler() http.Handler {
+	mux := http.NewServeMux()
+	handle := func(pattern string, fn func(http.ResponseWriter, *http.Request) (any, error)) {
+		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			v, err := fn(w, r)
+			if err != nil {
+				d.writeAPIError(w, r, err)
+				return
+			}
+			if v == nil {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			writeJSON(w, http.StatusOK, v)
+		})
+	}
+	handle("GET /v1/status", d.handleStatus)
+	handle("POST /v1/invites", d.handleCreateInvite)
+	handle("GET /v1/invites/{id}", d.handleGetInvite)
+	handle("DELETE /v1/invites/{id}", d.handleCancelInvite)
+	handle("POST /v1/accept", d.handleAccept)
+	handle("GET /v1/partners/{ref}", d.handleGetPartner)
+	handle("POST /v1/partners/{ref}/{action}", d.handlePartnerAction)
+	handle("GET /v1/settings", d.handleGetSettings)
+	handle("PUT /v1/settings", d.handlePutSettings)
+	handle("GET /v1/diagnose", d.handleDiagnose)
+	// Everything else: an unknown path, or a CLI of another version.
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusNotFound, localapi.ErrorBody{
+			Error:   localapi.CodeUnknownAPI,
+			Message: "unknown local API path " + r.Method + " " + r.URL.Path + "; bwf and bwfd may be different versions",
+		})
+	})
+	return mux
+}
+
+// writeAPIError writes err as a JSON error answer.
+func (d *Daemon) writeAPIError(w http.ResponseWriter, r *http.Request, err error) {
+	var ae *apiError
+	if !errors.As(err, &ae) {
+		// An unexpected error. Our errors never contain secrets, but log
+		// it so that the user can find it.
+		d.log.Error("local API request failed", "method", r.Method, "path", r.URL.Path, "err", err)
+		ae = &apiError{http.StatusInternalServerError, localapi.CodeInternal, err.Error()}
+	}
+	writeJSON(w, ae.status, localapi.ErrorBody{Error: ae.code, Message: ae.msg})
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		http.Error(w, `{"error":"internal","message":"cannot encode the answer"}`, http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	w.Write(append(b, '\n'))
+}
+
+// decodeBody reads a JSON request body into v.
+func decodeBody(r *http.Request, v any) error {
+	b, err := io.ReadAll(io.LimitReader(r.Body, maxRequestBody+1))
+	if err != nil {
+		return badRequest("could not read the request body")
+	}
+	if len(b) > maxRequestBody {
+		return badRequest("the request body is too large")
+	}
+	if len(strings.TrimSpace(string(b))) == 0 {
+		return nil
+	}
+	if err := json.Unmarshal(b, v); err != nil {
+		return badRequest("malformed JSON in the request")
+	}
+	return nil
+}
+
+// ---- Handlers
+
+func (d *Daemon) handleStatus(_ http.ResponseWriter, r *http.Request) (any, error) {
+	d.expireInvites(r.Context())
+	st := d.store.Get()
+	rv, source, err := d.rendezvous()
+	if err != nil {
+		return nil, err
+	}
+	var s localapi.Status
+	s.Box = localapi.BoxStatus{
+		PublicKey:        d.ownPub.String(),
+		TunnelAddress:    d.tun.Address().String(),
+		DisplayName:      st.DisplayName,
+		UDPPort:          d.tun.LocalPort(),
+		Rendezvous:       rv.String(),
+		RendezvousSource: source,
+		Software:         d.software,
+	}
+	s.Partners = make([]localapi.Partner, 0, len(st.Pairings))
+	for _, p := range st.Pairings {
+		s.Partners = append(s.Partners, d.partnerInfo(st, p))
+	}
+	s.PendingInvites = make([]localapi.InviteInfo, 0, len(st.PendingInvites))
+	for _, pi := range st.PendingInvites {
+		s.PendingInvites = append(s.PendingInvites, pendingInfo(pi))
+	}
+	return s, nil
+}
+
+func (d *Daemon) handleCreateInvite(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var req localapi.CreateInviteRequest
+	if err := decodeBody(r, &req); err != nil {
+		return nil, err
+	}
+	return d.createInvite(r.Context(), req.QuotaBytes)
+}
+
+func (d *Daemon) handleGetInvite(_ http.ResponseWriter, r *http.Request) (any, error) {
+	info, ok := d.inviteInfo(r.Context(), r.PathValue("id"))
+	if !ok {
+		return nil, notFound("unknown invite (finished, or bwfd restarted)")
+	}
+	return info, nil
+}
+
+func (d *Daemon) handleCancelInvite(_ http.ResponseWriter, r *http.Request) (any, error) {
+	return nil, d.cancelInvite(r.Context(), r.PathValue("id"))
+}
+
+func (d *Daemon) handleAccept(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var req localapi.AcceptRequest
+	if err := decodeBody(r, &req); err != nil {
+		return nil, err
+	}
+	// The exchange is a few short requests; bound it even if the client
+	// waits forever.
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	return d.accept(ctx, req.Invite, req.QuotaBytes)
+}
+
+func (d *Daemon) handleGetPartner(_ http.ResponseWriter, r *http.Request) (any, error) {
+	st := d.store.Get()
+	p, err := findPartner(st, r.PathValue("ref"))
+	if err != nil {
+		return nil, err
+	}
+	return d.partnerInfo(st, *p), nil
+}
+
+func (d *Daemon) handlePartnerAction(_ http.ResponseWriter, r *http.Request) (any, error) {
+	if _, err := findPartner(d.store.Get(), r.PathValue("ref")); err != nil {
+		return nil, err
+	}
+	switch action := r.PathValue("action"); action {
+	case "allow-prune", "replace", "unpair":
+		return nil, notImplemented(action + " is not implemented yet (milestone M7)")
+	default:
+		return nil, badRequest("unknown partner action " + strconv.Quote(action) + "; use allow-prune, replace or unpair")
+	}
+}
+
+func (d *Daemon) handleGetSettings(_ http.ResponseWriter, _ *http.Request) (any, error) {
+	return settingsOf(d.store.Get()), nil
+}
+
+func settingsOf(st *state.State) localapi.Settings {
+	s := st.Settings
+	name := st.DisplayName
+	return localapi.Settings{
+		DisplayName:    &name,
+		Rendezvous:     &s.Rendezvous,
+		UDPPort:        &s.UDPPort,
+		ManualEndpoint: &s.ManualEndpoint,
+		ForwarderBind:  &s.ForwarderBind,
+	}
+}
+
+// handlePutSettings sets the fields present in the request. Every value is
+// checked first, so a bad request changes nothing.
+func (d *Daemon) handlePutSettings(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var req localapi.Settings
+	if err := decodeBody(r, &req); err != nil {
+		return nil, err
+	}
+	var (
+		name, rv, manual, bind string
+	)
+	if req.DisplayName != nil {
+		if !pairing.ValidDisplayName(*req.DisplayName) {
+			return nil, badRequest("invalid display name: use 1 to 64 characters, without control or text-direction characters")
+		}
+		name = strings.TrimSpace(*req.DisplayName)
+	}
+	if req.Rendezvous != nil {
+		addr, err := rendezvous.ParseAddress(*req.Rendezvous)
+		if err != nil {
+			return nil, badRequest(err.Error())
+		}
+		rv = addr.String()
+	}
+	if req.ManualEndpoint != nil {
+		var err error
+		if manual, err = d.checkManualEndpoint(*req.ManualEndpoint); err != nil {
+			return nil, err
+		}
+	}
+	if req.ForwarderBind != nil {
+		ip, err := netip.ParseAddr(strings.TrimSpace(*req.ForwarderBind))
+		if err != nil || ip.Zone() != "" {
+			return nil, badRequest("invalid forwarder bind address: use an IP address such as 127.0.0.1")
+		}
+		bind = ip.String()
+	}
+
+	var manualChanged bool
+	err := d.store.Update(func(s *state.State) error {
+		if req.DisplayName != nil {
+			s.DisplayName = name
+		}
+		if req.Rendezvous != nil {
+			s.Settings.Rendezvous = rv
+		}
+		if req.UDPPort != nil {
+			s.Settings.UDPPort = *req.UDPPort
+		}
+		if req.ManualEndpoint != nil && s.Settings.ManualEndpoint != manual {
+			s.Settings.ManualEndpoint = manual
+			manualChanged = true
+		}
+		if req.ForwarderBind != nil {
+			s.Settings.ForwarderBind = bind
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if manualChanged {
+		d.log.Info("manual endpoint changed; republishing", "manual_endpoint", manual)
+		d.republishAll()
+	}
+	return settingsOf(d.store.Get()), nil
+}
+
+// checkManualEndpoint validates a manual endpoint ("" clears it) with the
+// endpoint blob's rules for manual candidates (contracts §5.1), so that a
+// value that would make every publish fail is refused up front.
+func (d *Daemon) checkManualEndpoint(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "", nil
+	}
+	blob := pairing.EndpointBlob{
+		Candidates: []pairing.Candidate{{Addr: s, Source: pairing.SourceManual}},
+		Timestamp:  d.now(),
+		Counter:    1,
+	}
+	if blob.Validate() != nil {
+		return "", badRequest("invalid manual endpoint: use HOST:PORT, for example 203.0.113.7:41820, [2001:db8::7]:41820 or home.example.org:41820")
+	}
+	return s, nil
+}
+
+func (d *Daemon) handleDiagnose(_ http.ResponseWriter, r *http.Request) (any, error) {
+	return d.diagnose(r.Context()), nil
+}
+
+// diagnose is GET /v1/diagnose. In M2 it checks the rendezvous and reports
+// the configuration; M3 adds the address echo and NAT classification
+// (internal/discovery).
+func (d *Daemon) diagnose(ctx context.Context) localapi.Diagnosis {
+	st := d.store.Get()
+	var dg localapi.Diagnosis
+	dg.UDPPort = d.tun.LocalPort()
+	dg.ManualEndpoint = st.Settings.ManualEndpoint
+	dg.IPv4.Mapping = "unknown"
+	dg.IPv6.Mapping = "unknown"
+
+	var sentences []string
+	addr, _, err := d.rendezvous()
+	if err != nil {
+		dg.Rendezvous.Error = err.Error()
+		sentences = append(sentences, "The rendezvous address is invalid: "+err.Error()+".")
+	} else {
+		dg.Rendezvous.Address = addr.String()
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		info, err := d.client(addr).Info(ctx)
+		cancel()
+		if err == nil {
+			err = info.CheckVersion(addr.HostPort())
+			dg.Rendezvous.APIVersions = info.APIVersions
+			dg.Rendezvous.EchoPorts = info.EchoPorts
+		}
+		if err != nil {
+			dg.Rendezvous.Error = err.Error()
+			sentences = append(sentences, fmt.Sprintf("The rendezvous %s is not usable: %v.", addr.HostPort(), err))
+		} else {
+			dg.Rendezvous.Reachable = true
+			sentences = append(sentences, fmt.Sprintf("The rendezvous %s is reachable.", addr.HostPort()))
+		}
+	}
+	if dg.ManualEndpoint != "" {
+		sentences = append(sentences, fmt.Sprintf("This box tells its partners to reach it at %s (manual endpoint); UDP port %d must be forwarded to this box.", dg.ManualEndpoint, dg.UDPPort))
+	} else {
+		sentences = append(sentences, "No manual endpoint is set.")
+	}
+	sentences = append(sentences, "Automatic address discovery and the NAT check are not available in this version yet (milestone M3).")
+	dg.Summary = strings.Join(sentences, " ")
+	return dg
+}
+
+// ---- Partners
+
+// partnerInfo builds the local API view of a pairing.
+func (d *Daemon) partnerInfo(st *state.State, p state.Pairing) localapi.Partner {
+	name := p.PartnerDisplayName
+	if p.Alias != "" {
+		name = p.Alias
+	}
+	phrase, err := pairing.VerificationPhrase(st.PrivateKey.PublicKey(), p.PartnerPublicKey)
+	if err != nil {
+		phrase = "" // equal keys; Validate prevents this
+	}
+	fwd := net.JoinHostPort(st.Settings.ForwarderBind, strconv.Itoa(int(p.ForwarderPort)))
+	info := localapi.Partner{
+		ID:                 p.ID,
+		Name:               name,
+		DisplayName:        p.PartnerDisplayName,
+		Kind:               p.Kind,
+		Slot:               p.Slot,
+		PublicKey:          p.PartnerPublicKey.String(),
+		TunnelAddress:      tunnel.DeriveAddress(p.PartnerPublicKey).String(),
+		VerificationPhrase: phrase,
+		QuotaOfferedBytes:  p.QuotaOfferedBytes,
+		QuotaReceivedBytes: p.QuotaReceivedBytes,
+		Forwarder:          fwd,
+		RepoURL:            "rest:http://" + fwd + "/",
+		Connection:         localapi.Disconnected,
+		FirstConnectedAt:   p.FirstConnectedAt,
+		PartnerSoftware:    p.PartnerSoftware,
+		ProtoVersion:       p.ProtoVersion,
+		CreatedAt:          p.CreatedAt,
+	}
+
+	// Live state from the tunnel and the manager.
+	var up bool
+	if stats, err := d.tun.PeerStats(p.PartnerPublicKey); err == nil {
+		info.LastHandshakeAt = stats.LastHandshake
+		up = !stats.LastHandshake.IsZero() && time.Since(stats.LastHandshake) < TunnelUpWindow
+		switch {
+		case stats.Endpoint.IsValid():
+			info.Endpoint = stats.Endpoint.String()
+		case len(stats.Candidates) > 0:
+			strs := make([]string, len(stats.Candidates))
+			for i, c := range stats.Candidates {
+				strs[i] = c.String()
+			}
+			info.Endpoint = strings.Join(strs, ",")
+		}
+	}
+	if m := d.managerFor(p.ID); m != nil {
+		checking, helloOK, lastErr := m.snapshot()
+		info.LastError = lastErr
+		switch {
+		case up && helloOK:
+			info.Connection = localapi.Connected
+		case checking:
+			info.Connection = localapi.Connecting
+		}
+	}
+	return info
+}
+
+// findPartner resolves a partner reference (contracts §11.3): a pairing
+// ID, a unique ID prefix of at least 4 hex characters, an alias, or a
+// display name (case-insensitive, exact).
+func findPartner(st *state.State, ref string) (*state.Pairing, error) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return nil, badRequest("no partner given")
+	}
+	for i := range st.Pairings {
+		if st.Pairings[i].ID == ref {
+			return &st.Pairings[i], nil
+		}
+	}
+	isHexPrefix := len(ref) >= 4
+	if _, err := hex.DecodeString(ref + strings.Repeat("0", len(ref)%2)); err != nil || strings.ToLower(ref) != ref {
+		isHexPrefix = false
+	}
+	var matches []*state.Pairing
+	for i := range st.Pairings {
+		p := &st.Pairings[i]
+		if (isHexPrefix && strings.HasPrefix(p.ID, ref)) ||
+			(p.Alias != "" && p.Alias == ref) ||
+			strings.EqualFold(p.PartnerDisplayName, ref) {
+			matches = append(matches, p)
+		}
+	}
+	switch len(matches) {
+	case 0:
+		return nil, notFound("no partner matches " + strconv.Quote(ref))
+	case 1:
+		return matches[0], nil
+	}
+	var list []string
+	for _, p := range matches {
+		list = append(list, fmt.Sprintf("%s (%s)", p.PartnerDisplayName, p.ID))
+	}
+	sort.Strings(list)
+	return nil, conflict(fmt.Sprintf("%q matches more than one partner: %s; use the ID", ref, strings.Join(list, ", ")))
+}

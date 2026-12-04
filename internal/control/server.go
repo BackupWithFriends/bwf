@@ -1,0 +1,168 @@
+package control
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/netip"
+	"slices"
+	"strings"
+)
+
+// ServerConfig configures the control API handler.
+type ServerConfig struct {
+	// Software is this box's software string, for example "bwf/0.1.0".
+	Software string
+	// Versions is the list of control API versions served; nil means
+	// Versions. Tests override it for the version-mismatch test.
+	Versions []int
+	// Identify maps a caller's tunnel address to the local pairing ID. It
+	// returns false for an address that is not a current partner. Required.
+	Identify func(remote netip.Addr) (pairingID string, ok bool)
+	// OnHello, if non-nil, is called after a successful hello, for example
+	// to record the partner's software string and the agreed version.
+	OnHello func(pairingID string, req HelloRequest, agreed int)
+	// Logger receives one debug line per refused request; nil discards.
+	Logger *slog.Logger
+}
+
+type server struct {
+	cfg ServerConfig
+	log *slog.Logger
+}
+
+// NewServer returns the control API handler. The daemon serves it with an
+// http.Server on its own tunnel address, port 8001, inside the netstack.
+func NewServer(cfg ServerConfig) http.Handler {
+	if cfg.Versions == nil {
+		cfg.Versions = Versions
+	}
+	log := cfg.Logger
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	return &server{cfg: cfg, log: log.With("component", "control")}
+}
+
+// ServeHTTP routes by hand: there are only three paths.
+func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+
+	// Identify the caller first, for every path. With correct AllowedIPs an
+	// unknown source cannot reach us at all; this is defence in depth.
+	remote, ok := remoteAddr(r)
+	var pairingID string
+	if ok && s.cfg.Identify != nil {
+		pairingID, ok = s.cfg.Identify(remote)
+	} else {
+		ok = false
+	}
+	if !ok {
+		s.log.Debug("control request from an unknown address refused")
+		writeError(w, http.StatusForbidden, "unknown_peer", "this address is not a partner of this box")
+		return
+	}
+
+	switch r.URL.Path {
+	case "/v1/hello":
+		if !allowMethod(w, r, http.MethodPost) {
+			return
+		}
+		s.hello(w, r, pairingID)
+	case "/v1/status":
+		if !allowMethod(w, r, http.MethodGet) {
+			return
+		}
+		writeError(w, http.StatusNotImplemented, "not_implemented", "status is not implemented yet (milestone M5)")
+	case "/v1/unpair":
+		if !allowMethod(w, r, http.MethodPost) {
+			return
+		}
+		writeError(w, http.StatusNotImplemented, "not_implemented", "unpair is not implemented yet (milestone M7)")
+	default:
+		writeError(w, http.StatusNotFound, "unknown_api", "unknown path or API version")
+	}
+}
+
+// hello handles POST /v1/hello.
+func (s *server) hello(w http.ResponseWriter, r *http.Request, pairingID string) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeError(w, http.StatusRequestEntityTooLarge, "too_large", "request body is larger than 4096 bytes")
+			return
+		}
+		writeError(w, http.StatusBadRequest, "bad_request", "could not read the request body")
+		return
+	}
+	var req HelloRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "malformed JSON")
+		return
+	}
+	if !validVersions(req.ControlVersions) {
+		writeError(w, http.StatusBadRequest, "bad_request", "control_versions must list 1 to 16 versions from 1 to 65535")
+		return
+	}
+	if !validSoftware(req.Software) {
+		writeError(w, http.StatusBadRequest, "bad_request", "software must be 1 to 64 printable ASCII characters")
+		return
+	}
+
+	agreed := negotiate(s.cfg.Versions, req.ControlVersions)
+	if agreed == 0 {
+		writeJSON(w, http.StatusConflict, errorBody{
+			Error:           "no_common_version",
+			Message:         (&VersionError{Protocol: "control API", Ours: s.cfg.Versions, Theirs: req.ControlVersions}).Error(),
+			ControlVersions: slices.Clone(s.cfg.Versions),
+		})
+		return
+	}
+	if s.cfg.OnHello != nil {
+		s.cfg.OnHello(pairingID, req, agreed)
+	}
+	writeJSON(w, http.StatusOK, HelloResponse{
+		ControlVersion:  agreed,
+		ControlVersions: slices.Clone(s.cfg.Versions),
+		Software:        s.cfg.Software,
+	})
+}
+
+// remoteAddr parses the caller's IP address from r.RemoteAddr.
+func remoteAddr(r *http.Request) (netip.Addr, bool) {
+	ap, err := netip.ParseAddrPort(r.RemoteAddr)
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	return ap.Addr().Unmap(), true
+}
+
+// allowMethod answers 405 and returns false unless r uses method.
+func allowMethod(w http.ResponseWriter, r *http.Request, method string) bool {
+	if r.Method == method {
+		return true
+	}
+	w.Header().Set("Allow", method)
+	writeError(w, http.StatusMethodNotAllowed, "method_not_allowed",
+		"use "+strings.ToUpper(method)+" for this path")
+	return false
+}
+
+func writeError(w http.ResponseWriter, status int, code, msg string) {
+	writeJSON(w, status, errorBody{Error: code, Message: msg})
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		http.Error(w, `{"error":"internal","message":"internal error"}`, http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	w.Write(append(b, '\n'))
+}

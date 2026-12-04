@@ -1,0 +1,349 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http/httptest"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/bwf/bwf/internal/localapi"
+	"github.com/bwf/bwf/internal/rendezvous"
+	"github.com/bwf/bwf/internal/state"
+	"github.com/bwf/bwf/internal/tunnel"
+)
+
+func TestCandidateSet(t *testing.T) {
+	ap := netip.MustParseAddrPort
+	got := candidateSet(ap("192.0.2.9:41820"), []netip.AddrPort{
+		ap("198.51.100.7:41820"),
+		ap("[2001:db8::7]:41820"),
+		ap("[::ffff:198.51.100.7]:41820"), // mapped duplicate
+		ap("0.0.0.0:41820"),               // unspecified
+		ap("198.51.100.8:0"),              // port 0
+		ap("[ff02::1]:41820"),             // multicast
+		ap("192.0.2.9:41820"),             // the confirmed one again
+		ap("[2001:db8::8]:41820"),
+	})
+	want := []netip.AddrPort{
+		ap("192.0.2.9:41820"),
+		ap("[2001:db8::7]:41820"),
+		ap("[2001:db8::8]:41820"),
+		ap("198.51.100.7:41820"),
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("candidateSet = %v\nwant %v", got, want)
+	}
+
+	var many []netip.AddrPort
+	for i := 1; i <= 40; i++ {
+		many = append(many, netip.AddrPortFrom(netip.AddrFrom4([4]byte{10, 0, 0, byte(i)}), 1))
+	}
+	if n := len(candidateSet(netip.AddrPort{}, many)); n != tunnel.MaxCandidates {
+		t.Fatalf("candidateSet kept %d, want %d", n, tunnel.MaxCandidates)
+	}
+}
+
+func TestFindPartner(t *testing.T) {
+	st := &state.State{Pairings: []state.Pairing{
+		{ID: "aaaa1111aaaa1111aaaa1111aaaa1111", PartnerDisplayName: "Bob's Pi"},
+		{ID: "aaaa2222aaaa2222aaaa2222aaaa2222", PartnerDisplayName: "Carol", Alias: "mum"},
+		{ID: "bbbb3333bbbb3333bbbb3333bbbb3333", PartnerDisplayName: "bob's pi"},
+	}}
+	cases := []struct {
+		ref    string
+		wantID string
+		status int
+	}{
+		{"aaaa1111aaaa1111aaaa1111aaaa1111", "aaaa1111aaaa1111aaaa1111aaaa1111", 0},
+		{"aaaa1", "aaaa1111aaaa1111aaaa1111aaaa1111", 0},
+		{"bbbb", "bbbb3333bbbb3333bbbb3333bbbb3333", 0},
+		{"mum", "aaaa2222aaaa2222aaaa2222aaaa2222", 0},
+		{"CAROL", "aaaa2222aaaa2222aaaa2222aaaa2222", 0},
+		{"aaaa", "", 409},     // prefix of two
+		{"Bob's Pi", "", 409}, // two names equal ignoring case
+		{"aaa", "", 404},      // too short for a prefix
+		{"nobody", "", 404},
+		{"", "", 400},
+	}
+	for _, tc := range cases {
+		p, err := findPartner(st, tc.ref)
+		if tc.status == 0 {
+			if err != nil || p.ID != tc.wantID {
+				t.Errorf("findPartner(%q) = %v, %v; want %s", tc.ref, p, err, tc.wantID)
+			}
+			continue
+		}
+		var ae *apiError
+		if !errors.As(err, &ae) || ae.status != tc.status {
+			t.Errorf("findPartner(%q) error = %v, want status %d", tc.ref, err, tc.status)
+		}
+	}
+}
+
+// testWorld is a rendezvous for daemon tests.
+type testWorld struct {
+	t      *testing.T
+	rvAddr string
+}
+
+func newTestWorld(t *testing.T) *testWorld {
+	t.Helper()
+	srv, err := rendezvous.NewServer(rendezvous.Config{
+		EchoAddrs:         []string{}, // no echo needed
+		RatePerSecond:     -1,
+		EchoRatePerSecond: -1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hs := httptest.NewServer(srv)
+	t.Cleanup(func() {
+		hs.Close()
+		srv.Close()
+	})
+	return &testWorld{t: t, rvAddr: hs.URL}
+}
+
+// testBox is a running daemon in a test.
+type testBox struct {
+	t      *testing.T
+	cfg    Config
+	api    *localapi.Client
+	cancel context.CancelFunc
+	done   chan error
+}
+
+func (w *testWorld) newBox(name string, mod func(*Config)) *testBox {
+	w.t.Helper()
+	sockDir, err := os.MkdirTemp("", "bwf")
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	w.t.Cleanup(func() { os.RemoveAll(sockDir) })
+	zero := uint16(0)
+	b := &testBox{t: w.t, cfg: Config{
+		DataDir:    w.t.TempDir(),
+		SocketPath: filepath.Join(sockDir, "s.sock"),
+		UDPPort:    &zero,
+		Rendezvous: w.rvAddr,
+		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}}
+	if mod != nil {
+		mod(&b.cfg)
+	}
+	b.start()
+	if _, err := b.api.UpdateSettings(context.Background(), localapi.Settings{DisplayName: &name}); err != nil {
+		w.t.Fatal(err)
+	}
+	return b
+}
+
+func (b *testBox) start() {
+	b.t.Helper()
+	d, err := New(b.cfg)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	b.cancel, b.done = cancel, make(chan error, 1)
+	go func() { b.done <- d.Run(ctx) }()
+	b.t.Cleanup(b.stop)
+	b.api = localapi.NewClient(b.cfg.SocketPath)
+	for i := 0; ; i++ {
+		if _, err := b.api.Status(context.Background()); err == nil {
+			return
+		} else if i > 500 {
+			b.t.Fatalf("daemon did not start: %v", err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func (b *testBox) stop() {
+	if b.cancel == nil {
+		return
+	}
+	b.cancel()
+	b.cancel = nil
+	if err := <-b.done; err != nil {
+		b.t.Errorf("Run: %v", err)
+	}
+}
+
+func (b *testBox) status() localapi.Status {
+	b.t.Helper()
+	s, err := b.api.Status(context.Background())
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	return s
+}
+
+func (b *testBox) setManualEndpoint() uint16 {
+	b.t.Helper()
+	port := b.status().Box.UDPPort
+	ep := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), port).String()
+	if _, err := b.api.UpdateSettings(context.Background(), localapi.Settings{ManualEndpoint: &ep}); err != nil {
+		b.t.Fatal(err)
+	}
+	return port
+}
+
+func (b *testBox) waitConnected(budget time.Duration) {
+	b.t.Helper()
+	deadline := time.Now().Add(budget)
+	for time.Now().Before(deadline) {
+		if s := b.status(); len(s.Partners) == 1 && s.Partners[0].Connection == localapi.Connected {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	b.t.Fatalf("not connected within %v: %+v", budget, b.status().Partners)
+}
+
+// TestAcceptCrashRecovery: the acceptor stops right after storing the
+// pairing, before its slot b PUT (contracts §12.3 step 8, §12.6).
+// Restarting it posts the stored reply and the pairing completes.
+func TestAcceptCrashRecovery(t *testing.T) {
+	w := newTestWorld(t)
+	a := w.newBox("Alice's NAS", nil)
+	b := w.newBox("Bob's Pi", func(c *Config) { c.hooks.stopAfterAcceptPersist = true })
+	a.setManualEndpoint()
+	portB := b.setManualEndpoint()
+
+	inv, err := a.api.CreateInvite(context.Background(), 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = b.api.Accept(context.Background(), inv.Invite, 2000)
+	if err == nil || !strings.Contains(err.Error(), errTestStop.Error()) {
+		t.Fatalf("accept with the crash hook: %v", err)
+	}
+	// B stored the pairing with its setup; A is still waiting.
+	b.stop()
+	st, err := state.Open(b.cfg.DataDir, state.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ps := st.Get().Pairings; len(ps) != 1 || ps[0].Setup == nil || len(ps[0].Setup.MessageB) == 0 {
+		t.Fatalf("B's state after the crash: %+v", ps)
+	}
+	if ii, err := a.api.Invite(context.Background(), inv.ID); err != nil || ii.State != localapi.InviteWaiting {
+		t.Fatalf("A's invite = %+v, %v", ii, err)
+	}
+
+	// Restart B without the hook, on the same port.
+	b.cfg.hooks.stopAfterAcceptPersist = false
+	b.cfg.UDPPort = &portB
+	b.start()
+
+	a.waitConnected(60 * time.Second)
+	b.waitConnected(60 * time.Second)
+	if ps := b.status().Partners; ps[0].DisplayName != "Alice's NAS" {
+		t.Fatalf("B's partner = %+v", ps[0])
+	}
+	b.stop()
+	st, err = state.Open(b.cfg.DataDir, state.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ps := st.Get().Pairings; len(ps) != 1 || ps[0].Setup != nil {
+		t.Fatalf("B's setup was not cleared: %+v", ps)
+	}
+}
+
+// TestSettings: values are validated, a bad request changes nothing, and
+// partial updates leave other fields alone.
+func TestSettings(t *testing.T) {
+	w := newTestWorld(t)
+	b := w.newBox("Bob's Pi", nil)
+	ctx := context.Background()
+	str := func(s string) *string { return &s }
+
+	bad := []localapi.Settings{
+		{ManualEndpoint: str("203.0.113.7")},            // no port
+		{ManualEndpoint: str("203.0.113.7:0")},          // port 0
+		{ManualEndpoint: str("0.0.0.0:41820")},          // unspecified
+		{ManualEndpoint: str("2001:db8::7:41820")},      // unbracketed IPv6
+		{ManualEndpoint: str("bad_name.example:41820")}, // not a DNS name
+		{DisplayName: str("")},
+		{DisplayName: str("evil‮name")},
+		{Rendezvous: str("ftp://example.org")},
+		{ForwarderBind: str("localhost")},
+	}
+	for _, s := range bad {
+		_, err := b.api.UpdateSettings(ctx, s)
+		var ae *localapi.APIError
+		if !errors.As(err, &ae) || ae.Status != 400 {
+			t.Errorf("UpdateSettings(%+v) = %v, want 400", s, err)
+		}
+	}
+
+	good := []string{"203.0.113.7:41820", "[2001:db8::7]:41820", "Home.Example.org.:41820", ""}
+	for _, ep := range good {
+		got, err := b.api.UpdateSettings(ctx, localapi.Settings{ManualEndpoint: str(ep)})
+		if err != nil || *got.ManualEndpoint != ep {
+			t.Errorf("manual endpoint %q: %+v, %v", ep, got, err)
+		}
+	}
+	got, err := b.api.UpdateSettings(ctx, localapi.Settings{Rendezvous: str("HTTPS://Example.ORG:443/")})
+	if err != nil || *got.Rendezvous != "example.org" || *got.DisplayName != "Bob's Pi" {
+		t.Fatalf("rendezvous update: %+v, %v", got, err)
+	}
+	// The configured override still wins for this run.
+	if s := b.status(); s.Box.Rendezvous != mustAddr(t, w.rvAddr) || s.Box.RendezvousSource != "config" {
+		t.Fatalf("status rendezvous = %q (%s)", s.Box.Rendezvous, s.Box.RendezvousSource)
+	}
+}
+
+func mustAddr(t *testing.T, s string) string {
+	a, err := rendezvous.ParseAddress(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a.String()
+}
+
+// TestPartnerActionsNotImplemented: the M7 actions answer 501 with the
+// milestone, and an unknown action is a 400.
+func TestPartnerActionsNotImplemented(t *testing.T) {
+	w := newTestWorld(t)
+	a := w.newBox("Alice's NAS", nil)
+	b := w.newBox("Bob's Pi", nil)
+	inv, err := a.api.CreateInvite(context.Background(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.api.Accept(context.Background(), inv.Invite, 0); err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []string{"allow-prune", "replace", "unpair"} {
+		_, err := b.api.PartnerAction(context.Background(), "Alice's NAS", action, nil)
+		var ae *localapi.APIError
+		if !errors.As(err, &ae) || ae.Status != 501 || !strings.Contains(ae.Message, "milestone M7") {
+			t.Errorf("%s: %v", action, err)
+		}
+	}
+	_, err = b.api.PartnerAction(context.Background(), "Alice's NAS", "explode", nil)
+	var ae *localapi.APIError
+	if !errors.As(err, &ae) || ae.Status != 400 {
+		t.Errorf("unknown action: %v", err)
+	}
+}
+
+// TestSocketPathTooLong: a socket path the kernel cannot take is refused
+// with a hint.
+func TestSocketPathTooLong(t *testing.T) {
+	_, err := New(Config{DataDir: t.TempDir(), SocketPath: "/tmp/" + strings.Repeat("x", 120)})
+	if err == nil || !strings.Contains(err.Error(), "--socket") {
+		t.Fatalf("New = %v", err)
+	}
+}
