@@ -1,0 +1,77 @@
+# Deploying backupwithfriends.com
+
+The public site has two parts on one host:
+
+| Name | What | Served by |
+|---|---|---|
+| `backupwithfriends.com` | static website (`deploy/site`) | nginx |
+| `www.backupwithfriends.com` | redirect to the apex | nginx |
+| `rv.backupwithfriends.com` | rendezvous HTTPS API | nginx → `bwf-rendezvous` on `127.0.0.1:8421` |
+| `rv.backupwithfriends.com` UDP 41821, 41822 | address echo | `bwf-rendezvous` directly |
+
+The host today is `HOST` (Ubuntu 24.04, nginx 1.24 laid out by
+nginxconfig.io, certbot with webroot `/var/www/_letsencrypt`). Other sites
+on that host are not touched.
+
+## Files
+
+- `systemd/bwf-rendezvous.service`: runs as a throwaway user
+  (`DynamicUser`) with a read-only system view, `--max-memory 64MiB` and
+  `MemoryMax=192M` (the host has 1 GB of RAM).
+- `nginx/backupwithfriends.com.conf`: the full TLS site. Access logs are
+  off: rendezvous paths contain the IDs that act as passwords. The proxy
+  overwrites `X-Forwarded-For` with the client address and limits each
+  client to 64 connections.
+- `nginx/backupwithfriends.com.bootstrap.conf`: port 80 only, used until
+  the first certificate exists.
+- `site/`: the website. No scripts, no external resources, no tracking.
+- `install.sh`: builds and installs everything (below).
+
+## DNS (Porkbun)
+
+All three names point at the host, IPv4 and IPv6. IPv6 is required:
+boxes discover their IPv6 path through the AAAA record of
+`rv.backupwithfriends.com`.
+
+| Name | A | AAAA |
+|---|---|---|
+| `backupwithfriends.com` | 192.241.147.94 | 2604:a880:400:d0::c4a:1001 |
+| `www` | 192.241.147.94 | 2604:a880:400:d0::c4a:1001 |
+| `rv` | 192.241.147.94 | 2604:a880:400:d0::c4a:1001 |
+
+Remove Porkbun's parking and URL-forwarding records for these names.
+
+## Install or update
+
+```sh
+deploy/install.sh HOST
+```
+
+The SSH user needs passwordless sudo. The script builds `bwf-rendezvous`
+from the committed `HEAD` (not uncommitted changes), copies it and these
+files to the host, installs them, and restarts the service. On the first
+run it installs the bootstrap site, checks that all three names resolve
+to the host, and runs `certbot certonly --webroot` for one certificate
+named `backupwithfriends.com`. If DNS is not ready it stops with exit code
+3; run it again later. Renewal uses the host's existing certbot timer and
+its nginx reload hook.
+
+Every nginx change is checked with `nginx -t` first; if the check fails
+the site is removed again so the host's other sites keep working.
+
+## Check
+
+```sh
+curl -s https://rv.backupwithfriends.com/v1/info
+curl -sI https://backupwithfriends.com/
+ssh HOST 'systemctl status bwf-rendezvous; journalctl -u bwf-rendezvous -n 20'
+```
+
+The UDP echo can be checked from any box with `bwf diagnose`.
+
+## Firewall
+
+The host has no firewall of its own (iptables `INPUT` policy `ACCEPT`), and
+no cloud firewall blocks UDP 41821/41822 (checked on 2026-12-04 over IPv4
+and IPv6). If one is added later, it must allow TCP 80 and 443 and UDP
+41821 and 41822.

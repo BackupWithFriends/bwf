@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Backup With Friends</title>
+<meta name="description" content="Off-site backups on a friend's computer. You store theirs, they store yours. Encrypted end to end, no cloud account, no port forwarding.">
+<link rel="stylesheet" href="/style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='11' cy='16' r='8' fill='%232f6f5e'/%3E%3Ccircle cx='21' cy='16' r='8' fill='%23d98e3a' fill-opacity='.85'/%3E%3C/svg%3E">
+</head>
+<body>
+<header class="wrap">
+  <p class="mark" aria-hidden="true"><span></span><span></span></p>
+  <h1>Backup With Friends</h1>
+  <p class="lede">Off-site backups on a friend's computer. You keep a copy of their data, they keep a copy of yours.</p>
+  <p class="status">In development. Not ready for your data yet.</p>
+</header>
+
+<main class="wrap">
+  <section>
+    <h2>The idea</h2>
+    <p>A backup in your own house does not survive a fire, a flood or a burglary. Cloud storage costs money every month and keeps your data with a company. Most people already know someone with a spare disk.</p>
+    <p>Backup With Friends pairs two small boxes, one at your home and one at your friend's, over an encrypted tunnel. Each side offers the other some space. Your backups go to their box; theirs go to yours.</p>
+  </section>
+
+  <section>
+    <h2>How it works</h2>
+    <ol class="steps">
+      <li><strong>Run the box.</strong> One program, <code>bwfd</code>, on a computer that stays on: a home server, a NAS or a Raspberry Pi.</li>
+      <li><strong>Exchange one invite.</strong> You create an invite string and send it to your friend. They paste it in and choose how much space to offer. You both check a six-word phrase.</li>
+      <li><strong>Back up with restic.</strong> Your box shows a repository address. Point <a href="https://restic.net/">restic</a> at it, and your backups land on your friend's box.</li>
+    </ol>
+  </section>
+
+  <section>
+    <h2>What your friend can and cannot see</h2>
+    <ul>
+      <li>restic encrypts your data on your own machine before it leaves. Your friend stores files they cannot read.</li>
+      <li>Storage is append-only, so ransomware on your computer cannot delete the backups on your friend's box. Removing old snapshots needs your friend to open a 24-hour pruning window.</li>
+      <li>Each friend gets their own space with a quota, and can reach only that space.</li>
+      <li>The boxes talk over WireGuard, directly to each other. No port forwarding is needed on most home connections.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>This server</h2>
+    <p><code>rv.backupwithfriends.com</code> is the public meeting point. It helps two boxes find each other: it holds small encrypted messages (pairing messages for a day, each box's current address for up to 30 days, in memory only) and tells each box what address the internet sees it at. It never sees your backups, your keys or what is inside the messages.</p>
+    <p>You do not have to trust it: the meeting point is a single small program that anyone can run, and an invite names the server it uses.</p>
+  </section>
+
+  <section>
+    <h2>Open source</h2>
+    <p>Backup With Friends is free software under the MIT licence. The source code, the protocol description and the threat model will be published before the first release.</p>
+  </section>
+</main>
+
+<footer class="wrap">
+  <p>Backup With Friends &middot; MIT licence</p>
+</footer>
+</body>
+</html>

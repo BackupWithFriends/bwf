@@ -19,6 +19,14 @@ The owner approved these after the M3 report:
 - **Unauthenticated echo answers** (M3 known gaps): accepted as is; documented in `docs/protocol.md` §12.
 - **In-tunnel liveness ping, to be built in M5:** a control `hello`/ping every 25 s while the tunnel is up, with about 3 missed replies declaring it down, so address changes recover in about a minute instead of up to 3.5 minutes. This departs from the plan §7.3 rule that the tunnel is up while the last handshake is under 3 minutes old.
 
+## Public deployment (2026-12-04)
+
+- **Host:** the owner's server `HOST` (Ubuntu 24.04, 1 vCPU, 1 GB RAM), which already runs nginx and certbot for other sites. The website (apex, `www` redirect) and the rendezvous (`rv`) share it. Files and steps are in `deploy/`.
+- **systemd, not Docker:** one static binary under a sandboxed `DynamicUser` unit is the smallest footprint on a 1 GB host and needs no image registry. The plan's rendezvous Docker image (M8) is still planned for self-hosters.
+- **The host's nginx terminates TLS** (certbot webroot, one certificate for the three names), not the built-in autocert, which has not been tested against a real CA. `bwf-rendezvous` listens on `127.0.0.1:8421` with `--trusted-proxies` set to loopback; nginx overwrites `X-Forwarded-For` with the client address.
+- **Memory cap lowered to 64 MiB** (`--max-memory`, `MemoryMax=192M`) because the host has about 400 MB free. This is thousands of pairings' worth.
+- **No access logs** for any of the three names, matching the rendezvous logging policy.
+
 ## Dependencies
 
 - `golang.zx2c4.com/wireguard` v0.0.0-20261024220952-b3bc704ef0ee — no tagged releases exist; this is the latest pseudo-version. Decided by the plan (§3).

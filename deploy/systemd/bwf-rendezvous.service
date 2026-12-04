@@ -1,0 +1,61 @@
+# bwf-rendezvous behind a local reverse proxy (nginx terminates TLS).
+#
+# The HTTP API listens on loopback only; the UDP address echo listens on
+# all addresses (ports 41821 and 41822, both IPv4 and IPv6). Nothing is
+# written to disk: a restart forgets everything, by design.
+#
+# Install: see deploy/README.md.
+
+[Unit]
+Description=Backup With Friends rendezvous
+Documentation=https://backupwithfriends.com/
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/bwf-rendezvous \
+    --http 127.0.0.1:8421 \
+    --trusted-proxies 127.0.0.1/32,::1/128 \
+    --echo-ports 41821,41822 \
+    --max-memory 64MiB
+Restart=always
+RestartSec=2
+
+# Resource limits. The memory cap above covers stored data and parked long
+# polls; connections and rate-limit tables come on top (docs/self-hosting.md).
+LimitNOFILE=65536
+MemoryMax=192M
+TasksMax=256
+
+# Sandboxing: a throwaway unprivileged user and a read-only view of the system.
+DynamicUser=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
