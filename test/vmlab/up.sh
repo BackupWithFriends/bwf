@@ -212,5 +212,21 @@ for r in a b; do
   cur=$(ssh -F "$SSH_CONFIG" "bwf-router-$r" 'cat /etc/bwf-nat-mode 2>/dev/null' || true)
   [[ -n $cur ]] || "$LAB_DIR/nat-mode.sh" "$r" cone
 done
+# The rendezvous host needs a route back to each home's LAN /64 (IPv6 is routed, not NATed),
+# or the boxes' IPv6 probes and HTTP requests get no reply. Converged on every run (not via
+# cloud-init), so that labs built before this step get it too.
+ssh -F "$SSH_CONFIG" bwf-rv "doas sh -s" <<RVROUTES
+set -eu
+cat > /etc/local.d/10-bwf-routes.start <<'EOS'
+#!/bin/sh
+# IPv6 to the homes' LANs is routed via each router's wan address (no NAT).
+ip -6 route replace $LAN_A_V6::/64 via ${ADDR6[bwf-router-a]} dev eth0
+ip -6 route replace $LAN_B_V6::/64 via ${ADDR6[bwf-router-b]} dev eth0
+EOS
+chmod 0755 /etc/local.d/10-bwf-routes.start
+rc-update add local default >/dev/null 2>&1 || true
+/etc/local.d/10-bwf-routes.start
+RVROUTES
+log "bwf-rv routes to the LAN /64s set"
 for vm in bwf-box-a bwf-box-b; do wait_ssh "$vm"; log "$vm ssh up"; provision "$vm"; done
 log "lab is up; try ./status.sh"

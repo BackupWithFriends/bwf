@@ -10,8 +10,12 @@
 #   symmetric     v4: masquerade "random,fully-random" (mapping depends on destination)
 #                 v6: same stateful firewall as cone
 #   symmetric-nov6  symmetric + all forwarded IPv6 dropped
-#   forward       cone + DNAT of UDP 41820 from the router's wan IP to the box (v4)
+#   forward       cone + DNAT of UDP 51820 on the router's wan IP to the box's 41820 (v4). The
+#                 public port differs from the box's on purpose: the box's outbound traffic keeps
+#                 41820, so the echo sees <wan>:41820, which is not forwarded; only a manual
+#                 endpoint <wan>:51820 reaches the box unsolicited.
 #   cgnat         symmetric + forwarded IPv6 dropped (the plan's "unsupported" row)
+# If /etc/bwf-wan-snat exists on the router (see wan-addr.sh) the NAT rule uses "snat to <addr>".
 # Flag --no-ipv6 additionally drops all forwarded IPv6 for any mode.
 #
 # The ruleset is written to /etc/nftables.nft on the router (loaded by the OpenRC
@@ -35,16 +39,22 @@ case $which_r in
 esac
 
 SSHC=(ssh -F "$SSH_CONFIG" -o BatchMode=yes)
-FWD_PORT=41820
+BOX_PORT=41820   # the box's UDP port
+FWD_PORT=51820   # the public port forwarded to it in "forward" mode
 
-ruleset() { # router mode nov6
-  local r=$1 m=$2 n6=$3 box=${ADDR4[${BOX_OF[$1]}]} lan=${LANADDR4[$1]%.*}.0/24
-  local masq="masquerade" dnat="" drop6="" fwdrule=""
+# ruleset router mode nov6 [snat_addr]
+# If snat_addr is given (set by wan-addr.sh to simulate an ISP address change), LAN traffic is
+# source-NATed to that address instead of masqueraded to the interface's primary one.
+ruleset() {
+  local r=$1 m=$2 n6=$3 snat=${4:-} box=${ADDR4[${BOX_OF[$1]}]} lan=${LANADDR4[$1]%.*}.0/24
+  local nat="masquerade" dnat="" drop6="" fwdrule="" masq
+  [[ -n $snat ]] && nat="snat to $snat"
+  masq=$nat
   case $m in
-    symmetric|symmetric-nov6|cgnat) masq="masquerade random,fully-random" ;;
+    symmetric|symmetric-nov6|cgnat) masq="$nat random,fully-random" ;;
     forward)
-      dnat="iifname \"eth0\" udp dport $FWD_PORT dnat to $box:$FWD_PORT"
-      fwdrule="iifname \"eth0\" ip daddr $box udp dport $FWD_PORT ct status dnat accept" ;;
+      dnat="iifname \"eth0\" udp dport $FWD_PORT dnat to $box:$BOX_PORT"
+      fwdrule="iifname \"eth0\" ip daddr $box udp dport $BOX_PORT ct status dnat accept" ;;
   esac
   if [[ $m == cgnat || $m == symmetric-nov6 || $n6 == 1 ]]; then
     drop6="meta nfproto ipv6 counter drop"
@@ -89,8 +99,10 @@ for r in "${routers[@]}"; do
   fi
   case $mode in cone|symmetric|symmetric-nov6|forward|cgnat) ;; *) echo "unknown mode '$mode'" >&2; usage ;; esac
   label=$mode; if [[ $nov6 == 1 ]]; then label+=' --no-ipv6'; fi
-  ruleset "$r" "$mode" "$nov6" | "${SSHC[@]}" "$r" \
+  # An address change in effect (wan-addr.sh) survives a mode switch: read it from the router.
+  snat=$("${SSHC[@]}" "$r" 'cat /etc/bwf-wan-snat 2>/dev/null || true')
+  ruleset "$r" "$mode" "$nov6" "$snat" | "${SSHC[@]}" "$r" \
     'cat > /tmp/bwf.nft && doas nft -c -f /tmp/bwf.nft && doas cp /tmp/bwf.nft /etc/nftables.nft && doas nft -f /etc/nftables.nft; if command -v conntrack >/dev/null; then doas conntrack -F >/dev/null 2>&1 || true; fi'
   echo "$label" | "${SSHC[@]}" "$r" 'doas tee /etc/bwf-nat-mode >/dev/null'
-  echo "$r: mode set to $label"
+  echo "$r: mode set to $label${snat:+ (source NAT to $snat)}"
 done

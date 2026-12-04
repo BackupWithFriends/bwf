@@ -1,3 +1,4 @@
 ssh_config
 .known_hosts
 .seed/
+results/
