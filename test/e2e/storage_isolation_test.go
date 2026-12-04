@@ -289,6 +289,13 @@ func TestStorageIsolation(t *testing.T) {
 	// before they left; this S sends every address to B (AllowedIPs
 	// ::/0), so the packets really reach B. S's ordinary tunnel steps
 	// aside first, so that B talks to one S at a time.
+	//
+	// These are end-to-end confirmations only: a TCP dial needs an
+	// answer, and B would send any answer for A's or C's address to the
+	// real A or C, not to S, so they cannot fail even if B forwarded or
+	// accepted the spoofed source. The proofs are at the receivers, with
+	// UDP, in internal/tunnel (TestNoForwardingBetweenPeers,
+	// TestSourceAddressBoundToPeer).
 	if err := S.peer.tun.RemovePeer(S.boxPub); err != nil {
 		t.Fatal(err)
 	}
