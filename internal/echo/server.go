@@ -15,7 +15,12 @@ const (
 )
 
 // Server answers echo requests on a UDP socket.
-type Server struct{}
+type Server struct {
+	// Allow, if non-nil, is called for every valid request before it is
+	// answered. Returning false drops the request silently (rate limiting,
+	// plan §5.2). It must be fast and safe for concurrent use.
+	Allow func(src netip.Addr) bool
+}
 
 // Serve reads datagrams from conn until it is closed. Every valid request is
 // answered with the request's observed source address; everything else is
@@ -27,8 +32,6 @@ type Server struct{}
 // that did not fit) only drop the datagram in hand: the server keeps
 // answering. Only after maxReadErrors consecutive failures does Serve give
 // up and return the last error, so a broken socket cannot spin forever.
-//
-// TODO(M1): per-source rate limiting, see plan §5.2.
 func (s *Server) Serve(conn *net.UDPConn) error {
 	// The largest possible UDP payload, so no datagram is ever too big for
 	// the buffer. On Linux an oversized datagram would just be truncated,
@@ -52,6 +55,9 @@ func (s *Server) Serve(conn *net.UDPConn) error {
 		nonce, err := ParseRequest(buf[:n])
 		if err != nil {
 			continue // not ours or malformed: stay silent
+		}
+		if s.Allow != nil && !s.Allow(src.Addr()) {
+			continue // over the rate limit: drop silently
 		}
 		resp := NewResponse(nonce, src)
 		if resp == nil || len(resp) > n {
