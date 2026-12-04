@@ -21,7 +21,7 @@ before trusting it with their backups. It covers:
   state file (`state.json`, mode 0600).
 - **Partner:** another box paired with this one. Two boxes are paired after
   their owners exchange one invite string.
-- **Rendezvous:** a small public server (by default `backupwithfriends.com`,
+- **Rendezvous:** a small public server (by default `rv.backupwithfriends.com`,
   or self-hosted) that stores small encrypted blobs and echoes UDP source
   addresses. It is never on the data path.
 - **Chat app:** whatever the two people use to send the invite string. bwf

@@ -21,7 +21,7 @@ import (
 const (
 	SchemaVersion        = 1
 	FileName             = "state.json"
-	DefaultRendezvous    = "backupwithfriends.com"
+	DefaultRendezvous    = "rv.backupwithfriends.com"
 	DefaultUDPPort       = 41820
 	DefaultForwarderBind = "127.0.0.1"
 	FirstForwarderPort   = 8431

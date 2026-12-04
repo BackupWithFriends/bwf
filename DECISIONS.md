@@ -8,7 +8,16 @@ Every choice that departs from or adds to `backup-with-friends-plan.md`, with th
 - **Go 1.27.4** (current stable on the build host).
 - **Provisional defaults (plan §20):** tunnel UDP 41820, echo UDP 41821/41822, web UI 8420, forwarders from 8431, grace period 30 days, alert thresholds 3 days / 7 days. These are the plan's suggestions and remain open questions for the owner.
 - **Licence: MIT** (owner decision, 2026-12-03; plan §20.1). Dependencies are MIT (wireguard-go), BSD-2-Clause (rest-server), BSD-3-Clause (golang.org/x/*) and Apache-2.0 (gVisor); all are compatible. Binary distributions must carry the dependencies' notices (Apache-2.0 NOTICE handling for gVisor) — handled in M8 packaging.
-- **Default public rendezvous: `backupwithfriends.com`** (owner decision, 2026-12-03; plan §20.2). Invite strings carry the host explicitly, so self-hosted servers keep working.
+- **Default public rendezvous: `rv.backupwithfriends.com`** (owner decisions, 2026-12-03 and 2026-12-04; plan §20.2). The website stays at the apex `backupwithfriends.com`; the rendezvous API and UDP echo run on the `rv.` subdomain, on a VPS. Invite strings carry the host explicitly, so self-hosted servers keep working. The pairing test vectors keep `backupwithfriends.com` as their (arbitrary) host so the vectors do not change.
+
+## Owner approvals after M3 (2026-12-04)
+
+The owner approved these after the M3 report:
+
+- **X25519 pair secret** (departure from plan §6.2, described under M2): each side sends a fresh X25519 public key, not a raw secret share, so an invite-holder cannot derive `pair_secret`.
+- **Endpoint-blob replay rule** (plan §15.2 met in part, described under M3 and `docs/protocol.md`): a malicious rendezvous cannot forge blobs but can replay a newer blob the partner published after the last one accepted. Accepted as is.
+- **Unauthenticated echo answers** (M3 known gaps): accepted as is; documented in `docs/protocol.md` §12.
+- **In-tunnel liveness ping, to be built in M5:** a control `hello`/ping every 25 s while the tunnel is up, with about 3 missed replies declaring it down, so address changes recover in about a minute instead of up to 3.5 minutes. This departs from the plan §7.3 rule that the tunnel is up while the last handshake is under 3 minutes old.
 
 ## Dependencies
 

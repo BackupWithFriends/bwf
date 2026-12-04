@@ -26,7 +26,7 @@ const (
 	// DefaultRendezvousPort is used when an invite names no port.
 	DefaultRendezvousPort = 443
 	// DefaultRendezvousHost is the public rendezvous.
-	DefaultRendezvousHost = "backupwithfriends.com"
+	DefaultRendezvousHost = "rv.backupwithfriends.com"
 	// MaxMessageSize is the largest sealed pairing message.
 	MaxMessageSize = 4096
 	// MaxBlobSize is the largest sealed endpoint blob.

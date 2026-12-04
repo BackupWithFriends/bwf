@@ -1,6 +1,6 @@
 # Running your own rendezvous
 
-The public rendezvous is `backupwithfriends.com`. You can run your own: it
+The public rendezvous is `rv.backupwithfriends.com`. You can run your own: it
 is one small binary, `bwf-rendezvous`, that keeps everything in memory.
 
 ## What it does and what it sees

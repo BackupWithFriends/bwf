@@ -114,7 +114,7 @@ func TestKnownAnswerInviteKeys(t *testing.T) {
 		t.Errorf("MailboxID.Hex = %s", got)
 	}
 
-	inv := Invite{Secret: s, Host: DefaultRendezvousHost, Port: DefaultRendezvousPort}
+	inv := Invite{Secret: s, Host: "backupwithfriends.com", Port: DefaultRendezvousPort}
 	if got := inv.SecretString(); got != vecInvite {
 		t.Errorf("invite string = %q, want %q", got, vecInvite)
 	}

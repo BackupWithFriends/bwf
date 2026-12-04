@@ -185,7 +185,7 @@ add a comment naming the source, so that no extra imports are needed.
 | `pairing.InviteSecretSize` | 16 | pairing |
 | `pairing.InviteTTL` | 24 h | pairing |
 | `pairing.DefaultRendezvousPort` | 443 | pairing |
-| `pairing.DefaultRendezvousHost` | `"backupwithfriends.com"` | pairing |
+| `pairing.DefaultRendezvousHost` | `"rv.backupwithfriends.com"` | pairing |
 | `pairing.ProtoVersions` | `[]int{1}` | pairing |
 | `pairing.MaxMessageSize` | 4096 (sealed size) | pairing |
 | `pairing.MaxBlobSize` | 1024 (sealed size) | pairing |
@@ -205,7 +205,7 @@ add a comment naming the source, so that no extra imports are needed.
 | `state.DefaultUDPPort` | 41820 | state |
 | `state.DefaultForwarderBind` | `"127.0.0.1"` | state |
 | `state.FirstForwarderPort` | 8431 | state |
-| `state.DefaultRendezvous` | `"backupwithfriends.com"` | state |
+| `state.DefaultRendezvous` | `"rv.backupwithfriends.com"` | state |
 | `daemon.ConnectCheckTimeout` | 90 s | daemon |
 | `daemon.TunnelUpWindow` | 180 s (a handshake within this means "up") | daemon |
 | `daemon.PublishInterval` | 10 min | daemon |
@@ -1350,7 +1350,7 @@ Field rules:
   <hostname>"`, cut to 64 code points; if the hostname is unknown, `"bwf
   box"`.
 - `settings.rendezvous`: the `rendezvous.Address` string form (§7.2). The
-  default is `backupwithfriends.com`. `udp_port` defaults to 41820, and 0 is
+  default is `rv.backupwithfriends.com`. `udp_port` defaults to 41820, and 0 is
   allowed only in tests (a random port). `manual_endpoint` is empty or
   `host:port`. `forwarder_bind` is an IP literal.
 - `pairings[].id`: 16 random bytes as 32 hex characters, made locally and
@@ -1400,7 +1400,7 @@ package state
 const (
     SchemaVersion        = 1
     FileName             = "state.json"
-    DefaultRendezvous    = "backupwithfriends.com"
+    DefaultRendezvous    = "rv.backupwithfriends.com"
     DefaultUDPPort       = 41820
     DefaultForwarderBind = "127.0.0.1"
     FirstForwarderPort   = 8431
@@ -1668,7 +1668,7 @@ connection) and HTTP/2, and ignores proxy environment variables, so that
 | `--data` | `BWF_DATA` | Linux: `$XDG_DATA_HOME/bwf` or `~/.local/share/bwf`. macOS: `~/Library/Application Support/bwf`. Windows: `%LocalAppData%\bwf`. The Docker image sets `/data` | data directory |
 | `--udp-port` | `BWF_UDP_PORT` | the state setting (41820) | tunnel and probe port. 0 means random (tests) |
 | `--web` | `BWF_WEB` | `""` (unused until M6) | web UI listen address |
-| `--rendezvous` | `BWF_RENDEZVOUS` | the state setting (`backupwithfriends.com`) | `host[:port]`, `https://...` or `http://...` (§3.3) |
+| `--rendezvous` | `BWF_RENDEZVOUS` | the state setting (`rv.backupwithfriends.com`) | `host[:port]`, `https://...` or `http://...` (§3.3) |
 | `--socket` | `BWF_SOCKET` | `<data>/bwfd.sock` | local API socket |
 | `--log-level` | `BWF_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
 
