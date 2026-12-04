@@ -3,6 +3,7 @@ package echo
 import (
 	"net"
 	"net/netip"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -168,3 +169,49 @@ func testServer(t *testing.T, network, listen, dial string) {
 
 func TestServerIPv4(t *testing.T) { testServer(t, "udp4", "127.0.0.1:0", "") }
 func TestServerIPv6(t *testing.T) { testServer(t, "udp6", "[::1]:0", "") }
+
+// A server on the wildcard address answers from the address each request
+// was sent to, not from whatever source the kernel would pick (reply.go).
+// Linux routes all of 127.0.0.0/8 to lo, so 127.0.0.2 is a second local
+// address whose answers would otherwise leave from 127.0.0.1; the client's
+// connected socket drops datagrams from any other source, as a NAT or a
+// stateful firewall would.
+func TestServerAnswersFromRequestDestination(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("needs a second loopback address (Linux routes 127.0.0.0/8 to lo)")
+	}
+	pc, err := net.ListenPacket("udp4", "0.0.0.0:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := pc.(*net.UDPConn)
+	done := make(chan error, 1)
+	go func() { done <- Serve(srv) }()
+	defer func() {
+		srv.Close()
+		if err := <-done; err != nil {
+			t.Errorf("Serve: %v", err)
+		}
+	}()
+
+	port := srv.LocalAddr().(*net.UDPAddr).Port
+	c, err := net.DialUDP("udp4", nil, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 2), Port: port})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	nonce, _ := RandomNonce()
+	if _, err := c.Write(NewRequest(nonce)); err != nil {
+		t.Fatal(err)
+	}
+	c.SetReadDeadline(time.Now().Add(2 * time.Second))
+	buf := make([]byte, 512)
+	n, err := c.Read(buf)
+	if err != nil {
+		t.Fatalf("no answer from 127.0.0.2 (answered from another address?): %v", err)
+	}
+	got, obs, err := ParseResponse(buf[:n])
+	if err != nil || got != nonce || obs != c.LocalAddr().(*net.UDPAddr).AddrPort() {
+		t.Fatalf("response %v %v %v", got, obs, err)
+	}
+}

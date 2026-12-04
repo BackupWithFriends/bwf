@@ -23,7 +23,8 @@ type Server struct {
 }
 
 // Serve reads datagrams from conn until it is closed. Every valid request is
-// answered with the request's observed source address; everything else is
+// answered with the request's observed source address, sent from the
+// address the request was sent to (see reply.go); everything else is
 // silently dropped. Responses are never larger than the request. Source
 // addresses are not logged.
 //
@@ -37,9 +38,10 @@ func (s *Server) Serve(conn *net.UDPConn) error {
 	// the buffer. On Linux an oversized datagram would just be truncated,
 	// but on Windows the read fails with WSAEMSGSIZE instead.
 	buf := make([]byte, 65535)
+	pio := newPacketIO(conn) // answers leave from the request's destination (reply.go)
 	failures := 0
 	for {
-		n, src, err := conn.ReadFromUDPAddrPort(buf)
+		n, src, dst, err := pio.read(buf)
 		if err != nil {
 			if errors.Is(err, net.ErrClosed) {
 				return nil
@@ -63,7 +65,7 @@ func (s *Server) Serve(conn *net.UDPConn) error {
 		if resp == nil || len(resp) > n {
 			continue // defense in depth; cannot happen with RequestSize padding
 		}
-		_, _ = conn.WriteToUDPAddrPort(resp, netip.AddrPort(src))
+		_ = pio.write(resp, src, dst)
 	}
 }
 
