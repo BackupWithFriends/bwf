@@ -79,3 +79,25 @@ The host has no firewall of its own (iptables `INPUT` policy `ACCEPT`), and
 no cloud firewall blocks UDP 41821/41822 (checked on 2026-12-04 over IPv4
 and IPv6). If one is added later, it must allow TCP 80 and 443 and UDP
 41821 and 41822.
+
+## backupwithfriends.cloud (redirect only)
+
+`backupwithfriends.cloud` and `www.backupwithfriends.cloud` 301-redirect to
+the same path on `https://backupwithfriends.com`. There is no `rv` name on
+.cloud.
+
+DNS (Porkbun): A 192.241.147.94 and AAAA 2604:a880:400:d0::c4a:1001 for the
+apex and `www`.
+
+Files: `nginx/backupwithfriends.cloud.conf` (full config, installed as
+`/etc/nginx/sites-available/backupwithfriends.cloud.conf` and symlinked into
+`sites-enabled`) and `nginx/backupwithfriends.cloud.bootstrap.conf` (port 80
+only, used until the certificate exists).
+
+First certificate, with the bootstrap installed and nginx reloaded:
+
+    sudo certbot certonly --webroot -w /var/www/_letsencrypt \
+      --cert-name backupwithfriends.cloud --non-interactive --agree-tos \
+      -d backupwithfriends.cloud -d www.backupwithfriends.cloud
+
+Then replace the bootstrap with the full config, `nginx -t`, reload.
