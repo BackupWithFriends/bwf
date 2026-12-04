@@ -342,11 +342,26 @@ flow). The age is measured on the box's monotonic clock, from when the box
 noticed the handshake, so setting the system clock does not make a working
 connection look down or a dead one look up. While it is up a box changes nothing: if one partner's address
 changes and the other side accepts packets from the new address,
-WireGuard follows it. Otherwise, and when both addresses change, the
-connection drops at the 3-minute mark; both boxes then probe, republish
-their new addresses, read each other's blobs every 2 seconds for 90
-seconds (then every 30 seconds, and every 5 minutes after an hour), and
-punch again.
+WireGuard follows it.
+
+While connected, each box also calls the partner's control API
+(`POST /v1/hello`, section 9.1) about every 25 seconds (with ±10 % jitter),
+each call bounded by 10 seconds. Any HTTP answer counts as a reply; three
+unanswered calls in a row declare the connection down at once, without
+waiting for the 3-minute handshake window, which stays as the fallback.
+One slow answer never does. A box answers the hello without waiting for
+its own state file to be written, so a busy disk on one box does not make
+the other declare a working connection down. This ping sends nothing to
+the rendezvous and starts no handshake by itself. After it declared the
+connection down, a box installs no new partner addresses once a newer
+WireGuard handshake shows that the path works again.
+
+When the connection drops (three missed pings, or the 3-minute mark),
+both boxes probe, republish their new addresses, read each other's blobs
+every 2 seconds for 90 seconds (then every 30 seconds, and every 5 minutes
+after an hour), and punch again. Behind ordinary NAT an address change
+recovers in about 1.5 minutes this way (about 3.5 minutes before the
+ping).
 
 ## 9. Services inside the tunnel
 
@@ -363,7 +378,35 @@ response: {"control_version":1,"control_versions":[1],"software":"bwf/0.1.0"}
   list, and both sides show a message naming both lists.
 - The caller is identified by its tunnel source address, which WireGuard
   ties to the partner's key. No passwords are used inside the tunnel.
-- `GET /v1/status` and `POST /v1/unpair` come in later milestones.
+- A version mismatch is also reported when the partner's answer to a
+  later call (for example the liveness ping, section 8) has no common
+  version: the boxes stay paired and the tunnel stays up, but they are not
+  "connected" until one is updated; the check is retried hourly.
+
+`GET http://[partner tunnel address]:8001/v1/status` reports the caller's
+own repositories on the answering box (never another partner's):
+
+```
+{"repositories":[{"id":"default","used_bytes":123904,"quota_bytes":500000000000,
+  "files":57,"max_files":7629394,"repo_initialized":true,
+  "last_snapshot_at":"2026-12-04T10:00:00Z","append_only":true,
+  "prune_window_until":null,"grace_until":null}]}
+```
+
+- Today each pairing has exactly one repository each way (`"default"`);
+  the list leaves room for several. A reply listing more than 16
+  repositories, an id outside `[a-z0-9_-]{1,64}`, or the same id twice is
+  refused by the asking box. Alerts use only the repositories the asking
+  box knows the pairing has (today `"default"`), so the reply cannot grow
+  what the asking box stores.
+- `repo_initialized` is whether the repository's `config` file exists;
+  `last_snapshot_at` is the modification time of the newest file in its
+  `snapshots/` directory (no restic parsing), `null` if none.
+- `503 unavailable` while the caller's repository is not served yet (for
+  example during the size walk at start). Readers ignore unknown fields.
+- Each box asks every 5 minutes while connected, to show "my data on
+  their box" and to raise alerts.
+- `POST /v1/unpair` comes in a later milestone (501 until then).
 
 ### 9.2 Storage (port 8000)
 

@@ -106,7 +106,7 @@ The owner approved the direction in `docs/design/product-model.md` (§11 there):
 - **runCheck fix:** the connectivity check now times out (and reports "not connected") even when no partner address was ever known; before, the "no address yet" branch kept it waiting for ever.
 - **New tests from the review:** a scripted acceptor in `test/e2e/protocol_test.go` built only from `internal/pairing` and the rendezvous client checks the daemon against the contract (pair secret, `wg_psk` via a real WireGuard handshake, blob keys, replay rejection, counters across a clock step back); plus conflict, wrong-kind, late-reply, crossed-invite, cancel-after-reply, unconfirmed-acceptor, async-expiry and second-daemon tests, and a wider secret scan of the logs. Each was checked to fail against a hand-made mutant of the code it guards (for example PSK = pair_id, the counter not stored, the conflict ignored).
 - No new modules: `crypto/ecdh` is in the standard library.
-- **M7 actions** (`allow-prune`, `replace`, `unpair`) answer 501 "… is not implemented yet (milestone M7)"; the control API's `/v1/status` and `/v1/unpair` answer 501 naming M5 and M7.
+- **M7 actions** (`allow-prune`, `replace`, `unpair`) answer 501 "… is not implemented yet (milestone M7)"; the control API's `/v1/status` and `/v1/unpair` answer 501 naming M5 and M7. (M5 implements `/v1/status`.)
 
 ### M3 — discovery and hole punching
 
@@ -174,7 +174,7 @@ Rows that do not behave as the plan expects:
 
 #### Known gaps
 
-- **Address changes recover in about 3 minutes** (see Departures). Possible later improvement: an in-tunnel liveness check (for example a periodic control `hello`, M5) to declare a dead tunnel sooner.
+- **Address changes recover in about 3 minutes** (see Departures). Possible later improvement: an in-tunnel liveness check (for example a periodic control `hello`, M5) to declare a dead tunnel sooner. *Done in M5: about 1.5 minutes (see M5).*
 - **First connection without IPv6 takes about 7 s:** the IPv4 result waits for the 5 s IPv6 probe timeout before the first publish. Publishing the IPv4 result first would save about 5 s.
 - **No daemon-wide budget for rendezvous requests.** Each pairing fetches every 2 s during its 90 s check. With the default limit (5/s, burst 60 per IPv4 address), more than about 10 pairings checking at once can be rate-limited. Retry-After is now honoured and timers are jittered, but there is no shared token bucket.
 - **Partner-chosen handshake targets are bounded in rate (at most 8 addresses, one initiation each per 5 s) but not in time or variety:** a malicious partner can keep a down tunnel sending to new addresses of its choosing. A later version may slow down addresses that never answer. Documented in `docs/protocol.md` §12.3.
@@ -244,8 +244,84 @@ Each fixed finding has a regression test that fails without its fix (checked by 
 
 #### Known gaps
 
-- For up to 180 s after a partner goes away the tunnel still counts as up, so the forwarder fails through the 10 s dial timeout rather than at once (the M5 liveness ping shortens this). A connection already spliced is not cut when the tunnel drops; restic's own timeouts handle it.
+- For up to 180 s after a partner goes away the tunnel still counts as up, so the forwarder fails through the 10 s dial timeout rather than at once (the M5 liveness ping shortens this; *since M5 the forwarder answers 503 at once 60 to about 92 s after the partner went away*). A connection already spliced is not cut when the tunnel drops; restic's own timeouts handle it.
 - Freed forwarder ports are reused by the next new pairing (contracts §9.2).
 - Accounting can drift only through rare error paths until the next successful rescan: a directory sync that fails after an upload's rename (the file is stored but not counted), or two concurrent uploads of the same object (counted twice). A repository that is written to without pause for a whole day may not get an exact rescan that day.
 - The file allowance (100 000 files at least) is a judgement: a partner with a small quota making very frequent backups without pruning could reach it after years, and would see 507.
 - A partner whose repository cannot be added sees its connections closed unanswered (restic reports connection errors), not a 503 with a reason; the storing side shows the reason.
+
+### M5 — control API, health and alerts
+
+Engineering contract: `docs/dev/contracts.md` §18.
+
+#### Decisions and departures from the plan
+
+- **Liveness ping** (the owner-approved departure from plan §7.3, see "Owner approvals after M3"): while a partner is connected, each box calls the partner's `POST /v1/hello` every 25 s (±10 % jitter, start to start, so a timed-out call does not delay the next) with a 10 s timeout. Hello is the ping because every bwf version serves it. Any HTTP answer is a reply; 3 unanswered calls in a row declare the tunnel down (60 s after the first unanswered ping, about 55 to 92 s after the path breaks with the jitter), so one slow answer never does. Down by liveness makes `tunnelUp()` false at once (the forwarder answers 503 immediately) and runs the usual down-path. The mark is cleared only by the connectivity check's next successful hello; but installing addresses asks `pathWorks()`, which also accepts a handshake newer than the mark (review fix, below). The answering box's hello handler never waits for its state store (review fix). The 180 s handshake window stays as the fallback. The ping sends nothing to the rendezvous and starts no handshake by itself. `FastTiming()` and `BWF_TEST_FAST_TIMERS=1` keep the production liveness values, so netsim and the VM lab measure the real recovery time.
+- **A version mismatch found by the ping keeps the tunnel up** (integration fix). The connectivity check runs again and reports the mismatch (hourly retry), as when the mismatch is found at start; the network down-path (refetch, addresses installed again, discovery) does not run, and the forwarder keeps working (storage needs no control version).
+- **The control status wire format nests a `repositories` list** instead of plan §8.2's flat field list (§8.2 is not marked decided). Today it holds exactly one repository, `id: "default"`, in both directions. This follows the owner's product direction (several backup sets per pairing): later work adds entries instead of changing the shape. The same shape is used in the local API (`my_data`, `their_data`). Extra fields: `id`, `files`, `max_files`. `prune_window_until` and `grace_until` are always `null` until M7 (and M5b may reshape pruning: see "Product model").
+- **Errors from the control status:** `503 unavailable` while the caller's repository is not served yet. A partner older than M5 answers 501; bwf then says the partner "does not report storage status yet (it runs an older version)".
+- **Start order in `Run`:** storage starts before the control server, because `GET /v1/status` reads it.
+- **Status polling:** after each connection and every 5 min (±10 %) while connected; a failed fetch retries after 30 s; the report is cached in memory with its fetch time and shown as stale after 15 min. It is not persisted (lost on restart).
+- **"Last seen"** is the last answered control call. It is in memory, written to `health.last_seen_at` in state.json at most hourly and when the tunnel goes down, and the persisted value is shown after a restart until the partner answers again.
+- **Alerts** (plan §10): conditions `unreachable` (3 days), `snapshot_old` (7 days; before the first snapshot it counts from the first connection), `quota_my_data` and `quota_their_data` (90 %, both directions), `not_initialized_my_data` and `not_initialized_their_data` (only after the repository was seen initialised; plan §10 names only the partner's repository on my box, M5 also watches mine on theirs). A condition is on, off or unknown; unknown keeps the previous state (for example "unreachable" while a restarted box is still reconnecting). The thresholds remain the plan's provisional defaults (Project setup), stored in whole seconds, configurable through `bwf settings`; 0 turns an alert off and clears it if active.
+- **Exactly once per edge, across restarts:** a start or clear updates `pairings[].health.active_alerts` and appends one outbox entry per configured destination in the same state write, so a restart neither repeats nor loses a notification. One delivery worker per destination sends the outbox oldest first, so a "cleared" never overtakes its "started". Retries back off from 30 s, doubling to 1 h, with jitter. A new notification does not cut a back-off short; a settings change does. A notice whose delivery could not be recorded is sent again with the same `id` (receivers can de-duplicate). The outbox holds at most 100 notices; over that, a "started" and its "cleared" both still pending for a destination cancel out there, and only then are the oldest dropped (Warn, an `alert_delivery` event, and `dropped_since_start` in `GET /v1/alerts`).
+- **A destination added while an alert is already active gets only its "cleared"** ("Resolved: …"): nothing is queued while no destination exists. Removing a destination drops what is pending for it. A product choice for the owner to confirm.
+- **Webhook:** JSON POST (`schema`, `event`, `id`, `box`, `partner`, `partner_id`, `condition`, `repository`, `state` started|cleared, `since`, `time`, `message`, `text`), 15 s timeout, no redirects, proxy from the environment. **SMTP:** STARTTLS required (port 465: TLS from the start); `insecure` is refused unless the host is loopback (tests); AUTH PLAIN when a username is set; 30 s deadline. stdlib `net/http` and `net/smtp` only.
+- **Secrets:** the webhook URL and the SMTP password are `state.SecretString` (print as "(secret)"), write-only in the local API (GET shows the webhook as `scheme://host/…`, with a host name of more than two labels shortened to `*.` and its last two, and `password_set`), never logged; errors use the redacted URL. `bwf settings --alert-smtp-password -` and `--alert-webhook -` read standard input so the secret is not in the shell history or the process list.
+- **Test send:** `bwf settings --test-alert` (`POST /v1/alerts/test`) sends one test notice to every destination now, outside the outbox. `bwf alerts` lists active alerts and delivery state.
+- **State schema v2** (`settings.alerts`, `pairings[].health`, `alert_outbox`), with a v1→v2 migration that keeps the old file as `state.json.v1.bak` (mode 0600). M7 must use v3.
+- **Unknown keys in a local API settings PUT are ignored** (as since M2), so a mistyped key is not an error. The e2e tests read the wire names explicitly to catch renames.
+
+#### Integration findings (round 1)
+
+- The liveness ping marked the tunnel down on a version-mismatch reply, so for the hour until the next check the box fetched blobs at the down rate, re-installed addresses, probed discovery and answered 503 in the forwarder on a working tunnel. Fixed as above; `TestLivenessVersionKeepsTunnel`.
+- "Last seen" showed "never" after a restart with the partner away; it now falls back to the persisted `last_seen_at` (checked in `TestAlertUnreachable`).
+- The e2e helpers had been written before the contract, against guessed names and by reflection; they now use the contract's names, and a missing `last_liveness_reply_at` fails instead of only logging. The version test now requires both lists as printed (`[1]`, `[99]`).
+- A state file written by the real M4 `bwfd` (built from the M4 commit, two daemons paired over a loopback rendezvous) loads in M5: migrated to v2, backup kept with mode 0600, forwarder port, bind and partner software kept.
+- 14 `bwf-rendezvous` processes leaked by earlier netsim runs in this session (Dec 3) were stopped.
+
+#### Review findings (round 2)
+
+All 16 findings of the M5 review were real; all were fixed, none rejected.
+
+- **Slow partner disk could declare a working tunnel down** (reproduced by the reviewer by holding the partner's store: declared down after 1.5 s with fast timers, 85 s with production ones). The liveness ping is a hello, and the hello handler ran `store.Update` (which fsyncs `state.json` and the directory) before answering. Now it compares the software string with an in-memory copy and writes only a change, in a goroutine after the answer. `TestLivenessSurvivesBusyStore` (store held 4 s, pings every 0.5 s: no down), `TestOnHelloRecordsSoftware`. A dedicated `GET /v1/ping` was not added: it would lose the version-mismatch-by-ping detection.
+- **Installs over a working path while the liveness mark was set.** `tunnelUp()` stays false until the check's hello, so a fresh handshake no longer blocked `apply()` (contracts §13.3) or the larger key's `FirstInstallYield` re-check. Both now ask `pathWorks()`: a handshake within 180 s and, while the mark is set, newer than the mark. `tunnelUp()` is unchanged (the forwarder keeps refusing until the hello confirms). `TestApplyKeepsWorkingPathAfterLivenessDown`.
+- **Duplicate repository ids** in a partner's report made an alert start and clear every minute. **Unbounded ids** could grow `state.json` (12.75 MB after 50 polls in the reviewer's probe) and flood the outbox. `control.Client.Status` now refuses duplicates and more than 16 repositories (`TestStatusRefusesBadLists`); the alerts and `initialized_seen` use only the repositories this box knows (today `default`), so durable state is bounded by this box; an unknown or missing entry changes nothing, so a partner cannot clear an alert by omitting it (`TestMyDataObservations`).
+- **Outbox overflow dropped notices blindly**, possibly a queued "cleared". Now started/cleared pairs still pending for a destination cancel first (never the one in flight), and drops are counted and reported (`TestTrimOutbox`).
+- **Partner values trusted fully.** A `last_snapshot_at` more than 5 min in the future no longer keeps `snapshot_old` off (unknown, plus a `snapshot_in_future` warning); `quota_my_data` uses the smaller of the reported and the agreed quota (a `quota_mismatch` warning when they differ; the quota cannot change after pairing); percentages are capped at 999 (`TestQuotaHysteresis`, `TestFutureSnapshotWarning`). A partner claiming a new snapshot it does not have still cannot be caught (known gap).
+- **Webhook secret in the host name** (`https://<token>.m.pipedream.net`) was shown in full. `RedactURL` now shows `*.` plus the last two labels for longer host names, and delivery errors replace the host name too (DNS errors name it).
+- **No quota hysteresis:** a quota alert now clears only 2 points below its threshold.
+- **Docs:** the detection time is about 55 to 92 s (the first wait is jittered too); `test/netsim/README.md` had the pre-M5 240 s budget and 3-minute recovery.
+- **Tests the reviewer's mutants survived** now fail them (each checked by applying the mutant): the unreachable threshold (unit `TestUnreachableThreshold`; e2e asserts the alert does not start before `unreachable_after_s`, now 30 s there), my/their quota swapped (e2e matches conditions exactly and checks the complete delivery lists and the message's side), `initialized_seen` never recorded (`TestNotInitializedAlert`, both boxes, across a restart), `fetched_at` showing now (`TestStatusAggregation`), the version message's lists swapped (e2e checks each box's own list first), the liveness jitter removed (`TestLivenessJitter`). The dashboard e2e now pairs with different quotas, checks the totals, and checks that a stopped partner's report turns stale with its data kept.
+
+#### Test approach
+
+- Unit: the liveness state machine with a fake clock (no flap on one slow answer, down after 3 misses, only while connected, version reply), the alert edge logic, webhook and SMTP senders against local servers (STARTTLS required, implicit TLS, untrusted certificate, insecure only to loopback, password never echoed, timeout), settings validation, delivery order and retry, back-off, outbox across a restart, the control status (routed by caller, wire format, 503, older partner, unknown fields), storage status, the v1→v2 migration.
+- Daemon: liveness declares down long before the handshake window and the forwarder answers 503 at once; a version reply keeps the tunnel; plan §16 version mismatch (`Config.ControlVersions = [99]`) reported in `last_error`, one event and diagnose, naming both lists; status aggregation; unreachable alert lifecycle.
+- End to end (`test/e2e`): `TestHealthDashboard` (real restic: both views agree with each other and with the disk), `TestHealthVersionMismatch`, `TestHealthLiveness`, `TestAlertUnreachable` (receiver fails twice first; restart sends nothing new), `TestAlertQuota` (both directions, start and clear once each), `TestAlertSMTP` (fake SMTP, password nowhere).
+- Address-change recovery measured in netsim and the VM lab with production liveness values.
+
+#### Results
+
+Address-change recovery (cone/cone, IPv4, ordinary NAT), from the address change to the new handshake:
+
+| Case | Before M5 (handshake window) | M5 netsim (3 runs + after the review) | M5 VM lab, fast timers (3 runs + after the review) | M5 VM lab, production timers |
+|---|---|---|---|---|
+| one side changes | 192 s (netsim), 206 s (VM) | 84 s, 88 s, 84 s; 86 s | 101 s, 101 s, 101 s; 101 s | 106 s |
+| both sides change | 192 s (netsim), 205 s (VM) | 86 s, 93 s, 87 s; 91 s | 106 s, 106 s, 101 s; 101 s | 106 s |
+
+All netsim runs shared the host with a VM lab run. The runs after the review fixes (netsim full suite, VM matrix all 7 rows PASS, results `test/vmlab/results/20261204-145153`) show the same figures: each box declared the tunnel down once by liveness, only in the two address-change rows, and installed no addresses after the new handshake.
+
+The VM figures include the script's own polling; the box logs show the tunnel declared down 75 to 83 s after the last "Connected" event (the change comes a few seconds after it) and reconnected 7 to 15 s after that. One run with production timers gave the same figure, as expected: after a drop both schedules fetch the partner's blob every 2 s and say hello every 5 s during the connectivity check, the discovery probe is triggered at once, and the liveness values are the production ones in both (`FetchDown`, which differs, applies only after the check has given up). The approval text said "about a minute"; the measured figure is about 1.5 minutes, 60 to about 92 s of it waiting for the third missed ping. The recover budgets (netsim `defaultRecover`, VM lab `BWF_RECOVER_DEADLINE`) were lowered from 240 s to 180 s, which still fails if recovery falls back to the 180 s window.
+
+No liveness flapping: in the full VM matrix "did not answer the liveness checks" appears once per box, only in the two address-change rows.
+
+#### Known gaps
+
+- The partner status report and "last seen" (beyond hourly) are not persisted: after a restart "my data on their box" shows "?" until the first poll.
+- No daemon-wide limit on alert volume beyond the 100-entry outbox (now trimmed by cancelling undelivered started/cleared pairs first, and counted).
+- The "my data" alerts trust the partner's report: a partner that claims a new snapshot it does not have is not caught. A partner-independent signal (the forwarder recording when it last relayed a snapshot upload) is left for later.
+- Control version negotiation picking the highest common version is checked only by unit tests: every shipped box offers `[1]`, so the e2e test cannot tell highest from lowest.
+- The liveness properties (no flap on one or two misses, any answer counts, pings only while connected, jitter) are proven by unit tests on a fake clock; the e2e liveness test checks the detection time and the reply time.
+- Commits: the daemon's liveness, status aggregation and alerts share `manager.go`, `daemon.go`, `api.go` and `timing.go`, so they are one commit rather than three. Each commit was built, vetted and unit-tested with `-race` in a separate worktree; the e2e, netsim and VM lab runs are on the final tree.
+- The forwarder still splices an already open connection after the tunnel is declared down; restic's own timeouts handle it (as in M4).

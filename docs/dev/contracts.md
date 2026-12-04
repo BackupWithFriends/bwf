@@ -12,6 +12,9 @@ Reference documents: `backup-with-friends-plan.md` (cited as "plan §N"),
 The user- and auditor-facing description is `docs/protocol.md`. It is derived
 from this file, and this file wins where the two differ.
 
+**Status (M5):** §18 adds the control status API, the liveness ping,
+health status and alerts (state schema v2).
+
 **Status (M4):** §17 adds storage and the local forwarder.
 
 **Status (M3):** M1 and M2 are built, together with the §13.2 tunnel
@@ -3550,7 +3553,7 @@ No schema change: schema v1 already has `settings.forwarder_bind` and
 `pairings[].forwarder_port` (§9.2: allocated when the pairing is stored,
 the smallest free port ≥ 8431, never changed). `quota_offered_bytes` is
 the storage quota. The append-only toggle and the used bytes are not
-stored. M7's prune window and grace fields will be schema v2.
+stored. M7's prune window and grace fields will be schema v3 (M5 took v2, §18.7).
 
 ### 17.5 Local API and CLI
 
@@ -3629,3 +3632,609 @@ a control write that succeeds in the caller's own), closed ports, and the
 same forwarding and spoofing probes from a hostile partner built from
 wireguard-go, as an end-to-end confirmation (a TCP probe cannot fail on
 its own there; the tunnel tests above are the proof).
+
+---
+
+## 18. M5: control status, liveness, health and alerts
+
+Plan §8.2, §10, §12.2, §13 (versioning), §16 (version-mismatch test),
+§17 M5, and the in-tunnel liveness ping approved after M3 (`DECISIONS.md`,
+"Owner approvals after M3"). Owner: the M5 core builder
+(`internal/control`, `internal/daemon`, `internal/state`,
+`internal/localapi`, `internal/alert` (new), `cmd/bwf`, `cmd/bwfd`, small
+read-only helpers in `internal/storage`). End-to-end tests:
+`test/e2e/health_*`, `test/e2e/alert_*` (another engineer).
+
+**Shape for later work.** The owner plans several repositories per
+partner (per-laptop repositories, a "critical" set mirrored to several
+friends). M5 does not build that, but every storage report is a **list of
+repositories** in both directions, each with a stable `id`. Today the list
+has exactly one entry, `id` `"default"`, served at the forwarder's `/`.
+Alert state is keyed by condition **and** repository id, so more
+repositories extend these types instead of changing them.
+
+### 18.1 Control API: `GET /v1/status` (control version 1)
+
+Served on `[own tunnel address]:8001` like hello (§10). The caller is
+identified by its tunnel source address only (`Identify`), and it learns
+only about its own repositories on this box. `/v1/status` was reserved in
+v1 (501 until now), so no version bump is needed. The client calls
+`/v{agreed}/status` with the version agreed by hello (1).
+
+`200 OK`, `Content-Type: application/json`, at most 64 KiB:
+
+```json
+{
+  "repositories": [
+    {
+      "id": "default",
+      "used_bytes": 123904,
+      "quota_bytes": 500000000000,
+      "files": 57,
+      "max_files": 7629394,
+      "repo_initialized": true,
+      "last_snapshot_at": "2026-12-04T10:00:00Z",
+      "append_only": true,
+      "prune_window_until": null,
+      "grace_until": null
+    }
+  ]
+}
+```
+
+- `used_bytes`, `files`, `max_files`: the M4 ledger (§17.2: 4 KiB
+  allocation units, `MaxFiles(quota)`). `quota_bytes`: this box's
+  `quota_offered_bytes` for the caller.
+- `repo_initialized`: the repository's `config` file exists (plan §8.2).
+- `last_snapshot_at`: the modification time of the newest regular file in
+  `snapshots/` (plan §8.2; no restic parsing), `null` when there is none.
+  Cached by the storage service and re-read only when the `snapshots/`
+  directory's own mtime changes (or after 1 min).
+- `append_only`: the current policy. `prune_window_until` and
+  `grace_until`: always `null` until M7.
+- Readers ignore unknown fields (a newer partner may add some).
+- The client refuses (`ResponseError`, which still counts as an answer)
+  a response with more than `control.MaxRepositories` (16) entries, an
+  `id` outside `[a-z0-9_-]{1,64}`, or the same `id` twice. Duplicates
+  would make an alert start and clear on every evaluation; the limit
+  bounds what a partner can make this box show. (The alerts use only the
+  repositories this box knows, §18.5.)
+
+Errors (JSON `{"error","message"}` as in §10.1): `403 unknown_peer`,
+`405 method_not_allowed`, `503 unavailable` when the caller's repository is
+not being served yet (the walk at start is running, or `Add` failed and is
+being retried, §17.3). `POST /v1/unpair` stays `501` until M7.
+
+```go
+package control
+
+type RepoStatus struct {
+    ID               string     `json:"id"`
+    UsedBytes        uint64     `json:"used_bytes"`
+    QuotaBytes       uint64     `json:"quota_bytes"`
+    Files            int64      `json:"files"`
+    MaxFiles         int64      `json:"max_files"`
+    Initialized      bool       `json:"repo_initialized"`
+    LastSnapshotAt   *time.Time `json:"last_snapshot_at"`
+    AppendOnly       bool       `json:"append_only"`
+    PruneWindowUntil *time.Time `json:"prune_window_until"`
+    GraceUntil       *time.Time `json:"grace_until"`
+}
+type StatusResponse struct {
+    Repositories []RepoStatus `json:"repositories"`
+}
+
+// ServerConfig gains (control imports no storage package, §0.2):
+//   Status func(pairingID string) (StatusResponse, error)
+// A nil Status, or an error from it, answers 503 unavailable.
+
+func (c *Client) Status(ctx context.Context, partner netip.Addr, version int) (StatusResponse, error)
+
+// ResponseError: the partner's control server answered, but not with
+// success (any status other than 200, or a malformed 200). Its Error()
+// keeps the M2 form "control hello to ADDR: HTTP 404 (unknown_api)".
+type ResponseError struct {
+    Op      string     // "hello" or "status"
+    Partner netip.Addr
+    Status  int
+    Code    string     // the error code if it looks like one of ours, else ""
+}
+
+// Answered reports whether err (from Hello or Status) means the partner
+// answered at all: nil, *VersionError or *ResponseError. Transport errors
+// and timeouts are not answers. The liveness ping uses it.
+func Answered(err error) bool
+```
+
+A partner running M4 answers `501`; bwf shows "<name>'s bwf does not
+report storage status yet (it runs an older version)" in `my_data.error`.
+
+### 18.2 Liveness ping (approved departure from plan §7.3)
+
+While a partner is **connected** (handshake within 180 s and a hello
+since the tunnel came up), the manager's `livenessLoop` calls the
+partner's `POST /v1/hello` every `Timing.LivenessInterval` (25 s, ±10 %
+jitter, so many partners spread out) with a `Timing.LivenessTimeout`
+(10 s) per call. Hello is the ping because every bwf version serves it.
+
+- **Any HTTP answer is a reply** (`control.Answered`), including 409, 4xx
+  and 5xx: it proves the tunnel carries traffic both ways. A transport
+  error or the timeout is a **miss**.
+- A reply resets the miss count and sets `last_liveness_reply_at`
+  (in memory; see §18.5 for what is persisted).
+- Pings start one interval apart, **start to start**: a ping that times
+  out does not push the next one back.
+- `Timing.LivenessMisses` (3) misses **in a row** declare the tunnel
+  down: one slow or lost answer never does (no flapping). With the
+  defaults that is 2 × 25 s + 10 s = 60 s after the first unanswered ping
+  started; with the ±10 % jitter on every wait (including the first),
+  about 55 to 92 s after the path broke.
+- "Down" by liveness makes the manager's `tunnelUp()` false at once, so
+  everything that uses it reacts as after the 180 s window: the forwarder
+  answers `503 bwf tunnel to partner is down` immediately (§17.3), status
+  shows `disconnected`, and `checkLoop` runs the plan §7.3 down-path
+  (event, refetch, partner addresses installed again, discovery probe
+  and republish, the connectivity check with hello every 5 s).
+- The down mark is cleared only by the next successful hello of the
+  connectivity check (a new handshake alone does not clear it, so the
+  forwarder keeps refusing until the check confirms the partner).
+  Installing addresses, however, asks `pathWorks()`, not `tunnelUp()`:
+  a handshake newer than the moment the mark was set (and within 180 s)
+  proves the path works, so `apply` and the larger key's
+  `FirstInstallYield` re-check (§13.3) install nothing over it. Without
+  the mark the two tests agree.
+- **The answer never waits for the state store.** The partner's hello
+  handler (`OnHello`) compares the caller's software string with an
+  in-memory copy and writes `partner_software` only when it changed, in
+  a separate goroutine after the answer. Otherwise a state write stuck
+  behind slow disk writeback on the answering box (an fsync of
+  `state.json` on a USB disk that also holds the repositories) would
+  delay every ping, and three delayed pings make the other box declare a
+  working tunnel down.
+- A `VersionError` answer counts as a reply but also ends the
+  connected state: the check then reports the mismatch (§18.6). The
+  tunnel is **not** marked down (it works, and storage needs no control
+  version): `tunnelUp()` stays true, the forwarder keeps working, and
+  `checkLoop` only runs the connectivity check again, without the
+  network down-path (no refetch, re-install or discovery probe).
+- The 180 s handshake window stays as the fallback (`TunnelUpWindow`).
+- Cost: one TCP connection inside the tunnel per partner per 25 s. The
+  liveness loop sends nothing extra to the rendezvous and starts no
+  handshake by itself; a ping into a dead path makes wireguard-go start
+  its own handshake retries after 15 s (its "stopped hearing back"
+  timer), at its usual one initiation per 5 s.
+- The `disconnected` event says why: "No answer from the partner to 3
+  liveness checks in a row: the tunnel is down; reconnecting." (or the
+  M3 text for the handshake window).
+
+`FastTiming()` keeps the liveness values at production (25 s, 10 s, 3),
+like the 180 s window, so that the netsim suite and the VM lab measure
+the production recovery time. Tests in Go set them through
+`Config.Timing`.
+
+### 18.3 Status polling of the partner
+
+While connected, each manager fetches the partner's `GET /v1/status`
+right after connecting and then every `Timing.StatusPoll` (5 min, ±10 %
+jitter), with a 10 s timeout. The last good report is cached in memory
+with its fetch time (lost on restart). It is **stale** when older than
+`Timing.StatusStale` (15 min). A failed fetch keeps the cached report and
+records the error, and the next fetch comes after 30 s (at most
+`StatusPoll`) instead of a full `StatusPoll`: right after connecting the
+partner may not serve our repository yet (503). A 501 (a partner older
+than M5) waits the full interval and reads "the partner's bwf does not
+report storage status yet (it runs an older version)".
+
+### 18.4 Local API and CLI
+
+`Partner` (§11.3, §17.5) keeps every M4 field (including `repo_url`,
+`storage_used_bytes`, `storage_append_only`) and adds:
+
+```go
+LastLivenessReplyAt time.Time `json:"last_liveness_reply_at,omitzero"` // last answered control call (liveness ping or the check's hello); before the first answer since bwfd started, the persisted health.last_seen_at
+ControlVersion      int       `json:"control_version,omitempty"`       // agreed by the last hello
+MyData              DataView  `json:"my_data"`    // our repositories on the partner's box, as the partner reports them
+TheirData           DataView  `json:"their_data"` // the partner's repositories on this box (local storage service)
+Warnings            []Warning `json:"warnings"`   // never null
+Alerts              []Alert   `json:"alerts"`     // active alert conditions for this partner; never null
+
+type DataView struct {
+    QuotaBytes   uint64       `json:"quota_bytes"`  // my_data: quota_received_bytes (or the partner's report); their_data: quota_offered_bytes
+    UsedBytes    uint64       `json:"used_bytes"`   // sum over repositories
+    Repositories []RepoStatus `json:"repositories"` // never null; my_data is empty until the first report
+    FetchedAt    time.Time    `json:"fetched_at,omitzero"` // my_data: when the report was fetched; their_data: now
+    Stale        bool         `json:"stale"`        // my_data only: the report is older than StatusStale
+    Error        string       `json:"error,omitempty"` // my_data: why the last fetch failed; their_data: storage_error
+}
+type RepoStatus struct { // as control.RepoStatus, plus:
+    RepoURL string `json:"repo_url,omitempty"` // my_data only: rest:http://<forwarder>/ (the Partner's repo_url)
+    ...     // id, used_bytes, quota_bytes, files, max_files, repo_initialized,
+            // last_snapshot_at (null), append_only, prune_window_until, grace_until
+}
+type Warning struct {
+    Code       string `json:"code"`       // "not_initialized" | "quota_high" | "quota_mismatch" | "snapshot_in_future" | "prune_window_open" | "grace_period"
+    Side       string `json:"side"`       // "my_data" | "their_data"
+    Repository string `json:"repository"` // repository id
+    Message    string `json:"message"`    // one plain sentence
+}
+type Alert struct {
+    PartnerID  string    `json:"partner_id"`
+    Partner    string    `json:"partner"`
+    Condition  string    `json:"condition"`  // §18.5
+    Repository string    `json:"repository,omitempty"`
+    Since      time.Time `json:"since"`
+    Message    string    `json:"message"`
+}
+```
+
+Each partner object has exactly one key containing `liveness`, one
+containing `my_data` and one containing `their_data`; each repository
+entry has exactly one key containing `initialized`.
+
+Warnings (plan §10), per repository and side: `not_initialized` (no
+`config` yet), `quota_high` (used ≥ the alert `quota_percent`, default 90 %,
+of the quota), `prune_window_open`, `grace_period` (both never before M7).
+Two more come from checking what the partner reports, `my_data` only:
+`quota_mismatch` (the reported quota differs from `quota_received_bytes`,
+which cannot change after pairing; `repository` is empty) and
+`snapshot_in_future` (a `last_snapshot_at` more than 5 minutes ahead of
+this box's clock). Percentages in messages are capped at 999.
+
+New endpoints:
+
+| Method and path | Request | Response |
+|---|---|---|
+| `GET /v1/alerts` | none | `AlertList` |
+| `POST /v1/alerts/test` | none | `AlertTestResult`; 400 `bad_request` when no destination is configured |
+
+```go
+type AlertList struct {
+    Active       []Alert            `json:"active"`              // every partner's active conditions
+    Pending      int                `json:"pending_deliveries"`  // notifications not yet delivered everywhere
+    Destinations []AlertDestination `json:"destinations"`
+    Dropped      int                `json:"dropped_since_start"` // notifications dropped undelivered (outbox full) since bwfd started
+}
+type AlertDestination struct {
+    Kind        string    `json:"kind"`        // "webhook" | "email"
+    Target      string    `json:"target"`      // redacted: "https://*.example.com/…", "smtp.example.com:587 → bob@example.org"
+    LastOK      time.Time `json:"last_ok,omitzero"`
+    LastError   string    `json:"last_error,omitempty"` // redacted, never the URL path or a password
+    Pending     int       `json:"pending"`
+}
+type AlertTestResult struct {
+    Results []struct{ Kind, Target string; OK bool; Error string `json:",omitempty"` } `json:"results"` // json: kind, target, ok, error
+}
+```
+
+`Settings` (§11.3) gains `Alerts *AlertSettings \`json:"alerts,omitempty"\``.
+PUT sets the fields present; absent fields are unchanged (also inside
+`alerts` and `alerts.smtp`):
+
+```go
+type AlertSettings struct {
+    WebhookURL        *string       `json:"webhook_url,omitempty"`        // WRITE-ONLY; "" turns the webhook off
+    Webhook           string        `json:"webhook,omitempty"`            // GET only: redacted, "https://*.example.com/…"
+    SMTP              *SMTPSettings `json:"smtp,omitempty"`
+    UnreachableAfterS *int64        `json:"unreachable_after_s,omitempty"` // 0 = alert off; default 259200 (3 days)
+    SnapshotMaxAgeS   *int64        `json:"snapshot_max_age_s,omitempty"`  // 0 = off; default 604800 (7 days)
+    QuotaPercent      *int          `json:"quota_percent,omitempty"`       // 0 = off, else 1..100; default 90
+}
+type SMTPSettings struct {
+    Host        *string `json:"host,omitempty"`     // "" turns email off
+    Port        *int    `json:"port,omitempty"`     // default 587; 465 means implicit TLS
+    Username    *string `json:"username,omitempty"` // "" = no AUTH
+    Password    *string `json:"password,omitempty"` // WRITE-ONLY
+    PasswordSet bool    `json:"password_set,omitempty"` // GET only
+    From        *string `json:"from,omitempty"`     // one address
+    To          *string `json:"to,omitempty"`       // one or more addresses, comma-separated
+    Insecure    *bool   `json:"insecure,omitempty"` // no TLS at all; refused unless host is loopback (tests)
+}
+```
+
+GET answers never contain the webhook URL or the SMTP password, and
+neither do status, events, logs or error messages (plan §15.10; they are
+secrets). The webhook is shown as `alert.RedactURL` prints it: scheme,
+host and port, then `/…` if anything followed; user information, path,
+query and fragment are dropped, and a host name of more than two labels
+is shown as `*.` and its last two (`hooks.slack.com` → `*.slack.com`),
+since some services put the token in the host name
+(`https://<token>.m.pipedream.net`). IP addresses and one- or two-label
+names are shown whole. Delivery errors replace the host name the same
+way (DNS and dial errors name it). Unknown keys in a PUT are ignored (so `retry_*` keys some tests
+send do nothing; retry timing is `Timing.AlertRetry`/`AlertRetryMax`).
+Validation, all before anything changes: webhook `http` or `https` with a
+host, at most 2048 bytes; SMTP port 1..65535, `from` one address and `to`
+an address list (`net/mail`), `insecure` only with a loopback host
+(`localhost`, `127.0.0.0/8`, `::1`); thresholds ≥ 0.
+
+`localapi.Client` gains `Alerts(ctx) (AlertList, error)` and
+`TestAlert(ctx) (AlertTestResult, error)`.
+
+CLI:
+
+- `bwf status`: columns `NAME`, `CONNECTION`, `LAST SEEN` (the last
+  liveness reply), `MY DATA THERE` (used of quota, from the partner's
+  report, "?" before the first, "(stale)" when stale), `THEIR DATA HERE`,
+  `REPOSITORY`; then per partner its warnings and active alerts, then the
+  M4 problem lines.
+- `bwf partner REF [--json]` (`--json` prints the `Partner` object): adds `last reply`, a "My data on <name>'s box"
+  block and a "Their data on this box" block per repository (used, quota,
+  files, initialised, last snapshot, append-only), warnings and alerts.
+- `bwf settings` gains `--alert-webhook URL|-`, `--alert-smtp-host H`,
+  `--alert-smtp-port N`, `--alert-smtp-user U`, `--alert-smtp-password -`
+  (only from standard input, never on the command line), `--alert-smtp-from A`,
+  `--alert-smtp-to A[,B]`, `--alert-smtp-insecure=true|false`,
+  `--alert-unreachable D`, `--alert-snapshot-age D` (`D`: Go duration or
+  `<n>d` for days; `0` turns the alert off), `--alert-quota-percent N`, and
+  `--test-alert` (sends a test notification to every destination and
+  prints each result). `-` for the webhook reads it from standard input.
+- `bwf alerts [--json]`: active alerts and the destinations' delivery
+  state.
+
+### 18.5 Alerts (plan §10)
+
+Conditions, evaluated by one daemon loop every `Timing.AlertCheck`
+(1 min), per pairing and repository. Each is **on, off or unknown**;
+unknown keeps the previous state, so a restart, an empty cache or a
+partner that cannot be asked never clears or restarts an alert.
+
+| `condition` | repository | On when | Unknown when |
+|---|---|---|---|
+| `unreachable` | "" | not connected and the partner was last seen at least `unreachable_after_s` ago (last seen: the newest of the last answered control call, `health.last_seen_at`, `first_connected_at`, `created_at`) | the manager's first connectivity check after start is still running |
+| `snapshot_old` | id | the newest snapshot of our repository on the partner's box (or, with none, `first_connected_at`) is at least `snapshot_max_age_s` old | no report from the partner yet in this run; a reported `last_snapshot_at` more than 5 min in the future |
+| `quota_my_data` | id | our usage on the partner's box ≥ `quota_percent` % of the smaller of the reported quota and `quota_received_bytes` | no report yet |
+| `quota_their_data` | id | the partner's usage on this box ≥ `quota_percent` % | the repository is not being served (walk running, error) |
+| `not_initialized_my_data` | id | the partner reports our repository not initialised after a report said it was | no report yet |
+| `not_initialized_their_data` | id | the partner's repository on this box has no `config` after it had one | not being served |
+
+(Plan §10's "partner's repository on my box reports not initialised" is
+read both ways, as the two `not_initialized_*` conditions.) A threshold of
+0 turns its alert off (an active alert of that kind then clears).
+
+- **Hysteresis.** A quota alert starts at `quota_percent` and, once
+  active, clears only below `quota_percent` − 2 (percentage points).
+  Usage moves in 4 KiB units and restic adds and removes a lock file on
+  every run; without the margin a repository at the threshold would start
+  and clear the alert around every backup. (The `quota_high` warning has
+  no margin: it shows the current value.)
+- **Only known repositories.** The `my_data` conditions, and the
+  `initialized_seen` bookkeeping, use only the repositories this box knows
+  the pairing has: today only `"default"`. A report's other entries are
+  shown in status but change no durable state, so what `state.json`
+  keeps (seen flags, active alerts, queued notifications) is bounded by
+  this box, not by what a partner reports. A known repository missing
+  from a report is unknown (no change): a partner cannot clear an alert by
+  leaving the entry out.
+- **The partner's word.** The `my_data` conditions rely on the partner's
+  report. Checked against this box's own knowledge: the quota (the
+  smaller of reported and agreed is used, with a `quota_mismatch`
+  warning when they differ), and the snapshot time (one in the future is
+  not believed). A partner that lies about an old snapshot being new
+  cannot be caught yet (known gap: the forwarder could record when it
+  last relayed a snapshot upload).
+
+**Edges, persisted.** When a condition turns on, it is added to the
+pairing's `health.active_alerts` with `since`; when it turns off, it is
+removed. The same `store.Update` appends a notification (`started` or
+`cleared`) to `alert_outbox` for every destination configured at that
+moment. A restart therefore never sends an edge twice, and an edge is
+never lost. Every edge is also an event of kind `alert`. With no
+destination configured nothing is queued (the alert is still shown in
+status and `bwf alerts`); so a destination added while an alert is active
+gets only its `cleared`, whose message starts with "Resolved: ".
+
+**Delivery.** One worker per destination. Each destination (webhook, email) works through
+the outbox in order (a `cleared` is never sent before its `started`),
+retrying its first undelivered notification after `Timing.AlertRetry`
+(30 s), doubling to `Timing.AlertRetryMax` (1 h), with ±10 % jitter, for
+as long as it fails. A new notification does not cut the wait short; a
+change of the alert settings does (the new settings are tried at once).
+If the delivery succeeded but could not be recorded in the state file,
+that counts as a failure: the notification is sent again later (same
+`id`). A notification leaves the outbox when every
+destination it was queued for has it. Removing a destination from the
+settings drops its pending deliveries. The outbox holds at most 100
+notifications. When an evaluation would go over, first, per destination,
+a `started` and the `cleared` of the same alert that follows it cancel
+out when both are still pending there (that receiver never heard of the
+alert, so it needs neither); the notice first in line for a destination
+is never cancelled, since it may be being sent at that moment. Only if
+that is not enough are the oldest notices dropped, with a Warn log, an
+`alert_delivery` event and the count in `GET /v1/alerts`
+(`dropped_since_start`, also printed by `bwf alerts`). The first
+failure of a run per destination is logged at Warn and recorded as an
+event of kind `alert_delivery`; later ones at Debug.
+
+**Webhook.** `POST` with `Content-Type: application/json`,
+`User-Agent: bwf/<version>`, 15 s timeout, redirects not followed, HTTP
+proxy from the environment. Any 2xx is success. Body:
+
+```json
+{
+  "schema": 1,
+  "event": "alert",
+  "id": "0d3c...32 hex",
+  "box": "Alice's NAS",
+  "partner": "Bob's Pi",
+  "partner_id": "9f2c4e6a8b0d1f3e5a7c9e1b3d5f7a9c",
+  "condition": "unreachable",
+  "repository": "",
+  "state": "started",
+  "since": "2026-12-01T10:00:00Z",
+  "time": "2026-12-04T10:00:00Z",
+  "message": "Bob's Pi has not been reachable for 3 days (last seen 2026-12-01 10:00 UTC).",
+  "text": "bwf on Alice's NAS: Bob's Pi has not been reachable for 3 days (last seen 2026-12-01 10:00 UTC)."
+}
+```
+
+`event` is `"alert"` or `"test"` (test: `condition` `"test"`, `state`
+`"test"`, no partner). `id` is the same on every retry of one
+notification (receivers can de-duplicate). `time` is when the edge
+happened (for `cleared`, when it cleared); `since` is when the condition
+started. `text` repeats the message with the box name, for chat services
+that read a `text` field.
+
+**Email.** One message per notification, `Subject: [bwf] <box>: <partner>
+<condition> started|cleared`, plain-text UTF-8 body with the message and
+the fields above. Over SMTP with `net/smtp`'s client on a connection with
+a 30 s deadline: STARTTLS is **required** (no STARTTLS offered → error),
+port 465 uses implicit TLS, `insecure` (loopback only) uses neither.
+`AUTH PLAIN` when a username is set.
+
+### 18.6 Version negotiation
+
+Hello agrees on the highest common control version (§10, unchanged). A
+`VersionError` in the connectivity check (or a liveness reply) sets the
+partner's `last_error` to its message ("no common control API version:
+this box supports [1], the partner's box supports [99]; update the older
+box"), records an event of kind `version_mismatch` once per run and
+message, and is retried hourly (M2). `GET /v1/diagnose` shows that message
+for the partner (not the network explanation). `bwf status`, `bwf partner`
+and `bwf diagnose` print it.
+
+### 18.7 State schema v2
+
+`state.SchemaVersion` becomes 2. M7 (unpair, grace) will be v3. Added:
+
+```json
+"settings": {
+  "...": "as v1",
+  "alerts": {
+    "webhook_url": "",
+    "smtp": {"host": "", "port": 0, "username": "", "password": "", "from": "", "to": "", "insecure": false},
+    "unreachable_after_s": 259200,
+    "snapshot_max_age_s": 604800,
+    "quota_percent": 90
+  }
+},
+"pairings": [{
+  "...": "as v1",
+  "health": {
+    "last_seen_at": "2026-12-04T10:00:00Z",
+    "initialized_seen": ["my_data/default", "their_data/default"],
+    "active_alerts": [
+      {"condition": "quota_my_data", "repository": "default", "since": "...", "message": "..."}
+    ]
+  }
+}],
+"alert_outbox": [
+  {"id": "<32 hex>", "partner_id": "...", "partner": "Bob's Pi", "condition": "...", "repository": "",
+   "state": "started", "since": "...", "time": "...", "message": "...", "pending": ["webhook", "email"]}
+]
+```
+
+- `webhook_url` and `smtp.password` are secrets: in Go they are
+  `state.SecretString` (§0.3 pattern; `Reveal()` is the explicit
+  accessor).
+- `last_seen_at` is written when the tunnel goes down and at most once an
+  hour while connected (never per ping); `initialized_seen` when a side
+  is first seen initialised. Times are RFC 3339 UTC; `last_seen_at`
+  omitted while zero.
+- Migration v1→v2 (`migrations[0]`): adds `settings.alerts` with the
+  defaults above, `health: {}`-equivalent (`{"initialized_seen": [],
+  "active_alerts": []}`) to every pairing, and `"alert_outbox": []`. The
+  v1 file is kept as `state.json.v1.bak` (§9.4). Test: the M3/M4 v1
+  fixture (`testdata/state-v1-m3.json`) loads, keeps its ports, binds and
+  quotas, gets the defaults, and is written back as v2.
+- `Validate` adds: thresholds ≥ 0, `quota_percent` 0..100, SMTP port
+  0..65535, outbox entries with a valid id, a known `state`, and
+  `pending` values `webhook`/`email`, at most 100 entries.
+
+### 18.8 Configuration, flags and test hooks
+
+No new `bwfd` flags or environment variables. `BWF_TEST_FAST_TIMERS=1`
+(§11.1) also shortens `StatusPoll` (1 min), `StatusStale` (3 min),
+`AlertCheck` (5 s), `AlertRetry` (3 s) and `AlertRetryMax` (1 min), but
+**not** the liveness values (§18.2).
+
+`daemon.Timing` gains (zero means the default; e2e tests set them):
+
+| Field | Default | FastTiming |
+|---|---|---|
+| `LivenessInterval` | 25 s | 25 s |
+| `LivenessTimeout` | 10 s | 10 s |
+| `LivenessMisses` (int) | 3 | 3 |
+| `StatusPoll` | 5 min | 1 min |
+| `StatusStale` | 15 min | 3 min |
+| `AlertCheck` | 1 min | 5 s |
+| `AlertRetry` | 30 s | 3 s |
+| `AlertRetryMax` | 1 h | 1 min |
+
+Suggested e2e values: liveness 2 s / 1 s / 3, `StatusPoll` 3 s,
+`StatusStale` 15 s, `AlertCheck` 1 s, `AlertRetry` 1 s, `AlertRetryMax` 4 s; alert thresholds
+through `PUT /v1/settings` (`unreachable_after_s` may be a few seconds).
+
+Version override: `daemon.Config.ControlVersions` (exists since M2)
+offers only the given control versions, in hello as client and server;
+`Config.ProtoVersions` does the same for pairing.
+
+### 18.9 Tests (unit, in the owners' packages)
+
+- `internal/control` (status_test.go): status routed by the caller's
+  source address, exact wire format, 503 without a report, 501 from an
+  older partner, unknown-field tolerance, `ResponseError`/`Answered`
+  classification, duplicate ids and more than 16 repositories refused
+  (`TestStatusRefusesBadLists`).
+- `internal/alert`: edge detection (start once, clear once, unknown and
+  missing observations hold, input not modified), notification text and
+  subject without line breaks; webhook body, redaction of the URL in every
+  error (500, redirect, refused, DNS, EOF), URL validation; SMTP against a
+  local fake server: STARTTLS with a test CA, implicit TLS (465),
+  STARTTLS missing → nothing sent (not even AUTH), untrusted certificate,
+  insecure only on loopback, rejected password not echoed, session
+  timeout, address parsing.
+- `internal/state`: v1→v2 migration of the M4 fixture
+  (`testdata/state-v1-m3.json`, which carries the M4 fields
+  `forwarder_bind`, `forwarder_port`, `partner_software`), schema-3
+  framework test, round trip with secrets on disk but not in a printed
+  State, validation cases, `SecretString` redaction.
+- `internal/storage`: `Repo.Status` (initialised, last snapshot, temp
+  files skipped), snapshot cache refreshed by the directory time.
+- `internal/daemon` (m5_test.go): `Timing` defaults; the liveness state
+  machine on a fake clock (no flap on one or two misses, down after 3 with
+  start-to-start spacing, a clean count after a disconnected gap, a
+  version mismatch ends the connected state); two daemons: liveness
+  declares down within seconds (fast timers, production 180 s window), the
+  forwarder answers 503 at once, re-install and reconnect when the
+  partner is back (`TestLivenessDeclaresDown`); a version-mismatch reply ends the connected state but keeps the tunnel and the forwarder (`TestLivenessVersionKeepsTunnel`); the plan §16
+  version-mismatch test (`ControlVersions: []int{99}`: last error,
+  diagnose, exactly one event on both sides); status aggregation (both
+  directions, warnings, initialised and quota_high, stale after the
+  partner left); the unreachable alert's whole life (retries, no resend
+  after a restart, one clear, the webhook secret absent from log,
+  events, settings, alerts and status); delivery order with retries, a
+  new notification not cutting the back-off short, a settings change
+  ending it, pending deliveries dropped when the destination is removed,
+  the outbox delivered after a restart; test alert; alert settings
+  validation and write-only secrets; condition evaluation; a threshold of
+  0 clearing its active alert.
+- `internal/daemon` (m5_review_test.go, added after the M5 review): the
+  partner's busy state store does not delay liveness answers
+  (`TestLivenessSurvivesBusyStore`, store held for 4 s with 0.5 s pings)
+  and a changed software string is still stored
+  (`TestOnHelloRecordsSoftware`); after a liveness down, a handshake newer
+  than the mark stops `apply` from installing over the path, an older one
+  does not (`TestApplyKeepsWorkingPathAfterLivenessDown`); outbox trimming
+  (`TestTrimOutbox`); the unreachable threshold just under and over
+  (`TestUnreachableThreshold`); quota hysteresis and capped percentages
+  (`TestQuotaHysteresis`); only known repositories, the agreed quota and a
+  future snapshot time (`TestMyDataObservations`,
+  `TestFutureSnapshotWarning`); the production liveness wiring uses the
+  ±10 % jitter and `runLiveness` spaces pings by it (`TestLivenessJitter`);
+  the not-initialised alert on both boxes, across a restart of both
+  (`TestNotInitializedAlert`).
+- End-to-end (test/e2e): webhook deliveries are matched by exact
+  condition and the complete list is checked (no stray `unreachable`
+  during restarts); the unreachable alert must not start before
+  `unreachable_after_s` (30 s there, well above the ~7 s liveness
+  detection); each box's version-mismatch message names its own list
+  first; the dashboard pairs with different quotas each way, checks the
+  `my_data`/`their_data` totals and that the report turns stale (with its
+  data and `fetched_at` kept) when the partner stops. The liveness
+  properties (no flap, any answer counts, only while connected, jitter)
+  are proven by the unit tests; the e2e liveness test checks the
+  detection time and the reply time.
+- `cmd/bwf` (health_test.go): status and partner output of both
+  directions, `partner --json`, `alerts [--json]`, every alert flag, the
+  password only from standard input (never echoed), `--test-alert`
+  success and failure, duration parsing.
