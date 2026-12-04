@@ -57,6 +57,10 @@ func run(args []string, getenv func(string) string, stderr io.Writer) int {
 		return 2
 	}
 	cfg.Logger = slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: level}))
+	// The storage service's rest-server logs through the standard log
+	// package (repository creation, internal errors); send those lines to
+	// the same handler, at Info (contracts §17.2).
+	slog.SetDefault(cfg.Logger)
 	cfg.Software = version.Software()
 	if cfg.Timing != nil {
 		cfg.Logger.Warn("BWF_TEST_FAST_TIMERS=1: using the fast test schedule; do not use this in production")

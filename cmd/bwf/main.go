@@ -18,6 +18,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/netip"
 	"os"
 	"strconv"
 	"strings"
@@ -271,12 +272,24 @@ func (c *cli) status(g globals, args []string) error {
 	} else {
 		fmt.Fprintln(c.out, "Partners:")
 		tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(tw, "  NAME\tCONNECTION\tTHEY STORE FOR US\tWE STORE FOR THEM\tFORWARDER")
+		fmt.Fprintln(tw, "  NAME\tCONNECTION\tTHEY STORE FOR US\tSTORED HERE\tREPOSITORY")
 		for _, p := range s.Partners {
-			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\n", p.Name, p.Connection,
-				localapi.FormatQuota(p.QuotaReceivedBytes), localapi.FormatQuota(p.QuotaOfferedBytes), p.Forwarder)
+			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s of %s\t%s\n", p.Name, p.Connection,
+				localapi.FormatQuota(p.QuotaReceivedBytes),
+				localapi.FormatQuota(p.StorageUsedBytes), localapi.FormatQuota(p.QuotaOfferedBytes),
+				p.RepoURL)
 		}
 		tw.Flush()
+		for _, p := range s.Partners {
+			if p.ForwarderError != "" {
+				fmt.Fprintln(c.out)
+				fmt.Fprintf(c.out, "%s: forwarder: %s\n", p.Name, p.ForwarderError)
+			}
+			if p.StorageError != "" {
+				fmt.Fprintln(c.out)
+				fmt.Fprintf(c.out, "%s: storage here: %s\n", p.Name, p.StorageError)
+			}
+		}
 		// A partner that is not connected gets its explanation (plan
 		// §7.4), set once the connectivity check has given up.
 		for _, p := range s.Partners {
@@ -519,6 +532,19 @@ func (c *cli) partner(g globals, args []string) error {
 	fmt.Fprintf(c.out, "  verification phrase  %s\n", p.VerificationPhrase)
 	fmt.Fprintf(c.out, "  they store for us    %s\n", localapi.FormatQuota(p.QuotaReceivedBytes))
 	fmt.Fprintf(c.out, "  we store for them    %s\n", localapi.FormatQuota(p.QuotaOfferedBytes))
+	fmt.Fprintf(c.out, "  stored here          %s\n", localapi.FormatQuota(p.StorageUsedBytes))
+	if p.StorageError != "" {
+		fmt.Fprintf(c.out, "  storage problem      %s\n", p.StorageError)
+	}
+	if p.StorageAppendOnly {
+		fmt.Fprintln(c.out, "  append-only          yes (they cannot delete or prune)")
+	} else {
+		fmt.Fprintln(c.out, "  append-only          no (they may delete and prune now)")
+	}
+	fmt.Fprintf(c.out, "  forwarder            %s\n", p.Forwarder)
+	if p.ForwarderError != "" {
+		fmt.Fprintf(c.out, "  forwarder problem    %s\n", p.ForwarderError)
+	}
 	fmt.Fprintf(c.out, "  public key           %s\n", p.PublicKey)
 	fmt.Fprintf(c.out, "  tunnel address       %s\n", p.TunnelAddress)
 	if p.PartnerSoftware != "" {
@@ -595,10 +621,22 @@ func (c *cli) settings(g globals, args []string) error {
 	}
 	fmt.Fprintf(c.out, "manual endpoint  %s\n", manual)
 	fmt.Fprintf(c.out, "forwarder bind   %s\n", deref(cur.ForwarderBind))
+	if s.ForwarderBind != nil && !isLoopback(deref(cur.ForwarderBind)) {
+		// Plan §8.3: the forwarders carry no password of their own.
+		fmt.Fprintln(c.out, "Warning: the restic forwarders now accept connections from other machines.")
+		fmt.Fprintln(c.out, "Anyone who can reach this address can write (encrypted) data into the space")
+		fmt.Fprintln(c.out, "your partners give you, and read what is there (it stays encrypted by restic).")
+	}
 	if s.UDPPort != nil {
 		fmt.Fprintln(c.out, "The new UDP port takes effect when bwfd restarts.")
 	}
 	return nil
+}
+
+// isLoopback reports whether s is a loopback IP address.
+func isLoopback(s string) bool {
+	ip, err := netip.ParseAddr(s)
+	return err == nil && ip.IsLoopback()
 }
 
 // ---- diagnose

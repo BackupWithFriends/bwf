@@ -64,26 +64,45 @@ const (
 
 // Partner describes one pairing.
 type Partner struct {
-	ID                 string    `json:"id"`
-	Name               string    `json:"name"` // alias if set, else the display name
-	DisplayName        string    `json:"display_name"`
-	Kind               string    `json:"kind"`
-	Slot               string    `json:"slot"`
-	PublicKey          string    `json:"public_key"`
-	TunnelAddress      string    `json:"tunnel_address"`
-	VerificationPhrase string    `json:"verification_phrase"`
-	QuotaOfferedBytes  uint64    `json:"quota_offered_bytes"`
-	QuotaReceivedBytes uint64    `json:"quota_received_bytes"`
-	Forwarder          string    `json:"forwarder"` // "127.0.0.1:8431"
-	RepoURL            string    `json:"repo_url"`  // "rest:http://127.0.0.1:8431/"
-	Connection         string    `json:"connection"`
-	LastHandshakeAt    time.Time `json:"last_handshake_at,omitzero"`
-	Endpoint           string    `json:"endpoint,omitempty"`
-	FirstConnectedAt   time.Time `json:"first_connected_at,omitzero"`
-	PartnerSoftware    string    `json:"partner_software,omitempty"`
-	ProtoVersion       int       `json:"proto_version"`
-	LastError          string    `json:"last_error,omitempty"`
-	CreatedAt          time.Time `json:"created_at"`
+	ID                 string `json:"id"`
+	Name               string `json:"name"` // alias if set, else the display name
+	DisplayName        string `json:"display_name"`
+	Kind               string `json:"kind"`
+	Slot               string `json:"slot"`
+	PublicKey          string `json:"public_key"`
+	TunnelAddress      string `json:"tunnel_address"`
+	VerificationPhrase string `json:"verification_phrase"`
+	QuotaOfferedBytes  uint64 `json:"quota_offered_bytes"`
+	QuotaReceivedBytes uint64 `json:"quota_received_bytes"`
+	// Forwarder is where this box's restic forwarder for the partner
+	// listens: the forwarder bind setting and the pairing's port, for
+	// example "127.0.0.1:8431".
+	Forwarder string `json:"forwarder"`
+	// RepoURL is the restic repository URL of our repository on the
+	// partner's box, through the forwarder: "rest:http://127.0.0.1:8431/".
+	// A wildcard bind (0.0.0.0, ::) is shown as loopback.
+	RepoURL string `json:"repo_url"`
+	// ForwarderError says why the forwarder cannot listen (for example
+	// its port is taken by another program); "" while it listens.
+	ForwarderError string `json:"forwarder_error,omitempty"`
+	// StorageUsedBytes is how much the partner stores on this box now
+	// (of QuotaOfferedBytes).
+	StorageUsedBytes uint64 `json:"storage_used_bytes"`
+	// StorageAppendOnly is this box's policy for the partner's
+	// repository: deletes are refused while it is true (plan §8.1).
+	StorageAppendOnly bool `json:"storage_append_only"`
+	// StorageError says why the partner's repository on this box cannot
+	// be served (for example the disk is full or not writable); "" while
+	// it is served. bwfd retries with back-off.
+	StorageError     string    `json:"storage_error,omitempty"`
+	Connection       string    `json:"connection"`
+	LastHandshakeAt  time.Time `json:"last_handshake_at,omitzero"`
+	Endpoint         string    `json:"endpoint,omitempty"`
+	FirstConnectedAt time.Time `json:"first_connected_at,omitzero"`
+	PartnerSoftware  string    `json:"partner_software,omitempty"`
+	ProtoVersion     int       `json:"proto_version"`
+	LastError        string    `json:"last_error,omitempty"`
+	CreatedAt        time.Time `json:"created_at"`
 }
 
 // Settings is the body of GET and PUT /v1/settings. In a PUT, fields that

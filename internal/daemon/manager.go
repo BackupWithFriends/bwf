@@ -56,6 +56,7 @@ type manager struct {
 	done      chan struct{} // closed when every goroutine of the manager has stopped
 	republish chan struct{} // capacity 1: "our candidates changed"
 	refetch   chan struct{} // capacity 1: "fetch the partner's blob now"
+	rebind    chan struct{} // capacity 1: "the forwarder bind setting changed"
 
 	// hs measures the age of the partner's last handshake on the
 	// monotonic clock (handshake.go); every "is the tunnel up" decision
@@ -90,6 +91,13 @@ type manager struct {
 	// the "not connected" explanation. Published is false until a blob
 	// from the partner has been read in this process.
 	hints discovery.PartnerHints
+	// fwdAddr is where the pairing's restic forwarder listens (invalid
+	// while it does not), and fwdErr why it cannot listen (storage.go).
+	fwdAddr netip.AddrPort
+	fwdErr  string
+	// storageErr is why the partner's repository on this box cannot be
+	// served; "" while it is (storage.go).
+	storageErr string
 }
 
 // startManager starts (or restarts) the manager for a pairing.
@@ -120,6 +128,7 @@ func (d *Daemon) startManager(p state.Pairing) {
 		done:      make(chan struct{}),
 		republish: make(chan struct{}, 1),
 		refetch:   make(chan struct{}, 1),
+		rebind:    make(chan struct{}, 1),
 		checking:  true, // the check starts at once
 		hs:        newHandshakeClock(time.Now()),
 	}
@@ -138,7 +147,10 @@ func (d *Daemon) startManager(p state.Pairing) {
 	d.kickDiscovery()
 }
 
-// stopManager stops a pairing's manager, if any, and waits for it.
+// stopManager stops a pairing's manager, if any, and waits for it. That
+// also stops its forwarder, and the partner's repository stops being
+// served (its files stay): storageLoop removes it before the manager is
+// done, so a repository cannot be registered again after this returns.
 func (d *Daemon) stopManager(id string) {
 	d.mu.Lock()
 	m := d.managers[id]
@@ -201,14 +213,20 @@ func (d *Daemon) onHello(id string, req control.HelloRequest, _ int) {
 // errNoChange aborts a store.Update that has nothing to write.
 var errNoChange = errors.New("no change")
 
-// run starts the manager's three loops and waits for them.
+// run starts the manager's four loops and waits for them: publishing,
+// fetching, the connectivity check, and the restic forwarder.
 func (m *manager) run(ctx context.Context) {
 	defer close(m.done)
 	var wg sync.WaitGroup
-	wg.Add(3)
+	wg.Add(5)
+	// The partner's repository on this box, routed by the partner's
+	// tunnel address (contracts §17.2); measuring it can take a while, so
+	// it does not hold up the other loops or other pairings.
+	go func() { defer wg.Done(); m.storageLoop(ctx) }()
 	go func() { defer wg.Done(); m.publishLoop(ctx) }()
 	go func() { defer wg.Done(); m.fetchLoop(ctx) }()
 	go func() { defer wg.Done(); m.checkLoop(ctx) }()
+	go func() { defer wg.Done(); m.forwardLoop(ctx) }()
 	wg.Wait()
 }
 

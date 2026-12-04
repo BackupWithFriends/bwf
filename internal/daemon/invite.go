@@ -381,7 +381,8 @@ func (d *Daemon) completeInvite(pi state.PendingInvite, mailbox pairing.MailboxI
 		d.log.Warn("this box and its partner accepted each other's invites at the same time; keeping the pairing from this box's invite",
 			"partner", p.PartnerDisplayName, "replaced_partner_id", replaced.ID, "partner_id", p.ID)
 		d.stopSetupRetry(replaced.ID)
-		d.stopManager(replaced.ID)
+		d.stopManager(replaced.ID) // also stops serving its repository: same /128 as p
+		d.dropRepoDir(replaced.ID)
 		if err := d.tun.RemovePeer(replaced.PartnerPublicKey); err != nil {
 			d.log.Warn("could not remove a WireGuard peer", "partner", replaced.PartnerDisplayName, "err", err)
 		}

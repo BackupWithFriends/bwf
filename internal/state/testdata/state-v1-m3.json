@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "private_key": "cAPKoFySdZpgmjADmF0UbPboMyXD0anuuwKZ7bC503M=",
+  "display_name": "bwf on fixture",
+  "settings": {
+    "rendezvous": "rv.backupwithfriends.com",
+    "udp_port": 41820,
+    "manual_endpoint": "nas.example.org:41820",
+    "forwarder_bind": "192.168.1.20"
+  },
+  "pairings": [
+    {
+      "id": "9348de7ec2aa4587705fbeb7db57984c",
+      "kind": "replace",
+      "slot": "b",
+      "rendezvous": "example.org:8080",
+      "partner_public_key": "7nc4xg0psL9dmDpC2ekxb3WyxVtGFiOX7up5jv2r5iE=",
+      "partner_display_name": "Bob's Pi",
+      "partner_software": "bwf/0.1.0",
+      "alias": "bob",
+      "pair_secret": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+      "proto_version": 1,
+      "quota_offered_bytes": 500000000000,
+      "quota_received_bytes": 250000000000,
+      "forwarder_port": 8431,
+      "status": "active",
+      "created_at": "2026-12-03T18:00:00.000000123Z",
+      "first_connected_at": "2026-12-03T18:01:00.000000123Z",
+      "partner_blob_counter": 7,
+      "our_blob_counter": 9,
+      "setup": null
+    },
+    {
+      "id": "a22db2dc6f00654fa3190e3a5e57c0d6",
+      "kind": "pair",
+      "slot": "a",
+      "rendezvous": "example.org:8080",
+      "partner_public_key": "Ol29o3zYekKgprtY0uX5OZEKgO2VDlolc3IOnjnxqX4=",
+      "partner_display_name": "Bob's Pi",
+      "partner_software": "bwf/0.1.0",
+      "alias": "",
+      "pair_secret": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+      "proto_version": 1,
+      "quota_offered_bytes": 500000000000,
+      "quota_received_bytes": 250000000000,
+      "forwarder_port": 8432,
+      "status": "active",
+      "created_at": "2026-12-03T18:00:00.000000123Z",
+      "first_connected_at": "2026-12-03T18:01:00.000000123Z",
+      "partner_blob_counter": 7,
+      "our_blob_counter": 9,
+      "setup": null
+    }
+  ],
+  "pending_invites": [
+    {
+      "id": "f1522c85c4c85e728750216a2f38b595",
+      "invite_secret": "MjM0NTY3ODk6Ozw9Pj9AQQ==",
+      "rendezvous": "backupwithfriends.com",
+      "kind": "pair",
+      "replaces_pairing_id": "",
+      "offered_quota_bytes": 42,
+      "secret_share": "ZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1+f4CBgoM=",
+      "message_a": "c2VhbGVk",
+      "created_at": "2026-12-03T18:00:00.000000123Z",
+      "expires_at": "2026-12-04T18:00:00.000000123Z"
+    }
+  ]
+}

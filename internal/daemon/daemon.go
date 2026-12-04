@@ -38,6 +38,7 @@ import (
 	"os"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/bwf/bwf/internal/control"
@@ -46,6 +47,7 @@ import (
 	"github.com/bwf/bwf/internal/pairing"
 	"github.com/bwf/bwf/internal/rendezvous"
 	"github.com/bwf/bwf/internal/state"
+	"github.com/bwf/bwf/internal/storage"
 	"github.com/bwf/bwf/internal/tunnel"
 	"github.com/bwf/bwf/internal/version"
 )
@@ -139,6 +141,9 @@ type testHooks struct {
 
 // upWindow is TunnelUpWindow, or a test's replacement.
 func (d *Daemon) upWindow() time.Duration {
+	if v := d.upWindowNow.Load(); v > 0 {
+		return time.Duration(v)
+	}
 	if d.cfg.hooks.upWindow > 0 {
 		return d.cfg.hooks.upWindow
 	}
@@ -163,6 +168,9 @@ type Daemon struct {
 	now             func() time.Time
 	net             *netState
 	events          eventLog
+	// upWindowNow, if positive, replaces the up window while the daemon
+	// runs; set only by tests in this package (see testHooks.upWindow).
+	upWindowNow atomic.Int64
 
 	// Set at the start of Run and constant afterwards.
 	runCtx  context.Context
@@ -170,6 +178,7 @@ type Daemon struct {
 	prober  *discovery.Prober
 	control *control.Client
 	ownPub  tunnel.PublicKey
+	storage *storage.Service // partners' repositories, served on [tunnel address]:8000
 
 	mu       sync.Mutex
 	started  bool
@@ -379,6 +388,13 @@ func (d *Daemon) Run(ctx context.Context) (err error) {
 	go ctrlSrv.Serve(ctrlLn)
 	defer ctrlSrv.Close()
 
+	// Storage for the partners (contracts §17.2): the only other port a
+	// partner can reach. Repositories are added as the managers start.
+	if err := d.startStorage(); err != nil {
+		return err
+	}
+	defer d.storage.Close()
+
 	apiLn, err := listenSocket(d.socketPath)
 	if err != nil {
 		return err
@@ -416,6 +432,7 @@ func (d *Daemon) Run(ctx context.Context) (err error) {
 	d.spawn(func() { d.discoveryLoop(runCtx) })
 	d.resumeInvites(runCtx, st)
 	d.spawn(func() { d.inviteSweepLoop(runCtx) })
+	d.spawn(func() { d.storageRescanLoop(runCtx) })
 	for _, p := range st.Pairings {
 		if p.Setup != nil {
 			d.startSetupRetry(p)

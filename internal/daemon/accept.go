@@ -261,6 +261,7 @@ func (d *Daemon) removePairing(id string) error {
 	}
 	d.stopSetupRetry(id)
 	d.stopManager(id)
+	d.dropRepoDir(id)
 	if err := d.tun.RemovePeer(removed.PartnerPublicKey); err != nil {
 		d.log.Warn("could not remove a WireGuard peer", "partner", removed.PartnerDisplayName, "err", err)
 	}

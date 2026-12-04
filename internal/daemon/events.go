@@ -24,6 +24,8 @@ const (
 	evDisconnected  = "disconnected"   // no handshake within TunnelUpWindow
 	evNotConnected  = "not_connected"  // the connectivity check gave up; Message says why
 	evBlobRejected  = "blob_rejected"  // a partner blob failed to open or was a replay
+	evForwarder     = "forwarder"      // a pairing's restic forwarder cannot listen
+	evStorage       = "storage"        // a partner's repository on this box cannot be served
 )
 
 // eventLog is a fixed-size ring of recent connection events. It holds

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"net"
 	"net/http"
 	"net/netip"
 	"slices"
@@ -277,7 +276,7 @@ func (d *Daemon) handlePutSettings(_ http.ResponseWriter, r *http.Request) (any,
 		bind = ip.String()
 	}
 
-	var manualChanged, rvChanged bool
+	var manualChanged, rvChanged, bindChanged bool
 	err := d.store.Update(func(s *state.State) error {
 		if req.DisplayName != nil {
 			s.DisplayName = name
@@ -293,8 +292,9 @@ func (d *Daemon) handlePutSettings(_ http.ResponseWriter, r *http.Request) (any,
 			s.Settings.ManualEndpoint = manual
 			manualChanged = true
 		}
-		if req.ForwarderBind != nil {
+		if req.ForwarderBind != nil && s.Settings.ForwarderBind != bind {
 			s.Settings.ForwarderBind = bind
+			bindChanged = true
 		}
 		return nil
 	})
@@ -304,6 +304,12 @@ func (d *Daemon) handlePutSettings(_ http.ResponseWriter, r *http.Request) (any,
 	if manualChanged {
 		d.log.Info("manual endpoint changed; republishing", "manual_endpoint", manual)
 		d.republishAll()
+	}
+	if bindChanged {
+		// The forwarders listen on the new address at once (contracts
+		// §17.3).
+		d.log.Info("forwarder bind address changed; the forwarders listen again", "forwarder_bind", bind)
+		d.rebindForwarders()
 	}
 	if rvChanged {
 		// Address discovery uses the new rendezvous from its next round
@@ -430,7 +436,9 @@ func (d *Daemon) partnerInfo(st *state.State, p state.Pairing) localapi.Partner 
 	if err != nil {
 		phrase = "" // equal keys; Validate prevents this
 	}
-	fwd := net.JoinHostPort(st.Settings.ForwarderBind, strconv.Itoa(int(p.ForwarderPort)))
+	// State validation guarantees an IP literal bind; a zero AddrPort
+	// would only print as "invalid AddrPort".
+	fwd, _ := forwarderAddr(st, p)
 	info := localapi.Partner{
 		ID:                 p.ID,
 		Name:               name,
@@ -442,8 +450,9 @@ func (d *Daemon) partnerInfo(st *state.State, p state.Pairing) localapi.Partner 
 		VerificationPhrase: phrase,
 		QuotaOfferedBytes:  p.QuotaOfferedBytes,
 		QuotaReceivedBytes: p.QuotaReceivedBytes,
-		Forwarder:          fwd,
-		RepoURL:            "rest:http://" + fwd + "/",
+		Forwarder:          fwd.String(),
+		RepoURL:            repoURL(fwd),
+		StorageAppendOnly:  true,
 		Connection:         localapi.Disconnected,
 		FirstConnectedAt:   p.FirstConnectedAt,
 		PartnerSoftware:    p.PartnerSoftware,
@@ -472,7 +481,17 @@ func (d *Daemon) partnerInfo(st *state.State, p state.Pairing) localapi.Partner 
 			info.Endpoint = strings.Join(strs, ",")
 		}
 	}
+	if d.storage != nil {
+		if r := d.storage.Repo(p.ID); r != nil {
+			info.StorageUsedBytes = r.UsedBytes()
+			info.StorageAppendOnly = r.Policy().AppendOnly
+		}
+	}
 	if m != nil {
+		// While the forwarder listens, its address is the configured one;
+		// otherwise say why it does not.
+		_, info.ForwarderError = m.forwarderState()
+		info.StorageError = m.storageError()
 		checking, helloOK, lastErr := m.snapshot()
 		info.LastError = lastErr
 		switch {
