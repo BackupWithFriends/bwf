@@ -38,14 +38,34 @@ Commands:
   accept [INVITE|-] --quota SIZE [--no-wait]
                                      pair using a partner's invite; with no INVITE
                                      or "-", the invite is read from standard input
-  partner REF                        details, verification phrase, restic commands
+  partner REF [--json]               details, verification phrase, restic commands
   partner REF allow-prune|replace|unpair
   settings [--display-name S] [--manual-endpoint HOST:PORT]
            [--forwarder-bind IP] [--rendezvous ADDR] [--udp-port N]
+           [alert flags, see below] [--test-alert]
+  alerts [--json]                    active alerts and alert delivery
   diagnose [--json]                  check the rendezvous and this box's network,
                                      explain partners that are not connected,
                                      and list recent connection events
   version                            print the version
+
+Alert flags of settings (alerts go to a webhook, by email, or both):
+  --alert-webhook URL|-              webhook URL ("-": read it from standard
+                                     input; "" turns the webhook off)
+  --alert-smtp-host H                SMTP server ("" turns email off)
+  --alert-smtp-port N                587 (STARTTLS, the default) or 465 (TLS)
+  --alert-smtp-user U
+  --alert-smtp-password -            read the password from standard input
+  --alert-smtp-from ADDR
+  --alert-smtp-to ADDR[,ADDR]
+  --alert-smtp-insecure=true|false   no TLS; only for a server on this machine
+  --alert-unreachable D              partner unreachable for D (default 3d)
+  --alert-snapshot-age D             your last backup on a partner older than
+                                     D (default 7d)
+  --alert-quota-percent N            a repository above N% of its quota
+                                     (default 90)
+  D is a duration such as 3d, 36h or 90m; 0 turns that alert off.
+  --test-alert                       send a test alert to every destination
 
 Sizes: 500G = 500 GB = 500,000,000,000 bytes (decimal units, like disk
 labels); 200GiB = 200 x 2^30 bytes; 1.5T is allowed.
@@ -220,6 +240,8 @@ func (c *cli) dispatch(args []string) error {
 		return c.settings(g, rest)
 	case "diagnose":
 		return c.diagnose(g, rest)
+	case "alerts":
+		return c.alerts(g, rest)
 	case "version":
 		fmt.Fprintln(c.out, version.Software())
 		return nil
@@ -272,30 +294,39 @@ func (c *cli) status(g globals, args []string) error {
 	} else {
 		fmt.Fprintln(c.out, "Partners:")
 		tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(tw, "  NAME\tCONNECTION\tTHEY STORE FOR US\tSTORED HERE\tREPOSITORY")
+		fmt.Fprintln(tw, "  NAME\tCONNECTION\tLAST SEEN\tMY DATA THERE\tTHEIR DATA HERE\tREPOSITORY")
 		for _, p := range s.Partners {
-			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s of %s\t%s\n", p.Name, p.Connection,
-				localapi.FormatQuota(p.QuotaReceivedBytes),
-				localapi.FormatQuota(p.StorageUsedBytes), localapi.FormatQuota(p.QuotaOfferedBytes),
-				p.RepoURL)
+			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\t%s\n", p.Name, p.Connection,
+				lastSeen(p.LastLivenessReplyAt), myDataCell(p.MyData), theirDataCell(p.TheirData), p.RepoURL)
 		}
 		tw.Flush()
 		for _, p := range s.Partners {
+			var lines []string
+			for _, w := range p.Warnings {
+				lines = append(lines, "warning: "+w.Message)
+			}
+			for _, a := range p.Alerts {
+				lines = append(lines, fmt.Sprintf("ALERT (%s, since %s): %s", a.Condition, formatTime(a.Since), a.Message))
+			}
+			if p.MyData.Error != "" {
+				lines = append(lines, "status of my data there: "+p.MyData.Error)
+			}
 			if p.ForwarderError != "" {
-				fmt.Fprintln(c.out)
-				fmt.Fprintf(c.out, "%s: forwarder: %s\n", p.Name, p.ForwarderError)
+				lines = append(lines, "forwarder: "+p.ForwarderError)
 			}
 			if p.StorageError != "" {
-				fmt.Fprintln(c.out)
-				fmt.Fprintf(c.out, "%s: storage here: %s\n", p.Name, p.StorageError)
+				lines = append(lines, "storage here: "+p.StorageError)
 			}
-		}
-		// A partner that is not connected gets its explanation (plan
-		// §7.4), set once the connectivity check has given up.
-		for _, p := range s.Partners {
+			// A partner that is not connected gets its explanation (plan
+			// §7.4), set once the connectivity check has given up.
 			if p.Connection != localapi.Connected && p.LastError != "" {
+				lines = append(lines, p.LastError)
+			}
+			if len(lines) > 0 {
 				fmt.Fprintln(c.out)
-				fmt.Fprintf(c.out, "%s: %s\n", p.Name, p.LastError)
+				for _, l := range lines {
+					fmt.Fprintf(c.out, "%s: %s\n", p.Name, l)
+				}
 			}
 		}
 	}
@@ -487,6 +518,7 @@ func (c *cli) printPairing(p localapi.Partner) {
 
 func (c *cli) partner(g globals, args []string) error {
 	fs := c.newFlagSet("partner", &g)
+	asJSON := fs.Bool("json", false, "print JSON")
 	pos, err := parseArgs(fs, args)
 	if err != nil {
 		return err
@@ -517,6 +549,9 @@ func (c *cli) partner(g globals, args []string) error {
 	if err != nil {
 		return err
 	}
+	if *asJSON {
+		return printJSON(c.out, p)
+	}
 	fmt.Fprintf(c.out, "%s\n", p.Name)
 	if p.Name != p.DisplayName {
 		fmt.Fprintf(c.out, "  display name         %s\n", p.DisplayName)
@@ -528,6 +563,9 @@ func (c *cli) partner(g globals, args []string) error {
 	}
 	if p.Endpoint != "" {
 		fmt.Fprintf(c.out, "  address              %s\n", p.Endpoint)
+	}
+	if !p.LastLivenessReplyAt.IsZero() {
+		fmt.Fprintf(c.out, "  last reply           %s\n", formatTime(p.LastLivenessReplyAt))
 	}
 	fmt.Fprintf(c.out, "  verification phrase  %s\n", p.VerificationPhrase)
 	fmt.Fprintf(c.out, "  they store for us    %s\n", localapi.FormatQuota(p.QuotaReceivedBytes))
@@ -553,6 +591,20 @@ func (c *cli) partner(g globals, args []string) error {
 	if p.LastError != "" {
 		fmt.Fprintf(c.out, "  problem              %s\n", p.LastError)
 	}
+	c.printDataView(fmt.Sprintf("My data on %s's box", p.DisplayName), p.MyData, true)
+	c.printDataView("Their data on this box", p.TheirData, false)
+	if len(p.Warnings) > 0 {
+		fmt.Fprintln(c.out, "\nWarnings:")
+		for _, w := range p.Warnings {
+			fmt.Fprintf(c.out, "  %s\n", w.Message)
+		}
+	}
+	if len(p.Alerts) > 0 {
+		fmt.Fprintln(c.out, "\nActive alerts:")
+		for _, a := range p.Alerts {
+			fmt.Fprintf(c.out, "  %s (since %s): %s\n", a.Condition, formatTime(a.Since), a.Message)
+		}
+	}
 	fmt.Fprintf(c.out, "\nYour restic repository on this partner's box: %s\n", p.RepoURL)
 	if p.Kind == "replace" {
 		fmt.Fprintf(c.out, "Restore your data with:\n  restic -r %s restore latest --target /path/to/restore\n", p.RepoURL)
@@ -574,6 +626,8 @@ func (c *cli) settings(g globals, args []string) error {
 	str("manual-endpoint", "public HOST:PORT partners should use; \"\" to clear", &s.ManualEndpoint)
 	str("forwarder-bind", "IP address the restic forwarders listen on", &s.ForwarderBind)
 	str("rendezvous", "rendezvous address", &s.Rendezvous)
+	alertFlags := c.registerAlertFlags(fs)
+	testAlert := fs.Bool("test-alert", false, "send a test alert to every destination")
 	fs.Func("udp-port", "UDP port (takes effect when bwfd restarts)", func(v string) error {
 		n, err := strconv.ParseUint(v, 10, 16)
 		if err != nil {
@@ -589,6 +643,9 @@ func (c *cli) settings(g globals, args []string) error {
 	}
 	if len(pos) > 0 {
 		return usagef("settings takes no arguments, only flags")
+	}
+	if err := alertFlags.finish(c.stdin, &s); err != nil {
+		return err
 	}
 	if err := c.connect(g); err != nil {
 		return err
@@ -629,6 +686,26 @@ func (c *cli) settings(g globals, args []string) error {
 	}
 	if s.UDPPort != nil {
 		fmt.Fprintln(c.out, "The new UDP port takes effect when bwfd restarts.")
+	}
+	c.printAlertSettings(cur.Alerts)
+	if *testAlert {
+		res, err := c.api.TestAlert(cx)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(c.out)
+		failed := false
+		for _, r := range res.Results {
+			if r.OK {
+				fmt.Fprintf(c.out, "test alert sent by %s to %s\n", r.Kind, r.Target)
+			} else {
+				failed = true
+				fmt.Fprintf(c.out, "test alert by %s to %s FAILED: %s\n", r.Kind, r.Target, r.Error)
+			}
+		}
+		if failed {
+			return errors.New("a test alert could not be delivered")
+		}
 	}
 	return nil
 }

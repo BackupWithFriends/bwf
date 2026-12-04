@@ -193,3 +193,18 @@ func (c *Client) Events(ctx context.Context) (EventList, error) {
 	err := c.do(ctx, http.MethodGet, "/v1/events", nil, &l)
 	return l, err
 }
+
+// Alerts calls GET /v1/alerts.
+func (c *Client) Alerts(ctx context.Context) (AlertList, error) {
+	var out AlertList
+	err := c.do(ctx, http.MethodGet, "/v1/alerts", nil, &out)
+	return out, err
+}
+
+// TestAlert calls POST /v1/alerts/test: a test notification to every
+// configured destination.
+func (c *Client) TestAlert(ctx context.Context) (AlertTestResult, error) {
+	var out AlertTestResult
+	err := c.do(ctx, http.MethodPost, "/v1/alerts/test", struct{}{}, &out)
+	return out, err
+}

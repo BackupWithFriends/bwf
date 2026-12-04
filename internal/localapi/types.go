@@ -103,6 +103,131 @@ type Partner struct {
 	ProtoVersion     int       `json:"proto_version"`
 	LastError        string    `json:"last_error,omitempty"`
 	CreatedAt        time.Time `json:"created_at"`
+
+	// Health (plan §10, contracts §18.4).
+
+	// LastLivenessReplyAt is when the partner last answered a control
+	// call (the liveness ping or the connectivity check's hello).
+	LastLivenessReplyAt time.Time `json:"last_liveness_reply_at,omitzero"`
+	// ControlVersion is the control API version agreed by the last hello.
+	ControlVersion int `json:"control_version,omitempty"`
+	// MyData is our data on the partner's box, as the partner reports it.
+	MyData DataView `json:"my_data"`
+	// TheirData is the partner's data on this box.
+	TheirData DataView `json:"their_data"`
+	// Warnings are the plan §10 warnings; never null.
+	Warnings []Warning `json:"warnings"`
+	// Alerts are this partner's active alert conditions; never null.
+	Alerts []Alert `json:"alerts"`
+}
+
+// DataView is one direction of a pairing's storage: a list of
+// repositories (today exactly one, id "default").
+type DataView struct {
+	// QuotaBytes is the space for this direction: for my_data what the
+	// partner reports (or, before its first report, what it offered at
+	// pairing); for their_data what this box offers.
+	QuotaBytes uint64 `json:"quota_bytes"`
+	// UsedBytes is the sum over the repositories.
+	UsedBytes uint64 `json:"used_bytes"`
+	// Repositories is never null; my_data is empty until the partner's
+	// first report.
+	Repositories []RepoStatus `json:"repositories"`
+	// FetchedAt: for my_data when the partner's report was fetched (zero
+	// before the first); for their_data the time of this answer.
+	FetchedAt time.Time `json:"fetched_at,omitzero"`
+	// Stale (my_data only): the report is older than the stale limit
+	// (15 minutes by default).
+	Stale bool `json:"stale"`
+	// Error: for my_data why the last fetch failed; for their_data why the
+	// repository cannot be served (as storage_error).
+	Error string `json:"error,omitempty"`
+}
+
+// RepoStatus is one repository in a DataView (contracts §18.1, §18.4).
+type RepoStatus struct {
+	ID string `json:"id"`
+	// RepoURL (my_data only) is the restic URL through this box's
+	// forwarder, as Partner.RepoURL.
+	RepoURL          string     `json:"repo_url,omitempty"`
+	UsedBytes        uint64     `json:"used_bytes"`
+	QuotaBytes       uint64     `json:"quota_bytes"`
+	Files            int64      `json:"files"`
+	MaxFiles         int64      `json:"max_files"`
+	Initialized      bool       `json:"repo_initialized"`
+	LastSnapshotAt   *time.Time `json:"last_snapshot_at"`
+	AppendOnly       bool       `json:"append_only"`
+	PruneWindowUntil *time.Time `json:"prune_window_until"`
+	GraceUntil       *time.Time `json:"grace_until"`
+}
+
+// Warning codes and sides (plan §10).
+const (
+	WarnNotInitialized  = "not_initialized"
+	WarnQuotaHigh       = "quota_high"
+	WarnPruneWindowOpen = "prune_window_open"
+	WarnGracePeriod     = "grace_period"
+	// WarnQuotaMismatch: the partner reports a quota for my data that
+	// differs from the one agreed when pairing.
+	WarnQuotaMismatch = "quota_mismatch"
+	// WarnSnapshotInFuture: the partner reports a last snapshot time more
+	// than a few minutes ahead of this box's clock (a wrong clock on one
+	// of the boxes); the "last backup too old" alert cannot be evaluated.
+	WarnSnapshotInFuture = "snapshot_in_future"
+
+	SideMyData    = "my_data"
+	SideTheirData = "their_data"
+)
+
+// Warning is one dashboard warning about a repository.
+type Warning struct {
+	Code       string `json:"code"`
+	Side       string `json:"side"` // SideMyData or SideTheirData
+	Repository string `json:"repository"`
+	Message    string `json:"message"`
+}
+
+// Alert is one active alert condition (contracts §18.5).
+type Alert struct {
+	PartnerID  string    `json:"partner_id"`
+	Partner    string    `json:"partner"`
+	Condition  string    `json:"condition"`
+	Repository string    `json:"repository,omitempty"`
+	Since      time.Time `json:"since"`
+	Message    string    `json:"message"`
+}
+
+// AlertList is the answer to GET /v1/alerts.
+type AlertList struct {
+	Active       []Alert            `json:"active"`
+	Pending      int                `json:"pending_deliveries"`
+	Destinations []AlertDestination `json:"destinations"`
+	// Dropped counts the notifications dropped undelivered since the
+	// daemon started, because the outbox was full (contracts §18.5).
+	Dropped int `json:"dropped_since_start"`
+}
+
+// AlertDestination is the delivery state of one destination. Target is
+// redacted: the webhook URL's path and the SMTP password never appear.
+type AlertDestination struct {
+	Kind      string    `json:"kind"` // "webhook" or "email"
+	Target    string    `json:"target"`
+	LastOK    time.Time `json:"last_ok,omitzero"`
+	LastError string    `json:"last_error,omitempty"`
+	Pending   int       `json:"pending"`
+}
+
+// AlertTestResult is the answer to POST /v1/alerts/test.
+type AlertTestResult struct {
+	Results []AlertTestDelivery `json:"results"`
+}
+
+// AlertTestDelivery is one destination's result of a test alert.
+type AlertTestDelivery struct {
+	Kind   string `json:"kind"`
+	Target string `json:"target"`
+	OK     bool   `json:"ok"`
+	Error  string `json:"error,omitempty"`
 }
 
 // Settings is the body of GET and PUT /v1/settings. In a PUT, fields that
@@ -113,6 +238,38 @@ type Settings struct {
 	UDPPort        *uint16 `json:"udp_port,omitempty"` // takes effect at the next start
 	ManualEndpoint *string `json:"manual_endpoint,omitempty"`
 	ForwarderBind  *string `json:"forwarder_bind,omitempty"`
+	// Alerts are the alert destinations and thresholds (contracts §18.4).
+	Alerts *AlertSettings `json:"alerts,omitempty"`
+}
+
+// AlertSettings is the alert part of Settings. In a PUT, fields present
+// are set and absent ones are unchanged. The webhook URL and the SMTP
+// password are write-only: GET answers never contain them.
+type AlertSettings struct {
+	// WebhookURL (PUT only) sets the webhook; "" turns it off.
+	WebhookURL *string `json:"webhook_url,omitempty"`
+	// Webhook (GET only) is the webhook's redacted form, "https://host/…".
+	Webhook string        `json:"webhook,omitempty"`
+	SMTP    *SMTPSettings `json:"smtp,omitempty"`
+	// Thresholds; 0 turns the alert off.
+	UnreachableAfterS *int64 `json:"unreachable_after_s,omitempty"`
+	SnapshotMaxAgeS   *int64 `json:"snapshot_max_age_s,omitempty"`
+	QuotaPercent      *int   `json:"quota_percent,omitempty"`
+}
+
+// SMTPSettings is the email part of AlertSettings. Email is on when host,
+// from and to are set.
+type SMTPSettings struct {
+	Host     *string `json:"host,omitempty"` // "" turns email off
+	Port     *int    `json:"port,omitempty"` // 587 by default; 465 means TLS from the start
+	Username *string `json:"username,omitempty"`
+	// Password (PUT only).
+	Password *string `json:"password,omitempty"`
+	// PasswordSet (GET only) says whether a password is stored.
+	PasswordSet bool    `json:"password_set,omitempty"`
+	From        *string `json:"from,omitempty"`
+	To          *string `json:"to,omitempty"`       // comma-separated
+	Insecure    *bool   `json:"insecure,omitempty"` // no TLS; only for a loopback host (tests)
 }
 
 // Diagnosis is the answer to GET /v1/diagnose. The daemon checks the
