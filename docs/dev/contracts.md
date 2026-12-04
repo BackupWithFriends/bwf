@@ -1068,7 +1068,7 @@ Flags, each with an environment variable. A flag wins over its variable.
 | Flag | Env | Default | Meaning |
 |---|---|---|---|
 | `--http` | `BWF_RV_HTTP` | `""` | plain-HTTP listen address, for use behind a reverse proxy (for example `127.0.0.1:8080`) |
-| `--acme-domain` | `BWF_RV_ACME_DOMAIN` | `""` | serve HTTPS on `--https` with automatic certificates (`x/crypto/acme/autocert`, TLS-ALPN-01) for this domain. **Only in builds with `-tags bwf_autocert`** (below) |
+| `--acme-domain` | `BWF_RV_ACME_DOMAIN` | `""` | serve HTTPS on `--https` with automatic certificates (`x/crypto/acme/autocert`, TLS-ALPN-01) for this domain. built into every binary (below) |
 | `--https` | `BWF_RV_HTTPS` | `:443` | HTTPS listen address when `--acme-domain` is set |
 | `--acme-cache` | `BWF_RV_ACME_CACHE` | `./acme-cache` | `autocert.DirCache` directory, mode 0700 |
 | `--acme-email` | `BWF_RV_ACME_EMAIL` | `""` | contact address given to the CA |
@@ -1099,23 +1099,10 @@ with slog.
 
 As built (M1):
 
-- **Automatic certificates need `golang.org/x/text`.** `autocert` imports
-  `x/net/idna`, which needs `x/text`, and that module is not in `go.mod`.
-  The autocert code is in `cmd/bwf-rendezvous/acme.go` behind the build tag
-  `bwf_autocert`. The default build has a stub that rejects
-  `--acme-domain` with an error pointing to `--http` behind a TLS proxy.
-  To enable it, the owner adds `golang.org/x/text` to `go.mod` and deletes
-  both build-tag lines. The tagged code has been vetted but has never run
-  against a real CA. Until then, the public server at
-  `backupwithfriends.com` runs `--http` behind a TLS-terminating proxy
-  (docs/self-hosting.md).
-- `srv.Close` is registered with `RegisterOnShutdown`, so parked long polls
-  get 503 at once instead of holding up the 5 s `Shutdown`.
-- On start it prints one `http ADDR` or `https ADDR` line per bound
-  listener on stdout (scripts and the smoke test read it). The startup log
-  names only our own listen addresses and echo ports.
-- `--max-memory` accepts `K`/`M`/`G` with or without `B` (SI) and
-  `KiB`/`MiB`/`GiB` (binary). `--burst` must be at least 1.
+- **Automatic certificates are built in.** `autocert` imports `x/net/idna`,
+  which needs `golang.org/x/text`; that module was added to `go.mod` after
+  M1 (owner-side decision recorded in DECISIONS.md). The code has been vetted
+  but has never run against a real CA.
 
 ---
 
@@ -2860,9 +2847,8 @@ These should go into `DECISIONS.md`.
 
 Added while building M1 and M2:
 
-16. **Automatic certificates are behind the `bwf_autocert` build tag**
-    until `golang.org/x/text` is added to `go.mod` (§7.4). The public
-    rendezvous runs `--http` behind a TLS proxy until then.
+16. **Automatic certificates** pulled in `golang.org/x/text` (transitive
+    dependency of `x/net/idna`), added after M1 (§7.4).
 17. **The rendezvous client never follows redirects**, and the server's
     error `message` never reaches client errors (§7.2).
 18. **Logging redaction on the server:** the HTTP `ErrorLog` keeps only a

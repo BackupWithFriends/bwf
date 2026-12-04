@@ -74,8 +74,9 @@ Let's Encrypt with the TLS-ALPN-01 challenge, so port 80 is not needed but
 port 443 must be reachable from the internet. Keep the cache directory: it
 holds the account key and certificates (created with mode 0700).
 
-Automatic certificates need a binary built with `-tags bwf_autocert`; see
-"Building" below.
+Automatic certificates are built into every binary. They have not yet been
+tested against a real certificate authority; until they are, running behind
+a TLS-terminating reverse proxy is the safer choice.
 
 ## Flags
 
@@ -137,6 +138,4 @@ plain HTTP only if it is itself configured with exactly that `http://` URL.
 CGO_ENABLED=0 go build -ldflags "-X github.com/bwf/bwf/internal/version.Version=1.2.3" ./cmd/bwf-rendezvous
 ```
 
-For built-in certificates add `-tags bwf_autocert`. That code path needs the
-module `golang.org/x/text` (pulled in by `golang.org/x/crypto/acme/autocert`)
-to be listed in `go.mod`.
+Built-in automatic certificates need no extra build flags.

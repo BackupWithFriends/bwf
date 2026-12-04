@@ -1,5 +1,3 @@
-//go:build bwf_autocert
-
 package main
 
 import (
