@@ -12,6 +12,8 @@ Reference documents: `backup-with-friends-plan.md` (cited as "plan §N"),
 The user- and auditor-facing description is `docs/protocol.md`. It is derived
 from this file, and this file wins where the two differ.
 
+**Status (M4):** §17 adds storage and the local forwarder.
+
 **Status (M3):** M1 and M2 are built, together with the §13.2 tunnel
 hooks. M3's connection logic is built: `internal/discovery` (§13.4), the
 daemon's discovery loop, reconnect schedule and diagnostics (§11, §12.5,
@@ -1877,8 +1879,8 @@ type Partner struct {
     VerificationPhrase string    `json:"verification_phrase"`
     QuotaOfferedBytes  uint64    `json:"quota_offered_bytes"`
     QuotaReceivedBytes uint64    `json:"quota_received_bytes"`
-    Forwarder          string    `json:"forwarder"` // "127.0.0.1:8431"
-    RepoURL            string    `json:"repo_url"`  // "rest:http://127.0.0.1:8431/"
+    Forwarder          string    `json:"forwarder"` // "127.0.0.1:8431" (M4: superseded by §17.5, which adds fields)
+    RepoURL            string    `json:"repo_url"`  // "rest:http://127.0.0.1:8431/" (M4: see §17.5 for wildcard binds)
     Connection         string    `json:"connection"` // "connecting" | "connected" | "disconnected"
     LastHandshakeAt    time.Time `json:"last_handshake_at,omitzero"`
     Endpoint           string    `json:"endpoint,omitempty"`
@@ -1994,7 +1996,8 @@ classification changed), `address` (our observed addresses changed),
 `publish_failed` (first failure of a run), `installed` (partner addresses
 given to WireGuard), `connected`, `disconnected` (no handshake for 180 s),
 `not_connected` (the check gave up; the message is the explanation),
-`blob_rejected`. Events hold names, local pairing IDs and UDP addresses,
+`blob_rejected`, and from M4 `forwarder` (a forwarder cannot listen) and
+`storage` (a partner's repository on this box cannot be served). Events hold names, local pairing IDs and UDP addresses,
 the same as Info-level logs (§0.5).
 
 `Partner.LastError` (as built, M3) is `discovery.NotConnected` once the
@@ -2033,7 +2036,7 @@ parse in a loop that collects positional arguments and parses again.
 
 | Command | Behaviour |
 |---|---|
-| `bwf status [--json]` | box line, partners (name, connection, quotas, forwarder), pending invites. As built (M3): after the table, `<name>: <last_error>` for each partner that is not connected and has one |
+| `bwf status [--json]` | (M4: columns changed, see §17.5) box line, partners (name, connection, quotas, forwarder), pending invites. As built (M3): after the table, `<name>: <last_error>` for each partner that is not connected and has one |
 | `bwf invite --quota 500G [--wait]` | prints the invite string on its own line and its expiry. With `--wait`, polls `GET /v1/invites/{id}` every 2 s and then prints the partner, the verification phrase and the connection result |
 | `bwf invite --cancel <id>` | cancels a pending invite |
 | `bwf accept [<invite>\|-] --quota 500G [--no-wait]` | if `<invite>` is missing or `-`, reads it from stdin, which keeps it out of `ps`. Prints partner name, phrase and quotas, then polls the partner every 2 s for up to 95 s and prints "Connected" or the diagnosis summary |
@@ -3292,3 +3295,329 @@ body                 01909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a714f6c1fc7
 base32 edge: 16 bytes of 0xff encode to 77777777777777777777777774
              ("...75" must be rejected as non-canonical)
 ```
+
+---
+
+## 17. M4: storage and local forwarder
+
+Plan §8.1, §8.3, §9.3, §15 items 4 to 6, §17 M4. Owner: the M4 core
+builder (`internal/storage`, `internal/forwarder`, `internal/daemon`,
+`internal/localapi`, `cmd/bwf`, `cmd/bwfd`). End-to-end tests for this
+section live in `test/e2e/storage_*` (another engineer).
+
+### 17.1 Dependency
+
+`github.com/restic/rest-server` v0.15.0 (BSD-2-Clause, pre-approved in
+`DECISIONS.md`). Only its `repo` package is imported (which itself
+imports `quota` for its `Options` type), never the root package (that
+would compile in prometheus, cobra, gorilla and others). bwf does not use
+rest-server's quota manager; see Accounting below. Import rules (§0.2): `internal/storage` and `internal/forwarder`
+import no other bwf package; `internal/daemon` imports both.
+
+### 17.2 Storage service (`internal/storage`)
+
+One service per box, served by the daemon inside the netstack on
+`[own tunnel address]:8000` (`storage.Port`), one `http.Server` with
+`ReadHeaderTimeout` 10 s, `IdleTimeout` 2 min, `MaxHeaderBytes` 64 KiB
+and **no** `ReadTimeout`/`WriteTimeout` (a pack upload over a home link can
+take minutes). Instead, an upload body that delivers no byte for 2 min
+(`bodyStallTimeout`) fails: the connection's read deadline is pushed
+forward on every read that returns data, so a slow upload continues and a
+stalled one (a partner that vanished without FIN or RST) frees its
+connection slot, temporary file and quota reservation. net/http clears
+the deadline when the body has been read to its end. A download to a
+partner that vanished ends when gVisor's TCP gives up retransmitting (15
+retries). Nothing else listens in the netstack except control (8001),
+so every other port answers with a TCP reset.
+
+```go
+package storage
+
+const Port = 8000
+const MaxConfigSize = 64 << 10 // largest accepted POST /config body
+const MaxConnsPerRepo = 32     // open connections per partner
+const AllocUnit = 4096         // every stored file is charged in whole units
+
+var ErrBusy error // Rescan: the repository changed during every walk
+
+func Charge(size int64) int64    // size rounded up to whole AllocUnits, at least one
+func MaxFiles(quota uint64) int64 // max(100 000, quota / 64 KiB)
+
+type Policy struct {
+    AppendOnly bool   // deletes refused (except locks/, which restic needs)
+    QuotaBytes uint64 // the space this box offered the partner (state quota_offered_bytes)
+}
+
+func New(dir string, logger *slog.Logger) (*Service, error) // dir = <data>/repos, created 0700
+func (s *Service) Add(ctx context.Context, id string, partner netip.Addr, p Policy) (*Repo, error) // one walk, cancellable
+func (s *Service) Remove(id string)          // stop routing, close the partner's connections; files stay
+func (s *Service) RemoveDirIfEmpty(id string) error
+func (s *Service) Repo(id string) *Repo      // nil if not registered
+func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request)
+func (s *Service) Serve(ln net.Listener) error // accept loop with the source check below
+func (s *Service) Close() error
+func (s *Service) RescanAll() (failed []string) // IDs not measured (busy or error)
+
+func (r *Repo) ID() string
+func (r *Repo) Dir() string                  // <dir>/<id>
+func (r *Repo) Policy() Policy
+func (r *Repo) SetAppendOnly(on bool)        // atomic handler swap, no restart (M7 prune window)
+func (r *Repo) UsedBytes() uint64            // charge of the stored files (Charge), uploads in progress excluded
+func (r *Repo) Rescan() error                 // exact, or ErrBusy
+```
+
+**Routing.** The caller is identified only by the TCP source address
+(IPv4-mapped forms unmapped), which WireGuard's AllowedIPs (/128) ties to
+the partner's key. `id` must be a state pairing ID (32 lowercase hex);
+the directory is always `<dir>/<id>/`, created 0700 by `Add`. The URL path
+never chooses a directory, so a partner cannot reach another partner's
+repository. `Add` refuses an ID or a source address that is already
+registered.
+
+1. `Serve`: a connection from an address with no repository is closed at
+   once, before anything is read and without touching the disk. A
+   connection over `MaxConnsPerRepo` for its partner is closed the same
+   way.
+2. `ServeHTTP` (defence in depth, and for a pairing removed while its
+   connection is open): unknown source → `403`, `text/plain`, body `this
+   address is not a partner of this box`.
+3. Known source: the request goes to that repository's wrapper
+   (`Repo.ServeHTTP`) and from there to its rest-server handler
+   (`repo.New(<dir>/<id>, repo.Options{AppendOnly, BlobMetricFunc,
+   FsyncWarning})`), mounted at `/`. The restic URL is therefore
+   `rest:http://host:port/`. The wrapper reserves quota for every object
+   upload, and handles `POST /config` and `DELETE /config` itself (below).
+
+`Remove` also closes every open connection of that partner. Files are
+kept; deleting a repository belongs to the M7 grace period.
+`RemoveDirIfEmpty` deletes the directory only if it holds nothing (used for
+pairings that are dropped before they ever connected: crossed invites,
+unconfirmed acceptor pairings, a lost accept race).
+
+**Policy.**
+
+| Request | Answer |
+|---|---|
+| `DELETE` of `data/`, `index/`, `keys/`, `snapshots/` objects or `config` while append-only | `403 Forbidden` (rest-server). `DELETE` of `locks/` objects is always allowed |
+| `POST` of an object without `Content-Length` | `411 Length Required` |
+| `POST` of an object whose charge (`Charge(Content-Length)`) does not fit in the quota left after stored files and the reservations of uploads in progress, or beyond the file allowance `MaxFiles(quota)` | `507 Insufficient Storage`, before anything is written. An upload that is accepted holds its reservation until it ends, so it cannot run out of quota half-way, also when several run at once: a client sees only `200` or `507`, never a `500` from a quota overrun |
+| `POST /config` without `Content-Length`, or larger than `MaxConfigSize` | `411`, `413`; it counts against the quota like any file (`507` if it does not fit) |
+| `POST /config` when a config exists | `403` (never replaced, as in rest-server) |
+| `POST /config` whose body ends early | `400`; nothing is written (the body is read into memory first, then written to `config.rest-server-temp<n>`, synced and renamed) |
+| `DELETE /config` while not append-only | `200`; the config stops counting only if this request removed it (concurrent deletes are serialised; deleting a missing config is `200`, as in rest-server) |
+| anything with quota 0 | nothing can be stored: every object `POST` answers `507` |
+
+What restic 0.18.0 prints (measured):
+
+- over quota: `Save(<data/46e4d6da5c>) returned error, retrying after
+  721.247226ms: unexpected HTTP response (507): 507 Insufficient
+  Storage`. restic retries with growing backoff (more than 2 minutes
+  measured, about 15 minutes in total); tests must run it with a timeout
+  and look for the message.
+- append-only: `restic forget` prints `Remove(<snapshot/44822be74c>)
+  failed: unexpected HTTP response (403): 403 Forbidden` and **exits 0**.
+  Tests must check that the snapshot is still listed, not the exit code.
+
+`Add` deletes leftover temporary upload files (`*.rest-server-temp*`,
+from uploads cut off when bwfd stopped) in the same walk that measures the
+repository, before it is served; otherwise they would take space for ever
+and an append-only partner could not delete them.
+
+`SetAppendOnly` builds a new rest-server handler with the same metric
+callback and swaps it in atomically: requests already running finish under
+the old policy, every later request (also on an open keep-alive
+connection) gets the new one. It is in memory only in M4; append-only is
+the default after every start. M7 adds the prune window on top of it.
+
+**Accounting (plan §9.3).** bwf keeps its own count per repository
+(`internal/storage/ledger.go`), not rest-server's quota manager: that
+manager counts apparent sizes (a 3-byte file costs 3 bytes), cannot
+reserve an upload's size before it starts, and cannot be set to a
+measured value. The ledger holds:
+
+- the **charge of the stored files**: each regular file costs
+  `Charge(size)`, its size rounded up to whole 4 KiB units and at least
+  one unit, because that is what a block-based file system spends on it;
+  this is `UsedBytes`, shown as `storage_used_bytes`;
+- the **number of stored files**, against `MaxFiles(quota)` =
+  max(100 000, quota / 64 KiB), which bounds the inodes a partner can use
+  (ext4 makes one per 16 KiB of disk by default);
+- the **reservations** of uploads in progress (charge and one file each).
+
+An object upload reserves `Charge(Content-Length)` before rest-server
+sees it and releases it when the request ends. A completed upload is
+counted when rest-server reports it through `BlobMetricFunc`, which it
+calls only after the object has its final name; a delete is subtracted
+when rest-server reports it, which it does only when its own `os.Remove`
+succeeded, with the size the file had. The config is counted by the
+wrapper in the same way. Directories are not counted (a repository has a
+fixed set of 261, whatever the partner does), nor are temporary files of
+uploads in progress (their reservations stand for them).
+
+A walk measures the repository when it is added (at every daemon start,
+together with the removal of stale temporary files) and on `Rescan`; the
+daemon calls `RescanAll` every 24 h. Rescan does not stop uploads: it
+reads the ledger's generation (bumped by every commit and removal),
+walks, and replaces the count with the walk's result only if the
+generation is unchanged; otherwise it walks again, up to 3 times, then
+returns `ErrBusy` and leaves the count alone. The daemon retries a busy
+repository every 10 minutes until the next daily round. So the count is
+exact after every successful rescan, and between rescans it can drift
+only through rare error paths (a rename that succeeded followed by a
+failing directory sync, two concurrent uploads of the same object) or
+files changed by hand.
+
+**Logging.** rest-server logs through the standard `log` package
+(repository creation, internal errors), with file paths that contain the
+local pairing ID and object IDs, neither of which is a secret (§0.5).
+`bwfd` routes the standard logger into its slog handler
+(`slog.SetDefault`).
+
+### 17.3 Local forwarder (`internal/forwarder`)
+
+```go
+package forwarder
+
+const DialTimeout = 10 * time.Second
+
+type Config struct {
+    Listen netip.AddrPort                             // bind address and the pairing's forwarder_port
+    Dial   func(ctx context.Context) (net.Conn, error) // [partner tunnel address]:8000 through the netstack
+    Ready  func() bool                                 // the tunnel to the partner is up
+    DialTimeout time.Duration                          // 0 means DialTimeout
+    Logger *slog.Logger
+}
+func Listen(cfg Config) (*Forwarder, error)
+func (f *Forwarder) Addr() netip.AddrPort
+func (f *Forwarder) Close() error // stops listening, closes every spliced connection, waits
+```
+
+Each accepted local connection is dialled through the netstack and spliced
+in both directions (half-close passed on). An error in one direction does
+not cut the other off at once: the other direction gets up to 2 s to pass
+on what has already arrived (the receiving side is then half-closed), and
+both connections are closed after that. This is what lets a 507 that the
+storage service sends before reading an oversized upload, and then resets
+the connection, reach restic (round-1 integration finding; regression test
+`TestStorageEarlyAnswerReachesClient`). The storage service's tracked
+connections pass `CloseWrite` through, so net/http's half-close-and-pause
+before such a reset works inside the netstack too. When a connection
+cannot be dialled at all, the
+forwarder answers the local client itself with a complete HTTP response,
+so that restic prints a clear reason and gives up the attempt at once:
+
+| Case | Status line |
+|---|---|
+| `Ready()` is false (no handshake within the 180 s window) | `HTTP/1.1 503 bwf tunnel to partner is down` (no dial is attempted) |
+| the dial fails or takes longer than `DialTimeout` | `HTTP/1.1 503 bwf cannot reach the partner's storage` |
+
+The forwarder waits (up to 2 s) for the request header before it answers,
+because an HTTP client discards an answer that arrives before its
+request. The body is one plain-text sentence, `Connection: close`. restic prints,
+for example, `Stat(<config/>) returned error, retrying after 1.25s:
+unexpected HTTP response (503): 503 bwf tunnel to partner is down`, and
+keeps retrying with backoff (measured). A connection already spliced when
+the tunnel goes down is not cut by the forwarder; restic's own stuck-request
+timeout handles it.
+
+**Daemon wiring.** Every pairing manager runs its forwarder, and its
+repository on this box (`storageLoop`), for as long as the manager runs
+(`startManager`/`stopManager`, so also on removal and on a crossed-invite
+replacement). `storageLoop` calls `Service.Add` in the manager's own
+goroutine, so a slow first walk of one repository holds up neither the
+other pairings nor shutdown; it removes the repository when the manager
+stops, before `stopManager` returns. If `Add` fails (disk full, directory
+not readable), the error is shown as `Partner.StorageError`, logged at
+Warn and recorded as an event of kind `storage` once, and `Add` is retried
+after 30 s, doubling to at most 10 min; meanwhile the partner's
+connections to port 8000 are closed unanswered. For the forwarder:
+
+- address: `settings.forwarder_bind` and the pairing's `forwarder_port`;
+- `Ready`: the manager's tunnel judgement (`tunnelUp`, §12.5);
+- a listen failure (port taken by another program) is not fatal: it is
+  logged at Warn once, recorded as an event of kind `forwarder`, shown as
+  `Partner.ForwarderError`, and retried every 30 s;
+- `PUT /v1/settings` with a changed `forwarder_bind` re-binds every
+  forwarder at once (no restart).
+
+Tests that run several boxes on one host give each box its own loopback
+bind (`127.0.0.<n>`, `bwf settings --forwarder-bind`), because every
+state file allocates ports from 8431.
+
+### 17.4 State
+
+No schema change: schema v1 already has `settings.forwarder_bind` and
+`pairings[].forwarder_port` (§9.2: allocated when the pairing is stored,
+the smallest free port ≥ 8431, never changed). `quota_offered_bytes` is
+the storage quota. The append-only toggle and the used bytes are not
+stored. M7's prune window and grace fields will be schema v2.
+
+### 17.5 Local API and CLI
+
+`Partner` (§11.3) gains, and changes the meaning of:
+
+```go
+Forwarder         string `json:"forwarder"`           // "127.0.0.1:8431": bind setting and forwarder_port
+RepoURL           string `json:"repo_url"`            // "rest:http://127.0.0.1:8431/"; see below
+ForwarderError    string `json:"forwarder_error,omitempty"` // the forwarder could not listen
+StorageUsedBytes  uint64 `json:"storage_used_bytes"`  // what the partner's files count against its quota (4 KiB units)
+StorageAppendOnly bool   `json:"storage_append_only"` // this box's policy for the partner's repository
+StorageError      string `json:"storage_error,omitempty"` // the partner's repository cannot be served (retried)
+```
+
+`repo_url` is `rest:http://<bind>:<port>/` with IPv6 in brackets. When the
+bind is the unspecified address (`0.0.0.0` or `::`), the URL uses
+`127.0.0.1` or `[::1]` (a wildcard is not an address a client can use;
+other machines on the LAN use the box's LAN address).
+
+**How a test or user gets the forwarder URL for a partner:**
+`GET /v1/partners/{ref}` or `GET /v1/status` → `repo_url`
+(`localapi.Client.Partner`, `Client.Status`), `bwf status --json`
+(`partners[].repo_url`), or `bwf partner REF`, which prints the URL and the
+`restic -r <url> init` / `backup` commands.
+
+CLI: `bwf status` shows a `REPOSITORY` column (the `repo_url`) and a
+`STORED HERE` column (`storage_used_bytes` of `quota_offered_bytes`), then
+`<name>: forwarder: <forwarder_error>` for a forwarder that cannot listen,
+and `<name>: storage here: <storage_error>` for a repository that cannot be
+served. `bwf partner REF` adds `stored here`, `append-only` and `forwarder`
+lines, and `storage problem` and `forwarder problem` lines when set.
+`bwf settings --forwarder-bind IP` with an address that is not loopback
+prints a warning that anyone on the LAN who can reach that address can
+write encrypted data into the partners' quotas (the web UI warning is M6).
+
+No new `bwfd` flags or environment variables.
+
+### 17.6 Tests
+
+Tests find restic through `BWF_RESTIC` (a path), then `PATH`, and skip
+with a message saying how to get it when it is missing. On the dev host it
+is at `.cache/restic/restic` (official 0.18.0 `linux_amd64` release,
+checked against the release `SHA256SUMS`; `.cache/` is git-ignored). The
+VM lab boxes have restic 0.18.0 installed.
+
+Unit tests (`internal/storage`, `internal/forwarder`, `internal/daemon`,
+`internal/state`): per-source routing; unknown source refused at accept
+and with 403; two partners cannot see each other's repositories; delete
+rejected while append-only and allowed after `SetAppendOnly(false)`;
+locks deletable while append-only; write over quota rejected with 507;
+missing `Content-Length` rejected; accounting after writes, failed writes
+and deletes, and rescan drift correction; tiny files charged a whole unit
+and the file allowance; concurrent config deletes counted once;
+concurrent uploads near the quota get only 200 or 507; an interrupted
+config upload leaves nothing; rescans racing uploads and deletes stay
+exact (and a raced walk is discarded); a stalled upload frees its slot and
+reservation, and a keep-alive connection works after an upload; a
+repository that cannot be added is reported and retried; forwarder
+splice, 503 when not ready and when the dial fails, close; forwarder port
+stability across a restart and an M3-era v1 state file loading unchanged.
+
+End-to-end (`test/e2e/storage_*`): restic round trip both ways at once;
+append-only and quota with restic and raw requests, also after a restart of
+the storing box; forwarder URL stability across a restart with two
+partners and fail-fast with the partner down; isolation: hand-made paths
+and SHA-256-named writes aimed at other partners' repositories (each with
+a control write that succeeds in the caller's own), closed ports, and a
+hostile partner built from wireguard-go whose AllowedIPs are `::/0` (other
+partners' addresses are not forwarded) and whose source address is another
+partner's (dropped by WireGuard).

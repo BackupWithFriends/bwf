@@ -1,6 +1,6 @@
 # Backup With Friends: protocol description
 
-Status: first version, written alongside milestones M1 to M3. It describes
+Status: first version, written alongside milestones M1 to M4. It describes
 protocol version 1 of every part. The engineering contract with exact Go
 APIs is `docs/dev/contracts.md`. Where the two differ, the contract is
 authoritative until this document is corrected.
@@ -348,7 +348,9 @@ their new addresses, read each other's blobs every 2 seconds for 90
 seconds (then every 30 seconds, and every 5 minutes after an hour), and
 punch again.
 
-## 9. Control API inside the tunnel
+## 9. Services inside the tunnel
+
+### 9.1 Control API (port 8001)
 
 `POST http://[partner tunnel address]:8001/v1/hello`:
 
@@ -362,6 +364,51 @@ response: {"control_version":1,"control_versions":[1],"software":"bwf/0.1.0"}
 - The caller is identified by its tunnel source address, which WireGuard
   ties to the partner's key. No passwords are used inside the tunnel.
 - `GET /v1/status` and `POST /v1/unpair` come in later milestones.
+
+### 9.2 Storage (port 8000)
+
+`http://[box tunnel address]:8000/` speaks the restic REST backend
+protocol (version 1 and 2 listings), implemented by rest-server v0.15.0's
+`repo` package. Each partner has one repository on the box, in
+`<data>/repos/<pairing_id>/`.
+
+- **Who is calling.** The box looks only at the TCP source address. It
+  is the partner's derived address, because WireGuard delivers a packet
+  only if its source is in the sending peer's allowed addresses, and each
+  peer has exactly its own `/128`. A connection from any other address is
+  closed before anything is read. The URL path never names a directory,
+  so a partner cannot reach another partner's repository; `/`, `/config`,
+  `/data/<id>` and so on always mean the caller's own repository.
+- **Append-only.** Deletes are refused with `403`, except of lock files,
+  which restic removes after every operation. A later prune window (M7)
+  lifts this for a limited time.
+- **Quota.** Every upload must declare its size (`411` otherwise). It is
+  accepted only if it fits in the space the box offered the partner;
+  otherwise the answer is `507 Insufficient Storage` before anything is
+  written, which restic reports as a full repository. Each stored file
+  counts as its size rounded up to whole 4 KiB blocks, at least one
+  block, because that is what it costs on disk. A partner may also keep
+  at most max(100 000, quota / 64 KiB) files, so that it cannot use up
+  the box's inodes. The config file is at most 64 KiB (`413`).
+- **Uploads that stall.** An upload body that sends nothing for 2 minutes
+  is abandoned and its connection closed. Each partner may have at most
+  32 connections open.
+- **Objects are checked.** Every object is stored under the SHA-256 of
+  its contents, and an upload whose body does not match its name is
+  refused (`400`). A config is never replaced (`403`).
+
+### 9.3 Local forwarder
+
+Each box runs, per partner, a plain TCP forwarder on
+`<forwarder bind>:<port>` (default bind `127.0.0.1`, ports from 8431,
+fixed per pairing). Each local connection is relayed to the partner's
+storage port through the tunnel, so the restic repository URL is
+`rest:http://<bind>:<port>/`. There is no authentication on the forwarder:
+whoever can connect to it can write (encrypted) data into this box's quota
+on the partner, which is why it binds to loopback by default. When the
+tunnel is down the forwarder answers `503` with a sentence saying so, and
+when the partner cannot be reached within 10 seconds it answers `503`
+too, instead of hanging.
 
 ## 10. Rendezvous HTTP API
 
@@ -504,6 +551,19 @@ consequences are:
   partner's own published addresses are unaffected. The operator can
   refuse service anyway; this adds the ability to misdirect handshakes
   and diagnostics, not to read or join anything.
+- **A partner's reach.** Inside the tunnel a partner reaches only ports
+  8000 and 8001 of this box. The box's network stack does not forward, so
+  packets a modified partner sends to another partner's tunnel address
+  through this box go nowhere, and a packet whose source address is not
+  the sender's own `/128` is dropped by WireGuard. A test sends both from
+  a partner whose WireGuard routes every address to the box.
+- **Storage abuse.** A partner can fill the quota it was offered and no
+  more, counted in 4 KiB blocks per file and capped in number of files,
+  so tiny files cannot use more disk or inodes than the quota allows. It
+  cannot delete or overwrite stored objects while append-only. It can
+  hold at most 32 connections, and an upload that stalls for 2 minutes is
+  dropped. It can read back only its own repository, which restic
+  encrypts.
 - **Hostile display names.** Display names with control characters or
   bidirectional-override characters are rejected, so a partner cannot
   inject terminal escape sequences or spoof text in the UI.
