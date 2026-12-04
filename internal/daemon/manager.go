@@ -70,8 +70,8 @@ type manager struct {
 	// partner; nil until the first install, and reset when the tunnel goes
 	// down so that the next fetch installs again.
 	installed []netip.AddrPort
-	// confirmed is the last endpoint seen while the tunnel was up; it goes
-	// first in the next install (contracts §13.3).
+	// confirmed is the last endpoint seen while the tunnel was up; it
+	// heads its address family in the next install (contracts §13.3).
 	confirmed netip.AddrPort
 	// rejecting is set while the partner's slot holds a blob we reject
 	// (one that fails to open, or a replay). Only the first rejection of
@@ -1000,7 +1000,8 @@ func (m *manager) hello(ctx context.Context) error {
 
 // waitTunnelDown returns when the tunnel goes down (no handshake within
 // TunnelUpWindow) or ctx ends. While the tunnel is up it remembers the
-// partner's endpoint, which goes first in the next install.
+// partner's endpoint, which heads its address family in the next install
+// (candidateSet).
 //
 // It looks first after UpPoll, never at once: the check that just ended
 // with a successful hello is proof enough that the tunnel is up now. So
