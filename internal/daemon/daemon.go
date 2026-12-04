@@ -168,6 +168,7 @@ type Daemon struct {
 	now             func() time.Time
 	net             *netState
 	events          eventLog
+	alerts          *alertState // alert delivery state (alerts.go)
 	// upWindowNow, if positive, replaces the up window while the daemon
 	// runs; set only by tests in this package (see testHooks.upWindow).
 	upWindowNow atomic.Int64
@@ -219,6 +220,7 @@ func New(cfg Config) (*Daemon, error) {
 		timing:          DefaultTiming(),
 		now:             cfg.Now,
 		net:             newNetState(),
+		alerts:          newAlertState(),
 		clients:         make(map[string]*rendezvous.Client),
 		invites:         make(map[string]*inviteWorker),
 		outcomes:        make(map[string]inviteOutcome),
@@ -368,6 +370,14 @@ func (d *Daemon) Run(ctx context.Context) (err error) {
 		}
 	}
 
+	// Storage for the partners (contracts §17.2): the only other port a
+	// partner can reach. Repositories are added as the managers start.
+	// Started before the control server, whose GET /v1/status reads it.
+	if err := d.startStorage(); err != nil {
+		return err
+	}
+	defer d.storage.Close()
+
 	ctrlLn, err := tun.Net().ListenTCPAddrPort(netip.AddrPortFrom(tun.Address(), control.Port))
 	if err != nil {
 		return fmt.Errorf("cannot listen for the control API inside the tunnel: %w", err)
@@ -378,6 +388,7 @@ func (d *Daemon) Run(ctx context.Context) (err error) {
 			Versions: d.controlVersions,
 			Identify: d.identifyPartner,
 			OnHello:  d.onHello,
+			Status:   d.controlStatus,
 			Logger:   d.log,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
@@ -387,13 +398,6 @@ func (d *Daemon) Run(ctx context.Context) (err error) {
 	}
 	go ctrlSrv.Serve(ctrlLn)
 	defer ctrlSrv.Close()
-
-	// Storage for the partners (contracts §17.2): the only other port a
-	// partner can reach. Repositories are added as the managers start.
-	if err := d.startStorage(); err != nil {
-		return err
-	}
-	defer d.storage.Close()
 
 	apiLn, err := listenSocket(d.socketPath)
 	if err != nil {
@@ -433,6 +437,10 @@ func (d *Daemon) Run(ctx context.Context) (err error) {
 	d.resumeInvites(runCtx, st)
 	d.spawn(func() { d.inviteSweepLoop(runCtx) })
 	d.spawn(func() { d.storageRescanLoop(runCtx) })
+	d.spawn(func() { d.alertLoop(runCtx) })
+	for _, kind := range alertDests {
+		d.spawn(func() { d.deliveryLoop(runCtx, kind) })
+	}
 	for _, p := range st.Pairings {
 		if p.Setup != nil {
 			d.startSetupRetry(p)

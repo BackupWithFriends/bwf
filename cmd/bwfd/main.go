@@ -17,7 +17,10 @@
 // For tests only, BWF_TEST_FAST_TIMERS=1 runs the connection schedule
 // about ten times faster (daemon.FastTiming: echo probes every 2.5 s
 // while a tunnel is down, partner fetches every 3 s, a 15 s connectivity
-// check, republishing every minute). It has no flag, so that it does not
+// check, republishing every minute; partner status every minute, alert
+// checks every 5 s and alert retries from 3 s). The liveness ping keeps its
+// production values (25 s, 3 misses), so that the network simulation and
+// the VM lab measure the real recovery time. It has no flag, so that it does not
 // show up in --help, and bwfd logs a warning when it is on. Production
 // boxes must not set it: it multiplies the load on the rendezvous.
 //

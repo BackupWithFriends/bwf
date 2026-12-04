@@ -98,6 +98,40 @@ type manager struct {
 	// storageErr is why the partner's repository on this box cannot be
 	// served; "" while it is (storage.go).
 	storageErr string
+
+	// liveDown is set when the liveness ping ended the connected state
+	// (liveness.go): "liveness" (unanswered pings: tunnelUp is false while
+	// it is set) or "version" (the partner answered with a version
+	// mismatch: the tunnel itself works, so tunnelUp is unaffected and only
+	// the connectivity check runs again). The next successful hello of the
+	// connectivity check clears it. liveDownCh wakes waitTunnelDown.
+	liveDown   string
+	liveDownCh chan struct{}
+	// liveDownAt is when the liveness mark was set (monotonic clock).
+	// While the mark is set, a handshake newer than this proves that the
+	// path works again, and apply installs nothing over it (pathWorks).
+	liveDownAt time.Time
+	// partnerSoftware mirrors the pairing's partner_software, so that the
+	// control API's hello handler can compare without the state store
+	// (onHello).
+	partnerSoftware string
+	// lastReply is when the partner last answered a control call (wall
+	// clock, for the status and the "unreachable" alert), and
+	// controlVersion the version the last hello agreed.
+	lastReply      time.Time
+	controlVersion int
+	// versionErr is the last control API version mismatch, "" if none;
+	// it is reported once per distinct message (event version_mismatch).
+	versionErr string
+	// firstCheckDone is set once the manager's first connectivity check
+	// has connected or given up; until then the "unreachable" alert is
+	// unknown (a restarted box is still reconnecting).
+	firstCheckDone bool
+	// report is the partner's last GET /v1/status answer (health.go),
+	// fetched at reportAt; reportErr is why the last fetch failed.
+	report    *control.StatusResponse
+	reportAt  time.Time
+	reportErr string
 }
 
 // startManager starts (or restarts) the manager for a pairing.
@@ -131,6 +165,9 @@ func (d *Daemon) startManager(p state.Pairing) {
 		rebind:    make(chan struct{}, 1),
 		checking:  true, // the check starts at once
 		hs:        newHandshakeClock(time.Now()),
+
+		liveDownCh:      make(chan struct{}, 1),
+		partnerSoftware: p.PartnerSoftware,
 	}
 
 	d.mu.Lock()
@@ -196,29 +233,59 @@ func (d *Daemon) identifyPartner(remote netip.Addr) (string, bool) {
 }
 
 // onHello records the partner's software string after it said hello to us.
+//
+// The partner's liveness ping is a hello (liveness.go), so the answer must
+// never wait for the state store: a state write in progress (an fsync
+// stuck behind heavy disk writeback on a small box) would otherwise delay
+// every answer, and three delayed answers in a row make the partner
+// declare a working tunnel down. So the string is compared with the
+// manager's in-memory copy, and only a real change is written, by a
+// separate goroutine, after the answer has gone out.
 func (d *Daemon) onHello(id string, req control.HelloRequest, _ int) {
-	err := d.store.Update(func(s *state.State) error {
-		p, ok := s.Pairing(id)
-		if !ok || p.PartnerSoftware == req.Software {
+	m := d.managerFor(id)
+	if m == nil {
+		return // the pairing is being removed
+	}
+	m.mu.Lock()
+	same := m.partnerSoftware == req.Software
+	m.partnerSoftware = req.Software
+	m.mu.Unlock()
+	if same {
+		return
+	}
+	d.spawn(func() { m.saveSoftware() })
+}
+
+// saveSoftware writes the manager's in-memory copy of the partner's
+// software string to the state. It reads the copy inside the update, so
+// when several saves race, the last one to run writes the latest value.
+func (m *manager) saveSoftware() {
+	err := m.d.store.Update(func(s *state.State) error {
+		p, ok := s.Pairing(m.id)
+		m.mu.Lock()
+		sw := m.partnerSoftware
+		m.mu.Unlock()
+		if !ok || sw == "" || p.PartnerSoftware == sw {
 			return errNoChange
 		}
-		p.PartnerSoftware = req.Software
+		p.PartnerSoftware = sw
 		return nil
 	})
 	if err != nil && !errors.Is(err, errNoChange) {
-		d.log.Warn("could not record the partner's software version", "err", err)
+		m.d.log.Warn("could not record the partner's software version", "partner", m.partnerName(), "err", err)
 	}
 }
 
 // errNoChange aborts a store.Update that has nothing to write.
 var errNoChange = errors.New("no change")
 
-// run starts the manager's four loops and waits for them: publishing,
-// fetching, the connectivity check, and the restic forwarder.
+// run starts the manager's loops and waits for them: storage, publishing,
+// fetching, the connectivity check, the restic forwarder, the liveness ping
+// and the partner status poll.
 func (m *manager) run(ctx context.Context) {
 	defer close(m.done)
 	var wg sync.WaitGroup
-	wg.Add(5)
+	wg.Add(7)
 	// The partner's repository on this box, routed by the partner's
 	// tunnel address (contracts §17.2); measuring it can take a while, so
 	// it does not hold up the other loops or other pairings.
@@ -227,6 +294,8 @@ func (m *manager) run(ctx context.Context) {
 	go func() { defer wg.Done(); m.fetchLoop(ctx) }()
 	go func() { defer wg.Done(); m.checkLoop(ctx) }()
 	go func() { defer wg.Done(); m.forwardLoop(ctx) }()
+	go func() { defer wg.Done(); m.livenessLoop(ctx) }()
+	go func() { defer wg.Done(); m.statusLoop(ctx) }()
 	wg.Wait()
 }
 
@@ -408,7 +477,8 @@ func (d *Daemon) localCandidates() []pairing.Candidate {
 // ---- Fetching the partner's blob and installing its addresses
 
 // tunnelUp reports whether the partner completed a handshake within
-// TunnelUpWindow, measured on the monotonic clock (handshake.go), and
+// TunnelUpWindow, measured on the monotonic clock (handshake.go), and the
+// liveness ping has not declared the tunnel down (liveness.go). It also
 // returns the peer's stats.
 func (m *manager) tunnelUp() (bool, tunnel.PeerStats) {
 	now := time.Now() // before the read: see handshakeClock.observe
@@ -417,7 +487,10 @@ func (m *manager) tunnelUp() (bool, tunnel.PeerStats) {
 		return false, st
 	}
 	age, ok := m.hs.observe(st.LastHandshake, now)
-	return ok && age < m.d.upWindow(), st
+	m.mu.Lock()
+	liveDown := m.liveDown == downByLiveness
+	m.mu.Unlock()
+	return ok && age < m.d.upWindow() && !liveDown, st
 }
 
 // fetchLoop fetches the partner's blob while the tunnel is down: every 2 s
@@ -642,9 +715,11 @@ func (m *manager) hasInstalled() bool {
 // apply installs the partner's addresses, only while the tunnel is down
 // and only when the set changed (contracts §12.5, §13.3). While the tunnel
 // is up, WireGuard roaming already follows the partner, and overwriting a
-// working endpoint would make it send to every candidate again.
+// working endpoint would make it send to every candidate again. "Up" here
+// is pathWorks, not tunnelUp: after the liveness ping declared the tunnel
+// down, a newer handshake already proves the path works (liveness.go).
 func (m *manager) apply(ctx context.Context, cands []pairing.Candidate) {
-	if up, _ := m.tunnelUp(); up {
+	if m.pathWorks() {
 		return
 	}
 	m.mu.Lock()
@@ -677,7 +752,7 @@ func (m *manager) apply(ctx context.Context, cands []pairing.Candidate) {
 		if !sleep(ctx, m.d.timing.FirstInstallYield) {
 			return
 		}
-		if up, _ := m.tunnelUp(); up {
+		if m.pathWorks() {
 			return
 		}
 	}
@@ -881,8 +956,34 @@ func (m *manager) checkLoop(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		m.mu.Lock()
+		reason := m.liveDown
+		m.mu.Unlock()
+		if reason == downByVersion {
+			// The partner now answers with a control API version this box
+			// does not speak (it was replaced by an incompatible bwf). The
+			// tunnel works, so the network down-path (refetch, addresses
+			// installed again, discovery) would only add rendezvous and
+			// handshake traffic: run the connectivity check again, which
+			// reports the mismatch and retries it hourly (§18.6), exactly
+			// as when the mismatch is found at start.
+			m.d.log.Info("the partner answered with an incompatible control API version; checking again", "partner", m.partnerName())
+			m.d.event(evDisconnected, m.id, m.partnerName(), "The partner answered with an incompatible control API version; the boxes cannot talk until one is updated.")
+			m.persistLastSeen()
+			m.mu.Lock()
+			m.helloOK = false
+			m.checking = true
+			m.mu.Unlock()
+			continue
+		}
 		m.d.log.Info("the tunnel to the partner is down; reconnecting", "partner", m.partnerName())
-		m.d.event(evDisconnected, m.id, m.partnerName(), "No handshake for %d seconds: the tunnel is down; reconnecting.", int(m.d.upWindow()/time.Second))
+		switch reason {
+		case downByLiveness:
+			m.d.event(evDisconnected, m.id, m.partnerName(), "No answer from the partner to %d liveness checks in a row: the tunnel is down; reconnecting.", m.d.timing.LivenessMisses)
+		default:
+			m.d.event(evDisconnected, m.id, m.partnerName(), "No handshake for %d seconds: the tunnel is down; reconnecting.", int(m.d.upWindow()/time.Second))
+		}
+		m.persistLastSeen()
 		m.mu.Lock()
 		m.helloOK = false
 		m.checking = true
@@ -916,6 +1017,7 @@ func (m *manager) runCheck(ctx context.Context) {
 	gaveUp := false
 	m.setChecking(true)
 	defer m.setChecking(false)
+	defer m.setFirstCheckDone()
 	for {
 		// Without any address for the partner, a hello would only make
 		// WireGuard waste its next handshake initiation (see addPeer).
@@ -933,11 +1035,17 @@ func (m *manager) runCheck(ctx context.Context) {
 		switch {
 		case errors.As(err, &ve):
 			m.setChecking(false)
+			m.setFirstCheckDone()
 			m.setLastError(err.Error())
-			m.d.log.Error("cannot talk to the partner", "partner", m.partnerName(), "err", err)
+			if m.setVersionError(err.Error()) {
+				// Once per run and message (contracts §18.6), not hourly.
+				m.d.log.Error("cannot talk to the partner", "partner", m.partnerName(), "err", err)
+				m.d.event(evVersion, m.id, m.partnerName(), "%v.", err)
+			}
 			wait = versionRetryInterval
 		case time.Since(start) >= t.ConnectCheck:
 			m.setChecking(false)
+			m.setFirstCheckDone()
 			msg := m.notConnectedMessage()
 			m.setLastError(msg)
 			if !gaveUp {
@@ -985,6 +1093,9 @@ func (m *manager) hello(ctx context.Context) error {
 			p.PartnerSoftware = resp.Software
 			changed = true
 		}
+		m.mu.Lock()
+		m.partnerSoftware = resp.Software // the copy onHello compares with
+		m.mu.Unlock()
 		if !changed {
 			return errNoChange
 		}
@@ -994,6 +1105,11 @@ func (m *manager) hello(ctx context.Context) error {
 		return fmt.Errorf("record the hello: %w", err)
 	}
 
+	m.recordReply(resp.ControlVersion)
+	m.mu.Lock()
+	m.liveDown = "" // the tunnel works again (liveness.go)
+	m.versionErr = ""
+	m.mu.Unlock()
 	_, st := m.tunnelUp()
 	m.mu.Lock()
 	wasOK := m.helloOK
@@ -1026,9 +1142,25 @@ func (m *manager) hello(ctx context.Context) error {
 // whatever the up test says, checkLoop cannot go round faster than once
 // per UpPoll (a guard against tight loops; the handshake tracker already
 // makes the test immune to clock steps).
+//
+// The liveness ping (liveness.go) wakes it at once when it declares the
+// tunnel down, or when the partner answered with a version mismatch (then
+// it returns although the tunnel is up: the check must run again).
 func (m *manager) waitTunnelDown(ctx context.Context) {
 	for {
-		if !sleep(ctx, m.d.timing.UpPoll) {
+		t := time.NewTimer(m.d.timing.UpPoll)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return
+		case <-t.C:
+		case <-m.liveDownCh:
+			t.Stop()
+		}
+		m.mu.Lock()
+		recheck := m.liveDown == downByVersion
+		m.mu.Unlock()
+		if recheck {
 			return
 		}
 		up, st := m.tunnelUp()
@@ -1053,6 +1185,26 @@ func (m *manager) isChecking() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.checking
+}
+
+// setFirstCheckDone records that the first connectivity check has
+// connected or given up.
+func (m *manager) setFirstCheckDone() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.firstCheckDone = true
+}
+
+// setVersionError records a control API version mismatch and reports
+// whether its message is new (to be logged and recorded as an event).
+func (m *manager) setVersionError(msg string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.versionErr == msg {
+		return false
+	}
+	m.versionErr = msg
+	return true
 }
 
 func (m *manager) setLastError(s string) {

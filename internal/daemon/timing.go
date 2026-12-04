@@ -75,6 +75,30 @@ type Timing struct {
 	// fetch in step, and the yield must put the larger key's install
 	// between two of the smaller key's fetches, not on one of them.
 	FirstInstallYield time.Duration
+
+	// Liveness ping (contracts §18.2, approved after M3): while a partner
+	// is connected, its control API is called every LivenessInterval
+	// (with jitter), each call bounded by LivenessTimeout; LivenessMisses
+	// unanswered calls in a row declare the tunnel down. FastTiming keeps
+	// the production values, so that the network simulation and the VM
+	// lab measure the production recovery time.
+	LivenessInterval time.Duration
+	LivenessTimeout  time.Duration
+	LivenessMisses   int
+
+	// StatusPoll is how often the partner's GET /v1/status is fetched
+	// while connected (also right after connecting), and StatusStale the
+	// age after which the cached report is shown as stale (contracts
+	// §18.3).
+	StatusPoll  time.Duration
+	StatusStale time.Duration
+
+	// AlertCheck is how often the alert conditions are evaluated;
+	// AlertRetry is the first wait after a failed delivery, doubling up to
+	// AlertRetryMax (contracts §18.5).
+	AlertCheck    time.Duration
+	AlertRetry    time.Duration
+	AlertRetryMax time.Duration
 }
 
 // DefaultTiming is the production schedule.
@@ -97,6 +121,14 @@ func DefaultTiming() Timing {
 		ProbeUp:             30 * time.Minute,
 		ProbeFailed:         5 * time.Minute,
 		FirstInstallYield:   time.Second,
+		LivenessInterval:    25 * time.Second,
+		LivenessTimeout:     10 * time.Second,
+		LivenessMisses:      3,
+		StatusPoll:          5 * time.Minute,
+		StatusStale:         15 * time.Minute,
+		AlertCheck:          time.Minute,
+		AlertRetry:          30 * time.Second,
+		AlertRetryMax:       time.Hour,
 	}
 }
 
@@ -122,6 +154,12 @@ func FastTiming() Timing {
 	t.ProbeDown = 2500 * time.Millisecond
 	t.ProbeUp = 3 * time.Minute
 	t.ProbeFailed = 30 * time.Second
+	// The liveness values stay at production (see Timing).
+	t.StatusPoll = time.Minute
+	t.StatusStale = 3 * time.Minute
+	t.AlertCheck = 5 * time.Second
+	t.AlertRetry = 3 * time.Second
+	t.AlertRetryMax = time.Minute
 	return t
 }
 
@@ -151,6 +189,16 @@ func (t Timing) withDefaults() Timing {
 	fill(&t.ProbeUp, d.ProbeUp)
 	fill(&t.ProbeFailed, d.ProbeFailed)
 	fill(&t.FirstInstallYield, d.FirstInstallYield)
+	fill(&t.LivenessInterval, d.LivenessInterval)
+	fill(&t.LivenessTimeout, d.LivenessTimeout)
+	if t.LivenessMisses <= 0 {
+		t.LivenessMisses = d.LivenessMisses
+	}
+	fill(&t.StatusPoll, d.StatusPoll)
+	fill(&t.StatusStale, d.StatusStale)
+	fill(&t.AlertCheck, d.AlertCheck)
+	fill(&t.AlertRetry, d.AlertRetry)
+	fill(&t.AlertRetryMax, d.AlertRetryMax)
 	return t
 }
 

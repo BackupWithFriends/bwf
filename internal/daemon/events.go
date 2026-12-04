@@ -14,18 +14,21 @@ const maxEvents = 200
 
 // Event kinds. They are part of the local API (localapi.Event.Kind).
 const (
-	evStarted       = "started"        // the daemon started
-	evRendezvous    = "rendezvous"     // the rendezvous became usable, or stopped being usable
-	evNetwork       = "network"        // the network classification changed
-	evAddress       = "address"        // this box's observed public addresses changed
-	evPublishFailed = "publish_failed" // publishing our addresses failed (first failure of a run)
-	evInstalled     = "installed"      // the partner's addresses were given to WireGuard
-	evConnected     = "connected"      // tunnel up and hello answered
-	evDisconnected  = "disconnected"   // no handshake within TunnelUpWindow
-	evNotConnected  = "not_connected"  // the connectivity check gave up; Message says why
-	evBlobRejected  = "blob_rejected"  // a partner blob failed to open or was a replay
-	evForwarder     = "forwarder"      // a pairing's restic forwarder cannot listen
-	evStorage       = "storage"        // a partner's repository on this box cannot be served
+	evStarted       = "started"          // the daemon started
+	evRendezvous    = "rendezvous"       // the rendezvous became usable, or stopped being usable
+	evNetwork       = "network"          // the network classification changed
+	evAddress       = "address"          // this box's observed public addresses changed
+	evPublishFailed = "publish_failed"   // publishing our addresses failed (first failure of a run)
+	evInstalled     = "installed"        // the partner's addresses were given to WireGuard
+	evConnected     = "connected"        // tunnel up and hello answered
+	evDisconnected  = "disconnected"     // no handshake within TunnelUpWindow
+	evNotConnected  = "not_connected"    // the connectivity check gave up; Message says why
+	evBlobRejected  = "blob_rejected"    // a partner blob failed to open or was a replay
+	evForwarder     = "forwarder"        // a pairing's restic forwarder cannot listen
+	evStorage       = "storage"          // a partner's repository on this box cannot be served
+	evVersion       = "version_mismatch" // the partner speaks no common control API version
+	evAlert         = "alert"            // an alert condition started or cleared
+	evAlertDelivery = "alert_delivery"   // delivering alerts to a destination failed (first failure of a run)
 )
 
 // eventLog is a fixed-size ring of recent connection events. It holds

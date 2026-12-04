@@ -88,6 +88,8 @@ func (d *Daemon) apiHandler() http.Handler {
 	handle("PUT /v1/settings", d.handlePutSettings)
 	handle("GET /v1/diagnose", d.handleDiagnose)
 	handle("GET /v1/events", d.handleEvents)
+	handle("GET /v1/alerts", d.handleAlerts)
+	handle("POST /v1/alerts/test", d.handleTestAlert)
 	// Everything else: an unknown path, or a CLI of another version.
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, localapi.ErrorBody{
@@ -236,7 +238,22 @@ func settingsOf(st *state.State) localapi.Settings {
 		UDPPort:        &s.UDPPort,
 		ManualEndpoint: &s.ManualEndpoint,
 		ForwarderBind:  &s.ForwarderBind,
+		Alerts:         alertSettingsOf(s.Alerts),
 	}
+}
+
+// handleAlerts is GET /v1/alerts (contracts §18.4).
+func (d *Daemon) handleAlerts(_ http.ResponseWriter, _ *http.Request) (any, error) {
+	return d.alertList(), nil
+}
+
+// handleTestAlert is POST /v1/alerts/test (contracts §18.4).
+func (d *Daemon) handleTestAlert(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var req struct{}
+	if err := decodeBody(r, &req); err != nil {
+		return nil, err
+	}
+	return d.testAlert(r.Context())
 }
 
 // handlePutSettings sets the fields present in the request. Every value is
@@ -275,8 +292,15 @@ func (d *Daemon) handlePutSettings(_ http.ResponseWriter, r *http.Request) (any,
 		}
 		bind = ip.String()
 	}
+	if req.Alerts != nil {
+		// Checked here against the current settings so that a bad request
+		// changes nothing; applied again below, inside the update.
+		if _, err := applyAlertSettings(d.store.Get().Settings.Alerts, req.Alerts); err != nil {
+			return nil, err
+		}
+	}
 
-	var manualChanged, rvChanged, bindChanged bool
+	var manualChanged, rvChanged, bindChanged, alertsChanged bool
 	err := d.store.Update(func(s *state.State) error {
 		if req.DisplayName != nil {
 			s.DisplayName = name
@@ -296,6 +320,14 @@ func (d *Daemon) handlePutSettings(_ http.ResponseWriter, r *http.Request) (any,
 			s.Settings.ForwarderBind = bind
 			bindChanged = true
 		}
+		if req.Alerts != nil {
+			next, err := applyAlertSettings(s.Settings.Alerts, req.Alerts)
+			if err != nil {
+				return err
+			}
+			s.Settings.Alerts = next
+			alertsChanged = true
+		}
 		return nil
 	})
 	if err != nil {
@@ -310,6 +342,14 @@ func (d *Daemon) handlePutSettings(_ http.ResponseWriter, r *http.Request) (any,
 		// §17.3).
 		d.log.Info("forwarder bind address changed; the forwarders listen again", "forwarder_bind", bind)
 		d.rebindForwarders()
+	}
+	if alertsChanged {
+		// Never log the values: the webhook URL and the password are
+		// secrets.
+		d.log.Info("alert settings changed")
+		d.alerts.settingsGen.Add(1)
+		d.wakeDelivery()
+		d.wakeAlertCheck()
 	}
 	if rvChanged {
 		// Address discovery uses the new rendezvous from its next round
@@ -399,7 +439,13 @@ func (d *Daemon) diagnose(ctx context.Context) localapi.Diagnosis {
 			pd.Message = fmt.Sprintf("Connecting to %s; the connection check is still running.", p.PartnerDisplayName)
 		default:
 			if m := d.managerFor(p.ID); m != nil {
-				pd.Message = m.notConnectedMessage()
+				// A version mismatch says more than "no handshake"
+				// (contracts §18.6).
+				if _, _, verr, _ := m.healthSnapshot(); verr != "" {
+					pd.Message = verr + "."
+				} else {
+					pd.Message = m.notConnectedMessage()
+				}
 			} else {
 				pd.Message = info.LastError
 			}
@@ -501,6 +547,7 @@ func (d *Daemon) partnerInfo(st *state.State, p state.Pairing) localapi.Partner 
 			info.Connection = localapi.Connecting
 		}
 	}
+	d.healthInfo(st, p, &info)
 	return info
 }
 
