@@ -274,26 +274,42 @@ func TestSetPeerCandidatesFallback(t *testing.T) {
 	dead := listenLoopback(t)
 	cands := []netip.AddrPort{udpAddrPort(dead), live}
 
-	if err := a.SetPeerCandidates(pubB, cands); err != nil {
-		t.Fatal(err)
-	}
-	st, err := a.PeerStats(pubB)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if st.Endpoint.IsValid() || !slices.Equal(st.Candidates, cands) {
-		t.Errorf("after SetPeerCandidates Endpoint = %v, Candidates = %v; want none and %v", st.Endpoint, st.Candidates, cands)
-	}
 	// The kick: A has keepalives on, so it sends at once, to every
 	// candidate. With a live session that is a keepalive (type 4).
-	if pkt := readWithin(t, dead, 2*time.Second); pkt[0] != 4 && pkt[0] != 1 {
+	//
+	// A packet from B still in flight from the request above (a TCP ACK or
+	// FIN) settles A on B's address again when it arrives, which is
+	// correct; if it lands between the install and the kick, the kick goes
+	// to B only. So the install is tried a few times.
+	var pkt []byte
+	for attempt := 1; pkt == nil; attempt++ {
+		if err := a.SetPeerCandidates(pubB, cands); err != nil {
+			t.Fatal(err)
+		}
+		st, err := a.PeerStats(pubB)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !st.Endpoint.IsValid() && slices.Equal(st.Candidates, cands) {
+			buf := make([]byte, 2048)
+			dead.SetReadDeadline(time.Now().Add(2 * time.Second))
+			if n, err := dead.Read(buf); err == nil {
+				pkt = buf[:n]
+			}
+		}
+		if pkt == nil && attempt == 5 {
+			t.Fatalf("after 5 installs, last Endpoint = %v, Candidates = %v; want none and %v, and a packet at the dead candidate",
+				st.Endpoint, st.Candidates, cands)
+		}
+	}
+	if pkt[0] != 4 && pkt[0] != 1 {
 		t.Errorf("dead candidate got message type %d, want keepalive or initiation", pkt[0])
 	}
 
 	if got := get(t, a, b); got != "fallback" {
 		t.Fatalf("body = %q", got)
 	}
-	st, err = a.PeerStats(pubB)
+	st, err := a.PeerStats(pubB)
 	if err != nil {
 		t.Fatal(err)
 	}

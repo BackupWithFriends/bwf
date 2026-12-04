@@ -143,6 +143,7 @@ func TestClientMethods(t *testing.T) {
 	mux.Handle("GET /v1/settings", reply(Settings{DisplayName: &name}))
 	mux.Handle("PUT /v1/settings", reply(Settings{DisplayName: &name}))
 	mux.Handle("GET /v1/diagnose", reply(Diagnosis{Summary: "ok"}))
+	mux.Handle("GET /v1/events", reply(EventList{Events: []Event{{Kind: "connected", Message: "m"}}}))
 
 	c := NewClient(fakeDaemon(t, mux))
 	ctx := context.Background()
@@ -181,6 +182,9 @@ func TestClientMethods(t *testing.T) {
 	if d, err := c.Diagnose(ctx); err != nil || d.Summary != "ok" {
 		t.Fatalf("Diagnose = %+v, %v", d, err)
 	}
+	if l, err := c.Events(ctx); err != nil || len(l.Events) != 1 || l.Events[0].Kind != "connected" {
+		t.Fatalf("Events = %+v, %v", l, err)
+	}
 
 	want := []call{
 		{"GET", "/v1/status", ""},
@@ -193,6 +197,7 @@ func TestClientMethods(t *testing.T) {
 		{"GET", "/v1/settings", ""},
 		{"PUT", "/v1/settings", `{"manual_endpoint":"1.2.3.4:5"}`},
 		{"GET", "/v1/diagnose", ""},
+		{"GET", "/v1/events", ""},
 	}
 	if len(calls) != len(want) {
 		t.Fatalf("calls = %v", calls)

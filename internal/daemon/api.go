@@ -11,11 +11,13 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/bwf/bwf/internal/discovery"
 	"github.com/bwf/bwf/internal/localapi"
 	"github.com/bwf/bwf/internal/pairing"
 	"github.com/bwf/bwf/internal/rendezvous"
@@ -86,6 +88,7 @@ func (d *Daemon) apiHandler() http.Handler {
 	handle("GET /v1/settings", d.handleGetSettings)
 	handle("PUT /v1/settings", d.handlePutSettings)
 	handle("GET /v1/diagnose", d.handleDiagnose)
+	handle("GET /v1/events", d.handleEvents)
 	// Everything else: an unknown path, or a CLI of another version.
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, localapi.ErrorBody{
@@ -274,13 +277,14 @@ func (d *Daemon) handlePutSettings(_ http.ResponseWriter, r *http.Request) (any,
 		bind = ip.String()
 	}
 
-	var manualChanged bool
+	var manualChanged, rvChanged bool
 	err := d.store.Update(func(s *state.State) error {
 		if req.DisplayName != nil {
 			s.DisplayName = name
 		}
-		if req.Rendezvous != nil {
+		if req.Rendezvous != nil && s.Settings.Rendezvous != rv {
 			s.Settings.Rendezvous = rv
+			rvChanged = true
 		}
 		if req.UDPPort != nil {
 			s.Settings.UDPPort = *req.UDPPort
@@ -300,6 +304,11 @@ func (d *Daemon) handlePutSettings(_ http.ResponseWriter, r *http.Request) (any,
 	if manualChanged {
 		d.log.Info("manual endpoint changed; republishing", "manual_endpoint", manual)
 		d.republishAll()
+	}
+	if rvChanged {
+		// Address discovery uses the new rendezvous from its next round
+		// (unless --rendezvous overrides the setting for this run).
+		d.kickDiscovery()
 	}
 	return settingsOf(d.store.Get()), nil
 }
@@ -327,16 +336,22 @@ func (d *Daemon) handleDiagnose(_ http.ResponseWriter, r *http.Request) (any, er
 	return d.diagnose(r.Context()), nil
 }
 
-// diagnose is GET /v1/diagnose. In M2 it checks the rendezvous and reports
-// the configuration; M3 adds the address echo and NAT classification
-// (internal/discovery).
+func (d *Daemon) handleEvents(_ http.ResponseWriter, _ *http.Request) (any, error) {
+	return localapi.EventList{Events: d.events.list(0)}, nil
+}
+
+// diagnoseEvents is how many recent events GET /v1/diagnose includes.
+const diagnoseEvents = 20
+
+// diagnose is GET /v1/diagnose (plan §7.4). It checks the rendezvous and
+// probes its echo afresh (up to about 15 s), then reports this box's
+// network, an explanation for every partner that is not connected, and
+// the recent connection events.
 func (d *Daemon) diagnose(ctx context.Context) localapi.Diagnosis {
 	st := d.store.Get()
 	var dg localapi.Diagnosis
 	dg.UDPPort = d.tun.LocalPort()
 	dg.ManualEndpoint = st.Settings.ManualEndpoint
-	dg.IPv4.Mapping = "unknown"
-	dg.IPv6.Mapping = "unknown"
 
 	var sentences []string
 	addr, _, err := d.rendezvous()
@@ -345,30 +360,62 @@ func (d *Daemon) diagnose(ctx context.Context) localapi.Diagnosis {
 		sentences = append(sentences, "The rendezvous address is invalid: "+err.Error()+".")
 	} else {
 		dg.Rendezvous.Address = addr.String()
-		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		info, err := d.client(addr).Info(ctx)
-		cancel()
-		if err == nil {
-			err = info.CheckVersion(addr.HostPort())
-			dg.Rendezvous.APIVersions = info.APIVersions
-			dg.Rendezvous.EchoPorts = info.EchoPorts
-		}
-		if err != nil {
-			dg.Rendezvous.Error = err.Error()
-			sentences = append(sentences, fmt.Sprintf("The rendezvous %s is not usable: %v.", addr.HostPort(), err))
+		d.discoverOnce(ctx, addr, true)
+		d.net.mu.Lock()
+		info, infoErr := d.net.info, d.net.infoErr
+		d.net.mu.Unlock()
+		if infoErr != "" {
+			dg.Rendezvous.Error = infoErr
+			sentences = append(sentences, fmt.Sprintf("The rendezvous %s is not usable: %s.", addr.HostPort(), infoErr))
 		} else {
 			dg.Rendezvous.Reachable = true
+			dg.Rendezvous.APIVersions = info.APIVersions
+			dg.Rendezvous.EchoPorts = info.EchoPorts
 			sentences = append(sentences, fmt.Sprintf("The rendezvous %s is reachable.", addr.HostPort()))
 		}
 	}
-	if dg.ManualEndpoint != "" {
-		sentences = append(sentences, fmt.Sprintf("This box tells its partners to reach it at %s (manual endpoint); UDP port %d must be forwarded to this box.", dg.ManualEndpoint, dg.UDPPort))
-	} else {
-		sentences = append(sentences, "No manual endpoint is set.")
-	}
-	sentences = append(sentences, "Automatic address discovery and the NAT check are not available in this version yet (milestone M3).")
+
+	report, _, _ := d.netSnapshot()
+	dg.IPv4 = familyDiagnosis(report.IPv4)
+	dg.IPv6 = familyDiagnosis(report.IPv6)
+	dg.Network = report.Describe()
+	dg.CheckedAt = report.At
+	sentences = append(sentences, discovery.Summary(d.situation()))
 	dg.Summary = strings.Join(sentences, " ")
+
+	dg.Partners = make([]localapi.PartnerDiagnosis, 0, len(st.Pairings))
+	for _, p := range st.Pairings {
+		info := d.partnerInfo(st, p)
+		pd := localapi.PartnerDiagnosis{ID: p.ID, Name: info.Name, Connection: info.Connection, Endpoint: info.Endpoint}
+		switch info.Connection {
+		case localapi.Connected:
+		case localapi.Connecting:
+			pd.Message = fmt.Sprintf("Connecting to %s; the connection check is still running.", p.PartnerDisplayName)
+		default:
+			if m := d.managerFor(p.ID); m != nil {
+				pd.Message = m.notConnectedMessage()
+			} else {
+				pd.Message = info.LastError
+			}
+		}
+		dg.Partners = append(dg.Partners, pd)
+	}
+	dg.Events = d.events.list(diagnoseEvents)
 	return dg
+}
+
+// familyDiagnosis converts one family of a discovery report.
+func familyDiagnosis(f discovery.FamilyReport) localapi.FamilyDiagnosis {
+	fd := localapi.FamilyDiagnosis{Available: f.Available, Mapping: string(f.Mapping), Direct: f.Direct}
+	if fd.Mapping == "" {
+		fd.Mapping = string(discovery.MappingUnknown)
+	}
+	for _, o := range f.Observed {
+		if o.IsValid() && !slices.Contains(fd.Observed, o.String()) {
+			fd.Observed = append(fd.Observed, o.String())
+		}
+	}
+	return fd
 }
 
 // ---- Partners
@@ -404,11 +451,16 @@ func (d *Daemon) partnerInfo(st *state.State, p state.Pairing) localapi.Partner 
 		CreatedAt:          p.CreatedAt,
 	}
 
-	// Live state from the tunnel and the manager.
+	// Live state from the tunnel and the manager. Whether the tunnel is up
+	// is the manager's judgement (monotonic, see handshake.go); without a
+	// manager the partner is shown as disconnected anyway.
+	m := d.managerFor(p.ID)
 	var up bool
+	if m != nil {
+		up, _ = m.tunnelUp()
+	}
 	if stats, err := d.tun.PeerStats(p.PartnerPublicKey); err == nil {
 		info.LastHandshakeAt = stats.LastHandshake
-		up = !stats.LastHandshake.IsZero() && time.Since(stats.LastHandshake) < TunnelUpWindow
 		switch {
 		case stats.Endpoint.IsValid():
 			info.Endpoint = stats.Endpoint.String()
@@ -420,7 +472,7 @@ func (d *Daemon) partnerInfo(st *state.State, p state.Pairing) localapi.Partner 
 			info.Endpoint = strings.Join(strs, ",")
 		}
 	}
-	if m := d.managerFor(p.ID); m != nil {
+	if m != nil {
 		checking, helloOK, lastErr := m.snapshot()
 		info.LastError = lastErr
 		switch {

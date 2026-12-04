@@ -14,29 +14,20 @@ import (
 	"time"
 
 	"github.com/bwf/bwf/internal/control"
+	"github.com/bwf/bwf/internal/discovery"
 	"github.com/bwf/bwf/internal/pairing"
 	"github.com/bwf/bwf/internal/rendezvous"
 	"github.com/bwf/bwf/internal/state"
 	"github.com/bwf/bwf/internal/tunnel"
 )
 
-// Pairing manager intervals (contracts §12.5, plan §7.3). Variables so that
-// tests in this package can shorten them.
+// Pairing manager constants that are not part of the connection schedule
+// (the schedule is Daemon.timing, see timing.go). Variables so that tests
+// in this package can shorten them.
 var (
-	helloAttemptTimeout   = 10 * time.Second
-	helloInterval         = 5 * time.Second  // during the connectivity check
-	helloRetryInterval    = 30 * time.Second // after the check gave up
-	versionRetryInterval  = time.Hour        // after a control API version mismatch
-	fetchIntervalChecking = 2 * time.Second
-	fetchIntervalDown     = 30 * time.Second
-	fetchIntervalLongDown = 5 * time.Minute // after an hour down
-	longDownAfter         = time.Hour
-	upPollInterval        = 5 * time.Second // how often to look at the tunnel while it is up
-	publishRetryInterval  = 30 * time.Second
-	resolveTimeout        = 5 * time.Second
-	noAddressPoll         = 250 * time.Millisecond // during the check, while no partner address is known
-	firstInstallYield     = time.Second            // see apply
-	upFetchInterval       = PublishInterval        // see fetchLoop
+	versionRetryInterval = time.Hour              // after a control API version mismatch
+	resolveTimeout       = 5 * time.Second        // one DNS lookup
+	noAddressPoll        = 250 * time.Millisecond // during the check, while no partner address is known
 	// unconfirmedGiveUp: an acceptor pairing whose partner has never
 	// published an endpoint blob, and never connected, is removed this long
 	// after it was made. The inviter publishes its blob seconds after it
@@ -66,6 +57,11 @@ type manager struct {
 	republish chan struct{} // capacity 1: "our candidates changed"
 	refetch   chan struct{} // capacity 1: "fetch the partner's blob now"
 
+	// hs measures the age of the partner's last handshake on the
+	// monotonic clock (handshake.go); every "is the tunnel up" decision
+	// goes through it.
+	hs *handshakeClock
+
 	mu        sync.Mutex
 	checking  bool   // the connectivity check is in its first ConnectCheck period
 	helloOK   bool   // a hello succeeded and the tunnel has not gone down since
@@ -77,11 +73,23 @@ type manager struct {
 	// confirmed is the last endpoint seen while the tunnel was up; it goes
 	// first in the next install (contracts §13.3).
 	confirmed netip.AddrPort
-	// replayLogged remembers rejected blob counters, so each is logged once.
-	replayLogged map[uint64]bool
+	// rejecting is set while the partner's slot holds a blob we reject
+	// (one that fails to open, or a replay). Only the first rejection of
+	// such a run is logged at Warn and recorded as an event, so that
+	// garbage served on every fetch cannot flood the logs or push the real
+	// connection events out of the event ring. Cleared when a blob is
+	// accepted again.
+	rejecting bool
+	// published is the candidate list of our last successful publish, so
+	// that a republish request that changes nothing sends nothing.
+	published []pairing.Candidate
 	// keepaliveOn is whether the peer's persistent keepalive is on. The
 	// daemon adds peers with it off (Daemon.addPeer); see install.
 	keepaliveOn bool
+	// hints is what the partner's latest blob says about its network, for
+	// the "not connected" explanation. Published is false until a blob
+	// from the partner has been read in this process.
+	hints discovery.PartnerHints
 }
 
 // startManager starts (or restarts) the manager for a pairing.
@@ -101,19 +109,19 @@ func (d *Daemon) startManager(p state.Pairing) {
 	}
 	ctx, cancel := context.WithCancel(d.runCtx)
 	m := &manager{
-		d:            d,
-		id:           p.ID,
-		pub:          p.PartnerPublicKey,
-		addr:         tunnel.DeriveAddress(p.PartnerPublicKey),
-		slot:         slot,
-		keys:         pairing.DerivePairKeys(pairing.PairSecret(p.PairSecret)),
-		rv:           rv,
-		cancel:       cancel,
-		done:         make(chan struct{}),
-		republish:    make(chan struct{}, 1),
-		refetch:      make(chan struct{}, 1),
-		checking:     true, // the check starts at once
-		replayLogged: make(map[uint64]bool),
+		d:         d,
+		id:        p.ID,
+		pub:       p.PartnerPublicKey,
+		addr:      tunnel.DeriveAddress(p.PartnerPublicKey),
+		slot:      slot,
+		keys:      pairing.DerivePairKeys(pairing.PairSecret(p.PairSecret)),
+		rv:        rv,
+		cancel:    cancel,
+		done:      make(chan struct{}),
+		republish: make(chan struct{}, 1),
+		refetch:   make(chan struct{}, 1),
+		checking:  true, // the check starts at once
+		hs:        newHandshakeClock(time.Now()),
 	}
 
 	d.mu.Lock()
@@ -123,7 +131,11 @@ func (d *Daemon) startManager(p state.Pairing) {
 	if !d.spawn(func() { m.run(ctx) }) {
 		cancel()
 		close(m.done)
+		return
 	}
+	// A new manager's tunnel is down: probe the echo now and then every
+	// ProbeDown until it is up.
+	d.kickDiscovery()
 }
 
 // stopManager stops a pairing's manager, if any, and waits for it.
@@ -210,12 +222,27 @@ func (m *manager) partnerName() string {
 
 // ---- Publishing our endpoint blob
 
-// publishLoop publishes at start, every PublishInterval, and whenever our
-// candidates change. A failed publish is retried after 30 s.
+// publishLoop publishes at start, every Timing.Publish (10 min), and
+// whenever our candidates change. A failed publish is retried after
+// Timing.PublishRetry (30 s), or after the rendezvous's Retry-After if it
+// said it is overloaded. Both waits get a little random jitter, so that
+// many pairings do not hit the rendezvous in step.
+//
+// The first publish waits (at most Timing.FirstPublishWait) for the
+// daemon's first network check, so that the first blob already carries
+// the observed addresses; at daemon start the managers and the first
+// check start together. A republish request whose candidates equal the
+// last published ones is skipped: the first network check of a run
+// always asks for one, usually with nothing new.
 func (m *manager) publishLoop(ctx context.Context) {
+	if !m.d.waitFirstDiscovery(ctx, m.d.timing.FirstPublishWait) {
+		return
+	}
+	failing := false
+	onlyIfChanged := false
 	for {
-		wait := PublishInterval
-		if err := m.publish(ctx); err != nil {
+		wait := jitter(m.d.timing.Publish)
+		if err := m.publish(ctx, onlyIfChanged); err != nil {
 			if ctx.Err() != nil {
 				return
 			}
@@ -224,7 +251,13 @@ func (m *manager) publishLoop(ctx context.Context) {
 			}
 			m.d.log.Warn("could not publish this box's addresses for a partner; will retry",
 				"partner", m.partnerName(), "err", err)
-			wait = publishRetryInterval
+			if !failing {
+				m.d.event(evPublishFailed, m.id, m.partnerName(), "Could not publish this box's addresses at the rendezvous: %v.", err)
+			}
+			failing = true
+			wait = max(jitter(m.d.timing.PublishRetry), rendezvousBackoff(err))
+		} else {
+			failing = false
 		}
 		t := time.NewTimer(wait)
 		select {
@@ -232,8 +265,13 @@ func (m *manager) publishLoop(ctx context.Context) {
 			t.Stop()
 			return
 		case <-t.C:
+			// Periodic, or a retry: always publish (the periodic publish
+			// refreshes the blob's timestamp and counter).
+			onlyIfChanged = false
 		case <-m.republish:
 			t.Stop()
+			// After a failure, publish whatever the candidates are.
+			onlyIfChanged = !failing
 		}
 	}
 }
@@ -242,9 +280,28 @@ func (m *manager) publishLoop(ctx context.Context) {
 var errPairingGone = errors.New("the pairing no longer exists")
 
 // publish seals and uploads one endpoint blob (contracts §12.5): build the
-// candidates, persist the next counter, seal, PUT.
-func (m *manager) publish(ctx context.Context) error {
+// candidates, persist the next counter, seal, PUT. With onlyIfChanged it
+// does nothing when the candidates equal those of the last successful
+// publish.
+//
+// Until the daemon's network check has had an echo answer in this run, it
+// has no observed addresses. Publishing without them would make partners
+// forget where this box is (for example after a restart while the echo is
+// unreachable), so a pairing that has published before carries the
+// observed addresses of its own previous blob over (previousObserved). A
+// pairing's first blob is published in any case: the acceptor treats a
+// pairing whose partner never published as unconfirmed (contracts §12.3).
+func (m *manager) publish(ctx context.Context, onlyIfChanged bool) error {
 	cands := m.d.localCandidates()
+	if p, ok := m.d.store.Get().Pairing(m.id); ok && p.OurBlobCounter > 0 && !m.d.discoveryAnswered() {
+		cands = m.previousObserved(ctx, cands)
+	}
+	m.mu.Lock()
+	same := slices.Equal(cands, m.published)
+	m.mu.Unlock()
+	if onlyIfChanged && same {
+		return nil
+	}
 	now := m.d.now()
 	var counter uint64
 	err := m.d.store.Update(func(s *state.State) error {
@@ -270,18 +327,62 @@ func (m *manager) publish(ctx context.Context) error {
 	if err := m.rv.PutEndpoint(ctx, m.keys.PairID, rendezvous.Slot(m.slot), body); err != nil {
 		return err
 	}
+	m.mu.Lock()
+	m.published = cands
+	m.mu.Unlock()
 	m.d.log.Debug("published this box's addresses", "partner", m.partnerName(), "candidates", len(cands))
 	return nil
 }
 
+// previousObserved appends to cands the observed candidates of our own
+// last blob, read back from our slot (we hold the slot's seal key too).
+// If that blob cannot be read, cands is returned unchanged.
+func (m *manager) previousObserved(ctx context.Context, cands []pairing.Candidate) []pairing.Candidate {
+	body, err := m.rv.GetEndpoint(ctx, m.keys.PairID, rendezvous.Slot(m.slot))
+	if err != nil {
+		return cands
+	}
+	blob, err := pairing.OpenEndpointBlob(m.keys.SealKey(m.slot), m.keys.PairID, m.slot, body)
+	if err != nil {
+		return cands
+	}
+	out := slices.Clone(cands)
+	for _, c := range blob.Candidates {
+		if c.Source == pairing.SourceObserved && len(out) < pairing.MaxCandidates && !slices.Contains(out, c) {
+			out = append(out, c)
+		}
+	}
+	if len(out) > len(cands) {
+		m.d.log.Debug("no echo answer yet in this run; keeping the observed addresses of the previous blob",
+			"partner", m.partnerName(), "kept", len(out)-len(cands))
+	}
+	return out
+}
+
 // localCandidates returns the addresses this box publishes to its
-// partners. In M2 that is the manual endpoint, if set. M3 appends the
-// addresses observed by the rendezvous echo here (and calls republishAll
-// when they change); M9 appends port mappings.
+// partners (plan §7.2): the manual endpoint, if set, as the user typed it
+// (a DNS name is resolved by the partner, contracts §5.1); then the
+// addresses the rendezvous echo observed, IPv6 first (netwatch.go keeps
+// them, and republishes when they change). M9 will add port mappings.
+//
+// Never published: this box's LAN or interface addresses. They would
+// tell the partner about the inside of this network and help only when
+// both boxes share a LAN, where the router's hairpin NAT or a manual
+// endpoint with the LAN address does the job. Loopback, link-local and
+// unspecified observed addresses are dropped (discovery.Usable);
+// private and unique-local ones are kept, because when the rendezvous
+// sees them a partner can use them too (labs, company networks).
 func (d *Daemon) localCandidates() []pairing.Candidate {
 	var cands []pairing.Candidate
 	if ep := d.store.Get().Settings.ManualEndpoint; ep != "" {
 		cands = append(cands, pairing.Candidate{Addr: ep, Source: pairing.SourceManual})
+	}
+	_, _, observed := d.netSnapshot()
+	for _, ap := range observed {
+		if len(cands) == pairing.MaxCandidates {
+			break
+		}
+		cands = append(cands, pairing.Candidate{Addr: ap.String(), Source: pairing.SourceObserved})
 	}
 	return cands
 }
@@ -289,45 +390,60 @@ func (d *Daemon) localCandidates() []pairing.Candidate {
 // ---- Fetching the partner's blob and installing its addresses
 
 // tunnelUp reports whether the partner completed a handshake within
-// TunnelUpWindow, and returns the peer's stats.
+// TunnelUpWindow, measured on the monotonic clock (handshake.go), and
+// returns the peer's stats.
 func (m *manager) tunnelUp() (bool, tunnel.PeerStats) {
+	now := time.Now() // before the read: see handshakeClock.observe
 	st, err := m.d.tun.PeerStats(m.pub)
-	if err != nil || st.LastHandshake.IsZero() {
+	if err != nil {
 		return false, st
 	}
-	return time.Since(st.LastHandshake) < TunnelUpWindow, st
+	age, ok := m.hs.observe(st.LastHandshake, now)
+	return ok && age < m.d.upWindow(), st
 }
 
 // fetchLoop fetches the partner's blob while the tunnel is down: every 2 s
 // during the connectivity check, every 30 s otherwise, and every 5 minutes
-// after an hour down. While the tunnel is up it installs nothing (plan
-// §7.3), but still fetches every 10 minutes: that keeps the stored
-// partner counter close to the partner's latest, so that the rendezvous
-// cannot later serve a blob from days ago as if it were new (contracts
-// §5.3).
+// after an hour down (Timing.fetchInterval). While the tunnel is up it
+// installs nothing (plan §7.3), but still fetches every 10 minutes: that
+// keeps the stored partner counter close to the partner's latest, so that
+// the rendezvous cannot later serve a blob from days ago as if it were new
+// (contracts §5.3).
+//
+// The slow intervals get a little random jitter, so that many pairings do
+// not fetch in step; the 2 s check interval does not (its ratio to
+// FirstInstallYield keeps the two boxes' installs apart, see Timing). If
+// the rendezvous says it is overloaded (429 or 503), the next fetch waits
+// at least its Retry-After.
 func (m *manager) fetchLoop(ctx context.Context) {
-	var downSince, lastUpFetch time.Time
+	t := m.d.timing
+	var downSince, lastUpFetch, holdUntil time.Time
 	for {
 		var wait time.Duration
 		if up, _ := m.tunnelUp(); up {
 			downSince = time.Time{}
-			wait = upPollInterval
-			if time.Since(lastUpFetch) >= upFetchInterval {
+			wait = t.UpPoll
+			if time.Since(lastUpFetch) >= t.FetchUp && !time.Now().Before(holdUntil) {
 				lastUpFetch = time.Now()
-				m.fetch(ctx) // apply installs nothing while the tunnel is up
+				// apply installs nothing while the tunnel is up
+				if b := m.fetch(ctx); b > 0 {
+					holdUntil = time.Now().Add(b)
+				}
 			}
 		} else {
 			if downSince.IsZero() {
 				downSince = time.Now()
 			}
-			m.fetch(ctx)
-			switch {
-			case m.isChecking():
-				wait = fetchIntervalChecking
-			case time.Since(downSince) > longDownAfter:
-				wait = fetchIntervalLongDown
-			default:
-				wait = fetchIntervalDown
+			checking := m.isChecking()
+			wait = t.fetchInterval(checking, time.Since(downSince))
+			if !checking {
+				wait = jitter(wait)
+			}
+			if hold := time.Until(holdUntil); hold > 0 {
+				wait = hold // still backing off from an overloaded rendezvous
+			} else if b := m.fetch(ctx); b > 0 {
+				holdUntil = time.Now().Add(b)
+				wait = max(wait, b)
 			}
 		}
 		t := time.NewTimer(wait)
@@ -343,33 +459,41 @@ func (m *manager) fetchLoop(ctx context.Context) {
 }
 
 // fetch gets, opens and checks the partner's blob, and installs its
-// candidates when appropriate (contracts §5.3, §12.5).
-func (m *manager) fetch(ctx context.Context) {
+// candidates when appropriate (contracts §5.3, §12.5). It returns how long
+// to hold off the next fetch because the rendezvous is overloaded
+// (rendezvousBackoff), usually 0.
+func (m *manager) fetch(ctx context.Context) time.Duration {
 	other := m.slot.Other()
 	body, err := m.rv.GetEndpoint(ctx, m.keys.PairID, rendezvous.Slot(other))
 	if errors.Is(err, rendezvous.ErrNotFound) {
 		m.checkUnconfirmed() // nothing published yet
-		return
+		return 0
 	}
 	if err != nil {
 		if ctx.Err() == nil {
 			m.d.log.Debug("could not fetch the partner's addresses", "partner", m.partnerName(), "err", err)
 		}
-		return
+		return rendezvousBackoff(err)
 	}
 	blob, err := pairing.OpenEndpointBlob(m.keys.SealKey(other), m.keys.PairID, other, body)
 	if err != nil {
 		// Someone other than the partner wrote it, or it was damaged.
-		m.d.log.Warn("ignoring the partner's endpoint blob", "partner", m.partnerName(), "err", err)
-		return
+		if m.startRejecting() {
+			m.d.log.Warn("ignoring the partner's endpoint blob", "partner", m.partnerName(), "err", err)
+			m.d.event(evBlobRejected, m.id, m.partnerName(), "Ignored the partner's address list: %v.", err)
+		} else {
+			m.d.log.Debug("the partner's slot still holds a blob that does not open; still ignoring it", "partner", m.partnerName(), "err", err)
+		}
+		return 0
 	}
 
 	p, ok := m.d.store.Get().Pairing(m.id)
 	if !ok {
-		return
+		return 0
 	}
 	switch err := pairing.CheckCounter(p.PartnerBlobCounter, blob.Counter); {
 	case err == nil:
+		m.stopRejecting()
 		err := m.d.store.Update(func(s *state.State) error {
 			p, ok := s.Pairing(m.id)
 			if !ok {
@@ -383,25 +507,51 @@ func (m *manager) fetch(ctx context.Context) {
 		})
 		if err != nil && !errors.Is(err, errNoChange) {
 			m.d.log.Warn("could not store the partner's blob counter", "partner", m.partnerName(), "err", err)
-			return
+			return 0
 		}
+		m.setHints(p.PartnerDisplayName, blob.Candidates)
 		m.apply(ctx, blob.Candidates)
 	case errors.Is(err, pairing.ErrUnchanged):
-		// The blob we already accepted. Use it only if this process has
-		// installed nothing yet, for example right after a restart.
-		if !m.hasInstalled() {
+		m.stopRejecting()
+		// The blob we already accepted. Use it if this process has
+		// installed nothing yet (for example right after a restart), and
+		// while the tunnel is down if it names hosts: their addresses may
+		// have changed since (dynamic DNS). apply installs only a set
+		// that differs from the installed one.
+		m.setHints(p.PartnerDisplayName, blob.Candidates)
+		if !m.hasInstalled() || hasNames(blob.Candidates) {
 			m.apply(ctx, blob.Candidates)
 		}
 	case errors.Is(err, pairing.ErrReplay):
-		m.mu.Lock()
-		first := !m.replayLogged[blob.Counter]
-		m.replayLogged[blob.Counter] = true
-		m.mu.Unlock()
-		if first {
+		if m.startRejecting() {
 			m.d.log.Warn("rejected an old endpoint blob from the partner (replay or rollback)",
+				"partner", m.partnerName(), "counter", blob.Counter, "last_accepted", p.PartnerBlobCounter)
+			m.d.event(evBlobRejected, m.id, m.partnerName(), "Rejected an old address list from the partner (a replay or a rollback).")
+		} else {
+			m.d.log.Debug("the partner's slot still holds an old endpoint blob; still rejecting it",
 				"partner", m.partnerName(), "counter", blob.Counter, "last_accepted", p.PartnerBlobCounter)
 		}
 	}
+	return 0
+}
+
+// startRejecting marks the start (or continuation) of a run of rejected
+// partner blobs. It reports whether this is the first rejection of the
+// run, which alone is logged at Warn and recorded as an event.
+func (m *manager) startRejecting() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	first := !m.rejecting
+	m.rejecting = true
+	return first
+}
+
+// stopRejecting ends a run of rejected blobs: the partner's blob opened
+// and was accepted (or was the one already accepted).
+func (m *manager) stopRejecting() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.rejecting = false
 }
 
 // unconfirmed reports whether p is an acceptor pairing that the inviter
@@ -433,6 +583,38 @@ func (m *manager) checkUnconfirmed() {
 	})
 }
 
+// setHints records what the partner's blob says about its network
+// (discovery.NewPartnerHints), for the "not connected" explanation.
+func (m *manager) setHints(name string, cands []pairing.Candidate) {
+	var observed []netip.AddrPort
+	var manual []string
+	for _, c := range cands {
+		switch c.Source {
+		case pairing.SourceObserved:
+			if ap, err := netip.ParseAddrPort(c.Addr); err == nil {
+				observed = append(observed, ap)
+			}
+		case pairing.SourceManual:
+			manual = append(manual, c.Addr)
+		}
+	}
+	h := discovery.NewPartnerHints(name, observed, manual)
+	m.mu.Lock()
+	m.hints = h
+	m.mu.Unlock()
+}
+
+// hasNames reports whether any candidate is a DNS name (only manual ones
+// may be).
+func hasNames(cands []pairing.Candidate) bool {
+	for _, c := range cands {
+		if _, err := netip.ParseAddrPort(c.Addr); err != nil {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *manager) hasInstalled() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -451,27 +633,30 @@ func (m *manager) apply(ctx context.Context, cands []pairing.Candidate) {
 	confirmed := m.confirmed
 	m.mu.Unlock()
 
-	set := candidateSet(confirmed, resolveCandidates(ctx, cands))
+	set := candidateSet(confirmed, resolveCandidates(ctx, cands), m.d.cfg.AcceptLoopbackPeers)
 	if len(set) == 0 {
 		return
 	}
 	m.mu.Lock()
 	same := slices.Equal(set, m.installed)
-	first := !m.keepaliveOn
 	m.mu.Unlock()
 	if same {
 		return
 	}
-	if first && bytes.Compare(m.d.ownPub[:], m.pub[:]) > 0 {
-		// Crossed handshakes (DECISIONS.md, M0 and M2): if both boxes
-		// install each other's address at the same moment, both send an
+	if bytes.Compare(m.d.ownPub[:], m.pub[:]) > 0 {
+		// Crossed handshakes (DECISIONS.md, M0, M2 and M3): if both boxes
+		// install each other's addresses at the same moment, both send an
 		// initiation, both initiations are lost to each other, and
 		// WireGuard recovers only after its 5 s RekeyTimeout. That is
 		// common right after pairing, when both fetch on the same 2 s
-		// rhythm. So on the first install the box with the larger public
-		// key lets the other go first, and installs only if no handshake
-		// arrived meanwhile.
-		if !sleep(ctx, firstInstallYield) {
+		// rhythm, and after an address change on both sides, when both
+		// tunnels go down at the same handshake's 180 s mark and both
+		// checks fetch on that rhythm again. So on every install the box
+		// with the larger public key lets the other go first, and
+		// installs only if no handshake arrived meanwhile. When the
+		// smaller key's initiation is dropped by our NAT, it has still
+		// opened the partner's NAT for ours, so ours gets through.
+		if !sleep(ctx, m.d.timing.FirstInstallYield) {
 			return
 		}
 		if up, _ := m.tunnelUp(); up {
@@ -486,6 +671,7 @@ func (m *manager) apply(ctx context.Context, cands []pairing.Candidate) {
 	m.installed = set
 	m.mu.Unlock()
 	m.d.log.Info("installed the partner's addresses", "partner", m.partnerName(), "addresses", set)
+	m.d.event(evInstalled, m.id, m.partnerName(), "Trying the partner at %s.", joinAddrs(set, ""))
 }
 
 // install gives WireGuard a new address set for the partner and makes it
@@ -538,9 +724,15 @@ func (m *manager) hasAddress() bool {
 	return err == nil && (st.Endpoint.IsValid() || len(st.Candidates) > 0)
 }
 
+// maxAddrsPerName caps how many addresses of each family one manual DNS
+// name contributes. A name normally has one or two; the cap keeps a name
+// with dozens of records from filling the candidate set.
+const maxAddrsPerName = 2
+
 // resolveCandidates turns blob candidates into IP addresses. Manual DNS
 // names are lowercased and resolved (A and AAAA) by the receiver, each
-// time (contracts §5.1). Unusable addresses are dropped one by one.
+// time (contracts §5.1), and contribute at most maxAddrsPerName addresses
+// per family. Unusable addresses are dropped later, by candidateSet.
 func resolveCandidates(ctx context.Context, cands []pairing.Candidate) []netip.AddrPort {
 	var out []netip.AddrPort
 	for _, c := range cands {
@@ -565,48 +757,96 @@ func resolveCandidates(ctx context.Context, cands []pairing.Candidate) []netip.A
 		if err != nil {
 			continue
 		}
+		n4, n6 := 0, 0
 		for _, ip := range ips {
-			out = append(out, netip.AddrPortFrom(ip.Unmap(), uint16(port)))
+			ip = ip.Unmap()
+			n := &n6
+			if ip.Is4() {
+				n = &n4
+			}
+			if *n == maxAddrsPerName {
+				continue
+			}
+			*n++
+			out = append(out, netip.AddrPortFrom(ip, uint16(port)))
 		}
 	}
 	return out
 }
 
+// maxInstalled is the most addresses installed for a partner at once:
+// the most a partner may publish (pairing.MaxCandidates). WireGuard sends
+// every handshake initiation to each address of an unconfirmed set, so
+// this bounds what a partner's blob can make this box send, and where
+// (the threat model in docs/protocol.md §8).
+const maxInstalled = pairing.MaxCandidates
+
 // candidateSet orders and cleans the addresses to install (contracts
-// §13.3): the last confirmed endpoint first, then IPv6, then IPv4;
-// IPv4-mapped addresses unmapped; unusable and duplicate addresses
-// dropped; at most tunnel.MaxCandidates.
-func candidateSet(confirmed netip.AddrPort, addrs []netip.AddrPort) []netip.AddrPort {
+// §13.3).
+//
+// Order: IPv6 before IPv4 (plan §7.3, "prefer IPv6"), and within its
+// family the last confirmed endpoint first. The confirmed endpoint goes
+// before everything only if it is IPv6 or the partner offers no IPv6.
+// Order matters because WireGuard sends the same initiation to every
+// address and keeps the first copy that arrives (later copies are
+// replays), so the first working address usually wins; putting an IPv4
+// confirmed endpoint first would keep a pair on IPv4 for good once it
+// had used IPv4.
+//
+// Dropped: invalid addresses and port 0; duplicates (after unmapping
+// IPv4-mapped IPv6); and every address that is not a plausible remote
+// host (peerAddrOK): unspecified, loopback (unless allowLoopback, for
+// tests on one host), link-local, multicast, the IPv4 broadcast and
+// reserved ranges 0.0.0.0/8 and 240.0.0.0/4, and zoned addresses. The
+// partner's blob is not trusted to point this box's handshakes at its
+// own services or its LAN's link-local neighbours. Private (RFC 1918),
+// shared (RFC 6598) and unique-local addresses are kept: labs and
+// manual LAN endpoints need them. At most maxInstalled are kept.
+func candidateSet(confirmed netip.AddrPort, addrs []netip.AddrPort, allowLoopback bool) []netip.AddrPort {
+	unmap := func(ap netip.AddrPort) netip.AddrPort { return netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port()) }
 	var v6, v4 []netip.AddrPort
 	for _, ap := range addrs {
-		ap = netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port())
+		ap = unmap(ap)
 		if ap.Addr().Is4() {
 			v4 = append(v4, ap)
 		} else {
 			v6 = append(v6, ap)
 		}
 	}
-	ordered := make([]netip.AddrPort, 0, 1+len(addrs))
-	if confirmed.IsValid() {
-		ordered = append(ordered, netip.AddrPortFrom(confirmed.Addr().Unmap(), confirmed.Port()))
+	confirmed = unmap(confirmed)
+	var ordered []netip.AddrPort
+	switch {
+	case !confirmed.IsValid():
+		ordered = slices.Concat(v6, v4)
+	case confirmed.Addr().Is6() || len(v6) == 0:
+		ordered = slices.Concat([]netip.AddrPort{confirmed}, v6, v4)
+	default: // an IPv4 confirmed endpoint, and the partner offers IPv6
+		ordered = slices.Concat(v6, []netip.AddrPort{confirmed}, v4)
 	}
-	ordered = append(ordered, v6...)
-	ordered = append(ordered, v4...)
 
 	var out []netip.AddrPort
 	seen := make(map[netip.AddrPort]bool)
 	for _, ap := range ordered {
-		a := ap.Addr()
-		if !ap.IsValid() || ap.Port() == 0 || a.IsUnspecified() || a.IsMulticast() || a.Zone() != "" || seen[ap] {
+		if !ap.IsValid() || ap.Port() == 0 || !peerAddrOK(ap.Addr(), allowLoopback) || seen[ap] {
 			continue
 		}
 		seen[ap] = true
 		out = append(out, ap)
-		if len(out) == tunnel.MaxCandidates {
+		if len(out) == maxInstalled {
 			break
 		}
 	}
 	return out
+}
+
+// peerAddrOK reports whether a partner may be reached at a: a unicast
+// address that can belong to a remote host (discovery.Usable), or a
+// loopback address when allowLoopback is set.
+func peerAddrOK(a netip.Addr, allowLoopback bool) bool {
+	if allowLoopback && a.IsLoopback() {
+		return true
+	}
+	return discovery.Usable(a)
 }
 
 // ---- Connectivity check
@@ -624,6 +864,7 @@ func (m *manager) checkLoop(ctx context.Context) {
 			return
 		}
 		m.d.log.Info("the tunnel to the partner is down; reconnecting", "partner", m.partnerName())
+		m.d.event(evDisconnected, m.id, m.partnerName(), "No handshake for %d seconds: the tunnel is down; reconnecting.", int(m.d.upWindow()/time.Second))
 		m.mu.Lock()
 		m.helloOK = false
 		m.checking = true
@@ -633,15 +874,28 @@ func (m *manager) checkLoop(ctx context.Context) {
 		case m.refetch <- struct{}{}:
 		default:
 		}
+		// Our own address may be what changed: probe the echo now, and
+		// republish if it did (plan §7.3).
+		m.d.kickDiscovery()
 	}
 }
 
 // runCheck says hello every 5 s until it succeeds. The TCP connection
 // attempt is what makes WireGuard start a handshake. After ConnectCheck
 // without success it records the diagnosis as the last error and keeps
-// trying every 30 s. A control API version mismatch is retried hourly.
+// trying every 30 s, refreshing the diagnosis each time (the network
+// checks go on meanwhile). A control API version mismatch is retried
+// hourly.
+//
+// While the tunnel is down, handshakes keep going without this loop too:
+// once an address is installed the peer's persistent keepalive is on, and
+// wireguard-go re-arms that timer whenever it sends an initiation, so a
+// keepalive (and with it a new initiation) goes out at least every 25 s
+// even after its own retries gave up.
 func (m *manager) runCheck(ctx context.Context) {
+	t := m.d.timing
 	start := time.Now()
+	gaveUp := false
 	m.setChecking(true)
 	defer m.setChecking(false)
 	for {
@@ -656,7 +910,7 @@ func (m *manager) runCheck(ctx context.Context) {
 		if err == nil || ctx.Err() != nil {
 			return
 		}
-		wait := helloInterval
+		wait := t.HelloInterval
 		var ve *control.VersionError
 		switch {
 		case errors.As(err, &ve):
@@ -664,14 +918,16 @@ func (m *manager) runCheck(ctx context.Context) {
 			m.setLastError(err.Error())
 			m.d.log.Error("cannot talk to the partner", "partner", m.partnerName(), "err", err)
 			wait = versionRetryInterval
-		case time.Since(start) >= m.d.connectCheck:
-			if m.isChecking() {
-				m.setChecking(false)
-				msg := m.d.notConnectedMessage(m.id)
-				m.setLastError(msg)
+		case time.Since(start) >= t.ConnectCheck:
+			m.setChecking(false)
+			msg := m.notConnectedMessage()
+			m.setLastError(msg)
+			if !gaveUp {
+				gaveUp = true
 				m.d.log.Warn("could not connect to the partner; will keep trying", "partner", m.partnerName(), "last_attempt", err)
+				m.d.event(evNotConnected, m.id, m.partnerName(), "%s", msg)
 			}
-			wait = helloRetryInterval
+			wait = t.HelloRetry
 		case errors.Is(err, errNoAddress):
 			// Checked after the timeout above, so that a partner whose
 			// address never arrives is still reported after ConnectCheck.
@@ -690,7 +946,7 @@ var errNoAddress = errors.New("no address known for the partner yet")
 
 // hello makes one control API hello attempt and records a success.
 func (m *manager) hello(ctx context.Context) error {
-	hctx, cancel := context.WithTimeout(ctx, helloAttemptTimeout)
+	hctx, cancel := context.WithTimeout(ctx, m.d.timing.HelloAttemptTimeout)
 	defer cancel()
 	resp, err := m.d.control.Hello(hctx, m.addr)
 	if err != nil {
@@ -733,6 +989,11 @@ func (m *manager) hello(ctx context.Context) error {
 	if !wasOK {
 		m.d.log.Info("connected to the partner", "partner", m.partnerName(),
 			"endpoint", st.Endpoint, "partner_software", resp.Software, "control_version", resp.ControlVersion)
+		if st.Endpoint.IsValid() {
+			m.d.event(evConnected, m.id, m.partnerName(), "Connected; the partner is at %s.", st.Endpoint)
+		} else {
+			m.d.event(evConnected, m.id, m.partnerName(), "Connected.")
+		}
 	}
 	return nil
 }
@@ -740,8 +1001,17 @@ func (m *manager) hello(ctx context.Context) error {
 // waitTunnelDown returns when the tunnel goes down (no handshake within
 // TunnelUpWindow) or ctx ends. While the tunnel is up it remembers the
 // partner's endpoint, which goes first in the next install.
+//
+// It looks first after UpPoll, never at once: the check that just ended
+// with a successful hello is proof enough that the tunnel is up now. So
+// whatever the up test says, checkLoop cannot go round faster than once
+// per UpPoll (a guard against tight loops; the handshake tracker already
+// makes the test immune to clock steps).
 func (m *manager) waitTunnelDown(ctx context.Context) {
 	for {
+		if !sleep(ctx, m.d.timing.UpPoll) {
+			return
+		}
 		up, st := m.tunnelUp()
 		if !up {
 			return
@@ -750,9 +1020,6 @@ func (m *manager) waitTunnelDown(ctx context.Context) {
 			m.mu.Lock()
 			m.confirmed = st.Endpoint
 			m.mu.Unlock()
-		}
-		if !sleep(ctx, upPollInterval) {
-			return
 		}
 	}
 }
@@ -783,34 +1050,31 @@ func (m *manager) snapshot() (checking, helloOK bool, lastError string) {
 }
 
 // notConnectedMessage is the plain-language reason shown when the
-// connectivity check gives up (plan §7.4). M3 replaces the middle part
-// with the network classification from internal/discovery.
-func (d *Daemon) notConnectedMessage(pairingID string) string {
-	st := d.store.Get()
-	p, ok := st.Pairing(pairingID)
+// connectivity check gives up (plan §7.4, discovery.NotConnected): it
+// names the partner, says what both networks look like as far as this
+// box knows, and what to do.
+func (m *manager) notConnectedMessage() string {
+	p, ok := m.d.store.Get().Pairing(m.id)
 	if !ok {
 		return "The pairing was removed."
 	}
-	partner := p.PartnerDisplayName
 	if unconfirmed(p) {
-		return fmt.Sprintf("%s's box has not confirmed the pairing yet: it has not picked up this box's reply to the invite. "+
-			"If %s's bwfd is stopped, it completes the pairing when it starts again, unless the invite has expired by then. "+
-			"If the invite was cancelled or expired, this pairing is removed automatically %d hours after it was made; "+
-			"ask %s for a new invite.",
-			partner, partner, int(unconfirmedGiveUp/time.Hour), partner)
+		return unconfirmedMessage(p.PartnerDisplayName)
 	}
-	port := st.Settings.UDPPort
-	if d.tun != nil {
-		port = d.tun.LocalPort()
-	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "Could not connect to %s within %d seconds; bwf keeps trying in the background. ",
-		partner, int(d.connectCheck/time.Second))
-	if ep := st.Settings.ManualEndpoint; ep != "" {
-		fmt.Fprintf(&b, "This box tells its partners to use %s: check that UDP port %d is forwarded to this box at that address. ", ep, port)
-	} else {
-		fmt.Fprintf(&b, "This box has no public address configured. Until automatic address discovery arrives, one of you must forward UDP port %d on the router to the box and enter the public address with: bwf settings --manual-endpoint HOST:PORT. ", port)
-	}
-	b.WriteString("Run bwf diagnose for details.")
-	return b.String()
+	s := m.d.situation()
+	m.mu.Lock()
+	s.Partner = m.hints
+	m.mu.Unlock()
+	s.Partner.Name = p.PartnerDisplayName
+	return discovery.NotConnected(s)
+}
+
+// unconfirmedMessage explains an acceptor pairing that the inviter has not
+// completed (contracts §12.3).
+func unconfirmedMessage(partner string) string {
+	return fmt.Sprintf("%s's box has not confirmed the pairing yet: it has not picked up this box's reply to the invite. "+
+		"If %s's bwfd is stopped, it completes the pairing when it starts again, unless the invite has expired by then. "+
+		"If the invite was cancelled or expired, this pairing is removed automatically %d hours after it was made; "+
+		"ask %s for a new invite.",
+		partner, partner, int(unconfirmedGiveUp/time.Hour), partner)
 }

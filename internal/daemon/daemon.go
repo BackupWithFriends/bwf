@@ -14,7 +14,10 @@
 //     posted (accept.go);
 //   - one pairing manager per pairing: endpoint publishing, partner blob
 //     fetching, peer address updates and the connectivity check
-//     (manager.go).
+//     (manager.go);
+//   - one discovery loop: the rendezvous echo probes from the WireGuard
+//     socket that find this box's public addresses and classify its NAT
+//     (netwatch.go, internal/discovery).
 //
 // Secrets never reach the logs: invite strings, mailbox and pair IDs, keys
 // and blobs are only handled through the redacting types of
@@ -38,6 +41,7 @@ import (
 	"time"
 
 	"github.com/bwf/bwf/internal/control"
+	"github.com/bwf/bwf/internal/discovery"
 	"github.com/bwf/bwf/internal/localapi"
 	"github.com/bwf/bwf/internal/pairing"
 	"github.com/bwf/bwf/internal/rendezvous"
@@ -68,7 +72,6 @@ var (
 	maxPendingInvites   = 10
 	inviteSweepInterval = 30 * time.Second
 	outcomeTTL          = 24 * time.Hour
-	infoRetryInterval   = 5 * time.Minute
 	apiShutdownTimeout  = 2 * time.Second
 )
 
@@ -96,10 +99,21 @@ type Config struct {
 	// version.Software().
 	Software string
 
+	// Timing is the connection schedule; nil means DefaultTiming. Zero
+	// fields take their DefaultTiming value. bwfd sets FastTiming when
+	// BWF_TEST_FAST_TIMERS=1.
+	Timing *Timing
+
+	// AcceptLoopbackPeers lets partner addresses on loopback be installed,
+	// for tests that run several boxes on one host. Production never sets
+	// it: a partner's blob must not point this box's handshakes at its own
+	// services (candidateSet). No flag or environment variable sets it.
+	AcceptLoopbackPeers bool
+
 	// Test hooks.
 	ProtoVersions   []int            // overrides pairing.ProtoVersions (version-mismatch test)
 	ControlVersions []int            // overrides control.Versions
-	ConnectCheck    time.Duration    // overrides ConnectCheckTimeout
+	ConnectCheck    time.Duration    // overrides Timing.ConnectCheck
 	HTTPClient      *http.Client     // for the rendezvous client
 	Now             func() time.Time // default time.Now; invite expiry tests
 
@@ -113,6 +127,22 @@ type testHooks struct {
 	// the pairing (contracts §12.3 step 8), as if the daemon had crashed
 	// before its slot b PUT.
 	stopAfterAcceptPersist bool
+	// publishLoopback publishes loopback addresses seen by the echo, which
+	// production never does (discovery.Usable), so that tests on one host
+	// can connect through observed addresses alone. Use it together with
+	// Config.AcceptLoopbackPeers.
+	publishLoopback bool
+	// upWindow, if set, replaces TunnelUpWindow, so that a test can see a
+	// tunnel go down in seconds.
+	upWindow time.Duration
+}
+
+// upWindow is TunnelUpWindow, or a test's replacement.
+func (d *Daemon) upWindow() time.Duration {
+	if d.cfg.hooks.upWindow > 0 {
+		return d.cfg.hooks.upWindow
+	}
+	return TunnelUpWindow
 }
 
 // errTestStop is returned where a test hook stops a flow.
@@ -129,12 +159,15 @@ type Daemon struct {
 	software        string
 	protoVersions   []int
 	controlVersions []int
-	connectCheck    time.Duration
+	timing          Timing
 	now             func() time.Time
+	net             *netState
+	events          eventLog
 
 	// Set at the start of Run and constant afterwards.
 	runCtx  context.Context
 	tun     *tunnel.Tunnel
+	prober  *discovery.Prober
 	control *control.Client
 	ownPub  tunnel.PublicKey
 
@@ -174,8 +207,9 @@ func New(cfg Config) (*Daemon, error) {
 		software:        cfg.Software,
 		protoVersions:   cfg.ProtoVersions,
 		controlVersions: cfg.ControlVersions,
-		connectCheck:    cfg.ConnectCheck,
+		timing:          DefaultTiming(),
 		now:             cfg.Now,
+		net:             newNetState(),
 		clients:         make(map[string]*rendezvous.Client),
 		invites:         make(map[string]*inviteWorker),
 		outcomes:        make(map[string]inviteOutcome),
@@ -197,8 +231,11 @@ func New(cfg Config) (*Daemon, error) {
 	if d.controlVersions == nil {
 		d.controlVersions = control.Versions
 	}
-	if d.connectCheck == 0 {
-		d.connectCheck = ConnectCheckTimeout
+	if cfg.Timing != nil {
+		d.timing = cfg.Timing.withDefaults()
+	}
+	if cfg.ConnectCheck > 0 {
+		d.timing.ConnectCheck = cfg.ConnectCheck
 	}
 	if d.now == nil {
 		d.now = time.Now
@@ -296,6 +333,9 @@ func (d *Daemon) Run(ctx context.Context) (err error) {
 		return fmt.Errorf("cannot start the tunnel on UDP port %d (is another program using it? choose another with --udp-port): %w", port, err)
 	}
 	d.tun = tun
+	// The prober is the only user of the bind's probe handler (contracts
+	// §13.4). Deferred after tun.Close, so it is closed before the tunnel.
+	d.prober = discovery.NewProber(tun.Bind(), d.log)
 	d.control = control.NewClient(control.ClientConfig{
 		Software: d.software,
 		Versions: d.controlVersions,
@@ -309,6 +349,7 @@ func (d *Daemon) Run(ctx context.Context) (err error) {
 	})
 	// From here on, everything started is stopped in reverse order.
 	defer tun.Close()
+	defer d.prober.Close()
 
 	// Peers for every pairing, including those whose reply is still being
 	// posted: their keys are final (contracts §11.2 step 4).
@@ -371,7 +412,8 @@ func (d *Daemon) Run(ctx context.Context) (err error) {
 		"socket", d.socketPath,
 		"partners", len(st.Pairings))
 
-	d.spawn(func() { d.checkRendezvousLoop(runCtx, rv) })
+	d.event(evStarted, "", "", "bwfd started on UDP port %d.", tun.LocalPort())
+	d.spawn(func() { d.discoveryLoop(runCtx) })
 	d.resumeInvites(runCtx, st)
 	d.spawn(func() { d.inviteSweepLoop(runCtx) })
 	for _, p := range st.Pairings {
@@ -478,32 +520,6 @@ func (d *Daemon) clientFor(stored string) (*rendezvous.Client, error) {
 		return nil, err
 	}
 	return d.client(addr), nil
-}
-
-// checkRendezvousLoop fetches /v1/info from the configured rendezvous at
-// startup and logs the result. A failure is not fatal; it retries every 5
-// minutes until it succeeds (contracts §11.2 step 7).
-func (d *Daemon) checkRendezvousLoop(ctx context.Context, addr rendezvous.Address) {
-	for {
-		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		info, err := d.client(addr).Info(cctx)
-		cancel()
-		if err == nil {
-			err = info.CheckVersion(addr.HostPort())
-		}
-		if err == nil {
-			d.log.Info("rendezvous reachable", "rendezvous", addr.String(),
-				"version", info.Version, "echo_ports", info.EchoPorts)
-			return
-		}
-		if ctx.Err() != nil {
-			return
-		}
-		d.log.Warn("rendezvous check failed; will retry", "rendezvous", addr.String(), "err", err)
-		if !sleep(ctx, infoRetryInterval) {
-			return
-		}
-	}
 }
 
 // addPeer configures the WireGuard peer for a pairing: the partner's key,

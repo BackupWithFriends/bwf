@@ -41,7 +41,9 @@ Commands:
   partner REF allow-prune|replace|unpair
   settings [--display-name S] [--manual-endpoint HOST:PORT]
            [--forwarder-bind IP] [--rendezvous ADDR] [--udp-port N]
-  diagnose [--json]                  check the rendezvous and this box's network
+  diagnose [--json]                  check the rendezvous and this box's network,
+                                     explain partners that are not connected,
+                                     and list recent connection events
   version                            print the version
 
 Sizes: 500G = 500 GB = 500,000,000,000 bytes (decimal units, like disk
@@ -275,6 +277,14 @@ func (c *cli) status(g globals, args []string) error {
 				localapi.FormatQuota(p.QuotaReceivedBytes), localapi.FormatQuota(p.QuotaOfferedBytes), p.Forwarder)
 		}
 		tw.Flush()
+		// A partner that is not connected gets its explanation (plan
+		// §7.4), set once the connectivity check has given up.
+		for _, p := range s.Partners {
+			if p.Connection != localapi.Connected && p.LastError != "" {
+				fmt.Fprintln(c.out)
+				fmt.Fprintf(c.out, "%s: %s\n", p.Name, p.LastError)
+			}
+		}
 	}
 	if len(s.PendingInvites) > 0 {
 		fmt.Fprintln(c.out)
@@ -616,6 +626,12 @@ func (c *cli) diagnose(g globals, args []string) error {
 		return printJSON(c.out, d)
 	}
 	fmt.Fprintln(c.out, d.Summary)
+	for _, p := range d.Partners {
+		if p.Message != "" {
+			fmt.Fprintln(c.out)
+			fmt.Fprintf(c.out, "%s: %s\n", p.Name, p.Message)
+		}
+	}
 	fmt.Fprintln(c.out)
 	fmt.Fprintf(c.out, "rendezvous       %s (reachable: %v)\n", d.Rendezvous.Address, d.Rendezvous.Reachable)
 	if d.Rendezvous.Error != "" {
@@ -625,8 +641,43 @@ func (c *cli) diagnose(g globals, args []string) error {
 	if d.ManualEndpoint != "" {
 		fmt.Fprintf(c.out, "manual endpoint  %s\n", d.ManualEndpoint)
 	}
-	fmt.Fprintf(c.out, "IPv4             available: %v, NAT mapping: %s\n", d.IPv4.Available, d.IPv4.Mapping)
-	fmt.Fprintf(c.out, "IPv6             available: %v, NAT mapping: %s\n", d.IPv6.Available, d.IPv6.Mapping)
+	if d.Network != "" {
+		fmt.Fprintf(c.out, "network          %s\n", d.Network)
+	}
+	family := func(name string, f localapi.FamilyDiagnosis) {
+		fmt.Fprintf(c.out, "%-16s available: %v, NAT mapping: %s", name, f.Available, f.Mapping)
+		if f.Direct {
+			fmt.Fprint(c.out, ", no NAT")
+		}
+		if len(f.Observed) > 0 {
+			fmt.Fprintf(c.out, ", seen as %s", strings.Join(f.Observed, " and "))
+		}
+		fmt.Fprintln(c.out)
+	}
+	family("IPv4", d.IPv4)
+	family("IPv6", d.IPv6)
+	if len(d.Partners) > 0 {
+		fmt.Fprintln(c.out)
+		fmt.Fprintln(c.out, "Partners:")
+		for _, p := range d.Partners {
+			line := fmt.Sprintf("  %s: %s", p.Name, p.Connection)
+			if p.Endpoint != "" {
+				line += " (" + p.Endpoint + ")"
+			}
+			fmt.Fprintln(c.out, line)
+		}
+	}
+	if len(d.Events) > 0 {
+		fmt.Fprintln(c.out)
+		fmt.Fprintln(c.out, "Recent events:")
+		for _, e := range d.Events {
+			who := ""
+			if e.Partner != "" {
+				who = e.Partner + ": "
+			}
+			fmt.Fprintf(c.out, "  %s  %s%s\n", e.At.Local().Format("2006-01-02 15:04:05"), who, e.Message)
+		}
+	}
 	return nil
 }
 

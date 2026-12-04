@@ -14,6 +14,13 @@
 //	--web         BWF_WEB         web UI listen address (unused until milestone M6)
 //	--log-level   BWF_LOG_LEVEL   debug, info, warn or error (default info)
 //
+// For tests only, BWF_TEST_FAST_TIMERS=1 runs the connection schedule
+// about ten times faster (daemon.FastTiming: echo probes every 2.5 s
+// while a tunnel is down, partner fetches every 3 s, a 15 s connectivity
+// check, republishing every minute). It has no flag, so that it does not
+// show up in --help, and bwfd logs a warning when it is on. Production
+// boxes must not set it: it multiplies the load on the rendezvous.
+//
 // Logs go to stderr. bwfd stops cleanly on SIGINT or SIGTERM.
 package main
 
@@ -51,6 +58,9 @@ func run(args []string, getenv func(string) string, stderr io.Writer) int {
 	}
 	cfg.Logger = slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: level}))
 	cfg.Software = version.Software()
+	if cfg.Timing != nil {
+		cfg.Logger.Warn("BWF_TEST_FAST_TIMERS=1: using the fast test schedule; do not use this in production")
+	}
 
 	d, err := daemon.New(cfg)
 	if err != nil {
@@ -127,6 +137,15 @@ func parseConfig(args []string, getenv func(string) string, stderr io.Writer) (d
 		}
 		port := uint16(n)
 		cfg.UDPPort = &port
+	}
+
+	switch v := strings.TrimSpace(getenv("BWF_TEST_FAST_TIMERS")); v {
+	case "", "0":
+	case "1":
+		t := daemon.FastTiming()
+		cfg.Timing = &t
+	default:
+		return cfg, 0, fmt.Errorf("invalid BWF_TEST_FAST_TIMERS %q (env): use 1, or leave it unset", v)
 	}
 
 	level := slog.LevelInfo

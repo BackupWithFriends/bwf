@@ -140,6 +140,9 @@ func (w *world) startBox(name string, mod func(*daemon.Config)) *box {
 		Rendezvous: w.rvAddr,
 		Logger: slog.New(slog.NewTextHandler(w.logs, &slog.HandlerOptions{Level: slog.LevelDebug})).
 			With("box", name),
+		// The boxes reach each other through 127.0.0.1 manual endpoints,
+		// which a production daemon refuses to install.
+		AcceptLoopbackPeers: true,
 	}
 	if mod != nil {
 		mod(&b.cfg)

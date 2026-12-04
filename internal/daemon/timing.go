@@ -1,0 +1,204 @@
+package daemon
+
+import (
+	"errors"
+	"math/rand/v2"
+	"time"
+
+	"github.com/bwf/bwf/internal/rendezvous"
+)
+
+// Timing holds the daemon's connection schedule (plan §6.3, §7.3,
+// contracts §12.5 and §13.3). DefaultTiming is the production schedule.
+// FastTiming shrinks the daemon's own intervals for the network
+// simulation and VM tests (bwfd reads BWF_TEST_FAST_TIMERS=1).
+//
+// Nothing here changes WireGuard's own timers, and the schedule keeps
+// clear of them: a live tunnel's last handshake is up to about 145 s old
+// (wireguard-go rekeys 120 s after a handshake, on the next 25 s
+// keepalive), so TunnelUpWindow (180 s) is a constant, not part of
+// Timing; and waits tuned to wireguard-go's 5 s RekeyTimeout (the hello
+// interval and attempt timeout, the first-install yield) keep their
+// values in FastTiming.
+type Timing struct {
+	// ConnectCheck is how long a new or restarted pairing, or a tunnel that
+	// went down, tries before it shows "not connected" (plan §6.3).
+	ConnectCheck time.Duration
+	// HelloInterval is the pause between hello attempts during the
+	// connectivity check; each attempt's TCP connection makes WireGuard
+	// send a handshake initiation.
+	HelloInterval time.Duration
+	// HelloRetry is the pause between hello attempts after the check gave
+	// up. Together with the persistent keepalive it keeps handshakes going
+	// while the tunnel is down.
+	HelloRetry time.Duration
+	// HelloAttemptTimeout bounds one hello.
+	HelloAttemptTimeout time.Duration
+	// Publish is how often each pairing republishes its endpoint blob
+	// (plan §7.3), besides publishing whenever its candidates change.
+	Publish time.Duration
+	// PublishRetry is the pause after a failed publish.
+	PublishRetry time.Duration
+	// FirstPublishWait bounds how long a pairing's first publish waits for
+	// the first network classification, so that the first blob already
+	// carries the observed addresses.
+	FirstPublishWait time.Duration
+	// FetchChecking is the partner-blob fetch interval during the
+	// connectivity check (it ends ConnectCheck after the tunnel went down).
+	FetchChecking time.Duration
+	// FetchDown is the fetch interval while the tunnel is down (plan §7.3:
+	// 30 s), and FetchLongDown the interval once it has been down for
+	// LongDownAfter (5 min after an hour).
+	FetchDown     time.Duration
+	FetchLongDown time.Duration
+	LongDownAfter time.Duration
+	// FetchUp is the fetch interval while the tunnel is up; it installs
+	// nothing and only keeps the stored partner counter current
+	// (contracts §5.3).
+	FetchUp time.Duration
+	// UpPoll is how often a manager looks at the tunnel while it is up.
+	UpPoll time.Duration
+	// ProbeDown is how often the rendezvous echo is probed while any
+	// partner's tunnel is down (plan §7.3: every 25 s, which also keeps
+	// the NAT mapping of the shared socket alive), and ProbeUp how often
+	// otherwise (contracts §11.2: every 30 minutes).
+	ProbeDown time.Duration
+	ProbeUp   time.Duration
+	// ProbeFailed caps the wait after a round in which the rendezvous
+	// could not be used or no echo answered, when ProbeUp would otherwise
+	// apply (M2 retried the rendezvous check every 5 minutes).
+	ProbeFailed time.Duration
+	// FirstInstallYield: when installing a partner's addresses, the box
+	// with the larger public key waits this long first, so that the two
+	// boxes' handshake initiations do not cross (DECISIONS.md, M0/M2).
+	// Keep it at half of FetchChecking: right after pairing both boxes
+	// fetch in step, and the yield must put the larger key's install
+	// between two of the smaller key's fetches, not on one of them.
+	FirstInstallYield time.Duration
+}
+
+// DefaultTiming is the production schedule.
+func DefaultTiming() Timing {
+	return Timing{
+		ConnectCheck:        ConnectCheckTimeout,
+		HelloInterval:       5 * time.Second,
+		HelloRetry:          30 * time.Second,
+		HelloAttemptTimeout: 10 * time.Second,
+		Publish:             PublishInterval,
+		PublishRetry:        30 * time.Second,
+		FirstPublishWait:    6 * time.Second,
+		FetchChecking:       2 * time.Second,
+		FetchDown:           30 * time.Second,
+		FetchLongDown:       5 * time.Minute,
+		LongDownAfter:       time.Hour,
+		FetchUp:             PublishInterval,
+		UpPoll:              5 * time.Second,
+		ProbeDown:           25 * time.Second,
+		ProbeUp:             30 * time.Minute,
+		ProbeFailed:         5 * time.Minute,
+		FirstInstallYield:   time.Second,
+	}
+}
+
+// FastTiming is DefaultTiming with the daemon's own intervals about ten
+// times shorter, for tests that run real daemons (network simulation, VM
+// lab). The connectivity check is 15 s rather than 9 s so that it still
+// spans two WireGuard handshake retries (5 s each) plus a crossed-handshake
+// stall. Intervals tied to WireGuard's timers keep their values (see
+// Timing), and so do FetchChecking and FirstInstallYield, whose 2:1 ratio
+// keeps the two boxes' first installs apart (measured: with a 1 s fetch
+// and a 1 s yield, half of the loopback pairings crossed and stalled 5 s).
+func FastTiming() Timing {
+	t := DefaultTiming()
+	t.ConnectCheck = 15 * time.Second
+	t.HelloRetry = 5 * time.Second
+	t.Publish = time.Minute
+	t.PublishRetry = 3 * time.Second
+	t.FetchDown = 3 * time.Second
+	t.FetchLongDown = 30 * time.Second
+	t.LongDownAfter = 6 * time.Minute
+	t.FetchUp = time.Minute
+	t.UpPoll = time.Second
+	t.ProbeDown = 2500 * time.Millisecond
+	t.ProbeUp = 3 * time.Minute
+	t.ProbeFailed = 30 * time.Second
+	return t
+}
+
+// withDefaults fills zero fields from DefaultTiming, so that a caller may
+// set only the fields it cares about.
+func (t Timing) withDefaults() Timing {
+	d := DefaultTiming()
+	fill := func(v *time.Duration, def time.Duration) {
+		if *v <= 0 {
+			*v = def
+		}
+	}
+	fill(&t.ConnectCheck, d.ConnectCheck)
+	fill(&t.HelloInterval, d.HelloInterval)
+	fill(&t.HelloRetry, d.HelloRetry)
+	fill(&t.HelloAttemptTimeout, d.HelloAttemptTimeout)
+	fill(&t.Publish, d.Publish)
+	fill(&t.PublishRetry, d.PublishRetry)
+	fill(&t.FirstPublishWait, d.FirstPublishWait)
+	fill(&t.FetchChecking, d.FetchChecking)
+	fill(&t.FetchDown, d.FetchDown)
+	fill(&t.FetchLongDown, d.FetchLongDown)
+	fill(&t.LongDownAfter, d.LongDownAfter)
+	fill(&t.FetchUp, d.FetchUp)
+	fill(&t.UpPoll, d.UpPoll)
+	fill(&t.ProbeDown, d.ProbeDown)
+	fill(&t.ProbeUp, d.ProbeUp)
+	fill(&t.ProbeFailed, d.ProbeFailed)
+	fill(&t.FirstInstallYield, d.FirstInstallYield)
+	return t
+}
+
+// fetchInterval is the partner-blob fetch schedule while the tunnel is
+// down (plan §7.3, contracts §12.5): quick during the connectivity check,
+// then FetchDown, then FetchLongDown once the tunnel has been down for
+// longer than LongDownAfter.
+func (t Timing) fetchInterval(checking bool, downFor time.Duration) time.Duration {
+	switch {
+	case checking:
+		return t.FetchChecking
+	case downFor > t.LongDownAfter:
+		return t.FetchLongDown
+	default:
+		return t.FetchDown
+	}
+}
+
+// jitter returns d changed by a random amount of up to ±10%, for the slow
+// periodic timers (publish, fetch while down or up), so that the requests
+// of many pairings spread out instead of reaching the rendezvous together.
+func jitter(d time.Duration) time.Duration {
+	if d <= 0 {
+		return d
+	}
+	spread := int64(d / 10)
+	return d + time.Duration(rand.Int64N(2*spread+1)-spread)
+}
+
+// Backoff after the rendezvous said it is overloaded (contracts §6.7).
+var (
+	// overloadBackoff is used for a 429 or 503 without a Retry-After.
+	overloadBackoff = 30 * time.Second
+	// maxRetryAfter caps the rendezvous's Retry-After, so that one odd
+	// answer cannot silence a pairing for hours.
+	maxRetryAfter = 10 * time.Minute
+)
+
+// rendezvousBackoff returns how long to hold off the next request of the
+// same kind after err: the rendezvous's Retry-After for a 429 or 503 (at
+// most maxRetryAfter), overloadBackoff if it sent none, and 0 for any
+// other error.
+func rendezvousBackoff(err error) time.Duration {
+	if d, ok := rendezvous.RetryAfter(err); ok {
+		return min(d, maxRetryAfter)
+	}
+	if errors.Is(err, rendezvous.ErrRateLimited) || errors.Is(err, rendezvous.ErrUnavailable) {
+		return overloadBackoff
+	}
+	return 0
+}

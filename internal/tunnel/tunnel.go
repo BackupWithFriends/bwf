@@ -73,11 +73,18 @@ type PeerStats struct {
 	// Candidates means "probing, nothing authenticated yet".
 	Candidates []netip.AddrPort
 	// LastHandshake is the time of the last completed handshake; zero if
-	// there has been none.
+	// there has been none. It is a wall-clock time without a monotonic
+	// reading (wireguard-go reports Unix seconds and nanoseconds), so its
+	// age jumps when the system clock is stepped. Code that measures how
+	// old a handshake is should note when the value changes on its own
+	// monotonic clock instead (see the daemon's handshake tracker).
 	LastHandshake time.Time
 	// RxBytes and TxBytes count bytes received from and sent to the peer.
 	RxBytes uint64
 	TxBytes uint64
+	// PersistentKeepalive is the peer's keepalive interval; 0 when
+	// keepalives are off.
+	PersistentKeepalive time.Duration
 }
 
 // Tunnel is one userspace WireGuard device on an in-process network stack.
@@ -372,6 +379,7 @@ func (t *Tunnel) allPeers() (map[PublicKey]peerState, error) {
 			if hsSec != 0 || hsNsec != 0 {
 				cur.stats.LastHandshake = time.Unix(hsSec, hsNsec)
 			}
+			cur.stats.PersistentKeepalive = time.Duration(cur.keepaliveSecs) * time.Second
 			peers[curKey] = *cur
 		}
 	)

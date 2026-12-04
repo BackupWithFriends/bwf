@@ -96,14 +96,56 @@ type Settings struct {
 	ForwarderBind  *string `json:"forwarder_bind,omitempty"`
 }
 
-// Diagnosis is the answer to GET /v1/diagnose.
+// Diagnosis is the answer to GET /v1/diagnose. The daemon checks the
+// rendezvous and probes its echo afresh for every request.
 type Diagnosis struct {
 	Rendezvous     RendezvousDiagnosis `json:"rendezvous"`
 	UDPPort        uint16              `json:"udp_port"`
 	ManualEndpoint string              `json:"manual_endpoint,omitempty"`
-	IPv4           FamilyDiagnosis     `json:"ipv4"` // M3 fills Observed and Mapping
+	IPv4           FamilyDiagnosis     `json:"ipv4"`
 	IPv6           FamilyDiagnosis     `json:"ipv6"`
-	Summary        string              `json:"summary"` // plain sentences, plan §7.4
+	// Network is the short classification, for example "restrictive NAT,
+	// no IPv6" (plan §7.4); "not checked yet" if the echo could not be
+	// used.
+	Network string `json:"network"`
+	// CheckedAt is when the echo probes behind IPv4 and IPv6 finished.
+	CheckedAt time.Time `json:"checked_at,omitzero"`
+	// Summary is plain sentences about this box's network (plan §7.4).
+	Summary string `json:"summary"`
+	// Partners has one entry per pairing, with the explanation when the
+	// partner is not connected.
+	Partners []PartnerDiagnosis `json:"partners"`
+	// Events are the most recent connection events, oldest first (at most
+	// 20; GET /v1/events has the full list).
+	Events []Event `json:"events"`
+}
+
+// PartnerDiagnosis is one partner's part of a Diagnosis.
+type PartnerDiagnosis struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Connection string `json:"connection"` // as in Partner
+	// Endpoint is the partner's confirmed address, or the comma-joined
+	// candidates while nothing has answered (as in Partner).
+	Endpoint string `json:"endpoint,omitempty"`
+	// Message explains a partner that is not connected; "" when connected.
+	Message string `json:"message,omitempty"`
+}
+
+// Event is one entry of the daemon's in-memory list of recent connection
+// events (GET /v1/events; the web UI's diagnostics page, plan §12.1).
+type Event struct {
+	At        time.Time `json:"at"`
+	Kind      string    `json:"kind"` // see the daemon's event kinds (contracts §11.3)
+	PartnerID string    `json:"partner_id,omitempty"`
+	Partner   string    `json:"partner,omitempty"` // display name at the time
+	Message   string    `json:"message"`
+}
+
+// EventList is the answer to GET /v1/events: the stored events, oldest
+// first (at most 200; the daemon keeps them in memory only).
+type EventList struct {
+	Events []Event `json:"events"`
 }
 
 // RendezvousDiagnosis is the rendezvous part of a Diagnosis.
@@ -117,9 +159,16 @@ type RendezvousDiagnosis struct {
 
 // FamilyDiagnosis is the per-address-family part of a Diagnosis.
 type FamilyDiagnosis struct {
-	Available bool     `json:"available"`
-	Observed  []string `json:"observed,omitempty"`
-	Mapping   string   `json:"mapping"` // "unknown" | "stable" | "varies"
+	// Available: an echo server answered over this family.
+	Available bool `json:"available"`
+	// Observed lists the distinct addresses the echo ports saw.
+	Observed []string `json:"observed,omitempty"`
+	// Mapping is "unknown" (fewer than two answers), "stable" (both echo
+	// ports saw the same address) or "varies" (a NAT that maps per
+	// destination; hole punching will not work from this side).
+	Mapping string `json:"mapping"`
+	// Direct: the observed address is this host's own (no NAT).
+	Direct bool `json:"direct,omitempty"`
 }
 
 // CreateInviteRequest is the body of POST /v1/invites.

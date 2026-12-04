@@ -179,9 +179,17 @@ func (c *Client) UpdateSettings(ctx context.Context, s Settings) (Settings, erro
 	return out, err
 }
 
-// Diagnose calls GET /v1/diagnose, which may take up to about 10 s.
+// Diagnose calls GET /v1/diagnose, which may take up to about 15 s (a
+// rendezvous check of up to 10 s and echo probes of up to 5 s).
 func (c *Client) Diagnose(ctx context.Context) (Diagnosis, error) {
 	var d Diagnosis
 	err := c.do(ctx, http.MethodGet, "/v1/diagnose", nil, &d)
 	return d, err
+}
+
+// Events calls GET /v1/events.
+func (c *Client) Events(ctx context.Context) (EventList, error) {
+	var l EventList
+	err := c.do(ctx, http.MethodGet, "/v1/events", nil, &l)
+	return l, err
 }

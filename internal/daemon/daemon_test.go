@@ -31,23 +31,64 @@ func TestCandidateSet(t *testing.T) {
 		ap("[ff02::1]:41820"),             // multicast
 		ap("192.0.2.9:41820"),             // the confirmed one again
 		ap("[2001:db8::8]:41820"),
-	})
+	}, false)
+	// The confirmed endpoint is IPv4 and the partner offers IPv6: IPv6
+	// first (plan §7.3), the confirmed address heads the IPv4 group.
 	want := []netip.AddrPort{
-		ap("192.0.2.9:41820"),
 		ap("[2001:db8::7]:41820"),
 		ap("[2001:db8::8]:41820"),
+		ap("192.0.2.9:41820"),
 		ap("198.51.100.7:41820"),
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("candidateSet = %v\nwant %v", got, want)
 	}
 
+	// An IPv6 confirmed endpoint, or an IPv4 one when the partner offers
+	// no IPv6, goes first.
+	got = candidateSet(ap("[2001:db8::8]:41820"), []netip.AddrPort{ap("198.51.100.7:41820"), ap("[2001:db8::7]:41820"), ap("[2001:db8::8]:41820")}, false)
+	if want := []netip.AddrPort{ap("[2001:db8::8]:41820"), ap("[2001:db8::7]:41820"), ap("198.51.100.7:41820")}; !slices.Equal(got, want) {
+		t.Fatalf("IPv6 confirmed: %v, want %v", got, want)
+	}
+	got = candidateSet(ap("192.0.2.9:41820"), []netip.AddrPort{ap("198.51.100.7:41820"), ap("192.0.2.9:41820")}, false)
+	if want := []netip.AddrPort{ap("192.0.2.9:41820"), ap("198.51.100.7:41820")}; !slices.Equal(got, want) {
+		t.Fatalf("IPv4 only: %v, want %v", got, want)
+	}
+
 	var many []netip.AddrPort
 	for i := 1; i <= 40; i++ {
 		many = append(many, netip.AddrPortFrom(netip.AddrFrom4([4]byte{10, 0, 0, byte(i)}), 1))
 	}
-	if n := len(candidateSet(netip.AddrPort{}, many)); n != tunnel.MaxCandidates {
-		t.Fatalf("candidateSet kept %d, want %d", n, tunnel.MaxCandidates)
+	if n := len(candidateSet(netip.AddrPort{}, many, false)); n != maxInstalled || maxInstalled > tunnel.MaxCandidates {
+		t.Fatalf("candidateSet kept %d, want %d", n, maxInstalled)
+	}
+}
+
+// TestCandidateSetRefusesLocalTargets: a partner's blob cannot point this
+// box's handshakes at its own services, its link-local neighbours,
+// broadcast or reserved addresses. Private LAN addresses stay usable.
+func TestCandidateSetRefusesLocalTargets(t *testing.T) {
+	ap := netip.MustParseAddrPort
+	hostile := []netip.AddrPort{
+		ap("127.0.0.1:53"),
+		ap("[::1]:631"),
+		ap("255.255.255.255:9"),
+		ap("169.254.169.254:80"),
+		ap("[fe80::1]:41820"),
+		ap("0.1.2.3:41820"),
+		ap("240.0.0.1:41820"),
+		ap("224.0.0.251:5353"),
+		ap("[::ffff:127.0.0.1]:53"),
+	}
+	keep := []netip.AddrPort{ap("192.168.1.1:1900"), ap("[fd00::1]:41820"), ap("100.64.1.2:41820")}
+	got := candidateSet(ap("127.0.0.1:41820"), append(slices.Clone(hostile), keep...), false)
+	if want := []netip.AddrPort{ap("[fd00::1]:41820"), ap("192.168.1.1:1900"), ap("100.64.1.2:41820")}; !slices.Equal(got, want) {
+		t.Fatalf("candidateSet = %v, want %v", got, want)
+	}
+	// The test hook admits loopback, and only loopback.
+	got = candidateSet(netip.AddrPort{}, hostile, true)
+	if want := []netip.AddrPort{ap("[::1]:631"), ap("127.0.0.1:53")}; !slices.Equal(got, want) {
+		t.Fatalf("with loopback allowed: %v, want %v", got, want)
 	}
 }
 
@@ -92,6 +133,9 @@ func TestFindPartner(t *testing.T) {
 type testWorld struct {
 	t      *testing.T
 	rvAddr string
+	// closeAll stops the rendezvous before the test ends (newEchoWorld
+	// only); it is also run at cleanup.
+	closeAll func()
 }
 
 func newTestWorld(t *testing.T) *testWorld {
@@ -115,6 +159,7 @@ func newTestWorld(t *testing.T) *testWorld {
 // testBox is a running daemon in a test.
 type testBox struct {
 	t      *testing.T
+	d      *Daemon // the running daemon (replaced by start)
 	cfg    Config
 	api    *localapi.Client
 	cancel context.CancelFunc
@@ -135,6 +180,8 @@ func (w *testWorld) newBox(name string, mod func(*Config)) *testBox {
 		UDPPort:    &zero,
 		Rendezvous: w.rvAddr,
 		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+		// The boxes reach each other on 127.0.0.1.
+		AcceptLoopbackPeers: true,
 	}}
 	if mod != nil {
 		mod(&b.cfg)
@@ -153,7 +200,7 @@ func (b *testBox) start() {
 		b.t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	b.cancel, b.done = cancel, make(chan error, 1)
+	b.d, b.cancel, b.done = d, cancel, make(chan error, 1)
 	go func() { b.done <- d.Run(ctx) }()
 	b.t.Cleanup(b.stop)
 	b.api = localapi.NewClient(b.cfg.SocketPath)

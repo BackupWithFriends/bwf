@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+
+	"github.com/bwf/bwf/internal/daemon"
 )
 
 func env(m map[string]string) func(string) string {
@@ -48,6 +50,25 @@ func TestParseConfigPrecedence(t *testing.T) {
 	}
 	if cfg.UDPPort != nil || cfg.Rendezvous != "" || cfg.RendezvousSource != "" || cfg.DataDir == "" || level != slog.LevelInfo {
 		t.Fatalf("default config = %+v level %v", cfg, level)
+	}
+}
+
+func TestFastTimers(t *testing.T) {
+	cfg, _, err := parseConfig(nil, env(map[string]string{"BWF_TEST_FAST_TIMERS": "1"}), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Timing == nil || *cfg.Timing != daemon.FastTiming() {
+		t.Fatalf("fast timers not set: %+v", cfg.Timing)
+	}
+	for _, v := range []string{"", "0"} {
+		cfg, _, err := parseConfig(nil, env(map[string]string{"BWF_TEST_FAST_TIMERS": v}), io.Discard)
+		if err != nil || cfg.Timing != nil {
+			t.Fatalf("BWF_TEST_FAST_TIMERS=%q: %+v, %v", v, cfg.Timing, err)
+		}
+	}
+	if _, _, err := parseConfig(nil, env(map[string]string{"BWF_TEST_FAST_TIMERS": "yes"}), io.Discard); err == nil {
+		t.Fatal("bad BWF_TEST_FAST_TIMERS accepted")
 	}
 }
 
