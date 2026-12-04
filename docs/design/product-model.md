@@ -1,6 +1,8 @@
 # Product model proposal: managed backups, households and mirrors
 
-Status: **proposal, not approved.** Written 2026-12-04 after the owner asked for:
+Status: **approved in principle by the owner on 2026-12-04** (decisions in
+§11; they override the proposal text where they differ). Originally a
+proposal, Written 2026-12-04 after the owner asked for:
 a two-person pairing as the simplest case; some management capability; no
 restic configuration by the user; one view of friends, usage and quotas in
 both directions; a home box that collects laptop backups and mirrors them,
@@ -8,7 +10,7 @@ plus a file server's backup, to one or more friends, with "critical" data
 going to every friend.
 
 Several of these reverse decided plan items (marked **[decided]**) or touch
-§15 (marked **[§15]**). Nothing here is built until the owner approves.
+§15 (marked **[§15]**); the owner's decisions in §11 cover them.
 
 ## 1. The key fact that makes this cheap
 
@@ -194,3 +196,41 @@ small as possible, option 3.
 3. **Laptops in v1:** the copy-paste installer, the device agent, or none.
 4. **Protection levels:** Home only, Off-site to one chosen friend, and
    Critical to every friend. Or should each set simply list its friends?
+
+## 11. Owner decisions (2026-12-04)
+
+1. **bwf becomes a backup engine, where appropriate.** It runs restic for
+   the box's own sets and in the bwf app on devices, with the household key
+   (§4). Bringing your own restic stays supported: the forwarder and the
+   repository URL keep working for people who run restic themselves.
+2. **Deletion protection is configurable.** Proposed shape, still to be
+   confirmed while building M5b:
+   - Per pairing, each side sets a **hold period** for deletes on the
+     mirrors the friend stores for it. The default is 30 days, the minimum
+     is 7, and a mode of "hold until I approve" keeps the plan's manual
+     window.
+   - The storing box applies the **longer** of the two sides' settings, so
+     neither box alone, and so no single compromised box, can shorten the
+     protection.
+   - Shortening a setting takes effect only after the old hold period has
+     passed. Lengthening it takes effect at once.
+   - Burst-delete alerts and freeze stay as in §5.
+3. **Laptops get a bwf app** (option 2 in §7), not a copy-paste installer.
+   It is planned as its own milestone after the web UI (§12).
+4. **Each backup set has its own destination list** (any subset of
+   friends, possibly empty for home only). This replaces the fixed
+   protection levels. The UI may offer "all friends" as a shortcut, and a
+   set marked that way gains new friends automatically.
+
+## 12. Open questions for the bwf app (to settle before its milestone)
+
+- **Platforms:** macOS, Windows and Linux are assumed.
+- **Shape:** the proposed default is a background service plus the same
+  browser UI as the box, with no native GUI in the first version. This keeps
+  the binary pure Go and static. A tray icon needs cgo on macOS.
+- **Away from home:** the app could be a WireGuard peer of the home box,
+  found through the rendezvous like a friend. Laptops would then back up
+  from anywhere, which reverses the plan §2 non-goal "No travelling-laptop
+  support". To be confirmed by the owner.
+- **Enrolment:** a short code from the box UI, using the same mailbox
+  exchange as pairing, within the household.

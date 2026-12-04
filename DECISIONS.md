@@ -19,6 +19,16 @@ The owner approved these after the M3 report:
 - **Unauthenticated echo answers** (M3 known gaps): accepted as is; documented in `docs/protocol.md` §12.
 - **In-tunnel liveness ping, to be built in M5:** a control `hello`/ping every 25 s while the tunnel is up, with about 3 missed replies declaring it down, so address changes recover in about a minute instead of up to 3.5 minutes. This departs from the plan §7.3 rule that the tunnel is up while the last handshake is under 3 minutes old.
 
+## Product model (owner decisions, 2026-12-04)
+
+The owner approved the direction in `docs/design/product-model.md` (§11 there):
+
+- bwf becomes a backup engine where appropriate, with a household recovery key. This reverses plan §2 "No backup engine" and §11 "never stores the restic password". Partners still never receive a key, and bring-your-own restic stays supported.
+- Off-site deletion protection becomes configurable delayed deletion, replacing the plan §9.1 manual prune window and changing §15.5. The exact shape is to be settled in M5b.
+- Laptops get a bwf app (own milestone after the web UI).
+- Each backup set has its own destination list of friends.
+- Each pairing may hold several backup sets (`repos/<pairing_id>/<set_id>/`), with quota and accounting kept per pairing.
+
 ## Public deployment (2026-12-04)
 
 - **Host:** the owner's server `HOST` (Ubuntu 24.04, 1 vCPU, 1 GB RAM), which already runs nginx and certbot for other sites. The website (apex, `www` redirect) and the rendezvous (`rv`) share it. Files and steps are in `deploy/`.
