@@ -215,6 +215,11 @@ func (d *Daemon) healthInfo(st *state.State, p state.Pairing, info *localapi.Par
 		}
 		report, at, rerr := m.reportSnapshot()
 		info.MyData.Error = rerr
+		// A partner whose box stores backup sets runs a bwf that backs up
+		// with sets; its "default" repository here stays uninitialised
+		// unless it also runs restic by hand, which is no cause for a
+		// warning (M6 review).
+		theirSets = report != nil && report.MaxSets > 0
 		if report != nil {
 			info.MyData.FetchedAt = at.UTC()
 			info.MyData.Stale = now.Sub(at) > d.timing.StatusStale
@@ -337,10 +342,11 @@ func usePercent(used, quota uint64) int {
 }
 
 // warningsFor returns the plan §10 warnings for one side of a pairing.
-// hasSets: that side has a set repository (my_data: this box sends sets
-// there; their_data: the partner has a set here), so a "default" that was
-// never initialised is not worth a warning: a household that uses only
-// sets never initialises it (contracts §19.7).
+// hasSets: that side has a set repository or uses sets (my_data: this box
+// sends sets there; their_data: the partner has a set here, or its box
+// stores sets, so it runs a bwf that backs up with sets), so a "default"
+// that was never initialised is not worth a warning: a household that
+// uses only sets never initialises it (contracts §19.7).
 func warningsFor(side, partner string, v localapi.DataView, hasSets bool, percent int, now time.Time) []localapi.Warning {
 	var out []localapi.Warning
 	add := func(code, repo, format string, args ...any) {

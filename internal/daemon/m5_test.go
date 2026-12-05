@@ -372,7 +372,10 @@ func TestStatusAggregation(t *testing.T) {
 	if len(pa.TheirData.Repositories) != 1 || pa.TheirData.QuotaBytes != 1_000_000 || pa.TheirData.FetchedAt.IsZero() {
 		t.Fatalf("their data = %+v", pa.TheirData)
 	}
-	if !hasWarning(pa, localapi.WarnNotInitialized, localapi.SideMyData) || !hasWarning(pa, localapi.WarnNotInitialized, localapi.SideTheirData) {
+	// My own default repository is not initialised: a warning. Bob's box
+	// stores sets (it runs a bwf with sets), so his uninitialised default
+	// repository on Alice's box is no cause for one (M6 review).
+	if !hasWarning(pa, localapi.WarnNotInitialized, localapi.SideMyData) || hasWarning(pa, localapi.WarnNotInitialized, localapi.SideTheirData) {
 		t.Fatalf("warnings = %+v", pa.Warnings)
 	}
 

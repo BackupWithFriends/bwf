@@ -27,3 +27,17 @@ func TestQuotaFullMessageIsActionable(t *testing.T) {
 		t.Errorf("quota_my_data from a stopped copy: %v %q", obs[0].Reading, msg)
 	}
 }
+
+// The their_data warning about an uninitialised "default" repository is
+// only for a partner that does not use sets (hasSets false: an older bwf
+// that stores no sets).
+func TestTheirDefaultWarningOnlyWithoutSets(t *testing.T) {
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	v := localapi.DataView{Repositories: []localapi.RepoStatus{{ID: "default"}}}
+	if ws := warningsFor(localapi.SideTheirData, "Bob", v, true, 90, now); len(ws) != 0 {
+		t.Errorf("a partner with sets: %+v", ws)
+	}
+	if ws := warningsFor(localapi.SideTheirData, "Bob", v, false, 90, now); len(ws) != 1 || ws[0].Code != localapi.WarnNotInitialized {
+		t.Errorf("a partner without sets: %+v", ws)
+	}
+}
