@@ -1,6 +1,7 @@
 package web
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -48,5 +49,42 @@ func TestSignInFormSurvivesFloods(t *testing.T) {
 	}
 	if n := e.srv.sessions.count(); n != 1 {
 		t.Errorf("%d stored sessions, want only the signed-in one", n)
+	}
+}
+
+// Attackers on several addresses keep the global bucket empty; the owner
+// signs in from an address that signed in before. Strangers stay held
+// back by the global bucket, and a known source still by its own.
+func TestKnownSourceNotLockedOut(t *testing.T) {
+	e := newEnv(t, envOpts{})
+	e.login(e.browser()) // 127.0.0.1 becomes known
+	// Drain the global bucket from other addresses.
+	for i := 0; i < globalCapacity; i++ {
+		e.srv.limits.take(fmt.Sprintf("10.0.0.%d", i%4))
+	}
+	if ok, _ := e.srv.limits.take("10.0.0.200"); ok {
+		t.Fatal("a stranger got an attempt with the global bucket empty")
+	}
+	b := e.browser()
+	p := b.Submit(b.Get("/login"), "login-form", url.Values{"password": {testPassword}})
+	if p.Status != http.StatusOK || strings.Contains(p.URL, "/login") {
+		t.Fatalf("the owner's sign-in from a known address: %d at %s", p.Status, p.URL)
+	}
+	// A known source is still limited by its own bucket.
+	for i := 0; i < sourceCapacity; i++ {
+		if ok, _ := e.srv.limits.take("127.0.0.1"); !ok {
+			t.Fatalf("known source, attempt %d refused", i+1)
+		}
+	}
+	if ok, _ := e.srv.limits.take("127.0.0.1"); ok {
+		t.Error("a known source got a 6th attempt in a row")
+	}
+	// The list is bounded.
+	l := newLimiter(e.clock.Now)
+	for i := 0; i < maxKnown+5; i++ {
+		l.succeeded(fmt.Sprintf("10.1.0.%d", i))
+	}
+	if len(l.known) != maxKnown || l.isKnown("10.1.0.0") || !l.isKnown(fmt.Sprintf("10.1.0.%d", maxKnown+4)) {
+		t.Errorf("known list %v", l.known)
 	}
 }

@@ -8,8 +8,15 @@ import (
 
 // Rate limits for password and setup-token attempts (contracts §20.5):
 // two token buckets, charged one token per attempt before anything is
-// checked or hashed. They delay and never lock out: buckets refill by
-// themselves, and "bwf web password" over the socket refills both.
+// checked or hashed. Buckets refill by themselves, and "bwf web password"
+// over the socket refills both.
+//
+// The global bucket is shared by every source, so attackers with a few
+// addresses could keep it empty and refuse the owner's correct password
+// for as long as they like. A source that signed in (or used the setup
+// token) since bwfd started is "known" and is not held back by an empty
+// global bucket, only by its own; strangers still share the global one
+// (M6 review). The list is in memory and holds the last maxKnown sources.
 
 const (
 	sourceCapacity = 5
@@ -17,6 +24,7 @@ const (
 	globalCapacity = 20
 	globalRefill   = 30 * time.Second
 	maxSources     = 1024
+	maxKnown       = 16
 )
 
 // bucket is a token bucket with whole tokens.
@@ -55,6 +63,7 @@ type limiter struct {
 	global  bucket
 	sources map[string]*list.Element // of *sourceBucket
 	lru     *list.List               // front = most recently used
+	known   []string                 // sources that signed in, most recent last
 }
 
 type sourceBucket struct {
@@ -99,27 +108,51 @@ func (l *limiter) take(key string) (bool, time.Duration) {
 	if src.tokens == 0 {
 		return false, src.wait(now)
 	}
-	if l.global.tokens == 0 {
+	known := l.isKnown(key)
+	if l.global.tokens == 0 && !known {
 		return false, l.global.wait(now)
 	}
 	if src.tokens == src.capacity {
 		src.last = now
 	}
-	if l.global.tokens == l.global.capacity {
-		l.global.last = now
-	}
 	src.tokens--
-	l.global.tokens--
+	if l.global.tokens > 0 {
+		if l.global.tokens == l.global.capacity {
+			l.global.last = now
+		}
+		l.global.tokens--
+	}
 	return true, 0
 }
 
-// succeeded refills key's bucket after a successful attempt.
+// isKnown reports whether key signed in before. The caller holds mu.
+func (l *limiter) isKnown(key string) bool {
+	for _, k := range l.known {
+		if k == key {
+			return true
+		}
+	}
+	return false
+}
+
+// succeeded refills key's bucket after a successful attempt and makes it
+// a known source.
 func (l *limiter) succeeded(key string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if e, ok := l.sources[key]; ok {
 		b := &e.Value.(*sourceBucket).b
 		b.tokens, b.last = b.capacity, l.now()
+	}
+	for i, k := range l.known {
+		if k == key {
+			l.known = append(l.known[:i], l.known[i+1:]...)
+			break
+		}
+	}
+	l.known = append(l.known, key)
+	if len(l.known) > maxKnown {
+		l.known = l.known[1:]
 	}
 }
 
