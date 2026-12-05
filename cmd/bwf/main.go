@@ -66,6 +66,7 @@ Commands:
                                      restore a snapshot (default the latest)
                                      into a new or empty directory; from a
                                      friend it reads their copy, read-only
+  restore --cancel JOB               stop a running restore
   recovery [status] [--json]         the household key and its recovery sheet
   recovery init                      create the household key, print the sheet
   recovery show [--json]             print the recovery sheet
@@ -335,6 +336,13 @@ func (c *cli) status(g globals, args []string) error {
 		fmt.Fprintf(c.out, "  %s (%s): %s\n", set.Label, shortRef(set), runLine(set))
 		for _, d := range set.Destinations {
 			fmt.Fprintf(c.out, "    copy on %s: %s\n", d.Partner, mirrorLine(d.Mirror))
+		}
+		for _, w := range set.Warnings {
+			switch w.Code {
+			case localapi.WarnMirrorsGrow, localapi.WarnResticUnavailable, localapi.WarnMirrorDamaged, localapi.WarnSetLimitReached:
+				continue // a box-wide line, or in the copy's line
+			}
+			fmt.Fprintf(c.out, "    warning: %s\n", w.Message)
 		}
 	}
 	if s.Recovery.Warning != "" {

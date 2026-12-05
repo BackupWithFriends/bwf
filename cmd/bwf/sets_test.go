@@ -86,6 +86,11 @@ func TestSetFlags(t *testing.T) {
 
 // startDaemon runs a real bwfd (no partners) for the CLI.
 func startDaemon(t *testing.T) (socket, dataDir string) {
+	return startDaemonWith(t, nil)
+}
+
+// startDaemonWith is startDaemon with a change to the configuration.
+func startDaemonWith(t *testing.T, mod func(*daemon.Config)) (socket, dataDir string) {
 	t.Helper()
 	sockDir, err := os.MkdirTemp("", "bwf")
 	if err != nil {
@@ -96,6 +101,9 @@ func startDaemon(t *testing.T) (socket, dataDir string) {
 	cfg := daemon.Config{
 		DataDir: t.TempDir(), SocketPath: filepath.Join(sockDir, "s.sock"), UDPPort: &zero,
 		Rendezvous: "http://127.0.0.1:9", Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	if mod != nil {
+		mod(&cfg)
 	}
 	d, err := daemon.New(cfg)
 	if err != nil {

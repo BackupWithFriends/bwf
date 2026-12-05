@@ -68,6 +68,11 @@ func (c *cli) snapshots(g globals, args []string) error {
 	if *asJSON {
 		return printJSON(c.out, l)
 	}
+	defer func() {
+		for _, w := range l.Warnings {
+			fmt.Fprintf(c.out, "warning: %s\n", w)
+		}
+	}()
 	if len(l.Snapshots) == 0 {
 		fmt.Fprintf(c.out, "No snapshots (%s).\n", l.From)
 		return nil
@@ -86,10 +91,12 @@ func (c *cli) snapshots(g globals, args []string) error {
 }
 
 // restore is `bwf restore SET [--from local|FRIEND] [--snapshot ID]
-// --target DIR [--include PATH]... [--wait] [--json]`.
+// --target DIR [--include PATH]... [--wait] [--json]`, and `bwf restore
+// --cancel JOB` to stop a running restore.
 func (c *cli) restore(g globals, args []string) error {
 	fs := c.newFlagSet("restore", &g)
 	asJSON := fs.Bool("json", false, "print JSON")
+	cancelJob := fs.String("cancel", "", "stop the running restore with this job ID")
 	from := fs.String("from", "local", `"local" or a friend`)
 	snapshot := fs.String("snapshot", "latest", `"latest" or a snapshot ID`)
 	target := fs.String("target", "", "an absolute directory that does not exist or is empty")
@@ -100,8 +107,31 @@ func (c *cli) restore(g globals, args []string) error {
 	if err != nil {
 		return err
 	}
+	if *cancelJob != "" {
+		if len(pos) != 0 {
+			return usagef("usage: bwf restore --cancel JOB")
+		}
+		if err := c.connect(g); err != nil {
+			return err
+		}
+		cx, cancel := ctx()
+		defer cancel()
+		job, err := c.api.CancelRestore(cx, *cancelJob)
+		if err != nil {
+			return err
+		}
+		if *asJSON {
+			return printJSON(c.out, job)
+		}
+		if job.State == localapi.RestoreRunning {
+			fmt.Fprintf(c.out, "Restore %s is being stopped; the files restored so far stay in %s.\n", job.ID, job.Target)
+		} else {
+			fmt.Fprintf(c.out, "Restore %s had already ended (%s).\n", job.ID, job.State)
+		}
+		return nil
+	}
 	if len(pos) != 1 || *target == "" {
-		return usagef("usage: bwf restore SET [--from local|FRIEND] [--snapshot ID] --target DIR [--include PATH]... [--wait]")
+		return usagef("usage: bwf restore SET [--from local|FRIEND] [--snapshot ID] --target DIR [--include PATH]... [--wait]\n       bwf restore --cancel JOB")
 	}
 	if err := c.connect(g); err != nil {
 		return err
@@ -116,7 +146,7 @@ func (c *cli) restore(g globals, args []string) error {
 		if *asJSON {
 			return printJSON(c.out, job)
 		}
-		fmt.Fprintf(c.out, "Restore %s started from %s into %s.\n", job.ID, job.From, job.Target)
+		fmt.Fprintf(c.out, "Restore %s started from %s into %s (stop it with: bwf restore --cancel %s).\n", job.ID, job.From, job.Target, job.ID)
 		return nil
 	}
 	for job.State == localapi.RestoreRunning {
@@ -138,6 +168,9 @@ func (c *cli) restore(g globals, args []string) error {
 	}
 	if !*asJSON {
 		fmt.Fprintf(c.out, "Restored %d files (%s) from %s into %s.\n", job.Files, localapi.FormatQuota(uint64(max(job.Bytes, 0))), job.From, job.Target)
+		for _, w := range job.Warnings {
+			fmt.Fprintf(c.out, "warning: %s\n", w)
+		}
 	}
 	return nil
 }
@@ -294,6 +327,9 @@ func mirrorLine(m localapi.MirrorState) string {
 	if m.FilesBehind > 0 {
 		parts = append(parts, fmt.Sprintf("%d files (%s) behind", m.FilesBehind, localapi.FormatQuota(uint64(max(m.BytesBehind, 0)))))
 	}
+	if m.RemoteDamaged > 0 && m.LastError == "" {
+		parts = append(parts, fmt.Sprintf("%d files damaged there", m.RemoteDamaged))
+	}
 	if m.LastError != "" {
 		parts = append(parts, m.LastError)
 	}
@@ -316,9 +352,18 @@ func (c *cli) printRun(s localapi.Set) {
 	if r.LastError != "" {
 		fmt.Fprintf(c.out, "  last error         %s\n", r.LastError)
 	}
-	if r.Warning != "" {
-		fmt.Fprintf(c.out, "  warning            %s\n", r.Warning)
+	if !r.LastPruneAt.IsZero() {
+		fmt.Fprintf(c.out, "  last retention     %s\n", formatTime(r.LastPruneAt))
 	}
+	if !r.LastCheckAt.IsZero() || r.CheckError != "" {
+		fmt.Fprintf(c.out, "  last clean check   %s\n", formatTime(r.LastCheckAt))
+	}
+	if !r.LastReadCheckAt.IsZero() || r.ReadCheckError != "" {
+		fmt.Fprintf(c.out, "  last read check    %s\n", formatTime(r.LastReadCheckAt))
+	}
+	// The run's warning, check errors and postponed retention come as
+	// Set.Warnings (backup_partial, source_missing, check_failed,
+	// retention_postponed).
 	for _, w := range s.Warnings {
 		if w.Code == localapi.WarnResticUnavailable {
 			continue // shown as the last error
