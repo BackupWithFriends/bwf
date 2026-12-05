@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -119,6 +120,86 @@ func TestV2StateFileMigrates(t *testing.T) {
 	}
 	if ents, _ := os.ReadDir(dir); len(ents) != 2 {
 		t.Errorf("data directory holds %d entries, want state.json and its v2 backup", len(ents))
+	}
+}
+
+// TestMigrationBackupKept: a backup that already exists is never
+// replaced or trusted blindly. A damaged (here empty) state.json.v2.bak,
+// as an interrupted write by an older bwf could leave, stays as it is and
+// the file being migrated is kept as state.json.v2.bak.1; and a v2 file
+// migrated again (a rollback: state.json restored from the backup) keeps
+// the identical backup and logs a warning that names what the restore
+// lost (contracts §9.4, §19.3.3).
+func TestMigrationBackupKept(t *testing.T) {
+	fixture, err := os.ReadFile(filepath.Join("testdata", "state-v2-m5.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, FileName)
+	if err := os.WriteFile(path, fixture, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path+".v2.bak", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	open := func() *Store {
+		t.Helper()
+		st, err := Open(dir, Options{Logger: slog.New(slog.NewTextHandler(&logs, nil))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	st := open()
+	if got, _ := os.ReadFile(path + ".v2.bak"); len(got) != 0 {
+		t.Fatal("the existing backup was replaced")
+	}
+	got, err := os.ReadFile(path + ".v2.bak.1")
+	if err != nil || !bytes.Equal(got, fixture) {
+		t.Fatalf("the v2 file was not kept as .v2.bak.1: %v", err)
+	}
+	if runtime.GOOS != "windows" {
+		if fi, _ := os.Stat(path + ".v2.bak.1"); fi.Mode().Perm() != 0o600 {
+			t.Errorf("backup mode %v", fi.Mode().Perm())
+		}
+	}
+	if !strings.Contains(logs.String(), "migrated from schema 2 again") {
+		t.Errorf("no warning for the second backup:\n%s", logs.String())
+	}
+
+	// The rollback: v3 gains a household key; the user puts the v2
+	// backup back and starts the newer bwf again.
+	if err := st.Update(func(s *State) error {
+		s.Recovery = Recovery{HouseholdKey: testHouseholdKey, CreatedAt: time.Now().UTC()}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, fixture, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	logs.Reset()
+	again := open().Get()
+	if !again.Recovery.HouseholdKey.IsZero() {
+		t.Fatal("the restored v2 file has a household key")
+	}
+	if _, err := os.Stat(path + ".v2.bak.2"); err == nil {
+		t.Error("an identical backup was written again")
+	}
+	if l := logs.String(); !strings.Contains(l, "migrated from schema 2 again") || !strings.Contains(l, "household key") {
+		t.Errorf("no rollback warning:\n%s", l)
+	}
+	if strings.Contains(logs.String(), testHouseholdKey.Reveal()) {
+		t.Error("the warning shows the key")
+	}
+	// No temporary file is left behind.
+	ents, _ := os.ReadDir(dir)
+	for _, e := range ents {
+		if strings.HasPrefix(e.Name(), tempPrefix) {
+			t.Errorf("temporary file %s left", e.Name())
+		}
 	}
 }
 

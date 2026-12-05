@@ -1,6 +1,7 @@
 package state
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -219,26 +220,110 @@ func (st *Store) load(data []byte) (*State, error) {
 	return s, nil
 }
 
-// backup copies the old file to state.json.v<old>.bak, mode 0600, unless
-// that backup already exists.
+// maxBackups bounds the numbered backups of one schema version
+// (state.json.v<old>.bak.1 ... .bak.<maxBackups>).
+const maxBackups = 99
+
+// backup keeps a copy of the file being migrated as
+// state.json.v<old>.bak, mode 0600 (contracts §9.4, §19.3.3), so that it
+// can be put back for the bwf that wrote it.
+//
+// It is written to a temporary file (tempPrefix: deleted at the next Open
+// if a crash leaves it), synced, and renamed into place, then the
+// directory is synced: a crash leaves no backup or a whole one, never a
+// truncated file under the backup's name. The caller holds the data
+// directory lock (state.LockDir; the daemon takes it before Open), so the
+// check that the name is free cannot race.
+//
+// An existing backup is never replaced. One that holds exactly these
+// bytes is kept and nothing is written; otherwise (a damaged backup, or
+// one of a different file) this one is written as .bak.1, .bak.2, ...
+// Either way this version was migrated before, which is what a rollback
+// looks like (state.json restored from the backup to run an older bwf,
+// and now migrated again): a warning says what that loses.
 func (st *Store) backup(data []byte, ver int) error {
-	name := filepath.Join(st.dir, fmt.Sprintf("%s.v%d.bak", FileName, ver))
-	f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if errors.Is(err, fs.ErrExist) {
-		return nil
+	base := filepath.Join(st.dir, fmt.Sprintf("%s.v%d.bak", FileName, ver))
+	name := base
+	for i := 1; ; i++ {
+		old, err := os.ReadFile(name)
+		if errors.Is(err, fs.ErrNotExist) {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("state: read the existing backup %s: %w", filepath.Base(name), err)
+		}
+		if bytes.Equal(old, data) {
+			st.warnMigratedAgain(ver, name)
+			return nil
+		}
+		if i > maxBackups {
+			return fmt.Errorf("state: %s and %d numbered backups exist; move some away", filepath.Base(base), maxBackups)
+		}
+		name = fmt.Sprintf("%s.%d", base, i)
 	}
-	if err != nil {
+	if name != base {
+		st.warnMigratedAgain(ver, name)
+	}
+
+	var rnd [4]byte
+	if _, err := rand.Read(rnd[:]); err != nil {
+		return fmt.Errorf("state: random: %w", err)
+	}
+	tmp := filepath.Join(st.dir, tempPrefix+hex.EncodeToString(rnd[:]))
+	if err := writeSynced(tmp, data); err != nil {
+		os.Remove(tmp)
 		return fmt.Errorf("state: write backup: %w", err)
+	}
+	if err := os.Rename(tmp, name); err != nil {
+		os.Remove(tmp)
+		return fmt.Errorf("state: write backup: %w", err)
+	}
+	if err := syncDir(st.dir); err != nil {
+		return fmt.Errorf("state: write backup: %w", err)
+	}
+	return nil
+}
+
+// warnMigratedAgain logs that schema ver is being migrated although a
+// backup of it already exists (backup).
+func (st *Store) warnMigratedAgain(ver int, backup string) {
+	st.log.Warn(fmt.Sprintf("state: %s is migrated from schema %d again: it was migrated before. "+
+		"If it was restored from a backup to run an older bwf, everything the newer bwf added since is not in it: "+
+		"for schema 2 to 3, the household key and the backup sets (a new key will not open their repositories; "+
+		"keep the recovery sheet of the old key)", FileName, ver),
+		"backup", filepath.Base(backup))
+}
+
+// writeSynced creates path (mode 0600; it must not exist) with data and
+// syncs it.
+func writeSynced(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
 	}
 	if _, err := f.Write(data); err != nil {
 		f.Close()
-		return fmt.Errorf("state: write backup: %w", err)
+		return err
 	}
 	if err := f.Sync(); err != nil {
 		f.Close()
-		return fmt.Errorf("state: write backup: %w", err)
+		return err
 	}
 	return f.Close()
+}
+
+// syncDir makes a rename in dir durable (not on Windows, where a
+// directory cannot be opened for syncing).
+func syncDir(dir string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
 }
 
 // write validates and atomically replaces state.json with s.

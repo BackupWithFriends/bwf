@@ -1526,7 +1526,14 @@ When loading:
 2. If it is newer than `SchemaVersion`, refuse (see `Open`).
 3. If it is older:
    1. Copy the file to `state.json.v<old>.bak` (mode 0600, not overwriting
-      an existing backup).
+      an existing backup). *(M5b:)* the copy is written to a temporary
+      file, synced and renamed into place, so a crash never leaves a
+      truncated backup under that name. An existing backup with the same
+      bytes is kept and nothing is written; one with other bytes (damaged,
+      or of another file) is kept and the new copy is written as
+      `.bak.1`, `.bak.2`, ... (at most 99). In both cases a warning says
+      that this schema is being migrated again, which is what a rollback
+      looks like (§19.3.3).
    2. Apply the migrations in order, setting `schema_version` after each
       step.
    3. Decode the result and validate it.
@@ -4615,6 +4622,19 @@ secret; label text may appear, it is local):
   `"default"`; receivers de-duplicate by `id`).
 - The v2 file is kept as `state.json.v2.bak` (0600, §9.4). A v1 file
   migrates through both steps and keeps only `state.json.v1.bak`.
+- **Rollback (going back to M5).** An M5 `bwfd` refuses a v3 file
+  ("written by a newer bwf"). The only way back is to put
+  `state.json.v2.bak` in place of `state.json`; that file has no
+  household key and no sets, so everything S1 added is lost: **save the
+  recovery sheet first** (without it the set repositories made under the
+  old key, in S2 locally and on friends, cannot be opened). Starting the
+  newer `bwfd` again migrates the restored file again; `backup` (§9.4)
+  sees that a v2 backup already exists and logs at Warn that the file is
+  migrated again and that the household key and sets of the newer bwf
+  are not in it. The next `POST /v1/sets` would generate a **new** key.
+  S2 must refuse to generate a key while `<data>/sets/` holds a
+  repository and point to `bwf recovery import` (§19.12) instead; S1
+  creates no `<data>/sets/`, so it has nothing to check.
 
 **Fixture from a real M5 bwfd** (the builder makes it once, by hand): build
 `bwfd`, `bwf` and `bwf-rendezvous` from the M5 commit (`1a94230`) in a
