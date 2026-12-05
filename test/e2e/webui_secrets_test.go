@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"fmt"
 	"net/url"
 	"regexp"
 	"strings"
@@ -87,17 +88,70 @@ func crawl(t *testing.T, brs []*wbrowser) map[string]*wpage {
 	return out
 }
 
-// assertNoSheetWords fails when any page shows four consecutive key words
-// of a sheet (a row), the way the sheet page does.
+// assertNoSheetWords fails when any page holds three consecutive key
+// words of a sheet in order, joined by anything but letters (spaces,
+// dashes, commas, quotes), in its visible text or anywhere in its HTML
+// (attributes included). The sheet's words come from the same 256-word
+// list as verification phrases, so a single word, or two, may appear by
+// chance; three in sheet order do so with odds of 1 in 16 million.
 func assertNoSheetWords(t *testing.T, what string, pages map[string]*wpage, words map[int]string) {
 	t.Helper()
+	res := sheetWordPatterns(words)
 	for u, p := range pages {
-		txt := p.visibleText()
-		for pos := 1; pos+3 <= 32; pos += 4 {
-			row := words[pos] + " " + words[pos+1] + " " + words[pos+2] + " " + words[pos+3]
-			if strings.Contains(txt, row) {
-				t.Errorf("%s %s shows a row of the recovery sheet (%q...)", what, u, words[pos])
+		if pos := sheetWordLeak(res, p.Body, p.visibleText()); pos > 0 {
+			t.Errorf("%s %s holds key words %d to %d of the recovery sheet (%q...)", what, u, pos, pos+2, words[pos])
+		}
+	}
+}
+
+// sheetWordPatterns are the patterns of assertNoSheetWords: for each key
+// position 1..30, that word and the next two, in order.
+func sheetWordPatterns(words map[int]string) []*regexp.Regexp {
+	var res []*regexp.Regexp
+	for pos := 1; pos+2 <= 32; pos++ {
+		res = append(res, regexp.MustCompile(`(?i)\b`+regexp.QuoteMeta(words[pos])+`[^a-z]{1,12}`+
+			regexp.QuoteMeta(words[pos+1])+`[^a-z]{1,12}`+regexp.QuoteMeta(words[pos+2])+`\b`))
+	}
+	return res
+}
+
+// sheetWordLeak returns the first key position whose pattern matches one
+// of the texts, or 0.
+func sheetWordLeak(res []*regexp.Regexp, texts ...string) int {
+	for i, re := range res {
+		for _, txt := range texts {
+			if re.MatchString(txt) {
+				return i + 1
 			}
 		}
+	}
+	return 0
+}
+
+// TestSheetWordLeakPatterns: the leak check sees rows joined by spaces,
+// dashes or commas and words in attributes, and not unrelated text.
+func TestSheetWordLeakPatterns(t *testing.T) {
+	words := map[int]string{}
+	for pos := 1; pos <= 32; pos++ {
+		words[pos] = fmt.Sprintf("w%cx", 'a'+rune(pos))
+	}
+	res := sheetWordPatterns(words)
+	for _, leak := range []string{
+		"<p>wcx wdx wex wfx</p>", "<p>wcx-wdx-wex</p>", `<div data-k="wcx wdx wex wfx">`, "wjx, wkx, wlx",
+		"<td>wcx</td><td>wdx</td>",
+	} {
+		got := sheetWordLeak(res, leak)
+		if leak == "<td>wcx</td><td>wdx</td>" {
+			if got != 0 {
+				t.Errorf("two words in separate cells matched: %q", leak)
+			}
+			continue
+		}
+		if got == 0 {
+			t.Errorf("leak not seen: %q", leak)
+		}
+	}
+	if got := sheetWordLeak(res, "wcx wex wdx", "wcxwdxwex"); got != 0 {
+		t.Errorf("out of order or joined words matched at %d", got)
 	}
 }

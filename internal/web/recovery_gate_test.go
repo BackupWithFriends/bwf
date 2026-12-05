@@ -242,3 +242,21 @@ func TestWizardSheetStepMandatory(t *testing.T) {
 		t.Errorf("/ after the attempts: %s", p.URL)
 	}
 }
+
+// After the sheet was shown, no other page holds any of its words (the
+// fake's words are sentinels, so a single word is a leak), in the text
+// or in an attribute.
+func TestSheetWordsOnlyOnTheSheet(t *testing.T) {
+	e := newEnv(t, envOpts{})
+	b := e.browser()
+	e.login(b)
+	p := b.Submit(b.Get("/recovery"), "sheet-form", url.Values{"password": {testPassword}})
+	if len(p.All("data-key-pos", "")) != 32 {
+		t.Fatalf("sheet: %d", p.Status)
+	}
+	p = b.Submit(p, "challenge-form", nil)
+	checkPage(t, p, sheetWordList...)
+	for _, path := range getRoutes {
+		checkPage(t, b.Get(path), sheetWordList...)
+	}
+}
