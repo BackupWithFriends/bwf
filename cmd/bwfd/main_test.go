@@ -97,3 +97,20 @@ func TestRunRefusesBadRendezvous(t *testing.T) {
 		t.Fatalf("code %d, output %q", code, out.String())
 	}
 }
+
+// TestParseConfigWeb: bwfd always serves the web UI; --web wins over
+// BWF_WEB, and the source is reported.
+func TestParseConfigWeb(t *testing.T) {
+	cfg, _, err := parseConfig(nil, env(nil), io.Discard)
+	if err != nil || !cfg.WebUI || cfg.WebAddr != "" || cfg.WebAddrSource != "" {
+		t.Fatalf("default: %+v %v", cfg, err)
+	}
+	cfg, _, err = parseConfig(nil, env(map[string]string{"BWF_WEB": " off "}), io.Discard)
+	if err != nil || cfg.WebAddr != "off" || cfg.WebAddrSource != "env" {
+		t.Fatalf("env: %q %q %v", cfg.WebAddr, cfg.WebAddrSource, err)
+	}
+	cfg, _, err = parseConfig([]string{"--web", "127.0.0.1:8421"}, env(map[string]string{"BWF_WEB": "off"}), io.Discard)
+	if err != nil || cfg.WebAddr != "127.0.0.1:8421" || cfg.WebAddrSource != "flag" {
+		t.Fatalf("flag: %q %q %v", cfg.WebAddr, cfg.WebAddrSource, err)
+	}
+}

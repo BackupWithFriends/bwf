@@ -11,7 +11,7 @@
 //	--udp-port    BWF_UDP_PORT    UDP port for WireGuard and probes (default: setting, 41820)
 //	--rendezvous  BWF_RENDEZVOUS  rendezvous: host[:port], https://... or http://...
 //	--socket      BWF_SOCKET      local API socket (default <data>/bwfd.sock)
-//	--web         BWF_WEB         web UI listen address (unused until milestone M6)
+//	--web         BWF_WEB         web UI listen address: host:port or off (default: setting, :8420)
 //	--log-level   BWF_LOG_LEVEL   debug, info, warn or error (default info)
 //	--restic      BWF_RESTIC      the restic binary for backup sets (default: restic on PATH)
 //
@@ -99,7 +99,7 @@ func parseConfig(args []string, getenv func(string) string, stderr io.Writer) (d
 		udpPort    = fs.String("udp-port", "", "UDP port for WireGuard and probes; 0 = random (env BWF_UDP_PORT; default: the stored setting, 41820)")
 		rendezvous = fs.String("rendezvous", "", "rendezvous address: host[:port], https://... or http://... (env BWF_RENDEZVOUS; default: the stored setting)")
 		socket     = fs.String("socket", "", "local API socket (env BWF_SOCKET; default <data>/bwfd.sock)")
-		web        = fs.String("web", "", "web UI listen address, unused until milestone M6 (env BWF_WEB)")
+		web        = fs.String("web", "", "web UI listen address: host:port or off (env BWF_WEB; default: the stored setting, :8420)")
 		logLevel   = fs.String("log-level", "", "debug, info, warn or error (env BWF_LOG_LEVEL; default info)")
 		resticBin  = fs.String("restic", "", "the restic binary for backup sets (env BWF_RESTIC; default: restic on PATH)")
 		showVer    = fs.Bool("version", false, "print the version and exit")
@@ -143,7 +143,11 @@ func parseConfig(args []string, getenv func(string) string, stderr io.Writer) (d
 		cfg.DataDir = d
 	}
 	cfg.SocketPath, _ = pick("socket", "BWF_SOCKET", *socket)
-	cfg.WebAddr, _ = pick("web", "BWF_WEB", *web)
+	// bwfd serves the web UI (contracts §20.3); programs that embed the
+	// daemon do not unless they ask.
+	cfg.WebUI = true
+	cfg.WebAddr, cfg.WebAddrSource = pick("web", "BWF_WEB", *web)
+	cfg.WebAddr = strings.TrimSpace(cfg.WebAddr)
 	cfg.Rendezvous, cfg.RendezvousSource = pick("rendezvous", "BWF_RENDEZVOUS", *rendezvous)
 	if p, src := pick("udp-port", "BWF_UDP_PORT", *udpPort); src != "" {
 		n, err := strconv.ParseUint(strings.TrimSpace(p), 10, 16)

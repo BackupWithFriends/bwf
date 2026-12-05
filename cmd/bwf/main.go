@@ -42,6 +42,7 @@ Commands:
   partner REF allow-prune|replace|unpair
   settings [--display-name S] [--manual-endpoint HOST:PORT]
            [--forwarder-bind IP] [--rendezvous ADDR] [--udp-port N]
+           [--web-listen ADDR|off] [--web-allowed-hosts a,b]
            [alert flags, see below] [--test-alert]
   alerts [--json]                    active alerts and alert delivery
   set create --label L --source P [--source P]... [--exclude PAT]...
@@ -79,6 +80,13 @@ Commands:
   recovery adopt FRIEND SET_ID       bring such a set's definition back
   recovery password SET_ID           print a set's restic password from the
                                      sheet (standard input); needs no bwfd
+  web [status] [--json]              the web UI: address, certificate fingerprint,
+                                     password, sessions
+  web token                          print the one-time setup token (before the
+                                     admin password is set)
+  web password                       set a new admin password (read from
+                                     standard input); signs every session out
+  web logout-all                     sign every web session out
   diagnose [--json]                  check the rendezvous and this box's network,
                                      explain partners that are not connected,
                                      and list recent connection events
@@ -285,6 +293,8 @@ func (c *cli) dispatch(args []string) error {
 		return c.snapshots(g, rest)
 	case "restore":
 		return c.restore(g, rest)
+	case "web":
+		return c.web(g, rest)
 	case "version":
 		fmt.Fprintln(c.out, version.Software())
 		return nil
@@ -694,6 +704,26 @@ func (c *cli) settings(g globals, args []string) error {
 	str("manual-endpoint", "public HOST:PORT partners should use; \"\" to clear", &s.ManualEndpoint)
 	str("forwarder-bind", "IP address the restic forwarders listen on", &s.ForwarderBind)
 	str("rendezvous", "rendezvous address", &s.Rendezvous)
+	fs.Func("web-listen", "web UI listen address: host:port, off, or \"\" for the default (next start)", func(v string) error {
+		if s.Web == nil {
+			s.Web = &localapi.WebSettings{}
+		}
+		s.Web.Listen = &v
+		return nil
+	})
+	fs.Func("web-allowed-hosts", "other host names the web UI answers to, comma-separated; \"\" clears", func(v string) error {
+		if s.Web == nil {
+			s.Web = &localapi.WebSettings{}
+		}
+		hosts := []string{}
+		for _, h := range strings.Split(v, ",") {
+			if h = strings.TrimSpace(h); h != "" {
+				hosts = append(hosts, h)
+			}
+		}
+		s.Web.AllowedHosts = &hosts
+		return nil
+	})
 	alertFlags := c.registerAlertFlags(fs)
 	testAlert := fs.Bool("test-alert", false, "send a test alert to every destination")
 	fs.Func("udp-port", "UDP port (takes effect when bwfd restarts)", func(v string) error {
@@ -754,6 +784,19 @@ func (c *cli) settings(g globals, args []string) error {
 	}
 	if s.UDPPort != nil {
 		fmt.Fprintln(c.out, "The new UDP port takes effect when bwfd restarts.")
+	}
+	if cur.Web != nil {
+		listen := deref(cur.Web.Listen)
+		if listen == "" {
+			listen = "(default, :8420)"
+		}
+		fmt.Fprintf(c.out, "web UI listen    %s\n", listen)
+		if cur.Web.AllowedHosts != nil && len(*cur.Web.AllowedHosts) > 0 {
+			fmt.Fprintf(c.out, "web UI names     %s\n", strings.Join(*cur.Web.AllowedHosts, ", "))
+		}
+	}
+	if s.Web != nil && s.Web.Listen != nil {
+		fmt.Fprintln(c.out, "The new web UI address takes effect when bwfd restarts.")
 	}
 	c.printAlertSettings(cur.Alerts)
 	if *testAlert {

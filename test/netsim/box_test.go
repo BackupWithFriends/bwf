@@ -141,7 +141,9 @@ func startBox(t *testing.T, dir, name string, h home) *box {
 	b := &box{t: t, name: name, h: h, data: data}
 	b.d = startProc(t, "bwfd-"+name, h.boxNS, dir,
 		[]string{"BWF_TEST_FAST_TIMERS=1"},
-		filepath.Join(binDir, "bwfd"), "--data", data, "--rendezvous", rvHTTP, "--log-level", "debug")
+		// The web UI (contracts §20) is not what these cases test; --web off
+		// keeps every box from also serving it on :8420 in its namespace.
+		filepath.Join(binDir, "bwfd"), "--data", data, "--rendezvous", rvHTTP, "--log-level", "debug", "--web", "off")
 	waitFor(t, 15*time.Second, name+" daemon to answer", func() error {
 		_, err := b.cli("status")
 		return err
