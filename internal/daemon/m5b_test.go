@@ -382,7 +382,7 @@ func TestPerFriendCap(t *testing.T) {
 	m.mu.Lock()
 	m.report, m.reportAt = report, time.Now()
 	m.mu.Unlock()
-	if _, err := a.api.UpdateSet(ctx, home.ID, localapi.SetRequest{Destinations: &[]string{"Bob"}}); !hasCode(err, 409) || !strings.Contains(err.Error(), "deleted sets still count") {
+	if _, err := a.api.UpdateSet(ctx, home.ID, localapi.SetRequest{Destinations: &[]string{"Bob"}}); !hasCode(err, 409) || !strings.Contains(err.Error(), "a deleted set counts until its copy there is purged") {
 		t.Fatalf("a deleted set's slot was reused: %v", err)
 	}
 	// An all_friends set does not count Bob's report: one full friend

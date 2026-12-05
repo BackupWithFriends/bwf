@@ -115,6 +115,15 @@ type Timing struct {
 	// in bytes per second.
 	ScrubInterval time.Duration
 	ScrubRate     int64
+	// The delete hold (contracts §21.13): HoldDay is one "day" of a hold
+	// setting (tests shrink it); HoldPurge the interval of the purge
+	// passes; HoldBurstWindow the burst alert's window; HoldPushRetry the
+	// first retry of a failed push of this box's hold wishes (doubling up
+	// to StatusPoll).
+	HoldDay         time.Duration
+	HoldPurge       time.Duration
+	HoldBurstWindow time.Duration
+	HoldPushRetry   time.Duration
 }
 
 // DefaultTiming is the production schedule.
@@ -150,6 +159,10 @@ func DefaultTiming() Timing {
 		MirrorRetryMax:      time.Hour,
 		ScrubInterval:       scrub.DefaultInterval,
 		ScrubRate:           scrub.DefaultRate,
+		HoldDay:             24 * time.Hour,
+		HoldPurge:           time.Hour,
+		HoldBurstWindow:     24 * time.Hour,
+		HoldPushRetry:       30 * time.Second,
 	}
 }
 
@@ -185,6 +198,8 @@ func FastTiming() Timing {
 	t.MirrorRetry = 3 * time.Second
 	t.MirrorRetryMax = time.Minute
 	t.ScrubInterval = time.Minute
+	t.HoldPurge = time.Minute
+	t.HoldPushRetry = 3 * time.Second
 	return t
 }
 
@@ -231,6 +246,10 @@ func (t Timing) withDefaults() Timing {
 	if t.ScrubRate <= 0 {
 		t.ScrubRate = d.ScrubRate
 	}
+	fill(&t.HoldDay, d.HoldDay)
+	fill(&t.HoldPurge, d.HoldPurge)
+	fill(&t.HoldBurstWindow, d.HoldBurstWindow)
+	fill(&t.HoldPushRetry, d.HoldPushRetry)
 	return t
 }
 

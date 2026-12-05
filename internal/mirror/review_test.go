@@ -231,9 +231,10 @@ func TestRoundDeadlines(t *testing.T) {
 	}
 }
 
-// TestRoundListingKeepsOnlyLocalNames: names the friend lists that do not
-// exist here are not kept (memory follows the local repository, not the
-// friend), and an absurdly long listing entry is refused.
+// TestRoundListingKeepsOnlyLocalNames: of the names the friend lists that
+// do not exist here at most MaxDeletes are kept (memory follows the local
+// repository and the delete bound, not the friend), all are counted, and
+// an absurdly long listing entry is refused.
 func TestRoundListingKeepsOnlyLocalNames(t *testing.T) {
 	b := newBox(t)
 	f := newFriend(t, 1<<30)
@@ -257,12 +258,16 @@ func TestRoundListingKeepsOnlyLocalNames(t *testing.T) {
 	if err := m.listLocal(); err != nil {
 		t.Fatal(err)
 	}
-	got, err := m.listRemote(context.Background(), "data")
+	local := map[string]bool{}
+	for _, o := range m.local["data"] {
+		local[o.name] = true
+	}
+	got, err := listRemote(context.Background(), m.cfg.Client, m.cfg.RemoteURL, m.cfg.Timeouts.List, "data", local, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 0 {
-		t.Errorf("kept %d names the local repository does not have", len(got))
+	if len(got.kept) != 0 || len(got.extra) != 100 || got.extraTotal != extra { // the last entry repeats the first name
+		t.Errorf("kept %d local names, %d others (counted %d), want 0, 100, %d", len(got.kept), len(got.extra), got.extraTotal, extra)
 	}
 	f.raw = func(w http.ResponseWriter, r *http.Request) bool {
 		if r.Method != http.MethodGet || !strings.HasSuffix(r.URL.Path, "/data/") {
@@ -271,7 +276,7 @@ func TestRoundListingKeepsOnlyLocalNames(t *testing.T) {
 		w.Write([]byte(`[{"name":"` + strings.Repeat("}", 1<<20) + `","size":1}]`))
 		return true
 	}
-	if _, err := m.listRemote(context.Background(), "data"); !errors.Is(err, errListingEntry) {
+	if _, err := listRemote(context.Background(), m.cfg.Client, m.cfg.RemoteURL, m.cfg.Timeouts.List, "data", local, 100); !errors.Is(err, errListingEntry) {
 		t.Errorf("a 1 MiB entry: %v, want %v", err, errListingEntry)
 	}
 }

@@ -395,6 +395,13 @@ func (d *Daemon) observe(st *state.State, p state.Pairing, now time.Time) pairin
 			po.obs = append(po.obs, lostObservation(alert.NotInitializedTheirData, rs.ID, wasInit, rs.Initialized, msg))
 		}
 		po.obs = append(po.obs, d.theirScrubObservations(p, knownTheirs)...)
+		po.obs = append(po.obs, d.theirBurstObservations(cfg, p, area, now)...)
+	}
+	po.obs = append(po.obs, holdShorteningObservation(p, now))
+	if m != nil {
+		if report, _, _ := m.reportSnapshot(); report != nil {
+			po.obs = append(po.obs, myBurstObservations(cfg, st, p, report, knownMine)...)
+		}
 	}
 
 	// A threshold of 0 turns its alert off, and an active alert of that
@@ -416,9 +423,9 @@ func (d *Daemon) observe(st *state.State, p state.Pairing, now time.Time) pairin
 // condition, or "" for a pairing-wide one.
 func alertSide(condition string) string {
 	switch condition {
-	case alert.SnapshotOld, alert.NotInitializedMyData, alert.ScrubCorruptMyData:
+	case alert.SnapshotOld, alert.NotInitializedMyData, alert.ScrubCorruptMyData, alert.HoldBurstMyData:
 		return localapi.SideMyData
-	case alert.NotInitializedTheirData, alert.ScrubCorruptTheirData:
+	case alert.NotInitializedTheirData, alert.ScrubCorruptTheirData, alert.HoldBurstTheirData:
 		return localapi.SideTheirData
 	}
 	return ""
@@ -448,7 +455,9 @@ func (po *pairingObservation) goneObservations(st *state.State, p state.Pairing,
 	}
 	for _, a := range p.Health.ActiveAlerts {
 		side := alertSide(a.Condition)
-		if side == "" || known(side, a.Repository) {
+		// Repository "" of a side condition is the whole area (the burst
+		// alerts, contracts §21.7): never "gone".
+		if side == "" || a.Repository == "" || known(side, a.Repository) {
 			continue
 		}
 		k := alert.Key{Condition: a.Condition, Repository: a.Repository}
@@ -584,6 +593,8 @@ func disabled(cfg state.AlertSettings, condition string) bool {
 		return cfg.SnapshotMaxAge <= 0
 	case alert.QuotaMyData, alert.QuotaTheirData:
 		return cfg.QuotaPercent <= 0
+	case alert.HoldBurstMyData, alert.HoldBurstTheirData:
+		return cfg.HoldBurstPercent <= 0
 	}
 	return false
 }
@@ -1037,6 +1048,7 @@ func alertSettingsOf(a state.AlertSettings) *localapi.AlertSettings {
 	unreach := int64(a.UnreachableAfter / time.Second)
 	snap := int64(a.SnapshotMaxAge / time.Second)
 	pct := a.QuotaPercent
+	burst := a.HoldBurstPercent
 	port := int(a.SMTP.Port)
 	if port == 0 {
 		port = state.DefaultSMTPPort
@@ -1051,6 +1063,7 @@ func alertSettingsOf(a state.AlertSettings) *localapi.AlertSettings {
 		UnreachableAfterS: &unreach,
 		SnapshotMaxAgeS:   &snap,
 		QuotaPercent:      &pct,
+		HoldBurstPercent:  &burst,
 	}
 }
 
@@ -1089,6 +1102,12 @@ func applyAlertSettings(cur state.AlertSettings, req *localapi.AlertSettings) (s
 			return cur, badRequest("quota_percent must be from 0 (off) to 100")
 		}
 		next.QuotaPercent = *req.QuotaPercent
+	}
+	if req.HoldBurstPercent != nil {
+		if *req.HoldBurstPercent < 0 || *req.HoldBurstPercent > 100 {
+			return cur, badRequest("hold_burst_percent must be from 0 (off) to 100")
+		}
+		next.HoldBurstPercent = *req.HoldBurstPercent
 	}
 	if r := req.SMTP; r != nil {
 		sm := &next.SMTP

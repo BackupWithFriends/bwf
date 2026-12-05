@@ -36,6 +36,7 @@ const (
 	evMirror        = "mirror"           // a mirror round found local damage or repaired a friend's copy
 	evScrub         = "scrub"            // scrub found damaged files in a partner's repository here
 	evRestore       = "restore"          // a restore started or ended
+	evHold          = "hold"             // the delete hold: settings, freeze, approval, purge, put back, slot release, set purge
 )
 
 // eventLog is a fixed-size ring of recent connection events. It holds

@@ -50,6 +50,18 @@ const (
 	// CheckFailed: restic check (or its read check) of a set's local
 	// repository found a problem. Per set; no partner.
 	CheckFailed = "check_failed"
+
+	// M5b slice 3 (contracts §21.7).
+
+	// HoldBurstTheirData: more than hold_burst_percent of a partner's
+	// repository here (or its whole area, repository "") moved into the
+	// hold within the burst window; HoldBurstMyData: the same of ours on
+	// the partner's box, from its report.
+	HoldBurstTheirData = "hold_burst_their_data"
+	HoldBurstMyData    = "hold_burst_my_data"
+	// HoldShortening: the partner asked to shorten the delete hold of its
+	// data here; the change is pending. Pairing-wide.
+	HoldShortening = "hold_shortening"
 )
 
 // Notification states and events.

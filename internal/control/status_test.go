@@ -66,7 +66,7 @@ func TestStatusWireFormat(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := `{"repositories":[{"id":"default","used_bytes":0,"quota_bytes":5,"files":0,"max_files":0,` +
-		`"repo_initialized":false,"last_snapshot_at":null,"append_only":false,"prune_window_until":null,"grace_until":null,"scrub":null}]}`
+		`"repo_initialized":false,"last_snapshot_at":null,"append_only":false,"prune_window_until":null,"grace_until":null,"scrub":null,"held_bytes":0,"held_files":0,"moved_bytes":0,"moved_snapshots":0,"moved_keys":0,"snapshot_files":0}]}`
 	if got := strings.TrimSpace(string(raw)); got != want {
 		t.Fatalf("body\n%s\nwant\n%s", got, want)
 	}
@@ -252,8 +252,8 @@ func TestStatusTotalsWireFormat(t *testing.T) {
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(resp.Body)
 	want := `{"total":{"used_bytes":12288,"quota_bytes":5,"files":3,"max_files":7},"max_sets":15,"repositories":[` +
-		`{"id":"default","used_bytes":4096,"quota_bytes":5,"files":1,"max_files":7,"repo_initialized":false,"last_snapshot_at":null,"append_only":false,"prune_window_until":null,"grace_until":null,"scrub":null},` +
-		`{"id":"` + set + `","used_bytes":8192,"quota_bytes":5,"files":2,"max_files":7,"repo_initialized":false,"last_snapshot_at":null,"append_only":false,"prune_window_until":null,"grace_until":null,"scrub":null}]}`
+		`{"id":"default","used_bytes":4096,"quota_bytes":5,"files":1,"max_files":7,"repo_initialized":false,"last_snapshot_at":null,"append_only":false,"prune_window_until":null,"grace_until":null,"scrub":null,"held_bytes":0,"held_files":0,"moved_bytes":0,"moved_snapshots":0,"moved_keys":0,"snapshot_files":0},` +
+		`{"id":"` + set + `","used_bytes":8192,"quota_bytes":5,"files":2,"max_files":7,"repo_initialized":false,"last_snapshot_at":null,"append_only":false,"prune_window_until":null,"grace_until":null,"scrub":null,"held_bytes":0,"held_files":0,"moved_bytes":0,"moved_snapshots":0,"moved_keys":0,"snapshot_files":0}]}`
 	if got := strings.TrimSpace(string(raw)); got != want {
 		t.Fatalf("body\n%s\nwant\n%s", got, want)
 	}

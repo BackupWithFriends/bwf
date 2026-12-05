@@ -55,6 +55,17 @@ type RepoStatus struct {
 	// (contracts §19.11); null before the first pass, and from a partner
 	// older than M5b slice 2.
 	Scrub *ScrubStatus `json:"scrub"`
+	// The holding area (contracts §21.3.1; zero from an older partner):
+	// this repository's held files (UsedBytes and Files are its served
+	// files only), what moved into the hold within the burst window, and
+	// its served files in snapshots/ (the burst alert's base). MovedKeys
+	// counts key files moved within the window (any is a burst, §21.7).
+	HeldBytes      int64 `json:"held_bytes"`
+	HeldFiles      int64 `json:"held_files"`
+	MovedBytes     int64 `json:"moved_bytes"`
+	MovedSnapshots int64 `json:"moved_snapshots"`
+	MovedKeys      int64 `json:"moved_keys"`
+	SnapshotFiles  int64 `json:"snapshot_files"`
 }
 
 // ScrubStatus is the result of the last scrub pass over a repository:
@@ -63,6 +74,10 @@ type ScrubStatus struct {
 	LastPassAt   time.Time `json:"last_pass_at"`
 	CheckedFiles int       `json:"checked_files"`
 	CorruptFiles int       `json:"corrupt_files"`
+	// CorruptObjects names up to MaxCorruptObjects of the corrupt files
+	// ("data/<64 hex>", sorted), for the owner's repair (contracts
+	// §21.8.4). Omitted when empty.
+	CorruptObjects []string `json:"corrupt_objects,omitempty"`
 }
 
 // StatusTotal is the pairing's whole storage on the answering box: what
@@ -84,6 +99,10 @@ type StatusResponse struct {
 	// 0 from an older partner, which stores none.
 	MaxSets      int          `json:"max_sets,omitempty"`
 	Repositories []RepoStatus `json:"repositories"`
+	// Hold is the caller's area's delete hold on the answering box
+	// (contracts §21.3.1); nil from an older storer, whose presence is the
+	// capability.
+	Hold *HoldReport `json:"hold,omitempty"`
 }
 
 // Totals returns Total or, for a partner older than M5b, the sum of the
@@ -183,6 +202,11 @@ func (c *Client) Status(ctx context.Context, partner netip.Addr, version int) (S
 	if err := checkRepositories(sr.Repositories); err != "" {
 		return StatusResponse{}, &ResponseError{Op: "status", Partner: partner, Status: resp.StatusCode, reason: err}
 	}
+	if sr.Hold != nil {
+		if err := sr.Hold.check(); err != "" {
+			return StatusResponse{}, &ResponseError{Op: "status", Partner: partner, Status: resp.StatusCode, reason: err}
+		}
+	}
 	return sr, nil
 }
 
@@ -214,6 +238,16 @@ func checkRepositories(rs []RepoStatus) string {
 			return "duplicate repository id in response"
 		}
 		seen[r.ID] = true
+		if r.Scrub != nil {
+			if len(r.Scrub.CorruptObjects) > MaxCorruptObjects {
+				return fmt.Sprintf("more than %d corrupt objects in response", MaxCorruptObjects)
+			}
+			for _, n := range r.Scrub.CorruptObjects {
+				if !ValidObjectName(n) {
+					return "invalid corrupt object name in response"
+				}
+			}
+		}
 	}
 	return ""
 }

@@ -124,7 +124,7 @@ func TestStorageThroughForwarder(t *testing.T) {
 	if pa.Forwarder != "127.77.0.1:8431" || pa.RepoURL != "rest:http://127.77.0.1:8431/" || pa.ForwarderError != "" {
 		t.Fatalf("Alice's forwarder %q, URL %q, error %q", pa.Forwarder, pa.RepoURL, pa.ForwarderError)
 	}
-	if !pb.StorageAppendOnly || pb.StorageUsedBytes != 0 || pb.QuotaOfferedBytes != 8000 || pb.StorageError != "" {
+	if pb.StorageAppendOnly || pb.StorageUsedBytes != 0 || pb.QuotaOfferedBytes != 8000 || pb.StorageError != "" {
 		t.Fatalf("Bob's storage for Alice: %+v", pb)
 	}
 	fwd := pa.Forwarder
@@ -152,24 +152,23 @@ func TestStorageThroughForwarder(t *testing.T) {
 	if code, st := call(t, fwd, "POST", "/data/"+name2, more); code != http.StatusInsufficientStorage {
 		t.Fatalf("save over the quota: %s", st)
 	}
-	// Append-only, then lifted at runtime (the M7 prune window's storage
-	// side), then back.
-	if code, st := call(t, fwd, "DELETE", "/data/"+name, nil); code != http.StatusForbidden {
-		t.Fatalf("delete while append-only: %s", st)
-	}
-	if err := b.d.setAppendOnly(pb.ID, false); err != nil {
-		t.Fatal(err)
-	}
-	if p := b.onlyPartner(); p.StorageAppendOnly {
-		t.Fatal("status still says append-only")
-	}
+	// A delete moves the object into Bob's holding area (contracts
+	// §21.4): no longer served, still counted; a config is never deleted.
 	if code, st := call(t, fwd, "DELETE", "/data/"+name, nil); code != 200 {
-		t.Fatalf("delete with append-only lifted: %s", st)
+		t.Fatalf("delete into the hold: %s", st)
 	}
-	if got := b.onlyPartner().StorageUsedBytes; got != 0 {
-		t.Fatalf("Bob counts %d bytes after the delete", got)
+	if _, err := os.Stat(filepath.Join(repoDir, storage.HoldDir, "default", "data", name[:2], name)); err != nil {
+		t.Fatalf("deleted object not held: %v", err)
 	}
-	b.d.setAppendOnly(pb.ID, true)
+	if code, _ := call(t, fwd, "GET", "/data/"+name, nil); code != http.StatusNotFound {
+		t.Fatalf("held object still served: %d", code)
+	}
+	if p := b.onlyPartner(); p.StorageUsedBytes != storage.AllocUnit || p.Hold.Here.HeldFiles != 1 {
+		t.Fatalf("Bob after the delete: used %d, held %d", p.StorageUsedBytes, p.Hold.Here.HeldFiles)
+	}
+	if code, st := call(t, fwd, "DELETE", "/config", nil); code != http.StatusForbidden {
+		t.Fatalf("delete of the config: %s", st)
+	}
 
 	// Inside the tunnel only storage and control answer.
 	bobAddr := netip.MustParseAddr(pa.TunnelAddress)

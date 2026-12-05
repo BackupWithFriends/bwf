@@ -95,6 +95,13 @@ type MirrorState struct {
 	RemoteUsedBytes uint64    `json:"remote_used_bytes"`
 	LastError       string    `json:"last_error,omitempty"`
 	NextRoundAt     time.Time `json:"next_round_at,omitzero"`
+	// Delete propagation (contracts §21.8.3): objects deleted there by the
+	// last round, objects there that are not local, why the last round
+	// sent no delete, and when a round last finished every delete.
+	DeletedFiles     int       `json:"deleted_files"`
+	ExtraRemote      int       `json:"extra_remote"`
+	DeleteSkipped    string    `json:"delete_skipped,omitempty"`
+	LastPropagatedAt time.Time `json:"last_propagated_at,omitzero"`
 }
 
 // Warning codes of slice 2. Set and box warnings use Side "".
@@ -109,7 +116,8 @@ const (
 	// local repository.
 	WarnLocalCorrupt = "local_corrupt"
 	// WarnMirrorsGrow (informational): deletions are not sent to friends
-	// until delayed deletion is built, so the copies only grow.
+	// whose bwf cannot delete yet (no delete hold), so those copies only
+	// grow (contracts §21.7).
 	WarnMirrorsGrow = "mirrors_grow"
 	// WarnSetLimitReached: a friend refuses a set because it already
 	// stores the most sets it allows for this box (my_data side).

@@ -75,6 +75,9 @@ type runner struct {
 
 	mu   sync.Mutex
 	sets map[string]*setLive // by set id
+	// purges is the progress of the set purges (setpurge.go), by
+	// "<set id>/<pairing id>".
+	purges map[string]*purgeLive
 
 	// restic: the binary found at the last probe.
 	resticMu  sync.Mutex

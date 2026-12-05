@@ -101,8 +101,8 @@ type Partner struct {
 	// StorageUsedBytes is how much the partner stores on this box now
 	// (of QuotaOfferedBytes).
 	StorageUsedBytes uint64 `json:"storage_used_bytes"`
-	// StorageAppendOnly is this box's policy for the partner's
-	// repository: deletes are refused while it is true (plan §8.1).
+	// StorageAppendOnly: the partner's deletes are refused outright.
+	// Always false since deletes go to the hold (contracts §21.10.1).
 	StorageAppendOnly bool `json:"storage_append_only"`
 	// StorageError says why the partner's repository on this box cannot
 	// be served (for example the disk is full or not writable); "" while
@@ -132,6 +132,8 @@ type Partner struct {
 	Warnings []Warning `json:"warnings"`
 	// Alerts are this partner's active alert conditions; never null.
 	Alerts []Alert `json:"alerts"`
+	// Hold is the delete hold in both directions (contracts §21.10.1).
+	Hold HoldView `json:"hold"`
 }
 
 // DataView is one direction of a pairing's storage: a list of
@@ -200,6 +202,16 @@ type RepoStatus struct {
 	// Mirror (my_data only, for a set this box sends there) is the state
 	// of the set's copy on the partner (contracts §19.10).
 	Mirror *MirrorState `json:"mirror,omitempty"`
+	// The holding area (contracts §21.10.1): this repository's held files
+	// and what moved into the hold within the burst window.
+	HeldBytes      int64 `json:"held_bytes"`
+	HeldFiles      int64 `json:"held_files"`
+	MovedBytes     int64 `json:"moved_bytes"`
+	MovedSnapshots int64 `json:"moved_snapshots"`
+	MovedKeys      int64 `json:"moved_keys"`
+	// Purge (my_data only) is the deletion of an orphan set's copy there
+	// (contracts §21.6.2); nil when none is asked for.
+	Purge *SetPurge `json:"purge,omitempty"`
 }
 
 // Warning codes and sides (plan §10).
@@ -301,6 +313,10 @@ type AlertSettings struct {
 	UnreachableAfterS *int64 `json:"unreachable_after_s,omitempty"`
 	SnapshotMaxAgeS   *int64 `json:"snapshot_max_age_s,omitempty"`
 	QuotaPercent      *int   `json:"quota_percent,omitempty"`
+	// HoldBurstPercent: alert when more than this percentage of a
+	// repository moved into the hold within the burst window (contracts
+	// §21.7); 0 turns it off.
+	HoldBurstPercent *int `json:"hold_burst_percent,omitempty"`
 }
 
 // SMTPSettings is the email part of AlertSettings. Email is on when host,

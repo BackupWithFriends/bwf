@@ -304,8 +304,19 @@ func (d *Daemon) handleUpdateSet(_ http.ResponseWriter, r *http.Request) (any, e
 	return updated, nil
 }
 
-func (d *Daemon) handleDeleteSet(_ http.ResponseWriter, r *http.Request) (any, error) {
-	ref := r.PathValue("ref")
+func (d *Daemon) handleDeleteSet(w http.ResponseWriter, r *http.Request) (any, error) {
+	switch r.URL.Query().Get("purge_friends") {
+	case "true":
+		return d.handleDeleteSetPurging(w, r)
+	case "", "false":
+		return d.deleteSetDefinition(r.PathValue("ref"))
+	default:
+		return nil, badRequest("purge_friends must be true or false")
+	}
+}
+
+// deleteSetDefinition removes a set's definition (no data) and returns it.
+func (d *Daemon) deleteSetDefinition(ref string) (localapi.Set, error) {
 	var removed localapi.Set
 	var dropped int
 	err := d.store.Update(func(s *state.State) error {
@@ -325,7 +336,7 @@ func (d *Daemon) handleDeleteSet(_ http.ResponseWriter, r *http.Request) (any, e
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return localapi.Set{}, err
 	}
 	if dropped > 0 {
 		d.alerts.dropped.Add(int64(dropped))
@@ -539,7 +550,7 @@ func checkPerFriendCap(s *state.State, old, b *state.BackupSet, reported map[str
 		}
 		holds[b.ID] = true
 		if len(holds) > state.MaxSetsPerPartner {
-			return conflict(fmt.Sprintf("%s already holds %d of your backup sets (the most a box stores per friend; deleted sets still count until deletion is supported)",
+			return conflict(fmt.Sprintf("%s already holds %d of your backup sets (the most a box stores per friend; a deleted set counts until its copy there is purged: bwf set purge)",
 				partnerName(p), state.MaxSetsPerPartner))
 		}
 	}

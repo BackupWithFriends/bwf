@@ -366,7 +366,7 @@ func TestStatusAggregation(t *testing.T) {
 		t.Fatalf("my data = %+v", pa.MyData)
 	}
 	r := pa.MyData.Repositories[0]
-	if r.ID != "default" || r.RepoURL != pa.RepoURL || r.Initialized || !r.AppendOnly || r.QuotaBytes != 100_000 || r.LastSnapshotAt != nil {
+	if r.ID != "default" || r.RepoURL != pa.RepoURL || r.Initialized || r.AppendOnly || r.QuotaBytes != 100_000 || r.LastSnapshotAt != nil {
 		t.Fatalf("my repository = %+v", r)
 	}
 	if len(pa.TheirData.Repositories) != 1 || pa.TheirData.QuotaBytes != 1_000_000 || pa.TheirData.FetchedAt.IsZero() {

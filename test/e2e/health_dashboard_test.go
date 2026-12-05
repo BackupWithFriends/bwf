@@ -122,8 +122,15 @@ func TestHealthDashboard(t *testing.T) {
 		if age := time.Since(m.LastSnapshot); age < 0 || age > 2*time.Minute {
 			t.Errorf("%s: last snapshot is %v old, want about now", label, age)
 		}
-		if !theirs.AppendOnly {
-			t.Errorf("%s: append_only false, want true (default policy)", label)
+		// Contracts §21.15: append_only stays in the JSON but is always
+		// false from a box with the delete hold (deletes go to the
+		// holding area); the hold is described by the partner's "hold"
+		// object instead.
+		if theirs.AppendOnly {
+			t.Errorf("%s: append_only true, want false (deletes go to the hold)", label)
+		}
+		if h, ok := from.rawPartner(to.name)["hold"].(map[string]any); !ok || h["here"] == nil || h["there"] == nil {
+			t.Errorf("%s: partner has no hold object with here and there: %v", label, from.rawPartner(to.name)["hold"])
 		}
 	}
 

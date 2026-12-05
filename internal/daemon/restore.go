@@ -655,6 +655,9 @@ func (d *Daemon) handleAdopt(_ http.ResponseWriter, r *http.Request) (any, error
 	if _, ok := st.BackupSet(req.SetID); ok {
 		return nil, conflict("this box already has a backup set with that id")
 	}
+	if slices.ContainsFunc(st.SetPurges, func(sp state.SetPurge) bool { return sp.SetID == req.SetID }) {
+		return nil, conflict("this set is being deleted from friends' boxes: cancel the deletion from friends first (bwf set purge " + req.SetID + " --cancel)")
+	}
 	p, err := findPartner(st, req.Partner)
 	if err != nil {
 		return nil, err

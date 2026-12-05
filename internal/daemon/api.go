@@ -84,6 +84,16 @@ func (d *Daemon) apiHandler() http.Handler {
 	handle("POST /v1/accept", d.handleAccept)
 	handle("GET /v1/partners/{ref}", d.handleGetPartner)
 	handle("POST /v1/partners/{ref}/{action}", d.handlePartnerAction)
+	// The delete hold (contracts §21.10.2).
+	handle("GET /v1/hold", d.handleHoldList)
+	handle("PUT /v1/partners/{ref}/hold", d.handleSetHold)
+	handle("POST /v1/partners/{ref}/hold/approve", d.handleApproveHold)
+	handle("POST /v1/partners/{ref}/hold/freeze", d.handleFreeze(true))
+	handle("POST /v1/partners/{ref}/hold/unfreeze", d.handleFreeze(false))
+	handle("POST /v1/partners/{ref}/hold/put-back", d.handlePutBack)
+	handle("GET /v1/set-purges", d.handleSetPurges)
+	handle("POST /v1/set-purges", d.handleCreateSetPurge)
+	handle("DELETE /v1/set-purges/{set_id}", d.handleCancelSetPurge)
 	handle("GET /v1/settings", d.handleGetSettings)
 	handle("PUT /v1/settings", d.handlePutSettings)
 	handle("GET /v1/diagnose", d.handleDiagnose)
@@ -245,7 +255,10 @@ func (d *Daemon) handlePartnerAction(_ http.ResponseWriter, r *http.Request) (an
 		return nil, err
 	}
 	switch action := r.PathValue("action"); action {
-	case "allow-prune", "replace", "unpair":
+	case "allow-prune":
+		// The prune window was replaced by the delete hold (§21.10.2).
+		return nil, badRequest(localapi.AllowPruneReplaced)
+	case "replace", "unpair":
 		return nil, notImplemented(action + " is not implemented yet (milestone M7)")
 	default:
 		return nil, badRequest("unknown partner action " + strconv.Quote(action) + "; use allow-prune, replace or unpair")
@@ -553,7 +566,7 @@ func (d *Daemon) partnerInfo(st *state.State, p state.Pairing) localapi.Partner 
 		QuotaReceivedBytes: p.QuotaReceivedBytes,
 		Forwarder:          fwd.String(),
 		RepoURL:            repoURL(fwd),
-		StorageAppendOnly:  true,
+		StorageAppendOnly:  false, // deletes go to the hold (contracts §21.10.1)
 		Connection:         localapi.Disconnected,
 		FirstConnectedAt:   p.FirstConnectedAt,
 		PartnerSoftware:    p.PartnerSoftware,
@@ -585,7 +598,7 @@ func (d *Daemon) partnerInfo(st *state.State, p state.Pairing) localapi.Partner 
 	if d.storage != nil {
 		if r := d.storage.Repo(p.ID); r != nil {
 			info.StorageUsedBytes = r.UsedBytes()
-			info.StorageAppendOnly = r.Policy().AppendOnly
+			info.StorageAppendOnly = r.Policy().RefuseDeletes
 		}
 	}
 	if m != nil {

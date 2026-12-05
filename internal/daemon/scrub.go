@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -50,7 +51,27 @@ func (d *Daemon) scrubStatus(pid, repo string) *control.ScrubStatus {
 	if !ok || r.LastPassAt.IsZero() {
 		return nil
 	}
-	return &control.ScrubStatus{LastPassAt: r.LastPassAt.UTC(), CheckedFiles: r.Checked, CorruptFiles: r.Corrupt}
+	cs := &control.ScrubStatus{LastPassAt: r.LastPassAt.UTC(), CheckedFiles: r.Checked, CorruptFiles: r.Corrupt}
+	if n := len(r.CorruptObjects); n > 0 {
+		cs.CorruptObjects = slices.Clone(r.CorruptObjects[:min(n, control.MaxCorruptObjects)])
+	}
+	return cs
+}
+
+// corruptObjects converts scrub's damaged file paths ("data/ab/<id>")
+// to object names ("data/<id>"), sorted, at most
+// state.MaxScrubCorruptObjects (contracts §21.8.4).
+func corruptObjects(files []string) []string {
+	var out []string
+	for _, f := range files {
+		parts := strings.Split(f, "/")
+		n := parts[0] + "/" + parts[len(parts)-1]
+		if state.ValidObjectName(n) && !slices.Contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	slices.Sort(out)
+	return out[:min(len(out), state.MaxScrubCorruptObjects)]
 }
 
 // loadScrub seeds the in-memory results from the state file.
@@ -132,7 +153,8 @@ func (d *Daemon) recordScrub(p state.Pairing, repos []scrub.Repo, res []scrub.Re
 	var newlyCorrupt []scrub.Result
 	for _, r := range res {
 		prev := m[r.ID]
-		m[r.ID] = state.ScrubRecord{Repository: r.ID, LastPassAt: now, Checked: r.Checked, Corrupt: r.Corrupt}
+		m[r.ID] = state.ScrubRecord{Repository: r.ID, LastPassAt: now, Checked: r.Checked, Corrupt: r.Corrupt,
+			CorruptObjects: corruptObjects(r.CorruptFiles)}
 		if r.Corrupt > prev.Corrupt {
 			newlyCorrupt = append(newlyCorrupt, r)
 		}
@@ -160,7 +182,8 @@ func (d *Daemon) recordScrub(p state.Pairing, repos []scrub.Repo, res []scrub.Re
 		write := len(old) != len(recs)
 		for i := 0; !write && i < len(recs); i++ {
 			o := old[i]
-			if o.Repository != recs[i].Repository || o.Checked != recs[i].Checked || o.Corrupt != recs[i].Corrupt {
+			if o.Repository != recs[i].Repository || o.Checked != recs[i].Checked || o.Corrupt != recs[i].Corrupt ||
+				!slices.Equal(o.CorruptObjects, recs[i].CorruptObjects) {
 				countsChanged = countsChanged || o.Corrupt != recs[i].Corrupt
 				write = true
 			} else if recs[i].LastPassAt.Sub(o.LastPassAt) >= scrubPersistEvery {

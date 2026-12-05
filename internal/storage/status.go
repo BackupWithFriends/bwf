@@ -27,7 +27,21 @@ type Status struct {
 	// LastSnapshotAt is the modification time of the newest regular file
 	// in snapshots/ (plan §8.2: no restic parsing); zero when there is none.
 	LastSnapshotAt time.Time
-	AppendOnly     bool
+	// AppendOnly: object deletes are refused outright. Always false since
+	// deletes go to the hold (contracts §21.4.7), except under
+	// Policy.RefuseDeletes (tests playing an older box).
+	AppendOnly bool
+	// HeldBytes and HeldFiles are this repository's files in the holding
+	// area (they count against the area's quota; UsedBytes and Files are
+	// the served files only). MovedBytes, MovedSnapshots and MovedKeys are
+	// what moved into the hold within the burst window, and SnapshotFiles
+	// the served files in snapshots/ (contracts §21.4.5, §21.7).
+	HeldBytes      int64
+	HeldFiles      int64
+	MovedBytes     int64
+	MovedSnapshots int64
+	MovedKeys      int64
+	SnapshotFiles  int64
 }
 
 // snapshotRecheck bounds how long a cached snapshot time is trusted when
@@ -45,16 +59,28 @@ type snapshotCache struct {
 	dirMod   time.Time // snapshots/ mtime at the last listing
 	listedAt time.Time // monotonic: when it was listed
 	newest   time.Time // result of that listing
+	files    int64     // regular files in it at that listing
 	valid    bool
 }
 
 // AreaStatus is what a partner's whole area looks like now.
 type AreaStatus struct {
-	UsedBytes    uint64 // everything the partner stores here: what the quota limits
+	UsedBytes    uint64 // everything the partner stores here, held files included: what the quota limits
 	Files        int64
 	QuotaBytes   uint64
 	MaxFiles     int64
 	Repositories []Status // "default" first, then the sets by id
+	// The holding area (contracts §21.4.5): held files of the served
+	// repositories, the oldest held-since time, when the next held file
+	// becomes due (zero: none, frozen or until approved), and what moved
+	// into the hold within the burst window.
+	HeldBytes      int64
+	HeldFiles      int64
+	OldestHeldAt   time.Time
+	NextPurgeAt    time.Time
+	MovedBytes     int64
+	MovedSnapshots int64
+	MovedKeys      int64
 }
 
 // Status returns the area's current status with every repository's. For
@@ -78,6 +104,22 @@ func (r *Repo) Status() AreaStatus {
 	for _, sid := range ids {
 		as.Repositories = append(as.Repositories, r.repoStatus(sv.policy, sv.sets[sid].sub))
 	}
+	for _, rs := range as.Repositories {
+		as.HeldBytes += rs.HeldBytes
+		as.HeldFiles += rs.HeldFiles
+		as.MovedBytes += rs.MovedBytes
+		as.MovedSnapshots += rs.MovedSnapshots
+		as.MovedKeys += rs.MovedKeys
+	}
+	r.hold.statMu.Lock()
+	as.OldestHeldAt, as.NextPurgeAt = r.hold.oldest, r.hold.next
+	r.hold.statMu.Unlock()
+	if as.HeldFiles == 0 {
+		as.OldestHeldAt, as.NextPurgeAt = time.Time{}, time.Time{}
+	}
+	if rule := r.HoldRule(); !rule.purges() || rule.UntilApproved {
+		as.NextPurgeAt = time.Time{}
+	}
 	return as
 }
 
@@ -90,47 +132,52 @@ func (r *Repo) repoStatus(p Policy, sub *subRepo) Status {
 		QuotaBytes: p.QuotaBytes,
 		Files:      max(files, 0),
 		MaxFiles:   MaxFiles(p.QuotaBytes),
-		AppendOnly: p.AppendOnly,
+		AppendOnly: p.RefuseDeletes,
 	}
+	st.HeldBytes, st.HeldFiles = r.ledger.heldUsage(sub.id)
+	st.HeldBytes, st.HeldFiles = max(st.HeldBytes, 0), max(st.HeldFiles, 0)
+	st.MovedBytes, st.MovedSnapshots, st.MovedKeys = r.hold.burst.sum(sub.id, r.now(), r.window())
 	if fi, err := os.Stat(filepath.Join(sub.dir, "config")); err == nil && fi.Mode().IsRegular() {
 		st.Initialized = true
 	}
-	st.LastSnapshotAt = sub.snaps.newestIn(filepath.Join(sub.dir, "snapshots"), time.Now())
+	st.LastSnapshotAt, st.SnapshotFiles = sub.snaps.newestIn(filepath.Join(sub.dir, "snapshots"), time.Now())
 	return st
 }
 
 // newestIn returns the newest modification time of a regular file in dir
-// (temporary upload files excluded), from the cache when dir has not
-// changed since it was listed.
-func (c *snapshotCache) newestIn(dir string, now time.Time) time.Time {
+// (temporary upload files excluded) and how many there are, from the
+// cache when dir has not changed since it was listed.
+func (c *snapshotCache) newestIn(dir string, now time.Time) (time.Time, int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	fi, err := os.Stat(dir)
 	if err != nil {
 		// No snapshots/ (the repository is not initialised yet).
 		c.valid = false
-		return time.Time{}
+		return time.Time{}, 0
 	}
 	if c.valid && fi.ModTime().Equal(c.dirMod) && now.Sub(c.listedAt) < snapshotRecheck {
-		return c.newest
+		return c.newest, c.files
 	}
-	newest, err := newestFile(dir)
+	newest, files, err := newestFile(dir)
 	if err != nil {
 		c.valid = false
-		return time.Time{}
+		return time.Time{}, 0
 	}
-	c.dirMod, c.listedAt, c.newest, c.valid = fi.ModTime(), now, newest, true
-	return newest
+	c.dirMod, c.listedAt, c.newest, c.files, c.valid = fi.ModTime(), now, newest, files, true
+	return newest, files
 }
 
 // newestFile lists dir (not recursively; restic keeps snapshots flat) and
-// returns the newest modification time of its regular files.
-func newestFile(dir string) (time.Time, error) {
+// returns the newest modification time of its regular files and their
+// number.
+func newestFile(dir string) (time.Time, int64, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return time.Time{}, err
+		return time.Time{}, 0, err
 	}
 	var newest time.Time
+	var n int64
 	for _, e := range entries {
 		if !e.Type().IsRegular() || strings.Contains(e.Name(), uploadTempMarker) {
 			continue
@@ -140,11 +187,12 @@ func newestFile(dir string) (time.Time, error) {
 			continue // removed since the listing
 		}
 		if err != nil {
-			return time.Time{}, err
+			return time.Time{}, 0, err
 		}
+		n++
 		if info.ModTime().After(newest) {
 			newest = info.ModTime()
 		}
 	}
-	return newest.UTC(), nil
+	return newest.UTC(), n, nil
 }

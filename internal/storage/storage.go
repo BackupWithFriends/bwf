@@ -13,9 +13,9 @@
 // file system.
 //
 // The restic REST protocol itself is implemented by rest-server's repo
-// package; this package adds the routing, the append-only policy that can
-// be lifted at runtime (for M7's prune window), the quota, and the disk
-// accounting.
+// package; this package adds the routing, the holding area that every
+// delete of an object goes to (contracts §21.4, which replaced the prune
+// window), the quota, and the disk accounting.
 package storage
 
 import (
@@ -114,7 +114,10 @@ func validID(id string) bool {
 // measures how much the partner already stores there, in one walk that
 // ctx can cancel. Add refuses an ID or a source address that is already
 // registered: Remove the old one first.
-func (s *Service) Add(ctx context.Context, id string, partner netip.Addr, p Policy) (*Repo, error) {
+//
+// rule is how held files are treated until the daemon sets another
+// (Repo.SetHoldRule), and h the daemon's callbacks (contracts §21.4.7).
+func (s *Service) Add(ctx context.Context, id string, partner netip.Addr, p Policy, rule HoldRule, h Hooks) (*Repo, error) {
 	if !validID(id) {
 		return nil, errors.New("storage: invalid pairing ID")
 	}
@@ -126,7 +129,7 @@ func (s *Service) Add(ctx context.Context, id string, partner netip.Addr, p Poli
 	if err := s.checkFree(id, partner); err != nil {
 		return nil, err
 	}
-	r, err := newRepo(ctx, id, filepath.Join(s.dir, id), partner, p, s.log)
+	r, err := newRepo(ctx, id, filepath.Join(s.dir, id), partner, p, rule, h, s.log)
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +144,7 @@ func (s *Service) Add(ctx context.Context, id string, partner netip.Addr, p Poli
 	s.byID[id] = r
 	s.bySource[partner] = r
 	s.log.Info("serving a partner's repository", "partner_id", id, "tunnel_address", partner,
-		"append_only", p.AppendOnly, "quota_bytes", p.QuotaBytes, "used_bytes", r.UsedBytes())
+		"refuse_deletes", p.RefuseDeletes, "quota_bytes", p.QuotaBytes, "used_bytes", r.UsedBytes())
 	return r, nil
 }
 

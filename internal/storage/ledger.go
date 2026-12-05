@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 )
 
 // AllocUnit is the allocation unit every stored file is charged in: a
@@ -67,11 +68,13 @@ type count struct {
 }
 
 // areaCount is what a walk of an area found: the total, which the quota
-// limits, and each repository's own part of it. Files under sets/ that
-// belong to no served set count in the total only.
+// limits, and each repository's own part of it, served and held
+// (contracts §21.4.5). Files under sets/ that belong to no served set,
+// and held files of no served repository, count in the total only.
 type areaCount struct {
 	total count
-	repos map[string]count // by repository id: DefaultRepoID and the served sets
+	repos map[string]count // served files, by repository id: DefaultRepoID and the served sets
+	held  map[string]count // held files (.bwf-hold/<repo_id>/), by the same ids
 }
 
 // ledger is one area's running count: one partner's files on this box,
@@ -88,8 +91,9 @@ type ledger struct {
 	quota    int64 // bytes; 0 means nothing may be stored
 	maxFiles int64
 
-	total count             // the committed files of the whole area
-	repos map[string]*count // each repository's part; keys only from init and addRepo
+	total count             // the committed files of the whole area, served and held
+	repos map[string]*count // each repository's served part; keys only from init and addRepo
+	held  map[string]*count // each repository's held part (contracts §21.4.5); same keys
 
 	resBytes int64 // reservations of uploads in progress
 	resFiles int64
@@ -109,9 +113,11 @@ func (l *ledger) init(quota uint64, c areaCount) {
 	l.maxFiles = MaxFiles(quota)
 	l.total = c.total
 	l.repos = map[string]*count{DefaultRepoID: {}}
+	l.held = map[string]*count{DefaultRepoID: {}}
 	for id, rc := range c.repos {
-		v := rc
+		v, h := rc, c.held[id]
 		l.repos[id] = &v
+		l.held[id] = &h
 	}
 }
 
@@ -123,6 +129,94 @@ func (l *ledger) addRepo(id string) {
 	if l.repos[id] == nil {
 		l.repos[id] = &count{}
 	}
+	if l.held[id] == nil {
+		l.held[id] = &count{}
+	}
+}
+
+// dropRepo stops counting repository id (a released set, §21.6.1): its
+// remaining served and held files (its config and locks, which the
+// release deletes) leave the total with it.
+func (l *ledger) dropRepo(id string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, m := range []map[string]*count{l.repos, l.held} {
+		if c := m[id]; c != nil {
+			l.total.used -= c.used
+			l.total.files -= c.files
+			delete(m, id)
+		}
+	}
+	l.gen++
+}
+
+// hold moves a file of repository repo from its served count to its held
+// count (a delete into the holding area); the total is unchanged.
+func (l *ledger) hold(repo string, charge int64) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if c := l.repos[repo]; c != nil {
+		c.used -= charge
+		c.files--
+	}
+	if c := l.held[repo]; c != nil {
+		c.used += charge
+		c.files++
+	}
+	l.gen++
+}
+
+// unhold moves a held file of repository repo back to its served count
+// (put back).
+func (l *ledger) unhold(repo string, charge int64) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if c := l.held[repo]; c != nil {
+		c.used -= charge
+		c.files--
+	}
+	if c := l.repos[repo]; c != nil {
+		c.used += charge
+		c.files++
+	}
+	l.gen++
+}
+
+// dropHeld stops counting a held file of repository repo that was
+// removed (purged, or replaced by a re-upload). repo "" (or one the
+// ledger does not know) changes the total only.
+func (l *ledger) dropHeld(repo string, charge int64) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.total.used -= charge
+	l.total.files--
+	if c := l.held[repo]; c != nil {
+		c.used -= charge
+		c.files--
+	}
+	l.gen++
+}
+
+// heldUsage returns one repository's held charge and file count.
+func (l *ledger) heldUsage(repo string) (used, files int64) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if c := l.held[repo]; c != nil {
+		return c.used, c.files
+	}
+	return 0, 0
+}
+
+// heldTotal returns the held charge and files of the whole area (the
+// repositories it keeps sub-counts for).
+func (l *ledger) heldTotal() (used, files int64) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, c := range l.held {
+		used += c.used
+		files += c.files
+	}
+	return used, files
 }
 
 // reserve reserves room for one file whose charge is charge. It reports
@@ -215,6 +309,9 @@ func (l *ledger) setIfUnchanged(gen uint64, c areaCount) (old int64, ok bool) {
 	for id, rc := range l.repos {
 		*rc = c.repos[id] // zero when absent
 	}
+	for id, hc := range l.held {
+		*hc = c.held[id]
+	}
 	return old, true
 }
 
@@ -228,8 +325,18 @@ const uploadTempMarker = ".rest-server-temp"
 // scan walks a directory and returns the charge and number of its regular
 // files (scanArea without attribution, for tests and single repositories).
 func scan(ctx context.Context, dir string, removeTemp bool) (used, files int64, err error) {
-	c, err := scanArea(ctx, dir, nil, removeTemp)
+	c, err := scanArea(ctx, dir, nil, removeTemp, nil)
 	return c.total.used, c.total.files, err
+}
+
+// heldFile is a file in the holding area, as scanArea reports it to its
+// onHeld callback: its repository ("" for one that is not served), its
+// type directory, its charge and its held-since time (mtime).
+type heldFile struct {
+	repo   string
+	typ    string
+	charge int64
+	mtime  time.Time
 }
 
 // scanArea walks an area and returns the charge and number of its regular
@@ -253,12 +360,19 @@ func scan(ctx context.Context, dir string, removeTemp bool) (used, files int64, 
 // delete them). Entries that vanish during the walk (an upload's
 // temporary file being renamed, a lock being deleted) are skipped, not
 // treated as errors.
-func scanArea(ctx context.Context, dir string, setIDs []string, removeTemp bool) (areaCount, error) {
-	c := areaCount{repos: map[string]count{DefaultRepoID: {}}}
+//
+// A regular file under .bwf-hold/<repo_id>/ (contracts §21.4.3) counts as
+// held for that repository when repo_id is DefaultRepoID or one of
+// setIDs, and in the total only otherwise; onHeld, if set, is called for
+// each held file (the burst window is rebuilt from them at Add).
+func scanArea(ctx context.Context, dir string, setIDs []string, removeTemp bool, onHeld func(heldFile)) (areaCount, error) {
+	c := areaCount{repos: map[string]count{DefaultRepoID: {}}, held: map[string]count{DefaultRepoID: {}}}
 	for _, id := range setIDs {
 		c.repos[id] = count{}
+		c.held[id] = count{}
 	}
 	setsPrefix := SetsDir + string(filepath.Separator)
+	holdPrefix := HoldDir + string(filepath.Separator)
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) && path != dir {
@@ -291,7 +405,28 @@ func scanArea(ctx context.Context, dir string, setIDs []string, removeTemp bool)
 		c.total.used += charge
 		c.total.files++
 		repo := DefaultRepoID
-		if rel, err := filepath.Rel(dir, path); err == nil && (rel == SetsDir || strings.HasPrefix(rel, setsPrefix)) {
+		rel, relErr := filepath.Rel(dir, path)
+		if relErr == nil && strings.HasPrefix(rel, holdPrefix) {
+			// .bwf-hold/<repo_id>/<type>/...: held, never served.
+			parts := strings.Split(filepath.ToSlash(strings.TrimPrefix(rel, holdPrefix)), "/")
+			hrepo := ""
+			if _, ok := c.held[parts[0]]; ok && len(parts) > 1 {
+				hrepo = parts[0]
+				hc := c.held[hrepo]
+				hc.used += charge
+				hc.files++
+				c.held[hrepo] = hc
+			}
+			if onHeld != nil {
+				typ := ""
+				if len(parts) > 1 {
+					typ = parts[1]
+				}
+				onHeld(heldFile{repo: hrepo, typ: typ, charge: charge, mtime: info.ModTime()})
+			}
+			return nil
+		}
+		if relErr == nil && (rel == SetsDir || strings.HasPrefix(rel, setsPrefix)) {
 			repo = "" // under sets/: the total only, unless in a served set
 			sid, _, _ := strings.Cut(strings.TrimPrefix(rel, setsPrefix), string(filepath.Separator))
 			if _, ok := c.repos[sid]; ok && sid != DefaultRepoID {

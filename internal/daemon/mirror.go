@@ -29,7 +29,8 @@ import (
 // MirrorRetry, doubling up to MirrorRetryMax. Only while the tunnel is up
 // and the friend's last status report says it stores sets (max_sets > 0).
 //
-// Mirrors only grow: no delete is ever sent (until M5b slice 3).
+// Deletes are propagated after a local prune, and damaged copies
+// repaired, only to a friend that holds deletes (contracts §21.8).
 
 // mirrorLive is one (set, friend) copy's live state; guarded by
 // runner.mu, except known, which only the friend's worker touches.
@@ -63,6 +64,12 @@ type mirrorLive struct {
 	corruptKnown bool
 	// known are the object names confirmed on the friend (worker only).
 	known map[string]bool
+	// Delete propagation (contracts §21.8.3): deletes of the last round,
+	// objects there that are not local, and why the last round sent no
+	// delete ("" when it could).
+	deleted       int
+	extraRemote   int
+	deleteSkipped string
 }
 
 // mirrorOf returns the live state of set id's copy on pairing pid,
@@ -210,6 +217,10 @@ func (m *manager) mirrorLoop(ctx context.Context) {
 				d.runner.mu.Unlock()
 			}
 		}
+		// Set purges after the rounds of defined sets (contracts §21.6.2).
+		if up && report != nil && report.MaxSets > 0 && ctx.Err() == nil {
+			wait = min(wait, d.purgeRounds(ctx, m, client))
+		}
 		if wait <= 0 {
 			wait = 10 * time.Millisecond
 		}
@@ -254,6 +265,12 @@ const (
 	mirrorPackCheckEvery = 24 * time.Hour
 )
 
+// skipNoPrune is the delete_skipped reason of a round that did not
+// propagate because no local prune ran since the last propagation (P5,
+// contracts §21.8.1); with objects there that are not local, the set
+// warns mirror_extra_objects (§21.7).
+const skipNoPrune = "no prune since the last propagation"
+
 // mirrorRound runs one round of set id to the friend and records it.
 func (d *Daemon) mirrorRound(ctx context.Context, m *manager, client *http.Client, id string, ml *mirrorLive) {
 	l := d.live(id)
@@ -294,6 +311,33 @@ func (d *Daemon) mirrorRound(ctx context.Context, m *manager, client *http.Clien
 		}
 	}()
 
+	// Delete propagation and repair (contracts §21.8.1): P1 the friend
+	// holds deletes, P2 nothing is frozen there, P5 a local prune ran
+	// since the last propagation; P3 and P4 are checked by the round, P6
+	// holds here (the set is defined and goes to this friend).
+	report, _, _ := m.reportSnapshot()
+	rec, _ := b.Run.FindMirror(m.id)
+	p1 := report != nil && report.Hold != nil
+	p2 := p1 && !report.Hold.Frozen() && !d.freezeThereWanted(m.id)
+	p5 := b.Run.LastPruneAt.After(rec.LastPropagatedAt)
+	skipped := ""
+	switch {
+	case !p1:
+		skipped = "the friend's bwf cannot delete yet"
+	case !p2:
+		skipped = "frozen"
+	case !p5:
+		skipped = skipNoPrune
+	}
+	var repair []string
+	if report != nil {
+		for _, rr := range report.Repositories {
+			if rr.ID == id && rr.Scrub != nil {
+				repair = slices.Clone(rr.Scrub.CorruptObjects)
+			}
+		}
+	}
+
 	l.rw.RLock()
 	d.runner.mu.Lock()
 	ml.state, ml.lastRoundAt = localapi.MirrorCopying, time.Now().UTC()
@@ -309,6 +353,9 @@ func (d *Daemon) mirrorRound(ctx context.Context, m *manager, client *http.Clien
 		Known:         known,
 		KnownDamaged:  knownDamaged,
 		SpotCheckData: packCheck,
+		Delete:        p1 && p2 && p5,
+		AllowRepair:   p1 && p2,
+		Repair:        repair,
 		Progress: func(files int, bytes int64) {
 			d.runner.mu.Lock()
 			ml.filesBehind, ml.bytesBehind = files, bytes
@@ -340,6 +387,11 @@ func (d *Daemon) mirrorRound(ctx context.Context, m *manager, client *http.Clien
 	d.runner.mu.Lock()
 	ml.filesBehind, ml.bytesBehind = res.FilesBehind, res.BytesBehind
 	ml.repaired += res.Repaired
+	ml.deleted, ml.extraRemote = res.Deleted, res.ExtraRemote
+	ml.deleteSkipped = skipped
+	if skipped == "" {
+		ml.deleteSkipped = res.DeleteSkipped
+	}
 	if packCheck && err == nil {
 		ml.lastPackCheck = now
 	}
@@ -360,8 +412,12 @@ func (d *Daemon) mirrorRound(ctx context.Context, m *manager, client *http.Clien
 		}
 		if len(res.RemoteDamaged) > 0 {
 			ml.state = localapi.MirrorDamaged
-			ml.lastErr = fmt.Sprintf("%d files of this set on %s's box are damaged (first: %s): another size than here, or content that does not match its name. That copy cannot be repaired until deletion is supported; %s should check its disk.",
-				len(res.RemoteDamaged), name, res.RemoteDamaged[0], name)
+			fix := "It is repaired from here once the hold there is not frozen."
+			if !p1 {
+				fix = name + "'s bwf cannot delete yet, so that copy cannot be repaired."
+			}
+			ml.lastErr = fmt.Sprintf("%d files of this set on %s's box are damaged (first: %s): another size than here, or content that does not match its name. %s %s should check its disk.",
+				len(res.RemoteDamaged), name, res.RemoteDamaged[0], fix, name)
 		}
 	default:
 		ml.state = localapi.MirrorError
@@ -397,12 +453,21 @@ func (d *Daemon) mirrorRound(ctx context.Context, m *manager, client *http.Clien
 		d.log.Info("mirror round done", "set_id", id, "partner", name, "uploaded", res.Uploaded, "bytes", res.UploadedBytes, "complete", res.Complete)
 	}
 	if res.Repaired > 0 {
-		d.event(evMirror, m.id, name, "%d files of %q that %s's box had lost were sent again.", res.Repaired, label, name)
+		d.event(evMirror, m.id, name, "%d files of %q that %s's box had lost or held damaged were sent again.", res.Repaired, label, name)
+	}
+	if res.Deleted > 0 {
+		d.log.Info("mirror round deleted on the friend after a local prune", "set_id", id, "partner", name, "deleted", res.Deleted, "bytes", res.DeletedBytes)
+		holdFor := "for the agreed time"
+		if report != nil && report.Hold != nil {
+			holdFor = "for " + describeAPIHold(apiFromCtlValue(report.Hold.Effective))
+		}
+		d.event(evMirror, m.id, name, "Deleted %d objects (%s) from the copy of %q on %s's box after the local prune; %s's box holds them %s.",
+			res.Deleted, localapi.FormatQuota(uint64(res.DeletedBytes)), label, name, name, holdFor)
 	}
 	if damaged > prevDamaged {
 		d.log.Warn("the friend holds damaged files of a set's copy", "set_id", id, "partner", name, "files", damaged, "first", res.RemoteDamaged[0])
-		d.event(evMirror, m.id, name, "%d files of the copy of %q on %s's box are damaged (first: %s). That copy cannot be repaired until deletion is supported.",
-			damaged, label, name, res.RemoteDamaged[0])
+		d.event(evMirror, m.id, name, "%d files of the copy of %q on %s's box are damaged (first: %s). The next rounds repair them unless the data there is frozen or %s's bwf cannot delete yet.",
+			damaged, label, name, res.RemoteDamaged[0], name)
 	}
 
 	// Persist what must survive a restart, and the local damage count:
@@ -437,12 +502,16 @@ func (d *Daemon) mirrorRound(ctx context.Context, m *manager, client *http.Clien
 		if err == nil && res.Complete {
 			next.LastMirroredAt = now
 		}
+		if err == nil && res.Propagated {
+			// Every delete stage finished with nothing left (§21.8.3).
+			next.LastPropagatedAt = now
+		}
 		if newest != "" {
 			next.NewestSnapshot, next.NewestSnapshotAt = newest, newestAt
 		}
 		// A complete round is recorded at most every 10 minutes unless
 		// something else changed (rounds can be frequent).
-		if !had || next.NewestSnapshot != rec.NewestSnapshot ||
+		if !had || next.NewestSnapshot != rec.NewestSnapshot || !next.LastPropagatedAt.Equal(rec.LastPropagatedAt) ||
 			(next.LastMirroredAt.Sub(rec.LastMirroredAt) >= 10*time.Minute) {
 			*r.Mirror(m.id) = next
 			changed = true
@@ -490,6 +559,7 @@ func (d *Daemon) mirrorView(b state.BackupSet, pid string) localapi.MirrorState 
 	v := localapi.MirrorState{State: localapi.MirrorWaiting}
 	if rec, ok := b.Run.FindMirror(pid); ok {
 		v.LastCompleteAt, v.NewestSnapshotMirroredAt, v.NewestSnapshotMirrored = rec.LastMirroredAt, rec.NewestSnapshotAt, rec.NewestSnapshot
+		v.LastPropagatedAt = rec.LastPropagatedAt
 	}
 	if d.runner != nil {
 		d.runner.mu.Lock()
@@ -507,6 +577,7 @@ func (d *Daemon) mirrorView(b state.BackupSet, pid string) localapi.MirrorState 
 					v.NextRoundAt = ml.nextAt
 				}
 				v.RemoteUsedBytes = ml.remoteUsed
+				v.DeletedFiles, v.ExtraRemote, v.DeleteSkipped = ml.deleted, ml.extraRemote, ml.deleteSkipped
 			}
 		}
 		d.runner.mu.Unlock()

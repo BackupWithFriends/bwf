@@ -12,7 +12,7 @@ import (
 // snapshots and deletions.
 func TestRepoStatus(t *testing.T) {
 	s, dir := newService(t)
-	r := mustAdd(t, s, idA, addrA, Policy{AppendOnly: true, QuotaBytes: 1 << 20})
+	r := mustAdd(t, s, idA, addrA, Policy{QuotaBytes: 1 << 20})
 
 	// defaultStatus is the default repository's entry; with no sets it is
 	// the only one, and its counts are the area's.
@@ -27,7 +27,7 @@ func TestRepoStatus(t *testing.T) {
 	}
 	st := defaultStatus()
 	if st.Initialized || !st.LastSnapshotAt.IsZero() || st.UsedBytes != 0 || st.Files != 0 ||
-		st.QuotaBytes != 1<<20 || st.MaxFiles != MaxFiles(1<<20) || !st.AppendOnly {
+		st.QuotaBytes != 1<<20 || st.MaxFiles != MaxFiles(1<<20) || st.AppendOnly {
 		t.Fatalf("empty repository: %+v", st)
 	}
 
@@ -92,21 +92,21 @@ func TestSnapshotCacheUsesDirectoryTime(t *testing.T) {
 	os.Chtimes(f, t1, t1)
 	var c snapshotCache
 	now := time.Now()
-	if got := c.newestIn(dir, now); !got.Equal(t1) {
+	if got, _ := c.newestIn(dir, now); !got.Equal(t1) {
 		t.Fatalf("first listing %v", got)
 	}
 	// The file's time changes but the directory's does not: cached.
 	t2 := t1.Add(time.Hour)
 	os.Chtimes(f, t2, t2)
-	if got := c.newestIn(dir, now.Add(time.Second)); !got.Equal(t1) {
+	if got, _ := c.newestIn(dir, now.Add(time.Second)); !got.Equal(t1) {
 		t.Fatalf("cached listing %v, want %v", got, t1)
 	}
 	// After snapshotRecheck it lists again.
-	if got := c.newestIn(dir, now.Add(snapshotRecheck+time.Second)); !got.Equal(t2) {
+	if got, _ := c.newestIn(dir, now.Add(snapshotRecheck+time.Second)); !got.Equal(t2) {
 		t.Fatalf("relisted %v, want %v", got, t2)
 	}
 	// No directory: zero.
-	if got := c.newestIn(filepath.Join(dir, "none"), now); !got.IsZero() {
+	if got, _ := c.newestIn(filepath.Join(dir, "none"), now); !got.IsZero() {
 		t.Fatalf("missing directory: %v", got)
 	}
 }

@@ -60,6 +60,13 @@ type manager struct {
 	// mirrorWake (capacity 1): "a set going to this friend wants a mirror
 	// round" (mirror.go).
 	mirrorWake chan struct{}
+	// holdKick (capacity 1): "check whether this box's hold wishes must be
+	// pushed to the partner" (hold_api.go). holdForce makes the next check
+	// push even when the report agrees (the first report after a
+	// connect, a change by the user); holdPushErr is the last push error.
+	holdKick    chan struct{}
+	holdForce   bool
+	holdPushErr string
 
 	// hs measures the age of the partner's last handshake on the
 	// monotonic clock (handshake.go); every "is the tunnel up" decision
@@ -132,9 +139,13 @@ type manager struct {
 	firstCheckDone bool
 	// report is the partner's last GET /v1/status answer (health.go),
 	// fetched at reportAt; reportErr is why the last fetch failed.
-	report    *control.StatusResponse
-	reportAt  time.Time
-	reportErr string
+	// reportAskedAt is when the request that brought report was sent: the
+	// report describes the partner at that time or later (set purges use
+	// it, setpurge.go).
+	report        *control.StatusResponse
+	reportAt      time.Time
+	reportAskedAt time.Time
+	reportErr     string
 }
 
 // startManager starts (or restarts) the manager for a pairing.
@@ -169,6 +180,7 @@ func (d *Daemon) startManager(p state.Pairing) {
 		checking:  true, // the check starts at once
 
 		mirrorWake: make(chan struct{}, 1),
+		holdKick:   make(chan struct{}, 1),
 		hs:         newHandshakeClock(time.Now()),
 
 		liveDownCh:      make(chan struct{}, 1),
@@ -290,7 +302,7 @@ var errNoChange = errors.New("no change")
 func (m *manager) run(ctx context.Context) {
 	defer close(m.done)
 	var wg sync.WaitGroup
-	wg.Add(8)
+	wg.Add(9)
 	// The partner's repository on this box, routed by the partner's
 	// tunnel address (contracts §17.2); measuring it can take a while, so
 	// it does not hold up the other loops or other pairings.
@@ -303,6 +315,8 @@ func (m *manager) run(ctx context.Context) {
 	go func() { defer wg.Done(); m.statusLoop(ctx) }()
 	// The copies of this box's backup sets on the partner (mirror.go).
 	go func() { defer wg.Done(); m.mirrorLoop(ctx) }()
+	// This box's delete hold wishes for its data there (hold_api.go).
+	go func() { defer wg.Done(); m.holdPushLoop(ctx) }()
 	wg.Wait()
 }
 

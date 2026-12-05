@@ -149,6 +149,11 @@ type Config struct {
 	ConnectCheck    time.Duration    // overrides Timing.ConnectCheck
 	HTTPClient      *http.Client     // for the rendezvous client
 	Now             func() time.Time // default time.Now; invite expiry tests
+	// HoldUnsupported plays a box without the delete hold (tests only,
+	// contracts §21.13): the control server reports no hold and answers
+	// the hold endpoints 404, and the storage service refuses object
+	// deletes with 403, as an M6 box does.
+	HoldUnsupported bool
 
 	// hooks are crash-injection points, set only by tests in this package.
 	hooks testHooks
@@ -203,6 +208,7 @@ type Daemon struct {
 	recovery        recoveryChallenge // the recovery sheet confirmation in progress (recovery.go)
 	runner          *runner           // backup sets' live state and restic (runner.go, mirror.go)
 	scrub           scrubState        // scrub results (scrub.go)
+	holdKick        chan struct{}     // capacity 1: "run a hold pass now" (hold.go)
 	restores        restoreState      // restore jobs (restore.go)
 	web             webState          // the web UI (web.go)
 	// upWindowNow, if positive, replaces the up window while the daemon
@@ -271,6 +277,7 @@ func New(cfg Config) (*Daemon, error) {
 		outcomes:        make(map[string]inviteOutcome),
 		managers:        make(map[string]*manager),
 		setups:          make(map[string]*setupRetry),
+		holdKick:        make(chan struct{}, 1),
 	}
 	if d.log == nil {
 		d.log = slog.New(slog.DiscardHandler)
@@ -437,6 +444,8 @@ func (d *Daemon) Run(ctx context.Context) (err error) {
 			Identify: d.identifyPartner,
 			OnHello:  d.onHello,
 			Status:   d.controlStatus,
+			Hold:     d.controlHoldFunc(),
+			PutBack:  d.controlPutBackFunc(),
 			Logger:   d.log,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
@@ -493,6 +502,7 @@ func (d *Daemon) Run(ctx context.Context) (err error) {
 	d.spawn(func() { d.alertLoop(runCtx) })
 	d.spawn(func() { d.runnerLoop(runCtx) })
 	d.spawn(func() { d.scrubLoop(runCtx) })
+	d.spawn(func() { d.holdLoop(runCtx) })
 	for _, kind := range alertDests {
 		d.spawn(func() { d.deliveryLoop(runCtx, kind) })
 	}

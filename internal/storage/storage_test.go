@@ -47,7 +47,7 @@ func newService(t *testing.T) (*Service, string) {
 
 func mustAdd(t *testing.T, s *Service, id string, a netip.Addr, p Policy) *Repo {
 	t.Helper()
-	r, err := s.Add(context.Background(), id, a, p)
+	r, err := s.Add(context.Background(), id, a, p, HoldRule{}, Hooks{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,8 +107,8 @@ func list(t *testing.T, s http.Handler, src netip.Addr, typ string) []string {
 
 func TestRoutingBySource(t *testing.T) {
 	s, dir := newService(t)
-	mustAdd(t, s, idA, addrA, Policy{AppendOnly: true, QuotaBytes: 1 << 20})
-	mustAdd(t, s, idB, addrB, Policy{AppendOnly: true, QuotaBytes: 1 << 20})
+	mustAdd(t, s, idA, addrA, Policy{QuotaBytes: 1 << 20})
+	mustAdd(t, s, idB, addrB, Policy{QuotaBytes: 1 << 20})
 	initRepo(t, s, addrA)
 	initRepo(t, s, addrB)
 
@@ -166,7 +166,7 @@ func TestRoutingBySource(t *testing.T) {
 
 func TestUnknownSourceRefused(t *testing.T) {
 	s, dir := newService(t)
-	mustAdd(t, s, idA, addrA, Policy{AppendOnly: true, QuotaBytes: 1 << 20})
+	mustAdd(t, s, idA, addrA, Policy{QuotaBytes: 1 << 20})
 	before := dirTree(t, dir)
 
 	blob, name := object("x", 100)
@@ -213,120 +213,10 @@ func dirTree(t *testing.T, dir string) []string {
 	return out
 }
 
-func TestAppendOnlyAndToggle(t *testing.T) {
-	s, _ := newService(t)
-	r := mustAdd(t, s, idA, addrA, Policy{AppendOnly: true, QuotaBytes: 1 << 20})
-	initRepo(t, s, addrA)
-
-	save := func(typ, seed string) string {
-		b, n := object(seed, 300)
-		if w := do(t, s, addrA, "POST", "/"+typ+"/"+n, b, 0); w.Code != 200 {
-			t.Fatalf("save %s: %d", typ, w.Code)
-		}
-		return n
-	}
-	data := save("data", "d")
-	snap := save("snapshots", "s")
-	lock := save("locks", "l")
-	if w := do(t, s, addrA, "POST", "/config", []byte("cfg"), 0); w.Code != 200 {
-		t.Fatal(w.Code)
-	}
-
-	// Append-only: deletes are refused, except locks.
-	for _, p := range []string{"/data/" + data, "/snapshots/" + snap, "/config"} {
-		if w := do(t, s, addrA, "DELETE", p, nil, 0); w.Code != http.StatusForbidden {
-			t.Errorf("DELETE %s while append-only: %d", p, w.Code)
-		}
-	}
-	if w := do(t, s, addrA, "DELETE", "/locks/"+lock, nil, 0); w.Code != 200 {
-		t.Errorf("DELETE of a lock while append-only: %d", w.Code)
-	}
-	if got := list(t, s, addrA, "snapshots"); len(got) != 1 {
-		t.Fatalf("snapshot gone: %v", got)
-	}
-	used := r.UsedBytes()
-
-	// Lift it (the prune window, M7): deletes work, without a restart,
-	// and the accounting follows.
-	r.SetAppendOnly(false)
-	if r.Policy().AppendOnly {
-		t.Fatal("policy not changed")
-	}
-	if w := do(t, s, addrA, "DELETE", "/snapshots/"+snap, nil, 0); w.Code != 200 {
-		t.Fatalf("DELETE of a snapshot with append-only lifted: %d", w.Code)
-	}
-	if got := list(t, s, addrA, "snapshots"); len(got) != 0 {
-		t.Fatalf("snapshot still there: %v", got)
-	}
-	// Every file is charged whole 4 KiB units (Charge).
-	if r.UsedBytes() != used-AllocUnit {
-		t.Fatalf("used %d after deleting a 300-byte file (one unit) of %d bytes", r.UsedBytes(), used)
-	}
-	if w := do(t, s, addrA, "DELETE", "/config", nil, 0); w.Code != 200 {
-		t.Fatalf("DELETE of the config with append-only lifted: %d", w.Code)
-	}
-	if r.UsedBytes() != used-2*AllocUnit {
-		t.Fatalf("used %d after deleting the 3-byte config", r.UsedBytes())
-	}
-	if w := do(t, s, addrA, "POST", "/config", []byte("cfg"), 0); w.Code != 200 {
-		t.Fatal(w.Code)
-	}
-
-	// And back on.
-	r.SetAppendOnly(true)
-	if w := do(t, s, addrA, "DELETE", "/data/"+data, nil, 0); w.Code != http.StatusForbidden {
-		t.Fatalf("DELETE after append-only came back: %d", w.Code)
-	}
-}
-
-// TestPolicySwapOnOpenConnection checks that a policy change applies to
-// the next request on a keep-alive connection that is already open.
-func TestPolicySwapOnOpenConnection(t *testing.T) {
-	s, _ := newService(t)
-	r := mustAdd(t, s, idA, netip.MustParseAddr("127.0.0.1"), Policy{AppendOnly: true, QuotaBytes: 1 << 20})
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	go s.Serve(ln)
-	base := "http://" + ln.Addr().String()
-	client := &http.Client{Transport: &http.Transport{MaxConnsPerHost: 1}}
-	defer client.CloseIdleConnections()
-
-	call := func(method, path string, body []byte) int {
-		var rd io.Reader
-		if body != nil {
-			rd = bytes.NewReader(body)
-		}
-		req, _ := http.NewRequest(method, base+path, rd)
-		resp, err := client.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		io.Copy(io.Discard, resp.Body)
-		resp.Body.Close()
-		return resp.StatusCode
-	}
-	if c := call("POST", "/?create=true", nil); c != 200 {
-		t.Fatal(c)
-	}
-	b, n := object("k", 100)
-	if c := call("POST", "/keys/"+n, b); c != 200 {
-		t.Fatal(c)
-	}
-	if c := call("DELETE", "/keys/"+n, nil); c != 403 {
-		t.Fatalf("delete while append-only: %d", c)
-	}
-	r.SetAppendOnly(false)
-	if c := call("DELETE", "/keys/"+n, nil); c != 200 {
-		t.Fatalf("delete after the policy change, same connection: %d", c)
-	}
-}
-
 func TestQuota(t *testing.T) {
 	s, dir := newService(t)
 	const unit = AllocUnit
-	r := mustAdd(t, s, idA, addrA, Policy{AppendOnly: true, QuotaBytes: 5 * unit})
+	r := mustAdd(t, s, idA, addrA, Policy{QuotaBytes: 5 * unit})
 	initRepo(t, s, addrA)
 
 	// Files are charged in whole 4 KiB units: 9000 bytes are 3 units.
@@ -369,7 +259,7 @@ func TestQuota(t *testing.T) {
 	}
 
 	// The config counts too.
-	rB := mustAdd(t, s, idB, addrB, Policy{AppendOnly: true, QuotaBytes: 2 * unit})
+	rB := mustAdd(t, s, idB, addrB, Policy{QuotaBytes: 2 * unit})
 	initRepo(t, s, addrB)
 	if w := do(t, s, addrB, "POST", "/config", []byte("small"), 0); w.Code != 200 {
 		t.Fatalf("small config: %d", w.Code)
@@ -394,7 +284,7 @@ func TestQuota(t *testing.T) {
 
 func TestQuotaZeroStoresNothing(t *testing.T) {
 	s, _ := newService(t)
-	r := mustAdd(t, s, idA, addrA, Policy{AppendOnly: true, QuotaBytes: 0})
+	r := mustAdd(t, s, idA, addrA, Policy{QuotaBytes: 0})
 	initRepo(t, s, addrA) // directories only
 	b, n := object("k", 10)
 	if w := do(t, s, addrA, "POST", "/keys/"+n, b, 0); w.Code != http.StatusInsufficientStorage {
@@ -410,7 +300,7 @@ func TestQuotaZeroStoresNothing(t *testing.T) {
 
 func TestConfigLimits(t *testing.T) {
 	s, _ := newService(t)
-	mustAdd(t, s, idA, addrA, Policy{AppendOnly: true, QuotaBytes: 1 << 30})
+	mustAdd(t, s, idA, addrA, Policy{QuotaBytes: 1 << 30})
 	initRepo(t, s, addrA)
 	if w := do(t, s, addrA, "POST", "/config", make([]byte, MaxConfigSize+1), 0); w.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("huge config: %d", w.Code)
@@ -437,7 +327,7 @@ func TestAccountingAndRescan(t *testing.T) {
 	if err := os.WriteFile(stale, make([]byte, 5000), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	r := mustAdd(t, s, idA, addrA, Policy{AppendOnly: true, QuotaBytes: 1 << 20})
+	r := mustAdd(t, s, idA, addrA, Policy{QuotaBytes: 1 << 20})
 	// One 333-byte file: one 4 KiB unit.
 	if got := r.UsedBytes(); got != AllocUnit {
 		t.Fatalf("used at start %d, want %d (one unit; directories and stale uploads are not counted)", got, AllocUnit)
@@ -492,7 +382,7 @@ func TestAccountingAndRescan(t *testing.T) {
 		t.Fatalf("used %d after a file vanished, want %d", got, 2*AllocUnit)
 	}
 	// The corrected count is what the quota uses.
-	r2 := mustAdd(t, s, idB, addrB, Policy{AppendOnly: true, QuotaBytes: 3 * AllocUnit})
+	r2 := mustAdd(t, s, idB, addrB, Policy{QuotaBytes: 3 * AllocUnit})
 	if err := os.WriteFile(filepath.Join(r2.Dir(), "junk"), make([]byte, 2*AllocUnit+1), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -507,21 +397,21 @@ func TestAccountingAndRescan(t *testing.T) {
 func TestAddRemove(t *testing.T) {
 	s, dir := newService(t)
 	for _, bad := range []string{"", "../etc", strings.Repeat("A", 32), strings.Repeat("a", 31), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/a"} {
-		if _, err := s.Add(context.Background(), bad, addrA, Policy{}); err == nil {
+		if _, err := s.Add(context.Background(), bad, addrA, Policy{}, HoldRule{}, Hooks{}); err == nil {
 			t.Errorf("Add(%q) accepted", bad)
 		}
 	}
-	if _, err := s.Add(context.Background(), idA, netip.Addr{}, Policy{}); err == nil {
+	if _, err := s.Add(context.Background(), idA, netip.Addr{}, Policy{}, HoldRule{}, Hooks{}); err == nil {
 		t.Error("Add with no address accepted")
 	}
-	mustAdd(t, s, idA, addrA, Policy{AppendOnly: true, QuotaBytes: 10})
+	mustAdd(t, s, idA, addrA, Policy{QuotaBytes: 10})
 	if fi, err := os.Stat(filepath.Join(dir, idA)); err != nil || fi.Mode().Perm() != 0o700 {
 		t.Fatalf("repository directory: %v %v", fi, err)
 	}
-	if _, err := s.Add(context.Background(), idA, addrB, Policy{}); err == nil {
+	if _, err := s.Add(context.Background(), idA, addrB, Policy{}, HoldRule{}, Hooks{}); err == nil {
 		t.Error("same ID twice accepted")
 	}
-	if _, err := s.Add(context.Background(), idB, addrA, Policy{}); err == nil {
+	if _, err := s.Add(context.Background(), idB, addrA, Policy{}, HoldRule{}, Hooks{}); err == nil {
 		t.Error("same source twice accepted")
 	}
 	if err := s.RemoveDirIfEmpty(idA); err == nil {
@@ -587,7 +477,7 @@ func TestServeRefusesStrangersAtAccept(t *testing.T) {
 	}
 
 	// A partner is served; Remove closes its open connection.
-	mustAdd(t, s, idA, netip.MustParseAddr("127.0.0.1"), Policy{AppendOnly: true, QuotaBytes: 1 << 20})
+	mustAdd(t, s, idA, netip.MustParseAddr("127.0.0.1"), Policy{QuotaBytes: 1 << 20})
 	c, err = net.Dial("tcp", addr)
 	if err != nil {
 		t.Fatal(err)
@@ -658,7 +548,7 @@ func TestServeRefusesStrangersAtAccept(t *testing.T) {
 // without it the client sees nothing after the answer until the reset.
 func TestEarlyAnswerHalfCloses(t *testing.T) {
 	s, _ := newService(t)
-	mustAdd(t, s, idA, netip.MustParseAddr("127.0.0.1"), Policy{AppendOnly: true, QuotaBytes: 1000})
+	mustAdd(t, s, idA, netip.MustParseAddr("127.0.0.1"), Policy{QuotaBytes: 1000})
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

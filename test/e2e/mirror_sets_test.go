@@ -110,10 +110,14 @@ func TestMirrorSetDestinations(t *testing.T) {
 	}
 }
 
-// TestMirrorAddOnly: after A's own retention removes old snapshots and
-// packs locally, B's mirror keeps every old object (add-only, §19.10),
-// stays a valid repository, and A's status says the mirror grows because
-// deletes are not propagated.
+// TestMirrorAddOnly: local loss is never propagated (contracts §21.8.1
+// P5). After objects disappear from A's local repository without a
+// prune by A's own runner (here a hand-run forget --prune, so
+// run.last_prune_at is not set), B's mirror keeps every old object,
+// stays a valid repository, and A's status says the friend holds objects
+// no local prune explains (mirror_extra_objects, §21.7) instead of the
+// S2 "mirrors grow" note, which is gone for a friend with the hold.
+// Propagation after the runner's own prune is TestPropagateDeletesToFriend.
 func TestMirrorAddOnly(t *testing.T) {
 	findRestic(t)
 	w := newWorld(t)
@@ -172,15 +176,19 @@ func TestMirrorAddOnly(t *testing.T) {
 	if int(dirSize(t, remote)) <= int(dirSize(t, a.localRepo(id))) {
 		t.Errorf("the mirror (%d bytes) is not larger than the pruned local repository (%d)", dirSize(t, remote), dirSize(t, a.localRepo(id)))
 	}
-	// A's status says so: the informational mirrors_grow warning of the
-	// set (Set.Warnings, contracts §19.9.1), saying that mirrors grow
-	// because deletes are not propagated (§19.10).
-	waitFor(t, 30*time.Second, "the mirrors_grow warning", func() string {
-		w := warningOf(a.getSet(id), "mirrors_grow")
-		if msg, _ := w["message"].(string); w != nil && anyContains(msg, `grow`) {
+	// A's status says so: the mirror_extra_objects warning of the set
+	// (Set.Warnings, contracts §21.7), naming the friend; and no
+	// mirrors_grow note, since B holds deletes (§21.7 set warnings).
+	waitFor(t, 30*time.Second, "the mirror_extra_objects warning", func() string {
+		set := a.getSet(id)
+		if g := warningOf(set, "mirrors_grow"); g != nil {
+			return "mirrors_grow shown for a friend with the hold:\n" + a.apiGetText("/v1/sets/"+id)
+		}
+		w := warningOf(set, "mirror_extra_objects")
+		if msg, _ := w["message"].(string); w != nil && strings.Contains(msg, b.name) && anyContains(msg, `not in the local repository`) {
 			return ""
 		}
-		return "the set has no mirrors_grow warning saying that mirrors grow:\n" + a.apiGetText("/v1/sets/"+id)
+		return "the set has no mirror_extra_objects warning naming " + b.name + ":\n" + a.apiGetText("/v1/sets/"+id)
 	})
 }
 

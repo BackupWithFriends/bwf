@@ -38,7 +38,7 @@ func upload(t *testing.T, s http.Handler, src netip.Addr, prefix, typ, seed stri
 
 func TestSetRouting(t *testing.T) {
 	s, dir := newService(t)
-	mustAdd(t, s, idA, addrA, Policy{AppendOnly: true, QuotaBytes: 1 << 24})
+	mustAdd(t, s, idA, addrA, Policy{QuotaBytes: 1 << 24})
 	area := filepath.Join(dir, idA)
 	set := sid(1)
 
@@ -112,7 +112,7 @@ func TestSetRouting(t *testing.T) {
 // or a listing creates nothing (contracts §19.5.2).
 func TestSetCreatedOnlyByInitOrConfig(t *testing.T) {
 	s, dir := newService(t)
-	r := mustAdd(t, s, idA, addrA, Policy{AppendOnly: true, QuotaBytes: 1 << 24})
+	r := mustAdd(t, s, idA, addrA, Policy{QuotaBytes: 1 << 24})
 	area := filepath.Join(dir, idA)
 	set := sid(2)
 	before := dirTree(t, dir)
@@ -159,7 +159,7 @@ func TestSetCreatedOnlyByInitOrConfig(t *testing.T) {
 // with 403 and nothing is created.
 func TestSetCap(t *testing.T) {
 	s, dir := newService(t)
-	r := mustAdd(t, s, idA, addrA, Policy{AppendOnly: true, QuotaBytes: 1 << 24})
+	r := mustAdd(t, s, idA, addrA, Policy{QuotaBytes: 1 << 24})
 	for i := range MaxSetsPerPartner {
 		initSet(t, s, addrA, sid(i))
 	}
@@ -185,7 +185,7 @@ func TestSetCap(t *testing.T) {
 		t.Fatalf("%d repositories in the status", len(as.Repositories))
 	}
 	// Another partner has its own allowance.
-	mustAdd(t, s, idB, addrB, Policy{AppendOnly: true, QuotaBytes: 1 << 24})
+	mustAdd(t, s, idB, addrB, Policy{QuotaBytes: 1 << 24})
 	initSet(t, s, addrB, sid(99))
 }
 
@@ -214,7 +214,7 @@ func TestSetsRegisteredFromDisk(t *testing.T) {
 	mk("sets/not-a-set/junk", 10)
 	mk("sets/"+strings.ToUpper(sid(50))+"/config", 10)
 	mk("sets/"+sid(51)+".rest-server-temp9", 10) // a temp file: deleted at Add
-	r := mustAdd(t, s, idA, addrA, Policy{AppendOnly: true, QuotaBytes: 1 << 24})
+	r := mustAdd(t, s, idA, addrA, Policy{QuotaBytes: 1 << 24})
 
 	ids := r.SetIDs()
 	if len(ids) != MaxSetsPerPartner || ids[0] != sid(0) || ids[14] != sid(14) {
@@ -255,7 +255,7 @@ func TestSetsRegisteredFromDisk(t *testing.T) {
 func TestSetsShareQuota(t *testing.T) {
 	s, dir := newService(t)
 	const quota = 24 * AllocUnit
-	r := mustAdd(t, s, idA, addrA, Policy{AppendOnly: true, QuotaBytes: quota})
+	r := mustAdd(t, s, idA, addrA, Policy{QuotaBytes: quota})
 	initRepo(t, s, addrA)
 	initSet(t, s, addrA, sid(1))
 	initSet(t, s, addrA, sid(2))
@@ -344,7 +344,7 @@ func TestSetsShareQuota(t *testing.T) {
 // config writes, lock deletes and rescans, also rescans racing uploads.
 func TestSetAccounting(t *testing.T) {
 	s, dir := newService(t)
-	r := mustAdd(t, s, idA, addrA, Policy{AppendOnly: true, QuotaBytes: 1 << 26})
+	r := mustAdd(t, s, idA, addrA, Policy{QuotaBytes: 1 << 26})
 	initRepo(t, s, addrA)
 	set := sid(7)
 	initSet(t, s, addrA, set)
@@ -411,49 +411,9 @@ func TestSetAccounting(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("after racing uploads", 21, 23, 24)
-	c, err := scanArea(context.Background(), filepath.Join(dir, idA), r.SetIDs(), false)
+	c, err := scanArea(context.Background(), filepath.Join(dir, idA), r.SetIDs(), false, nil)
 	if err != nil || c.total.used != int64(r.UsedBytes()) {
 		t.Fatalf("walk %+v, ledger %d", c, r.UsedBytes())
-	}
-}
-
-// TestSetAppendOnly: append-only applies to every repository of the area,
-// and SetAppendOnly switches them all; locks stay deletable.
-func TestSetAppendOnly(t *testing.T) {
-	s, _ := newService(t)
-	r := mustAdd(t, s, idA, addrA, Policy{AppendOnly: true, QuotaBytes: 1 << 24})
-	set := sid(4)
-	initSet(t, s, addrA, set)
-	do(t, s, addrA, "POST", "/sets/"+set+"/config", []byte("c"), 0)
-	_, data := upload(t, s, addrA, "/sets/"+set, "data", "keep", 100)
-	_, lock := upload(t, s, addrA, "/sets/"+set, "locks", "lock", 10)
-	if w := do(t, s, addrA, "DELETE", "/sets/"+set+"/data/"+data, nil, 0); w.Code != http.StatusForbidden {
-		t.Fatalf("data delete in an append-only set: %d", w.Code)
-	}
-	if w := do(t, s, addrA, "DELETE", "/sets/"+set+"/config", nil, 0); w.Code != http.StatusForbidden {
-		t.Fatalf("config delete in an append-only set: %d", w.Code)
-	}
-	if w := do(t, s, addrA, "POST", "/sets/"+set+"/config", []byte("other"), 0); w.Code != http.StatusForbidden {
-		t.Fatalf("config overwrite: %d", w.Code)
-	}
-	if w := do(t, s, addrA, "DELETE", "/sets/"+set+"/locks/"+lock, nil, 0); w.Code != 200 {
-		t.Fatalf("lock delete: %d", w.Code)
-	}
-	// A set created while append-only is off gets the current policy.
-	r.SetAppendOnly(false)
-	if w := do(t, s, addrA, "DELETE", "/sets/"+set+"/data/"+data, nil, 0); w.Code != 200 {
-		t.Fatalf("data delete with append-only off: %d", w.Code)
-	}
-	initSet(t, s, addrA, sid(5))
-	_, d5 := upload(t, s, addrA, "/sets/"+sid(5), "data", "five", 100)
-	r.SetAppendOnly(true)
-	if w := do(t, s, addrA, "DELETE", "/sets/"+sid(5)+"/data/"+d5, nil, 0); w.Code != http.StatusForbidden {
-		t.Fatalf("delete in a set after append-only came back: %d", w.Code)
-	}
-	for _, st := range r.Status().Repositories {
-		if !st.AppendOnly {
-			t.Errorf("%s not append-only in the status", st.ID)
-		}
 	}
 }
 
@@ -461,8 +421,8 @@ func TestSetAppendOnly(t *testing.T) {
 // repositories; the URL never reaches another area.
 func TestSetsIsolated(t *testing.T) {
 	s, dir := newService(t)
-	mustAdd(t, s, idA, addrA, Policy{AppendOnly: true, QuotaBytes: 1 << 24})
-	rb := mustAdd(t, s, idB, addrB, Policy{AppendOnly: true, QuotaBytes: 1 << 24})
+	mustAdd(t, s, idA, addrA, Policy{QuotaBytes: 1 << 24})
+	rb := mustAdd(t, s, idB, addrB, Policy{QuotaBytes: 1 << 24})
 	set := sid(9)
 	initSet(t, s, addrA, set)
 	initSet(t, s, addrB, set)
@@ -496,7 +456,7 @@ func TestSetsIsolated(t *testing.T) {
 func TestRefusedSetCreateLeavesNothing(t *testing.T) {
 	s, dir := newService(t)
 	const quota = 2 * AllocUnit
-	r := mustAdd(t, s, idA, addrA, Policy{AppendOnly: true, QuotaBytes: quota})
+	r := mustAdd(t, s, idA, addrA, Policy{QuotaBytes: quota})
 	before := dirTree(t, dir)
 	refused := func(what string, want int, path string, body []byte, length int64) {
 		t.Helper()
@@ -529,7 +489,7 @@ func TestRefusedSetCreateLeavesNothing(t *testing.T) {
 	}
 
 	// A partner with quota 0 cannot make set directories at all.
-	mustAdd(t, s, idB, addrB, Policy{AppendOnly: true, QuotaBytes: 0})
+	mustAdd(t, s, idB, addrB, Policy{QuotaBytes: 0})
 	for i := range MaxSetsPerPartner + 1 {
 		if w := do(t, s, addrB, "POST", "/sets/"+sid(i)+"/?create=true", nil, 0); w.Code != http.StatusInsufficientStorage {
 			t.Fatalf("init with quota 0: %d", w.Code)
@@ -542,7 +502,7 @@ func TestRefusedSetCreateLeavesNothing(t *testing.T) {
 	// Refused requests use up no slot: after more refusals than the cap,
 	// a partner with room still gets all MaxSetsPerPartner sets.
 	s2, _ := newService(t)
-	r2 := mustAdd(t, s2, idA, addrA, Policy{AppendOnly: true, QuotaBytes: 1 << 24})
+	r2 := mustAdd(t, s2, idA, addrA, Policy{QuotaBytes: 1 << 24})
 	for i := range MaxSetsPerPartner + 5 {
 		if w := do(t, s2, addrA, "POST", "/sets/"+sid(i)+"/config", []byte("cfg"), -1); w.Code != http.StatusLengthRequired {
 			t.Fatalf("refusal %d: %d", i, w.Code)
@@ -564,7 +524,7 @@ func TestRefusedSetCreateLeavesNothing(t *testing.T) {
 func TestEmptySetRemovedAtStart(t *testing.T) {
 	s, dir := newService(t)
 	area := filepath.Join(dir, idA)
-	mustAdd(t, s, idA, addrA, Policy{AppendOnly: true, QuotaBytes: 1 << 24})
+	mustAdd(t, s, idA, addrA, Policy{QuotaBytes: 1 << 24})
 	initRepo(t, s, addrA)
 	initSet(t, s, addrA, sid(1)) // layout only, no config
 	if w := do(t, s, addrA, "POST", "/sets/"+sid(2)+"/config", []byte("cfg"), 0); w.Code != 200 {
@@ -578,7 +538,7 @@ func TestEmptySetRemovedAtStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Remove(idA)
-	r := mustAdd(t, s, idA, addrA, Policy{AppendOnly: true, QuotaBytes: 1 << 24})
+	r := mustAdd(t, s, idA, addrA, Policy{QuotaBytes: 1 << 24})
 	if ids := r.SetIDs(); !slices.Equal(ids, []string{sid(2)}) {
 		t.Fatalf("sets after a restart %v, want only the one with a config", ids)
 	}
@@ -594,10 +554,10 @@ func TestEmptySetRemovedAtStart(t *testing.T) {
 
 	// An area with only empty set directories in it: sets/ goes too at
 	// Add, and RemoveDirIfEmpty deletes the whole area.
-	mustAdd(t, s, idB, addrB, Policy{AppendOnly: true, QuotaBytes: 1 << 24})
+	mustAdd(t, s, idB, addrB, Policy{QuotaBytes: 1 << 24})
 	initSet(t, s, addrB, sid(3))
 	s.Remove(idB)
-	mustAdd(t, s, idB, addrB, Policy{AppendOnly: true, QuotaBytes: 1 << 24})
+	mustAdd(t, s, idB, addrB, Policy{QuotaBytes: 1 << 24})
 	if _, err := os.Stat(filepath.Join(dir, idB, SetsDir)); err == nil {
 		t.Fatal("an empty sets directory was kept")
 	}
@@ -629,7 +589,7 @@ func TestEmptySetRemovedAtStart(t *testing.T) {
 func TestSetsShareFileAllowance(t *testing.T) {
 	s, _ := newService(t)
 	const quota = 1 << 30
-	r := mustAdd(t, s, idA, addrA, Policy{AppendOnly: true, QuotaBytes: quota})
+	r := mustAdd(t, s, idA, addrA, Policy{QuotaBytes: quota})
 	initRepo(t, s, addrA)
 	initSet(t, s, addrA, sid(1))
 	initSet(t, s, addrA, sid(2))

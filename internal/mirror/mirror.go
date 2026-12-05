@@ -38,8 +38,10 @@
 //
 // A friend whose copy holds a file with another size than here, or one
 // that fails the spot-check, is reported in Result.RemoteDamaged; such a
-// round is not complete. Such a file cannot be replaced (an upload over an
-// existing object is refused) until deletion exists.
+// round is not complete. With Config.AllowRepair such a file is repaired
+// inside the copy stage of its type: deleted on the friend (where it goes
+// into the hold) and uploaded again from the local copy, once that copy
+// hashes to its name (contracts §21.8.4).
 //
 // Every request has a deadline (Config.Timeouts): a friend that stops
 // answering, or answers a byte at a time, ends the round with an error
@@ -55,8 +57,18 @@
 // not an error). A pack skipped as locally damaged leaves the copy as
 // damaged as the local repository, which restic check reports on both.
 //
-// Nothing is ever deleted on the friend (contracts §19.13): the copy only
-// grows, also after the local repository was pruned.
+// Deletes (contracts §21.8). With Config.Delete (the daemon checked that
+// the friend holds deletes, that nothing is frozen and that a local prune
+// ran since the last propagation) and a complete copy stage (nothing
+// behind, nothing corrupt or vanished here, at least one local snapshot),
+// the round then deletes on the friend what it holds and the local
+// repository does not: snapshots/, then index/, then data/, then keys/. A
+// stage starts only when every delete of the earlier one answered 200 and
+// that type has nothing left, so the friend's copy is a valid restic
+// repository after every single delete. config and locks/ are never
+// deleted. The friend moves every deleted object into its holding area,
+// where it stays for the agreed hold. PurgeRound deletes a whole set the
+// same way (§21.6.2).
 package mirror
 
 import (
@@ -83,6 +95,18 @@ var (
 	listOrder = []string{"snapshots", "index", "data", "keys"}
 	copyOrder = []string{"keys", "data", "index", "snapshots"}
 )
+
+// MaxDeletesPerRound bounds the deletes of one round, and the names of
+// one type a remote listing keeps beyond the local ones (contracts
+// §21.8.2).
+const MaxDeletesPerRound = 50000
+
+// MaxRepairsPerRound bounds the repairs of one round (§21.8.4).
+const MaxRepairsPerRound = 64
+
+// deleteOrder is the order of the delete stages: what refers to other
+// objects goes first.
+var deleteOrder = []string{"snapshots", "index", "data", "keys"}
 
 // DefaultUploads is how many uploads run at once per destination. The
 // friend allows 32 connections per partner, shared with bring-your-own
@@ -223,6 +247,23 @@ type Config struct {
 	// SpotCheckData adds one data pack, chosen at random, to the
 	// spot-check (packs are large: the caller asks for it now and then).
 	SpotCheckData bool
+	// Delete: propagate local deletes to the friend after the copy stages
+	// (contracts §21.8). The caller checked P1, P2, P5 and P6; the round
+	// checks P3 and P4 itself.
+	Delete bool
+	// AllowRepair: objects the friend holds damaged are deleted there and
+	// uploaded again (§21.8.4); the caller checked P1 and P2. Without it
+	// they are only reported.
+	AllowRepair bool
+	// Repair names objects ("data/<64 hex>") the friend's scrub reported
+	// corrupt. Each is read back from the friend first and repaired only
+	// if it is damaged there (and AllowRepair is set).
+	Repair []string
+	// MaxDeletes bounds the deletes of this round; 0 means
+	// MaxDeletesPerRound.
+	MaxDeletes int
+	// afterDelete, if set (tests), is called after each successful delete.
+	afterDelete func(rel string)
 	// afterList, if set (tests), is called after each local directory
 	// type is listed, with its name.
 	afterList func(typ string)
@@ -242,8 +283,8 @@ type Result struct {
 	Uploaded      int
 	UploadedBytes int64
 	AlreadyThere  int
-	// Repaired counts uploads of objects in Config.Known: the friend had
-	// lost them.
+	// Repaired counts uploads of objects in Config.Known (the friend had
+	// lost them) and the repairs of objects it held damaged (§21.8.4).
 	Repaired int
 	// Corrupt lists local files (relative paths) whose content does not
 	// match their name, or that could not be read: not sent.
@@ -275,15 +316,27 @@ type Result struct {
 	// Present are the object names confirmed on the friend: pass them as
 	// Config.Known to the next round.
 	Present map[string]bool
+	// Deleted and DeletedBytes: the deletes the friend answered 200.
+	Deleted      int
+	DeletedBytes int64
+	// ExtraRemote counts the objects the friend holds and the local
+	// repository does not (counted in every round, deletes or not).
+	ExtraRemote int
+	// DeleteSkipped says why no delete was sent although Config.Delete
+	// was set ("not complete", "no local snapshot"); "" otherwise.
+	DeleteSkipped string
+	// Propagated: the four delete stages finished with nothing left.
+	Propagated bool
 }
 
 // object is one listed local file.
 type object struct {
-	typ   string // "data", "index", ...; "" for config
-	name  string
-	rel   string // path relative to the repository
-	size  int64
-	mtime time.Time
+	typ    string // "data", "index", ...; "" for config
+	name   string
+	rel    string // path relative to the repository
+	size   int64
+	mtime  time.Time
+	repair bool // held damaged by the friend: delete there, then upload
 }
 
 // Round runs one mirror round (see the package comment). The caller holds
@@ -298,6 +351,9 @@ func Round(ctx context.Context, cfg Config) (Result, error) {
 	if m.cfg.SpotChecks == 0 {
 		m.cfg.SpotChecks = DefaultSpotChecks
 	}
+	if m.cfg.MaxDeletes <= 0 {
+		m.cfg.MaxDeletes = MaxDeletesPerRound
+	}
 	err := m.run(ctx)
 	m.finish(err)
 	return m.res, err
@@ -308,7 +364,17 @@ type round struct {
 	res    Result
 	local  map[string][]object // by type
 	config []byte
-	remote map[string]map[string]int64 // type -> name -> size
+	remote map[string]map[string]int64 // type -> name -> size (local names only)
+	// extra are the friend's objects that are not local, by type (at most
+	// MaxDeletes per type); extraMore marks a type that had more.
+	extra     map[string]map[string]int64
+	extraMore map[string]bool
+	repairs   int // repairs started in this round
+	// unrepaired: an object found or suspected damaged on the friend was
+	// left as it is (the repair budget was spent, or repair is off), even
+	// one of the right size, which Result.RemoteDamaged does not list.
+	// Deletes then wait (§21.8.2 P3).
+	unrepaired bool
 
 	mu       sync.Mutex
 	pending  map[string]object // still to upload, by name
@@ -323,25 +389,44 @@ func (m *round) run(ctx context.Context) error {
 		return err
 	}
 	m.remote = map[string]map[string]int64{}
+	m.extra, m.extraMore = map[string]map[string]int64{}, map[string]bool{}
 	for _, typ := range copyOrder {
-		l, err := m.listRemote(ctx, typ)
+		local := make(map[string]bool, len(m.local[typ]))
+		for _, o := range m.local[typ] {
+			local[o.name] = true
+		}
+		l, err := listRemote(ctx, m.cfg.Client, m.cfg.RemoteURL, m.cfg.Timeouts.List, typ, local, m.cfg.MaxDeletes)
 		if err != nil {
 			return err
 		}
-		m.remote[typ] = l
+		m.remote[typ], m.extra[typ], m.extraMore[typ] = l.kept, l.extra, l.extraTotal > len(l.extra)
+		m.res.ExtraRemote += l.extraTotal
 	}
-	// What the friend lacks, and what it holds with the wrong size.
+	// Objects the friend's scrub reported corrupt: read back first.
+	reported, err := m.checkReported(ctx)
+	if err != nil {
+		return err
+	}
+	// What the friend lacks, and what it holds with the wrong size or
+	// damaged.
 	m.pending, m.uploaded = map[string]object{}, map[string]bool{}
 	for _, typ := range copyOrder {
 		for _, o := range m.local[typ] {
 			size, ok := m.remote[typ][o.name]
+			damaged := ok && (size != o.size || reported[o.rel] || slices.Contains(m.cfg.KnownDamaged, o.rel))
 			switch {
 			case !ok:
 				m.pending[o.name] = o
+			case damaged && m.cfg.AllowRepair && m.repairs < MaxRepairsPerRound:
+				m.repairs++
+				o.repair = true
+				m.pending[o.name] = o
 			case size != o.size:
+				m.unrepaired = true
 				m.res.RemoteDamaged = append(m.res.RemoteDamaged, o.rel)
 				m.res.Present[o.name] = true
 			default:
+				m.unrepaired = m.unrepaired || damaged
 				m.res.Present[o.name] = true
 			}
 		}
@@ -352,7 +437,47 @@ func (m *round) run(ctx context.Context) error {
 			return err
 		}
 	}
+	if m.cfg.Delete {
+		if err := m.deleteStages(ctx); err != nil {
+			return err
+		}
+	}
 	return m.spotCheck(ctx)
+}
+
+// checkReported reads back the objects of Config.Repair that are local
+// and listed by the friend with the local size, and returns those whose
+// content there does not match their name (by local relative path). An
+// intact one is not repaired; one that is not local is left to the
+// propagation.
+func (m *round) checkReported(ctx context.Context) (map[string]bool, error) {
+	out := map[string]bool{}
+	if !m.cfg.AllowRepair {
+		return out, nil
+	}
+	for _, name := range m.cfg.Repair {
+		typ, id, ok := strings.Cut(name, "/")
+		if !ok || !ValidObjectName(id) {
+			continue
+		}
+		for _, o := range m.local[typ] {
+			if o.name != id {
+				continue
+			}
+			if size, ok := m.remote[typ][id]; !ok || size != o.size {
+				break // missing: uploaded anyway; other size: repaired anyway
+			}
+			intact, err := m.fetchMatches(ctx, o)
+			if err != nil {
+				return nil, err
+			}
+			if !intact {
+				out[o.rel] = true
+			}
+			break
+		}
+	}
+	return out, nil
 }
 
 // listLocal lists the local repository in the contract's order.
@@ -535,59 +660,79 @@ func (m *round) getConfig(ctx context.Context) ([]byte, int, error) {
 // listing is decoded as a stream, so memory does not grow with what the
 // friend sends; the add-only copy can hold many more objects than the
 // pruned local repository. A missing directory is an empty list.
-func (m *round) listRemote(ctx context.Context, typ string) (map[string]int64, error) {
-	ctx, cancel := context.WithTimeout(ctx, m.cfg.Timeouts.List)
+// remoteListing is a friend's listing of one type: the local names it
+// holds (kept, with sizes), up to maxExtra of the restic object names
+// that are not local (extra), and how many of those there were in all.
+// Anything that is not a restic object name is ignored. missing: the
+// friend answered 404 (no such repository).
+type remoteListing struct {
+	kept, extra map[string]int64
+	extraTotal  int
+	missing     bool
+}
+
+// listRemote lists one type on the friend (rest-server v2 listing). Only
+// bounded memory is used whatever the friend sends: local names are kept
+// (there are at most as many as local files), others at most maxExtra.
+func listRemote(ctx context.Context, client *http.Client, remoteURL string, timeout time.Duration, typ string, local map[string]bool, maxExtra int) (remoteListing, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	local := make(map[string]bool, len(m.local[typ]))
-	for _, o := range m.local[typ] {
-		local[o.name] = true
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.cfg.RemoteURL+"/"+typ+"/", nil)
+	out := remoteListing{kept: map[string]int64{}, extra: map[string]int64{}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, remoteURL+"/"+typ+"/", nil)
 	if err != nil {
-		return nil, err
+		return out, err
 	}
 	req.Header.Set("Accept", mimeV2)
-	resp, err := m.cfg.Client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
-		return nil, transportError("list "+typ, err)
+		return out, transportError("list "+typ, err)
 	}
 	defer resp.Body.Close()
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusNotFound:
 		io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		return map[string]int64{}, nil
+		out.missing = true
+		return out, nil
 	default:
 		io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		return nil, &HTTPError{Op: "list " + typ, Status: resp.StatusCode}
+		return out, &HTTPError{Op: "list " + typ, Status: resp.StatusCode}
 	}
 	bad := func(err error) error {
 		if ctx.Err() != nil {
-			err = fmt.Errorf("the friend did not send it within %s", m.cfg.Timeouts.List)
+			err = fmt.Errorf("the friend did not send it within %s", timeout)
 		}
 		return fmt.Errorf("list %s: unexpected answer from the friend: %w", typ, err)
 	}
 	dec := json.NewDecoder(&entryGuard{r: io.LimitReader(resp.Body, maxListing)})
 	if tok, err := dec.Token(); err != nil {
-		return nil, bad(err)
+		return out, bad(err)
 	} else if d, ok := tok.(json.Delim); !ok || d != '[' {
-		return nil, bad(errors.New("not a list"))
+		return out, bad(errors.New("not a list"))
 	}
-	out := map[string]int64{}
 	for dec.More() {
 		var e struct {
 			Name string `json:"name"`
 			Size int64  `json:"size"`
 		}
 		if err := dec.Decode(&e); err != nil {
-			return nil, bad(err)
+			return out, bad(err)
 		}
-		if local[e.Name] {
-			out[e.Name] = e.Size
+		switch {
+		case local[e.Name]:
+			out.kept[e.Name] = e.Size
+		case ValidObjectName(e.Name) && e.Name != "config" && e.Size >= 0:
+			if _, dup := out.extra[e.Name]; dup {
+				continue
+			}
+			out.extraTotal++
+			if len(out.extra) < maxExtra {
+				out.extra[e.Name] = e.Size
+			}
 		}
 	}
 	if _, err := dec.Token(); err != nil {
-		return nil, bad(err)
+		return out, bad(err)
 	}
 	return out, nil
 }
@@ -638,8 +783,8 @@ func (g *entryGuard) Read(p []byte) (int, error) {
 func (m *round) copyStage(ctx context.Context, typ string) error {
 	var todo []object
 	for _, o := range m.local[typ] {
-		if _, ok := m.pending[o.name]; ok {
-			todo = append(todo, o)
+		if p, ok := m.pending[o.name]; ok {
+			todo = append(todo, p) // the pending entry carries the repair flag
 		}
 	}
 	if len(todo) == 0 {
@@ -709,6 +854,14 @@ func (m *round) copyOne(ctx context.Context, o object) error {
 	}
 	defer f.Close()
 	url := m.cfg.RemoteURL + "/" + o.typ + "/" + o.name
+	if o.repair {
+		// The local copy is intact (hashed above): delete the damaged
+		// one there (it goes into the friend's hold), then upload at
+		// once (contracts §21.8.4).
+		if err := m.deleteRemote(ctx, o.typ, o.name); err != nil {
+			return err
+		}
+	}
 	status, err := m.do(ctx, http.MethodPost, url, f, size, nil)
 	if err != nil {
 		return err
@@ -719,7 +872,7 @@ func (m *round) copyOne(ctx context.Context, o object) error {
 			m.uploaded[o.name] = true
 			r.Uploaded++
 			r.UploadedBytes += size
-			if m.cfg.Known[o.name] {
+			if m.cfg.Known[o.name] || o.repair {
 				r.Repaired++
 			}
 			r.Present[o.name] = true
@@ -729,8 +882,8 @@ func (m *round) copyOne(ctx context.Context, o object) error {
 		}
 		return nil
 	case http.StatusForbidden:
-		// Append-only refuses an upload over an existing object: confirm
-		// that the friend has this one, with this size.
+		// An upload over an existing object is refused: confirm that the
+		// friend has this one, with this size.
 		var length int64 = -1
 		st, err := m.do(ctx, http.MethodHead, url, nil, 0, &length)
 		if err != nil {
@@ -739,6 +892,12 @@ func (m *round) copyOne(ctx context.Context, o object) error {
 		if st == http.StatusOK && length == size {
 			m.done(o, func(r *Result) { r.AlreadyThere++; r.Present[o.name] = true })
 			return nil
+		}
+		if st == http.StatusOK && !o.repair && m.takeRepair() {
+			// Another size there: repair it the same way (§21.8.4).
+			o.repair = true
+			f.Close()
+			return m.copyOne(ctx, o)
 		}
 		if st == http.StatusOK {
 			m.done(o, func(r *Result) {
@@ -824,7 +983,7 @@ func (m *round) newestThere() (object, bool) {
 	found := false
 	for _, o := range m.local["snapshots"] {
 		damaged := slices.Contains(m.res.RemoteDamaged, o.rel) ||
-			(slices.Contains(m.cfg.KnownDamaged, o.rel) && !slices.Contains(m.res.SpotChecked, o.rel))
+			(slices.Contains(m.cfg.KnownDamaged, o.rel) && !slices.Contains(m.res.SpotChecked, o.rel) && !m.uploaded[o.name])
 		if m.res.Present[o.name] && !damaged && (!found || o.mtime.After(best.mtime)) {
 			best, found = o, true
 		}

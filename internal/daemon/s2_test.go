@@ -385,14 +385,13 @@ func TestS2RealResticMirrorRestore(t *testing.T) {
 		}
 		return false
 	})
-	// The set notes that copies only grow.
+	// Bob's box holds deletes (contracts §21.7): no "copies only grow"
+	// note any more.
 	s, _ = a.api.Set(ctx, set.ID)
-	found := false
 	for _, w := range s.Warnings {
-		found = found || w.Code == localapi.WarnMirrorsGrow
-	}
-	if !found {
-		t.Errorf("no mirrors_grow note: %+v", s.Warnings)
+		if w.Code == localapi.WarnMirrorsGrow {
+			t.Errorf("mirrors_grow note with a friend that holds deletes: %+v", w)
+		}
 	}
 }
 

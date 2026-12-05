@@ -77,8 +77,11 @@ func biggestPack(t *testing.T, repo string) string {
 // stored pack makes the next pass report it: the count shows in B's and
 // A's views of the repository, `scrub_corrupt_their_data` on B and
 // `scrub_corrupt_my_data` on A start exactly once for that repository
-// however many more passes run, and the file is left in place, untouched
-// (report only; the append-only mirror cannot replace it either).
+// however many more passes run. Scrub itself only reports. The default
+// repository (bring your own restic, not mirrored by bwf) keeps its
+// damaged file untouched until it is fixed by hand; the set's damaged pack
+// is repaired by A's next mirror round (contracts §21.8.4: deleted into
+// the hold and uploaded again), which clears the set's alerts once.
 func TestScrubCorruption(t *testing.T) {
 	findRestic(t)
 	w := newWorld(t)
@@ -127,18 +130,27 @@ func TestScrubCorruption(t *testing.T) {
 	// Flip a byte in a stored pack of the set and of the default repository.
 	setPack := biggestPack(t, remote)
 	defPack := biggestPack(t, defDir)
-	setBad := flipByte(t, setPack)
+	flipByte(t, setPack)
 	defBad := flipByte(t, defPack)
 
+	// Each view must show the damage; each is latched once seen, because
+	// A's timer-driven mirror rounds repair the set's pack (§21.8.4) soon
+	// after A's view shows it, which clears the set's count again.
+	seen := map[string]bool{}
 	waitFor(t, 90*time.Second, "the corruption in both views", func() string {
 		for _, c := range []struct {
-			v    map[string]any
+			v    func() map[string]any
 			side string
 			rid  string
-		}{{b.rawPartner(a.name), "their_data", id}, {a.rawPartner(b.name), "my_data", id}, {b.rawPartner(a.name), "their_data", "default"}} {
-			if s := scrubOf(c.v, c.side, c.rid); s.Corrupt < 1 {
-				return c.side + "/" + c.rid + ": " + dump(s.Raw)
+		}{{func() map[string]any { return b.rawPartner(a.name) }, "their_data", id}, {func() map[string]any { return a.rawPartner(b.name) }, "my_data", id}, {func() map[string]any { return b.rawPartner(a.name) }, "their_data", "default"}} {
+			k := c.side + "/" + c.rid
+			if seen[k] {
+				continue
 			}
+			if s := scrubOf(c.v(), c.side, c.rid); s.Corrupt < 1 {
+				return k + ": " + dump(s.Raw)
+			}
+			seen[k] = true
 		}
 		return ""
 	})
@@ -150,29 +162,59 @@ func TestScrubCorruption(t *testing.T) {
 		}
 		return ""
 	})
-	// More passes, and another backup (whose mirror round meets the
-	// damaged file on B): still one alert each, nothing cleared, nothing
-	// deleted or rewritten.
+	// Scrub only reports: the default repository's damaged pack, which no
+	// mirror round touches, is still in place byte for byte. (The set's
+	// pack may already be repaired: A's mirror rounds also run on a timer
+	// and repair as soon as B's report names the object.)
+	if got, err := os.ReadFile(defPack); err != nil || string(got) != string(defBad) {
+		t.Errorf("scrub changed or removed the damaged default pack (%v)", err)
+	}
+	// A's mirror rounds (on the timer, and the one after this backup)
+	// meet the damaged set pack on B and repair it (§21.8.4), so the pack
+	// on B hashes to its name again and the set's alerts clear exactly
+	// once on both boxes. The default repository is not mirrored: its
+	// pack stays damaged and untouched and its alert stays started (once)
+	// through more passes.
 	addFile(t, src, "next.bin", 100_000)
 	a.backupNow(id)
+	setName := filepath.Base(setPack)
+	waitFor(t, 90*time.Second, "the damaged set pack repaired on B", func() string {
+		if got := sha256File(setPack); got != setName {
+			return "the set pack on B hashes to " + got
+		}
+		return ""
+	})
+	waitFor(t, 60*time.Second, "the set's alerts cleared after the repair", func() string {
+		if hookB.count("scrub_corrupt_their_data", "cleared", id) == 0 || hookA.count("scrub_corrupt_my_data", "cleared", id) == 0 {
+			return "A: " + hookA.dump() + " B: " + hookB.dump()
+		}
+		return ""
+	})
 	time.Sleep(8 * time.Second)
 	for _, c := range []struct {
 		h         *s2Webhook
 		cond, rid string
-	}{{hookB, "scrub_corrupt_their_data", id}, {hookA, "scrub_corrupt_my_data", id}, {hookB, "scrub_corrupt_their_data", "default"}} {
+		cleared   int
+	}{{hookB, "scrub_corrupt_their_data", id, 1}, {hookA, "scrub_corrupt_my_data", id, 1}, {hookB, "scrub_corrupt_their_data", "default", 0}} {
 		if n := c.h.count(c.cond, "started", c.rid); n != 1 {
 			t.Errorf("%s started %d times for %s, want once: %s", c.cond, n, c.rid[:min(8, len(c.rid))], c.h.dump())
 		}
-		if n := c.h.count(c.cond, "cleared", c.rid); n != 0 {
-			t.Errorf("%s cleared while the file is still damaged", c.cond)
+		if n := c.h.count(c.cond, "cleared", c.rid); n != c.cleared {
+			t.Errorf("%s cleared %d times for %s, want %d: %s", c.cond, n, c.rid[:min(8, len(c.rid))], c.cleared, c.h.dump())
 		}
 	}
-	if got, err := os.ReadFile(setPack); err != nil || string(got) != string(setBad) {
-		t.Errorf("scrub or the mirror changed or removed the damaged set pack (%v)", err)
+	// The re-upload dropped the damaged copy the repair's delete had
+	// moved to the hold (§21.4.6).
+	if held := heldNames(b.repoDir(b.partner(a.name).ID), id); held[setName] != "" {
+		t.Errorf("the damaged copy of %s is still held after the repair: %v", setName[:8], held)
+	}
+	if s := scrubOf(b.rawPartner(a.name), "their_data", id); s.Corrupt != 0 {
+		t.Errorf("B still reports the repaired set as corrupt: %v", s.Raw)
 	}
 	if got, err := os.ReadFile(defPack); err != nil || string(got) != string(defBad) {
 		t.Errorf("scrub changed or removed the damaged default pack (%v)", err)
 	}
+	a.setRestic(t, b.name, id).must(3*time.Minute, "check", "--read-data")
 	// The message to the people names the way out and the set by id on B.
 	for _, m := range hookB.all() {
 		if m["condition"] == "scrub_corrupt_their_data" && m["repository"] == id {
@@ -181,14 +223,16 @@ func TestScrubCorruption(t *testing.T) {
 			}
 		}
 	}
-	// Restoring the byte makes the next pass clean and clears both alerts.
-	os.WriteFile(setPack, flipBack(setBad), 0o600)
-	waitFor(t, 60*time.Second, "the alert cleared after a clean pass", func() string {
-		if hookB.count("scrub_corrupt_their_data", "cleared", id) != 1 || hookA.count("scrub_corrupt_my_data", "cleared", id) != 1 {
-			return "A: " + hookA.dump() + " B: " + hookB.dump()
+	// Restoring the default pack's byte makes the next pass clean and
+	// clears its alert once.
+	os.WriteFile(defPack, flipBack(defBad), 0o600)
+	waitFor(t, 60*time.Second, "the default repository's alert cleared after a clean pass", func() string {
+		if hookB.count("scrub_corrupt_their_data", "cleared", "default") != 1 {
+			return "B: " + hookB.dump()
 		}
 		return ""
 	})
+	def.must(2*time.Minute, "check", "--read-data")
 }
 
 // flipBack undoes flipByte.

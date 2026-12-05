@@ -628,6 +628,17 @@ func TestS2RealResticReview(t *testing.T) {
 	}
 	unflip()
 
+	// Alice freezes her data on Bob's box first: a repair (contracts
+	// §21.8.4) needs the area there not to be frozen, so the damage below
+	// stays reported until she unfreezes it.
+	if _, err := a.api.FreezeHold(ctx, p.ID, localapi.WhereThere); err != nil {
+		t.Fatal(err)
+	}
+	pollUntil(t, 30*time.Second, "Bob's report says frozen by Alice", func() bool {
+		pp, _ := a.api.Partner(ctx, p.ID)
+		return pp.Hold.There.FrozenByOwner
+	})
+
 	// Bob's packs damaged. A round's spot-check reads one pack a day; let
 	// the next round be due for it. It finds the damage: the copy is not
 	// complete, the set warns, the my-data damage alert starts.
@@ -693,6 +704,16 @@ func TestS2RealResticReview(t *testing.T) {
 	if !slices.ContainsFunc(job.Warnings, func(w string) bool { return strings.Contains(w, "is not in its copy") }) {
 		t.Errorf("restore of latest from Bob without the newest: %+v", job)
 	}
+	// Unfrozen, the next rounds repair the damaged files there (delete
+	// into Bob's hold, upload again) and the damage is gone.
+	if _, err := a.api.UnfreezeHold(ctx, p.ID, localapi.WhereThere); err != nil {
+		t.Fatal(err)
+	}
+	pollUntil(t, 60*time.Second, "the copy on Bob repaired", func() bool {
+		s, _ = a.api.Set(ctx, family.ID)
+		m := s.Destinations[0].Mirror
+		return m.RemoteDamaged == 0 && m.RepairedFiles > 0 && m.State == localapi.MirrorIdle && !hasWarning(s, localapi.WarnMirrorDamaged)
+	})
 
 	// Household recovery with word 42 miscopied: the key is tried on Bob's
 	// copy of Other (intact) and accepted with a notice. A review found it

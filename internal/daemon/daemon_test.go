@@ -372,12 +372,19 @@ func TestPartnerActionsNotImplemented(t *testing.T) {
 	if _, err := b.api.Accept(context.Background(), inv.Invite, 0); err != nil {
 		t.Fatal(err)
 	}
-	for _, action := range []string{"allow-prune", "replace", "unpair"} {
+	for _, action := range []string{"replace", "unpair"} {
 		_, err := b.api.PartnerAction(context.Background(), "Alice's NAS", action, nil)
 		var ae *localapi.APIError
 		if !errors.As(err, &ae) || ae.Status != 501 || !strings.Contains(ae.Message, "milestone M7") {
 			t.Errorf("%s: %v", action, err)
 		}
+	}
+	// allow-prune was replaced by the delete hold (contracts §21.10.2).
+	if _, err := b.api.PartnerAction(context.Background(), "Alice's NAS", "allow-prune", nil); err == nil ||
+		!strings.Contains(err.Error(), localapi.AllowPruneReplaced) {
+		t.Errorf("allow-prune: %v", err)
+	} else if ae := (*localapi.APIError)(nil); !errors.As(err, &ae) || ae.Status != 400 {
+		t.Errorf("allow-prune status: %v", err)
 	}
 	_, err = b.api.PartnerAction(context.Background(), "Alice's NAS", "explode", nil)
 	var ae *localapi.APIError

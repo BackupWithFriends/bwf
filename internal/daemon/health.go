@@ -63,6 +63,11 @@ func (d *Daemon) controlStatus(pairingID string) (control.StatusResponse, error)
 		cr.Scrub = d.scrubStatus(pairingID, st.ID)
 		resp.Repositories = append(resp.Repositories, cr)
 	}
+	// The hold object is the capability (contracts §21.3.1); a box playing
+	// an older version (Config.HoldUnsupported) has none.
+	if p, ok := d.store.Get().Pairing(pairingID); ok && !d.cfg.HoldUnsupported {
+		resp.Hold = d.holdReport(*p)
+	}
 	return resp, nil
 }
 
@@ -76,6 +81,13 @@ func controlRepo(st storage.Status) control.RepoStatus {
 		MaxFiles:    st.MaxFiles,
 		Initialized: st.Initialized,
 		AppendOnly:  st.AppendOnly,
+
+		HeldBytes:      st.HeldBytes,
+		HeldFiles:      st.HeldFiles,
+		MovedBytes:     st.MovedBytes,
+		MovedSnapshots: st.MovedSnapshots,
+		MovedKeys:      st.MovedKeys,
+		SnapshotFiles:  st.SnapshotFiles,
 	}
 	if !st.LastSnapshotAt.IsZero() {
 		t := st.LastSnapshotAt.UTC()
@@ -95,8 +107,14 @@ func (m *manager) statusLoop(ctx context.Context) {
 	var next time.Time
 	for {
 		connected := m.connected()
+		if connected && !wasConnected {
+			m.mu.Lock()
+			m.holdForce = true // the first report after connecting: push (§21.3.4)
+			m.mu.Unlock()
+		}
 		if connected && (!wasConnected || !time.Now().Before(next)) {
 			if m.fetchStatus(ctx) {
+				m.kickHoldPush()
 				next = time.Now().Add(jitter(t.StatusPoll))
 			} else {
 				// Right after connecting the partner may not serve our
@@ -120,6 +138,7 @@ func (m *manager) fetchStatus(ctx context.Context) bool {
 	m.mu.Unlock()
 	fctx, cancel := context.WithTimeout(ctx, statusFetchTimeout)
 	defer cancel()
+	asked := m.d.now()
 	sr, err := m.d.control.Status(fctx, m.addr, version)
 	if ctx.Err() != nil {
 		return false
@@ -140,7 +159,7 @@ func (m *manager) fetchStatus(ctx context.Context) bool {
 		}
 		return false
 	}
-	m.report, m.reportAt, m.reportErr = &sr, now, ""
+	m.report, m.reportAt, m.reportAskedAt, m.reportErr = &sr, now, asked, ""
 	return true
 }
 
@@ -150,6 +169,14 @@ func (m *manager) reportSnapshot() (*control.StatusResponse, time.Time, string) 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.report, m.reportAt, m.reportErr
+}
+
+// reportAsked returns the cached partner report (nil if none yet) and when
+// the request that brought it was sent.
+func (m *manager) reportAsked() (*control.StatusResponse, time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.report, m.reportAskedAt
 }
 
 // healthSnapshot returns the manager's in-memory health state.
@@ -245,6 +272,16 @@ func (d *Daemon) healthInfo(st *state.State, p state.Pairing, info *localapi.Par
 	}
 	info.Warnings = append(info.Warnings, warningsFor(localapi.SideMyData, p.PartnerDisplayName, info.MyData, len(mine) > 0, percent, now)...)
 	info.Warnings = append(info.Warnings, warningsFor(localapi.SideTheirData, p.PartnerDisplayName, info.TheirData, theirSets, percent, now)...)
+
+	// The delete hold (contracts §21.7, §21.10.1).
+	var report *control.StatusResponse
+	pushErr := ""
+	if m != nil {
+		report, _, _ = m.reportSnapshot()
+		pushErr = m.holdPushError()
+	}
+	info.Hold = d.holdView(p, report, pushErr)
+	info.Warnings = append(info.Warnings, holdWarnings(p.PartnerDisplayName, info.Hold, report != nil && report.Hold != nil, report != nil)...)
 }
 
 // myDataView fills info.MyData from the partner's report (contracts
@@ -268,6 +305,10 @@ func (d *Daemon) myDataView(st *state.State, p state.Pairing, report *control.St
 			lr.RepoURL = setRepoURL(info.RepoURL, r.ID)
 			lr.Label = labels[r.ID] // "" for a set this box no longer has
 			lr.Orphan = !slices.Contains(mine, r.ID)
+			if sp, ok := st.SetPurge(r.ID, p.ID); ok && lr.Orphan {
+				v := d.setPurgeView(st, *sp)
+				lr.Purge = &v
+			}
 			if b, ok := st.BackupSet(r.ID); ok && !lr.Orphan {
 				mv := d.mirrorView(*b, p.ID)
 				lr.Mirror = &mv
@@ -327,6 +368,8 @@ func localRepo(r control.RepoStatus) localapi.RepoStatus {
 		Files: r.Files, MaxFiles: r.MaxFiles, Initialized: r.Initialized,
 		LastSnapshotAt: r.LastSnapshotAt, AppendOnly: r.AppendOnly,
 		PruneWindowUntil: r.PruneWindowUntil, GraceUntil: r.GraceUntil,
+		HeldBytes: r.HeldBytes, HeldFiles: r.HeldFiles, MovedBytes: r.MovedBytes, MovedSnapshots: r.MovedSnapshots,
+		MovedKeys: r.MovedKeys,
 	}
 	if r.Scrub != nil {
 		out.Scrub = &localapi.ScrubStatus{LastPassAt: r.Scrub.LastPassAt, CheckedFiles: r.Scrub.CheckedFiles, CorruptFiles: r.Scrub.CorruptFiles}

@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bwf/bwf/internal/daemon"
 )
@@ -112,5 +113,33 @@ func TestParseConfigWeb(t *testing.T) {
 	cfg, _, err = parseConfig([]string{"--web", "127.0.0.1:8421"}, env(map[string]string{"BWF_WEB": "off"}), io.Discard)
 	if err != nil || cfg.WebAddr != "127.0.0.1:8421" || cfg.WebAddrSource != "flag" {
 		t.Fatalf("flag: %q %q %v", cfg.WebAddr, cfg.WebAddrSource, err)
+	}
+}
+
+// TestHoldTestVariables: the delete hold's test schedule (contracts
+// §21.13).
+func TestHoldTestVariables(t *testing.T) {
+	cfg, _, err := parseConfig(nil, env(map[string]string{
+		"BWF_TEST_HOLD_DAY": "2s", "BWF_TEST_HOLD_PURGE": "1s", "BWF_TEST_HOLD_WINDOW": "30s",
+	}), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tm := cfg.Timing; tm == nil || tm.HoldDay != 2*time.Second || tm.HoldPurge != time.Second || tm.HoldBurstWindow != 30*time.Second {
+		t.Fatalf("timing = %+v", cfg.Timing)
+	}
+	if _, _, err := parseConfig(nil, env(map[string]string{"BWF_TEST_HOLD_DAY": "0s"}), io.Discard); err == nil {
+		t.Fatal("a zero hold day accepted")
+	}
+	// A 2 s day lowers the floor to 14 s; no or a long day keeps it.
+	if got := minPurgeHold(cfg.Timing, 24*time.Hour); got != 14*time.Second {
+		t.Errorf("floor with a 2 s day: %v", got)
+	}
+	long := daemon.DefaultTiming()
+	long.HoldDay = 48 * time.Hour
+	for _, tm := range []*daemon.Timing{nil, {}, &long} {
+		if got := minPurgeHold(tm, 24*time.Hour); got != 24*time.Hour {
+			t.Errorf("floor with %+v: %v", tm, got)
+		}
 	}
 }

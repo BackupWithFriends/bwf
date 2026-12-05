@@ -1,6 +1,7 @@
 package control
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -29,6 +30,13 @@ type ServerConfig struct {
 	// the repository is not being served yet. The control package imports
 	// no storage code (contracts §0.2); the daemon supplies this.
 	Status func(pairingID string) (StatusResponse, error)
+	// Hold handles POST /v1/hold, PutBack POST /v1/hold/put-back, for the
+	// caller's own area (contracts §21.3.2, §21.3.3). nil answers 404
+	// unknown_api (an older storer, or daemon.Config.HoldUnsupported); an
+	// error wrapping ErrNotFrozen answers 409 not_frozen, ErrBadHold 400,
+	// any other 503.
+	Hold    func(pairingID string, req HoldRequest) (HoldReport, error)
+	PutBack func(ctx context.Context, pairingID string, repos []string) (PutBackResult, error)
 	// Logger receives one debug line per refused request; nil discards.
 	Logger *slog.Logger
 }
@@ -87,6 +95,24 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeError(w, http.StatusNotImplemented, "not_implemented", "unpair is not implemented yet (milestone M7)")
+	case "/v1/hold":
+		if s.cfg.Hold == nil {
+			writeError(w, http.StatusNotFound, "unknown_api", "unknown path or API version")
+			return
+		}
+		if !allowMethod(w, r, http.MethodPost) {
+			return
+		}
+		s.hold(w, r, pairingID)
+	case "/v1/hold/put-back":
+		if s.cfg.PutBack == nil {
+			writeError(w, http.StatusNotFound, "unknown_api", "unknown path or API version")
+			return
+		}
+		if !allowMethod(w, r, http.MethodPost) {
+			return
+		}
+		s.putBack(w, r, pairingID)
 	default:
 		writeError(w, http.StatusNotFound, "unknown_api", "unknown path or API version")
 	}

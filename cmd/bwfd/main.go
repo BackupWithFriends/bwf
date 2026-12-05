@@ -28,7 +28,11 @@
 // Also for tests only (no flags): BWF_TEST_MIRROR_INTERVAL and
 // BWF_TEST_SCRUB_INTERVAL (Go durations such as "5s") shorten the mirror
 // round and scrub pass intervals, and BWF_TEST_SCRUB_RATE sets the scrub
-// read rate in bytes per second (contracts §19.14).
+// read rate in bytes per second (contracts §19.14). BWF_TEST_HOLD_DAY
+// (one "day" of a delete hold setting; it also lowers the shortest hold
+// that purges to 7 such days), BWF_TEST_HOLD_PURGE (the purge pass
+// interval) and BWF_TEST_HOLD_WINDOW (the burst alert window) shorten
+// the delete hold (contracts §21.13).
 //
 // Logs go to stderr. bwfd stops cleanly on SIGINT or SIGTERM.
 package main
@@ -49,6 +53,7 @@ import (
 
 	"github.com/bwf/bwf/internal/daemon"
 	"github.com/bwf/bwf/internal/localapi"
+	"github.com/bwf/bwf/internal/storage"
 	"github.com/bwf/bwf/internal/version"
 )
 
@@ -74,6 +79,7 @@ func run(args []string, getenv func(string) string, stderr io.Writer) int {
 	cfg.Software = version.Software()
 	if cfg.Timing != nil {
 		cfg.Logger.Warn("a BWF_TEST_* schedule variable is set: using a test schedule; do not use this in production")
+		storage.MinPurgeHold = minPurgeHold(cfg.Timing, storage.MinPurgeHold)
 	}
 
 	d, err := daemon.New(cfg)
@@ -176,6 +182,12 @@ func parseConfig(args []string, getenv func(string) string, stderr io.Writer) (d
 	}{
 		{"BWF_TEST_MIRROR_INTERVAL", func(t *daemon.Timing, d time.Duration) { t.MirrorInterval, t.MirrorRetry = d, d }},
 		{"BWF_TEST_SCRUB_INTERVAL", func(t *daemon.Timing, d time.Duration) { t.ScrubInterval = d }},
+		// The delete hold (contracts §21.13). A short hold "day" also
+		// lowers the floor below which a rule purges nothing (§21.5.1)
+		// to 7 such days, the shortest setting.
+		{"BWF_TEST_HOLD_DAY", func(t *daemon.Timing, d time.Duration) { t.HoldDay = d }},
+		{"BWF_TEST_HOLD_PURGE", func(t *daemon.Timing, d time.Duration) { t.HoldPurge = d }},
+		{"BWF_TEST_HOLD_WINDOW", func(t *daemon.Timing, d time.Duration) { t.HoldBurstWindow = d }},
 	} {
 		v := strings.TrimSpace(getenv(h.env))
 		if v == "" {
@@ -210,4 +222,14 @@ func parseConfig(args []string, getenv func(string) string, stderr io.Writer) (d
 		}
 	}
 	return cfg, level, nil
+}
+
+// minPurgeHold is the shortest hold that purges (storage.MinPurgeHold)
+// for timing t: a short test "day" (BWF_TEST_HOLD_DAY) lowers it to 7
+// such days, the shortest setting (contracts §21.5.1); otherwise cur.
+func minPurgeHold(t *daemon.Timing, cur time.Duration) time.Duration {
+	if t != nil && t.HoldDay > 0 && 7*t.HoldDay < cur {
+		return 7 * t.HoldDay
+	}
+	return cur
 }

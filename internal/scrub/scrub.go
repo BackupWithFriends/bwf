@@ -4,10 +4,10 @@
 // its name is damaged (bit rot, a bad disk, a truncated write).
 //
 // Scrub only reports. A damaged or unreadable file stays exactly where
-// it is: scrub adds no way to delete anything, so the storing box's
-// append-only guarantee (plan §15.5) holds. The owner's mirror cannot
-// replace such a file either (an upload over an existing object is
-// refused), so the report tells the owner to run restic check.
+// it is: scrub adds no way to delete anything. The report names up to
+// control.MaxCorruptObjects damaged objects per repository; the owner's
+// mirror then repairs them through the delete hold (delete into the
+// hold, upload again; contracts §21.8.4).
 //
 // Reading is rate-limited box-wide (a token bucket shared by every pass),
 // so that a scrub never competes seriously with backups for the disk.
@@ -89,7 +89,7 @@ func Pass(ctx context.Context, repos []Repo, lim *Limiter) ([]Result, error) {
 				res.Bytes += n
 				switch {
 				case errors.Is(err, fs.ErrNotExist):
-					continue // removed meanwhile (a lock, or a prune window)
+					continue // removed meanwhile (a lock, or a delete into the hold)
 				case ctx.Err() != nil:
 					return out, ctx.Err()
 				case err != nil || !ok:

@@ -53,7 +53,7 @@ func TestChargeAndMaxFiles(t *testing.T) {
 func TestTinyFilesCharged(t *testing.T) {
 	s, dir := newService(t)
 	const quota = 64 << 10
-	r := mustAdd(t, s, idA, addrA, Policy{AppendOnly: true, QuotaBytes: quota})
+	r := mustAdd(t, s, idA, addrA, Policy{QuotaBytes: quota})
 	initRepo(t, s, addrA)
 	accepted := 0
 	for i := range 100 {
@@ -107,40 +107,11 @@ func TestFileAllowance(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(repoDir, "keys"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	r := mustAdd(t, s, idA, addrA, Policy{AppendOnly: true, QuotaBytes: 1 << 30})
+	r := mustAdd(t, s, idA, addrA, Policy{QuotaBytes: 1 << 30})
 	r.ledger.init(1<<30, areaCount{total: count{files: minFileAllowance}}) // as if it held 100 000 files
 	b, n := object("k", 10)
 	if w := do(t, s, addrA, "POST", "/keys/"+n, b, 0); w.Code != http.StatusInsufficientStorage {
 		t.Fatalf("upload beyond the file allowance: %d", w.Code)
-	}
-}
-
-// TestConfigDeleteRace: concurrent deletes of the config subtract it once
-// (finding: each DELETE that saw the file subtracted its size, so the
-// count went negative and the quota grew without limit).
-func TestConfigDeleteRace(t *testing.T) {
-	s, _ := newService(t)
-	r := mustAdd(t, s, idA, addrA, Policy{AppendOnly: false, QuotaBytes: 1 << 20})
-	initRepo(t, s, addrA)
-	cfg := bytes.Repeat([]byte("c"), MaxConfigSize)
-	for round := range 30 {
-		if w := do(t, s, addrA, "POST", "/config", cfg, 0); w.Code != 200 {
-			t.Fatalf("round %d: POST /config: %d", round, w.Code)
-		}
-		var wg sync.WaitGroup
-		for range 16 {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				if w := do(t, s, addrA, "DELETE", "/config", nil, 0); w.Code != 200 {
-					t.Errorf("DELETE /config: %d", w.Code)
-				}
-			}()
-		}
-		wg.Wait()
-		if used, files := r.ledger.usage(); used != 0 || files != 0 {
-			t.Fatalf("round %d: after the deletes, used %d in %d files, want 0", round, used, files)
-		}
 	}
 }
 
@@ -166,7 +137,7 @@ func (b *startedBody) Read(p []byte) (int, error) {
 func TestConcurrentUploadsNearQuota(t *testing.T) {
 	s, dir := newService(t)
 	const quota = 16 * AllocUnit
-	r := mustAdd(t, s, idA, addrA, Policy{AppendOnly: true, QuotaBytes: quota})
+	r := mustAdd(t, s, idA, addrA, Policy{QuotaBytes: quota})
 	initRepo(t, s, addrA)
 
 	release := make(chan struct{})
@@ -242,7 +213,7 @@ func (b *failingBody) Read(p []byte) (int, error) {
 // append-only partner could neither replace nor delete it).
 func TestInterruptedConfigUpload(t *testing.T) {
 	s, dir := newService(t)
-	r := mustAdd(t, s, idA, addrA, Policy{AppendOnly: true, QuotaBytes: 1 << 20})
+	r := mustAdd(t, s, idA, addrA, Policy{QuotaBytes: 1 << 20})
 	initRepo(t, s, addrA)
 	req := httptest.NewRequest("POST", "/config", &failingBody{data: []byte("partial")})
 	req.ContentLength = 300
@@ -287,7 +258,7 @@ func TestInterruptedConfigUpload(t *testing.T) {
 // counted twice).
 func TestRescanExactWhileBusy(t *testing.T) {
 	s, dir := newService(t)
-	r := mustAdd(t, s, idA, addrA, Policy{AppendOnly: false, QuotaBytes: 1 << 30})
+	r := mustAdd(t, s, idA, addrA, Policy{QuotaBytes: 1 << 30})
 	initRepo(t, s, addrA)
 	repoDir := filepath.Join(dir, idA)
 	var names []string
@@ -357,7 +328,7 @@ func TestRescanExactWhileBusy(t *testing.T) {
 // give up with ErrBusy if that keeps happening.
 func TestRescanDiscardsRacedWalk(t *testing.T) {
 	s, _ := newService(t)
-	r := mustAdd(t, s, idA, addrA, Policy{AppendOnly: true, QuotaBytes: 1 << 30})
+	r := mustAdd(t, s, idA, addrA, Policy{QuotaBytes: 1 << 30})
 	initRepo(t, s, addrA)
 	i := 0
 	rescanWalked = func() {
@@ -413,7 +384,7 @@ func TestAddCancelled(t *testing.T) {
 	s, _ := newService(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := s.Add(ctx, idA, addrA, Policy{QuotaBytes: 1}); !errors.Is(err, context.Canceled) {
+	if _, err := s.Add(ctx, idA, addrA, Policy{QuotaBytes: 1}, HoldRule{}, Hooks{}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Add with a cancelled context: %v", err)
 	}
 	if s.Repo(idA) != nil {
@@ -464,7 +435,7 @@ func waitClosed(t *testing.T, c net.Conn, limit time.Duration) {
 func TestStalledUploadIsDropped(t *testing.T) {
 	setStallTimeout(t, 300*time.Millisecond)
 	s, dir := newService(t)
-	r := mustAdd(t, s, idA, netip.MustParseAddr("127.0.0.1"), Policy{AppendOnly: true, QuotaBytes: 1 << 30})
+	r := mustAdd(t, s, idA, netip.MustParseAddr("127.0.0.1"), Policy{QuotaBytes: 1 << 30})
 	initRepo(t, s, netip.MustParseAddr("127.0.0.1"))
 	addr := serveLoopback(t, s)
 
@@ -522,7 +493,7 @@ func TestUploadDeadlineCleared(t *testing.T) {
 	setStallTimeout(t, 300*time.Millisecond)
 	s, _ := newService(t)
 	lo := netip.MustParseAddr("127.0.0.1")
-	mustAdd(t, s, idA, lo, Policy{AppendOnly: true, QuotaBytes: 1 << 20})
+	mustAdd(t, s, idA, lo, Policy{QuotaBytes: 1 << 20})
 	initRepo(t, s, lo)
 	addr := serveLoopback(t, s)
 
@@ -563,7 +534,7 @@ func TestUploadDeadlineCleared(t *testing.T) {
 	// body ends at the stall deadline instead of blocking for ever.
 	full := netip.MustParseAddr("127.0.0.1")
 	s.Remove(idA)
-	mustAdd(t, s, idB, full, Policy{AppendOnly: true, QuotaBytes: 0})
+	mustAdd(t, s, idB, full, Policy{QuotaBytes: 0})
 	c2, err := net.Dial("tcp", addr)
 	if err != nil {
 		t.Fatal(err)

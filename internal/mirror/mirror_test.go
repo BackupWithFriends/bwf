@@ -52,7 +52,7 @@ func newFriend(t *testing.T, quota uint64) *friend {
 	if err != nil {
 		t.Fatal(err)
 	}
-	area, err := svc.Add(context.Background(), pairingID, netip.MustParseAddr("fd00::1"), storage.Policy{AppendOnly: true, QuotaBytes: quota})
+	area, err := svc.Add(context.Background(), pairingID, netip.MustParseAddr("fd00::1"), storage.Policy{QuotaBytes: quota}, storage.HoldRule{}, storage.Hooks{})
 	if err != nil {
 		t.Fatal(err)
 	}

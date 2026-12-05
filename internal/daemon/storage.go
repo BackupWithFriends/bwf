@@ -100,11 +100,14 @@ func (m *manager) storageLoop(ctx context.Context) {
 		if !ok {
 			return
 		}
+		// Deletes go to the holding area under the pairing's current hold
+		// rule (contracts §21.4); the hold loop purges right after.
 		_, err := d.storage.Add(ctx, p.ID, m.addr, storage.Policy{
-			AppendOnly: true, // plan §8.1; lifted only by a prune window (M7)
-			QuotaBytes: p.QuotaOfferedBytes,
-		})
+			QuotaBytes:    p.QuotaOfferedBytes,
+			RefuseDeletes: d.cfg.HoldUnsupported,
+		}, d.holdRule(*p, d.now()), d.holdHooks(p.ID))
 		if err == nil {
+			d.kickHold()
 			m.setStorageError("")
 			if warned != "" {
 				d.log.Info("serving the partner's repository now", "partner", p.PartnerDisplayName, "partner_id", p.ID)
@@ -157,21 +160,6 @@ func (d *Daemon) dropRepoDir(id string) {
 	if err := d.storage.RemoveDirIfEmpty(id); err != nil {
 		d.log.Warn("could not remove an unused repository directory", "partner_id", id, "err", err)
 	}
-}
-
-// setAppendOnly turns a pairing's append-only policy on or off at once,
-// without a restart. It is the storage side of the prune window; M7 adds
-// the window, its timer and the API.
-func (d *Daemon) setAppendOnly(id string, on bool) error {
-	if d.storage == nil {
-		return fmt.Errorf("storage is not running")
-	}
-	r := d.storage.Repo(id)
-	if r == nil {
-		return fmt.Errorf("no repository for pairing %s", id)
-	}
-	r.SetAppendOnly(on)
-	return nil
 }
 
 // ---- Forwarder (one per pairing, run by its manager)

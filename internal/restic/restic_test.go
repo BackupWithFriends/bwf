@@ -449,7 +449,7 @@ func TestRealRESTPasswordOnStdin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	area, err := svc.Add(ctx, "0123456789abcdef0123456789abcdef", netip.MustParseAddr("fd00::1"), storage.Policy{AppendOnly: true, QuotaBytes: 50_000_000})
+	area, err := svc.Add(ctx, "0123456789abcdef0123456789abcdef", netip.MustParseAddr("fd00::1"), storage.Policy{QuotaBytes: 50_000_000}, storage.HoldRule{}, storage.Hooks{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -508,7 +508,7 @@ func TestRealRESTFullQuotaRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	const quota = 2_000_000
-	area, err := svc.Add(ctx, "0123456789abcdef0123456789abcdef", netip.MustParseAddr("fd00::1"), storage.Policy{AppendOnly: true, QuotaBytes: quota})
+	area, err := svc.Add(ctx, "0123456789abcdef0123456789abcdef", netip.MustParseAddr("fd00::1"), storage.Policy{QuotaBytes: quota}, storage.HoldRule{}, storage.Hooks{})
 	if err != nil {
 		t.Fatal(err)
 	}

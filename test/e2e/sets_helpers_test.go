@@ -291,9 +291,11 @@ var (
 	bwfErr  error
 )
 
-// TestMain removes the bwf binary that bwfBinary built, if any, once every
-// test has run.
+// TestMain lowers the hold purge floor for the package before any box
+// starts (hold_floor_test.go), and removes the bwf binary that bwfBinary
+// built, if any, once every test has run.
 func TestMain(m *testing.M) {
+	lowerPurgeFloorForPackage()
 	code := m.Run()
 	if bwfPath != "" {
 		os.RemoveAll(filepath.Dir(bwfPath))

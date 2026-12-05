@@ -27,7 +27,22 @@ import (
 
 // mirrorsGrowNote is the informational note on every set that goes to a
 // friend (§19.10): deletions are not sent until delayed deletion exists.
-const mirrorsGrowNote = "The copies on friends' boxes only grow: snapshots and data that this box's retention removes stay on the friends until deletion is supported, so they need room for that."
+const mirrorsGrowNote = "The copies on friends' boxes whose bwf cannot delete yet only grow: snapshots and data that this box's retention removes stay there, so they need room for that."
+
+// friendLacksHold reports whether pairing pid's last report shows a bwf
+// without the delete hold (contracts §21.7: mirrors_grow is "only for
+// destinations whose friend has no hold"): copies there only grow.
+// Without a report (just started, never reached) it is not known, and
+// false, as for the hold_unsupported warning: the note must not claim
+// that a friend's bwf "cannot delete yet" before its report says so.
+func (d *Daemon) friendLacksHold(pid string) bool {
+	m := d.managerFor(pid)
+	if m == nil {
+		return false
+	}
+	report, _, _ := m.reportSnapshot()
+	return report != nil && report.Hold == nil
+}
 
 // setObservations evaluates a set's own conditions.
 func setObservations(cfg state.AlertSettings, b state.BackupSet, now time.Time) []alert.Observation {
@@ -147,8 +162,8 @@ func (d *Daemon) theirScrubObservations(p state.Pairing, repos []string) []alert
 			what = fmt.Sprintf("%s's backup set %s", name, shortID(id))
 		}
 		out = append(out, scrubObservation(alert.ScrubCorruptTheirData, id, d.scrubStatus(p.ID, id), func(n int) string {
-			return fmt.Sprintf("Scrub found %d damaged files in %s on this box. They are left as they are (report only); %s should run restic check, since the copy here cannot be repaired until deletion is supported.",
-				n, what, name)
+			return fmt.Sprintf("Scrub found %d damaged files in %s on this box. They are left as they are (report only); %s's box is told which ones, and replaces those of a backup set with its next copy round unless the data is frozen. %s should also run restic check.",
+				n, what, name, name)
 		}))
 	}
 	return out
@@ -163,7 +178,7 @@ func myScrubObservation(p state.Pairing, st *state.State, id string, r control.R
 		what = fmt.Sprintf("the copy of your backup set %q", b.Label)
 	}
 	return scrubObservation(alert.ScrubCorruptMyData, id, r.Scrub, func(n int) string {
-		return fmt.Sprintf("%s's box found %d damaged files in %s there. Run restic check on it; that copy stays damaged until deletion is supported.", name, n, what)
+		return fmt.Sprintf("%s's box found %d damaged files in %s there. A backup set's copy is repaired from here by the next copy rounds (unless your data there is frozen, or %s's bwf cannot delete yet); for your own repository, run restic check on it.", name, n, what, name)
 	})
 }
 
@@ -223,8 +238,8 @@ func (d *Daemon) damageFromMirror(st *state.State, p state.Pairing, obs []alert.
 			label = b.Label
 		}
 		o.Reading = alert.On
-		o.Message = fmt.Sprintf("%d files of the copy of your backup set %q on %s's box are damaged (another size than here, or content that does not match). That copy cannot be repaired until deletion is supported; %s should check its disk.",
-			n, label, p.PartnerDisplayName, p.PartnerDisplayName)
+		o.Message = fmt.Sprintf("%d files of the copy of your backup set %q on %s's box are damaged (another size than here, or content that does not match). The next copy rounds repair it unless your data there is frozen or %s's bwf cannot delete yet; %s should check its disk.",
+			n, label, p.PartnerDisplayName, p.PartnerDisplayName, p.PartnerDisplayName)
 	}
 }
 
@@ -282,13 +297,28 @@ func (d *Daemon) setWarnings(st *state.State, b state.BackupSet, v localapi.Set)
 		if n := dst.Mirror.RemoteDamaged; n > 0 {
 			msg := dst.Mirror.LastError
 			if dst.Mirror.State != localapi.MirrorDamaged || msg == "" {
-				msg = fmt.Sprintf("%d files of this set on %s's box are damaged. That copy cannot be repaired until deletion is supported; %s should check its disk.", n, dst.Partner, dst.Partner)
+				msg = fmt.Sprintf("%d files of this set on %s's box are damaged. The next copy rounds repair them unless your data there is frozen or %s's bwf cannot delete yet; %s should check its disk.", n, dst.Partner, dst.Partner, dst.Partner)
 			}
 			out = append(out, localapi.Warning{Code: localapi.WarnMirrorDamaged, Side: localapi.SideMyData, Repository: b.ID, Message: msg})
 		}
 	}
-	if len(v.Destinations) > 0 {
-		out = append(out, localapi.Warning{Code: localapi.WarnMirrorsGrow, Repository: b.ID, Message: mirrorsGrowNote})
+	// Copies only grow on friends without the delete hold (§21.7); a
+	// friend that holds objects no local prune explains is warned about.
+	var grow []string
+	for _, dst := range v.Destinations {
+		if d.friendLacksHold(dst.PartnerID) {
+			grow = append(grow, dst.Partner)
+		}
+		// Keyed on the last round's own reason (not P5 re-derived here):
+		// a round that just propagated counted the objects it deleted.
+		if dst.Mirror.ExtraRemote > 0 && dst.Mirror.DeleteSkipped == skipNoPrune {
+			out = append(out, localapi.Warning{Code: localapi.WarnMirrorExtraObjects, Side: localapi.SideMyData, Repository: b.ID,
+				Message: fmt.Sprintf("%s's box holds %d objects of this set that are not in the local repository, and no local prune explains them, so nothing was deleted there. Run a check of this set.", dst.Partner, dst.Mirror.ExtraRemote)})
+		}
+	}
+	if len(grow) > 0 {
+		out = append(out, localapi.Warning{Code: localapi.WarnMirrorsGrow, Repository: b.ID,
+			Message: mirrorsGrowNote + " (on " + strings.Join(grow, ", ") + ")"})
 	}
 	return out
 }
@@ -299,11 +329,16 @@ func (d *Daemon) boxWarnings(st *state.State, rs localapi.ResticStatus) []locala
 	if !rs.Available && rs.Error != "" && len(st.Sets) > 0 {
 		out = append(out, localapi.Warning{Code: localapi.WarnResticUnavailable, Message: "restic: " + rs.Error})
 	}
+	grows := false
 	for _, b := range st.Sets {
-		if len(st.Pairings) > 0 && (b.AllFriends || len(b.Destinations) > 0) {
-			out = append(out, localapi.Warning{Code: localapi.WarnMirrorsGrow, Message: mirrorsGrowNote})
-			break
+		for _, p := range st.Pairings {
+			if b.GoesTo(p.ID) && d.friendLacksHold(p.ID) {
+				grows = true
+			}
 		}
+	}
+	if grows {
+		out = append(out, localapi.Warning{Code: localapi.WarnMirrorsGrow, Message: mirrorsGrowNote})
 	}
 	return out
 }

@@ -64,13 +64,20 @@ var discardLog = log.New(io.Discard, "", 0)
 
 // Policy is what a partner may do with its repositories on this box. It
 // applies to the whole area: the default repository and every set.
+//
+// There is no append-only switch any more (contracts §21.4.2, plan §15.5
+// as replaced): rest-server's handlers are always append-only, so
+// rest-server itself removes nothing but lock files, and bwf moves every
+// deleted object into the holding area (hold.go). A config is never
+// deleted.
 type Policy struct {
-	// AppendOnly refuses deletes, except of lock files, which restic
-	// removes after every operation (plan §8.1, §15 item 5).
-	AppendOnly bool
 	// QuotaBytes is the space this box offered the partner (state
 	// quota_offered_bytes). 0 means nothing can be stored.
 	QuotaBytes uint64
+	// RefuseDeletes answers every object delete 403 as M4..M6 did (locks
+	// still go). Only daemon.Config.HoldUnsupported sets it, so that tests
+	// can play an older storer (contracts §21.13).
+	RefuseDeletes bool
 }
 
 // Repo is one partner's area on this box (contracts §19.1, §19.5): the
@@ -112,6 +119,19 @@ type Repo struct {
 
 	connMu sync.Mutex
 	conns  map[*trackedConn]struct{}
+
+	// uploads serialises uploads of the same file (repository and path):
+	// rest-server checks that the file does not exist before it writes a
+	// temporary file and renames it into place, so two concurrent
+	// uploads of one object (a retry while the first still runs, or a
+	// re-upload racing a delete into the hold) would both succeed and be
+	// counted twice. The second now waits, and then gets 403 as any
+	// upload of an existing object does.
+	uploads keyLocks
+
+	// hold is the area's holding area: deletes, purges, put back and the
+	// slot release (hold.go).
+	hold holdState
 }
 
 // subRepo is one restic repository inside an area: the default
@@ -143,7 +163,7 @@ type serving struct {
 // repositories in it, deletes the temporary files of uploads cut off by
 // an earlier stop, measures what is stored (one walk), and builds the
 // handlers.
-func newRepo(ctx context.Context, id, dir string, partner netip.Addr, p Policy, logger *slog.Logger) (*Repo, error) {
+func newRepo(ctx context.Context, id, dir string, partner netip.Addr, p Policy, rule HoldRule, hooks Hooks, logger *slog.Logger) (*Repo, error) {
 	if p.QuotaBytes > maxQuota {
 		return nil, errors.New("storage: quota too large")
 	}
@@ -151,6 +171,21 @@ func newRepo(ctx context.Context, id, dir string, partner netip.Addr, p Policy, 
 		return nil, fmt.Errorf("storage: create the repository directory: %w", err)
 	}
 	log := logger.With("partner_id", id)
+	r := &Repo{
+		id:           id,
+		dir:          dir,
+		partner:      partner,
+		log:          log,
+		fsyncWarning: new(sync.Once),
+		conns:        make(map[*trackedConn]struct{}),
+	}
+	r.hold.hooks = hooks
+	r.hold.rule = rule
+	// Moves into the hold cut off by a crash are finished first, with the
+	// time of this start (contracts §21.4.4).
+	if err := recoverPending(dir, r.now()); err != nil {
+		return nil, fmt.Errorf("storage: finish interrupted moves into the hold: %w", err)
+	}
 	// Temporary files of uploads cut off by an earlier stop go first, so
 	// that a set whose only file was such a temporary file (a creation
 	// cut off by a crash) counts as empty in findSets. (The walk below
@@ -164,18 +199,22 @@ func newRepo(ctx context.Context, id, dir string, partner netip.Addr, p Policy, 
 	if err != nil {
 		return nil, fmt.Errorf("storage: list the backup sets: %w", err)
 	}
-	counts, err := scanArea(ctx, dir, setIDs, true)
+	// The burst window is rebuilt from the held files' times, so it
+	// survives a restart (contracts §21.7).
+	now, window := r.now(), r.window()
+	var oldest time.Time
+	counts, err := scanArea(ctx, dir, setIDs, true, func(f heldFile) {
+		if f.repo != "" && now.Sub(f.mtime) < window {
+			r.hold.burst.record(f.repo, f.mtime, f.charge, f.typ, window)
+		}
+		if oldest.IsZero() || f.mtime.Before(oldest) {
+			oldest = f.mtime
+		}
+	})
 	if err != nil {
 		return nil, fmt.Errorf("storage: measure the repository: %w", err)
 	}
-	r := &Repo{
-		id:           id,
-		dir:          dir,
-		partner:      partner,
-		log:          log,
-		fsyncWarning: new(sync.Once),
-		conns:        make(map[*trackedConn]struct{}),
-	}
+	r.hold.oldest = oldest
 	r.ledger.init(p.QuotaBytes, counts)
 	sv := &serving{
 		policy: p,
@@ -189,6 +228,11 @@ func newRepo(ctx context.Context, id, dir string, partner netip.Addr, p Policy, 
 		return nil, err
 	}
 	r.cur.Store(sv)
+	// A set released by a purge just before a crash is released now,
+	// before the area is served (contracts §21.6.1).
+	if _, err := r.releaseSets(); err != nil {
+		return nil, fmt.Errorf("storage: release deleted backup sets: %w", err)
+	}
 	return r, nil
 }
 
@@ -203,7 +247,9 @@ func newRepo(ctx context.Context, id, dir string, partner netip.Addr, p Policy, 
 // by a restic init whose config upload then failed (say, for lack of
 // quota), or by a creation cut off by a crash. Deleting it loses nothing
 // and gives the set's slot back (contracts §19.5.2, §19.5.3). It is safe
-// only here, before the area is served.
+// only here, before the area is served. It yields to the hold (§21.6.1):
+// a set whose .bwf-hold/<sid>/ holds a file is kept, so that its held
+// files can be put back and its slot is released only after the purge.
 func findSets(dir string, log *slog.Logger) ([]string, error) {
 	setsDir := filepath.Join(dir, SetsDir)
 	entries, err := os.ReadDir(setsDir)
@@ -220,9 +266,15 @@ func findSets(dir string, log *slog.Logger) ([]string, error) {
 			ignored++
 			continue
 		}
-		removed, err := removeEmptyTree(filepath.Join(setsDir, e.Name()))
+		heldEmpty, err := holdsNoFile(filepath.Join(dir, HoldDir, e.Name()))
 		if err != nil {
 			return nil, err
+		}
+		removed := false
+		if heldEmpty {
+			if removed, err = removeEmptyTree(filepath.Join(setsDir, e.Name())); err != nil {
+				return nil, err
+			}
 		}
 		if removed {
 			log.Info("removed a backup set directory that holds no file", "set_id", e.Name())
@@ -324,7 +376,9 @@ func (r *Repo) rebuild(sv *serving) error {
 // handler builds the rest-server handler of one repository.
 func (r *Repo) handler(sub *subRepo, p Policy) (*repo.Handler, error) {
 	h, err := repo.New(sub.dir, repo.Options{
-		AppendOnly: p.AppendOnly,
+		// Always append-only for rest-server: it removes only lock files.
+		// Object deletes go to the hold before rest-server (serveDelete).
+		AppendOnly: true,
 		BlobMetricFunc: func(_ string, op repo.BlobOperation, n uint64) {
 			r.blobMetric(sub.id, op, n)
 		},
@@ -356,29 +410,6 @@ func (r *Repo) SetIDs() []string {
 	}
 	slices.Sort(ids)
 	return ids
-}
-
-// SetAppendOnly turns append-only on or off at once, for every repository
-// of the area. Requests already running finish under the old policy;
-// every later request, also on a connection that is already open, gets
-// the new one. This is the storage side of the prune window (plan §9.1,
-// M7).
-func (r *Repo) SetAppendOnly(on bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	old := r.cur.Load()
-	if old.policy.AppendOnly == on {
-		return
-	}
-	next := old.clone()
-	next.policy.AppendOnly = on
-	if err := r.rebuild(next); err != nil {
-		// repo.New fails only for an empty path; cannot happen.
-		r.log.Error("could not change the repository policy", "err", err)
-		return
-	}
-	r.cur.Store(next)
-	r.log.Info("repository policy changed", "append_only", on)
 }
 
 // clone copies sv with its own sets map (the handlers are rebuilt or
@@ -463,7 +494,7 @@ func (r *Repo) UsedBytes() uint64 {
 func (r *Repo) Rescan() error {
 	for range rescanAttempts {
 		gen := r.ledger.generation()
-		counts, err := scanArea(context.Background(), r.dir, r.SetIDs(), false)
+		counts, err := scanArea(context.Background(), r.dir, r.SetIDs(), false, nil)
 		if err != nil {
 			return fmt.Errorf("storage: measure the repository: %w", err)
 		}
@@ -611,10 +642,10 @@ func (r *Repo) serveRepo(p Policy, s served, w http.ResponseWriter, req *http.Re
 	switch {
 	case req.URL.Path == "/config" && req.Method == http.MethodPost:
 		r.saveConfig(s.sub, w, req)
-	case req.URL.Path == "/config" && req.Method == http.MethodDelete:
-		r.deleteConfig(p, s.sub, w)
+	case req.Method == http.MethodDelete:
+		r.serveDelete(p, s, w, req)
 	case req.Method == http.MethodPost && req.URL.Path != "/": // "/" creates the directories
-		r.saveObject(s.h, w, req)
+		r.saveObject(s, w, req)
 	default:
 		s.h.ServeHTTP(w, req)
 	}
@@ -626,7 +657,12 @@ func (r *Repo) serveRepo(p Policy, s served, w http.ResponseWriter, req *http.Re
 // not fit is answered 507 at once, the status restic reports as a full
 // repository; one that fits cannot fail for lack of quota later, because
 // its reservation is held until it ends.
-func (r *Repo) saveObject(h *repo.Handler, w http.ResponseWriter, req *http.Request) {
+//
+// An object that is held (deleted earlier) is uploaded like any other:
+// rest-server verifies that its content matches its name. Only when it
+// answered 200 is the held copy dropped (contracts §21.4.6), so a failed
+// upload never removes a held file.
+func (r *Repo) saveObject(s served, w http.ResponseWriter, req *http.Request) {
 	n := req.ContentLength
 	if n < 0 {
 		httpError(w, http.StatusLengthRequired)
@@ -638,7 +674,18 @@ func (r *Repo) saveObject(h *repo.Handler, w http.ResponseWriter, req *http.Requ
 		return
 	}
 	defer r.ledger.release(charge)
-	h.ServeHTTP(w, req) // a completed upload is committed by blobMetric
+	unlock := r.uploads.lock(s.sub.id + req.URL.Path)
+	defer unlock()
+	typ, id, isObject := objectOf(req.URL.Path)
+	if !isObject {
+		s.h.ServeHTTP(w, req) // a completed upload is committed by blobMetric
+		return
+	}
+	rec := &statusRecorder{ResponseWriter: w}
+	s.h.ServeHTTP(rec, req)
+	if rec.status == 0 || rec.status == http.StatusOK {
+		r.dropHeldAfterUpload(s.sub, typ, id)
+	}
 }
 
 // saveConfig handles POST /config of one repository. Like rest-server it
@@ -708,35 +755,6 @@ func (r *Repo) storeConfig(sub *subRepo, body []byte, charge int64, w http.Respo
 		httpError(w, http.StatusInsufficientStorage) // the disk itself is full
 	default:
 		r.log.Error("could not store a repository config", "err", err)
-		httpError(w, http.StatusInternalServerError)
-	}
-}
-
-// deleteConfig handles DELETE /config: 403 while append-only; otherwise
-// the config is deleted and stops counting, only if this request deleted
-// it. Deleting a config that does not exist succeeds, as in rest-server
-// (restic retries requests).
-func (r *Repo) deleteConfig(p Policy, sub *subRepo, w http.ResponseWriter) {
-	if p.AppendOnly {
-		httpError(w, http.StatusForbidden)
-		return
-	}
-	r.configMu.Lock()
-	defer r.configMu.Unlock()
-	path := filepath.Join(sub.dir, "config")
-	fi, err := os.Lstat(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return
-	}
-	if err == nil {
-		err = os.Remove(path)
-	}
-	switch {
-	case err == nil:
-		r.ledger.remove(sub.id, Charge(fi.Size()))
-	case errors.Is(err, fs.ErrNotExist):
-	default:
-		r.log.Error("could not delete a repository config", "err", err)
 		httpError(w, http.StatusInternalServerError)
 	}
 }
