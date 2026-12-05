@@ -107,6 +107,18 @@ func TestApplyKeepsWorkingPathAfterLivenessDown(t *testing.T) {
 	// touch the mark; only the connectivity check's hello clears it, and
 	// that check has finished.
 	m := a.d.managerFor(a.onlyPartner().ID)
+	// Let Alice's fetch loop settle first. It parks for UpPoll (an hour
+	// here) only once it sees the tunnel up; a FetchChecking timer armed
+	// while the tunnel was still coming up fires once more, and if the
+	// mark set below is in place then, that fetch calls apply with the
+	// blob's own addresses (when nothing was installed yet) and installs
+	// them besides the test's call (seen under load: installs 0 -> 2).
+	// After FetchChecking, plus FirstInstallYield for an apply already
+	// under way, plus slack for a loaded host, the loop is parked.
+	time.Sleep(a.d.timing.FetchChecking + a.d.timing.FirstInstallYield + 2*time.Second)
+	if up, _ := m.tunnelUp(); !up {
+		t.Fatal("the tunnel went down while the fetch loop settled")
+	}
 	m.mu.Lock()
 	installed := append([]netip.AddrPort(nil), m.installed...)
 	m.mu.Unlock()
@@ -139,15 +151,20 @@ func TestApplyKeepsWorkingPathAfterLivenessDown(t *testing.T) {
 	n := installs()
 	m.apply(ctx, cands)
 	if got := installs(); got != n {
-		t.Fatalf("a new blob was installed over a working path (handshake newer than the liveness mark)")
+		ps, err := a.d.tun.PeerStats(m.pub)
+		t.Fatalf("a new blob was installed over a working path (handshake newer than the liveness mark; last handshake %s, err %v)",
+			ps.LastHandshake.Format(time.RFC3339Nano), err)
 	}
 
 	// The mark is newer than the last handshake: the path is not proven,
 	// so the addresses are installed.
-	setMark(time.Now())
+	mark := time.Now()
+	setMark(mark)
 	m.apply(ctx, cands)
 	if got := installs(); got != n+1 {
-		t.Fatalf("installs %d -> %d: want one install when no handshake followed the mark", n, got)
+		ps, err := a.d.tun.PeerStats(m.pub)
+		t.Fatalf("installs %d -> %d: want one install when no handshake followed the mark (mark %s, last handshake %s, err %v)",
+			n, got, mark.Format(time.RFC3339Nano), ps.LastHandshake.Format(time.RFC3339Nano), err)
 	}
 }
 
