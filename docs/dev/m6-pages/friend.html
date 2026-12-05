@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<!-- Saved from a real run of two bwfd boxes (alice and bob) on one machine, M6 review round. Placeholders replace ids, tokens, words, addresses and paths: FRIEND-ID, SET-ID, JOB-ID-n, SNAPSHOT, CSRF-TOKEN, WORD, /home/alice. Open in a browser: style.css sits next to the pages. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bob&#39;s &lt;box&gt; &amp; &#34;co&#34; · Alice&#39;s &lt;box&gt; &amp; &#34;co&#34; · bwf</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<script src="app.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top">
+<div class="wrap">
+<p class="brand"><span class="mark" aria-hidden="true"></span><span class="name">bwf</span> <span class="box">Alice&#39;s &lt;box&gt; &amp; &#34;co&#34;</span></p>
+<nav aria-label="Main">
+<ul>
+<li><a href="dashboard.html">Home</a></li>
+<li><a href="/friends" aria-current="page">Friends</a></li>
+<li><a href="/sets">Backup sets</a></li>
+<li><a href="/recovery">Recovery sheet</a></li>
+<li><a href="/settings">Settings</a></li>
+<li><a href="/diagnostics">Diagnostics</a></li>
+<li><form id="logout-form" method="post" action="/logout"><input type="hidden" name="csrf" value="CSRF-TOKEN"><button type="submit" class="link">Sign out</button></form></li>
+</ul>
+</nav>
+
+</div>
+</header>
+<main id="main" class="wrap">
+
+
+
+<h1>Bob&#39;s &lt;box&gt; &amp; &#34;co&#34;</h1>
+
+
+<section aria-labelledby="h-verify">
+<h2 id="h-verify">Verification phrase</h2>
+<p>You paired <time datetime="2026-12-05T10:13:54Z">2026-12-05 04:13 CST (less than a minute ago)</time>. Compare these six words with your friend now, for example by phone.</p>
+<p id="verification-phrase" class="phrase">WORD WORD WORD WORD WORD WORD</p>
+<p>If they differ, someone else is in the middle: do not use this pairing.</p>
+</section>
+
+<section aria-labelledby="h-conn">
+<h2 id="h-conn">Connection</h2>
+<p id="connection" data-state="connected"><span class="conn">● Connected</span></p>
+
+
+<dl>
+<dt>Their name for their box</dt><dd>Bob&#39;s &lt;box&gt; &amp; &#34;co&#34;</dd>
+<dt>Last answered</dt><dd><time datetime="2026-12-05T10:13:54Z">2026-12-05 04:13 CST (less than a minute ago)</time></dd>
+<dt>Address</dt><dd><code>192.0.2.10:32952</code></dd>
+<dt>Their software</dt><dd>bwf/0.0.0-dev</dd>
+<dt>Paired</dt><dd><time datetime="2026-12-05T10:13:54Z">2026-12-05 04:13 CST (less than a minute ago)</time></dd>
+</dl>
+</section>
+
+<section aria-labelledby="h-space">
+<h2 id="h-space">Space</h2>
+<p>You offer them 2 GB; they use 0 B.</p>
+<p>They offer you 3 GB; you use 0 B.</p>
+</section>
+
+<section aria-labelledby="h-mine">
+<h2 id="h-mine">What they store for you</h2>
+
+<p>Sizes and dates below are from their box's report from <time datetime="2026-12-05T10:13:59Z">2026-12-05 04:13 CST (less than a minute ago)</time> (it comes every few minutes); this box's own copy state is shown with each set.</p>
+
+<article class="card">
+<h3>Your own restic repository</h3>
+<p>0 B, 0 files. Last new snapshot arrived there: never.</p>
+
+
+
+
+</article>
+
+<article class="card">
+<h3>Photos &lt;&amp;&gt;</h3>
+<p>0 B, 0 files. Last new snapshot arrived there: never.</p>
+<p>✓ Copied after their last report; their next report will show it.</p>
+
+<p><span class="mirror">✓ Copy up to date</span>; newest snapshot there: <code>SNAPSHOT</code>, taken <time datetime="2026-12-05T10:13:58Z">2026-12-05 04:13 CST (less than a minute ago)</time></p>
+
+</article>
+
+</section>
+
+<section aria-labelledby="h-theirs">
+<h2 id="h-theirs">What you store for them</h2>
+
+
+</section>
+
+
+
+
+
+<section aria-labelledby="h-byo">
+<h2 id="h-byo">Back up with your own restic</h2>
+
+<p>Repository: <code id="repo-url">rest:http://127.0.88.1:8431/</code></p>
+<p>This repository uses <strong>your own password</strong>, made by the first block and kept in that file. bwf never sees it and it is <strong>not</strong> on your recovery sheet: keep a copy somewhere safe, or nobody can restore this data. (Backup sets use the household key instead; restore them under Backup sets.)</p>
+<p>Run these on this box. The forwarder listens on <code>127.0.88.1:8431</code>; to back up another computer through this box, change the forwarder address in <a href="/settings">Settings</a>.</p>
+
+<p>Replace /path/to/data with the folder to back up and /path/to/restore with an empty folder. If cron cannot find restic, use its full path.</p>
+<h3>Settings for your shell</h3>
+<pre id="byo-env" data-run="">export RESTIC_REPOSITORY=&#39;rest:http://127.0.88.1:8431/&#39;
+export RESTIC_PASSWORD_FILE=&#34;$HOME/.config/bwf-restic/FRIEND-ID.password&#34;</pre><button type="button" class="copy" data-copy="byo-env" hidden>Copy</button>
+<h3>Once: make a password and the repository</h3>
+<pre id="byo-init" data-run="">umask 077
+mkdir -p &#34;$HOME/.config/bwf-restic&#34;
+test -e &#34;$RESTIC_PASSWORD_FILE&#34; || head -c 32 /dev/urandom | base64 &gt; &#34;$RESTIC_PASSWORD_FILE&#34;
+restic init</pre><button type="button" class="copy" data-copy="byo-init" hidden>Copy</button>
+
+<h3>Back up</h3>
+<pre id="byo-backup" data-run="">restic backup /path/to/data</pre><button type="button" class="copy" data-copy="byo-backup" hidden>Copy</button>
+<h3>Restore</h3>
+<pre id="byo-restore" data-run="">restic snapshots
+restic restore latest --target /path/to/restore</pre><button type="button" class="copy" data-copy="byo-restore" hidden>Copy</button>
+
+<h3>Every night at 02:30 (a crontab line)</h3>
+<pre id="byo-cron">30 2 * * * RESTIC_REPOSITORY=&#39;rest:http://127.0.88.1:8431/&#39; RESTIC_PASSWORD_FILE=&#34;$HOME/.config/bwf-restic/FRIEND-ID.password&#34; restic backup --quiet /path/to/data</pre><button type="button" class="copy" data-copy="byo-cron" hidden>Copy</button>
+<p>Deleting old snapshots (restic forget --prune) is refused: your friend's box keeps everything (append-only).</p>
+</section>
+
+<p class="muted">Allow pruning, replace device and unpair are not available in this version yet.</p>
+
+</main>
+<footer class="wrap"><p>bwf/0.0.0-dev</p></footer>
+</body>
+</html>

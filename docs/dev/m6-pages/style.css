@@ -1,0 +1,111 @@
+/* bwf web UI. Calm and plain, one column, readable on a phone.
+   Colours are the public site's (deploy/site/style.css) plus one error red.
+   Amber is never used for text: it fails contrast on paper. */
+:root {
+  --ink: #1d2422;
+  --muted: #5b6662;
+  --paper: #fbfaf7;
+  --line: #e4e1d9;
+  --green: #2f6f5e;
+  --amber: #d98e3a;
+  --red: #a8322d;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --ink: #e8ebe9; --muted: #a3aca8; --paper: #151a19; --line: #2b3331; --green: #6fbba4; --red: #f08a80; }
+}
+* { box-sizing: border-box; }
+html { font-size: 106.25%; }
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  line-height: 1.55;
+}
+.wrap { max-width: 52rem; margin: 0 auto; padding: 0 1.25rem; }
+.skip { position: absolute; left: -999px; top: 0; }
+.skip:focus { left: 1rem; top: 1rem; background: var(--paper); padding: .5rem 1rem; z-index: 1; }
+header.top { border-bottom: 1px solid var(--line); padding: 1rem 0 .5rem; }
+.brand { margin: 0 0 .5rem; font-weight: 700; display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.brand .mark { width: 1.2rem; height: 1.2rem; border-radius: 50%; background: var(--green); display: inline-block; }
+.brand .box { font-weight: 400; color: var(--muted); }
+nav ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: .25rem 1rem; }
+nav li { margin: 0; }
+nav a, nav button.link { display: inline-block; min-height: 44px; line-height: 44px; }
+nav a[aria-current="page"] { font-weight: 700; text-decoration-thickness: 3px; }
+nav form { margin: 0; }
+h1 { font-size: 1.7rem; line-height: 1.2; margin: 1.25rem 0 .75rem; }
+h2 { font-size: 1.2rem; margin: 1.5rem 0 .5rem; color: var(--green); }
+h3 { font-size: 1.05rem; margin: 0 0 .35rem; }
+a { color: var(--green); }
+code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .9em; }
+code { background: var(--line); padding: .05rem .3rem; border-radius: 4px; overflow-wrap: anywhere; }
+pre { background: var(--line); padding: .75rem; border-radius: 6px; overflow-x: auto; white-space: pre; margin: .25rem 0 .5rem; }
+.muted { color: var(--muted); }
+.card { border: 1px solid var(--line); border-radius: 8px; padding: .75rem 1rem; margin: .75rem 0; }
+.card p { margin: .25rem 0; }
+.banner { border: 2px solid var(--line); border-radius: 8px; padding: .25rem 1rem; margin: 1rem 0 0; }
+.banner.warning, .warnings li { border-color: var(--amber); }
+.banner.note { border-color: var(--green); }
+.warnings { list-style: none; padding: 0; }
+.warnings li { border-left: 4px solid var(--amber); padding-left: .75rem; }
+.warning-text { border-left: 4px solid var(--amber); padding-left: .75rem; }
+.problem { border: 2px solid var(--red); border-radius: 8px; padding: .25rem 1rem; margin: 1rem 0; }
+.problem-text strong, .problem strong { color: var(--red); }
+.problem-text { border-left: 4px solid var(--red); padding-left: .75rem; }
+.flash { border: 2px solid var(--green); border-radius: 8px; padding: .5rem 1rem; margin: 1rem 0 0; }
+.phrase { font-size: 1.3rem; font-weight: 700; letter-spacing: .02em; }
+.step { color: var(--muted); margin: 0; }
+.refresh { color: var(--muted); font-size: .9rem; }
+label { font-weight: 600; }
+input[type="text"], input[type="password"], input[type="url"], input[type="number"], select, textarea {
+  font: inherit; color: var(--ink); background: var(--paper);
+  border: 1px solid var(--muted); border-radius: 6px; padding: .5rem .6rem;
+  min-height: 44px; width: 100%; max-width: 36rem;
+}
+input[type="number"] { max-width: 10rem; }
+input[type="checkbox"] { width: 1.3rem; height: 1.3rem; vertical-align: middle; }
+textarea { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 1rem 0; padding: .25rem 1rem; }
+legend { font-weight: 700; padding: 0 .25rem; }
+button {
+  font: inherit; min-height: 44px; padding: .5rem 1.1rem; border-radius: 6px; cursor: pointer;
+  background: var(--green); color: var(--paper); border: 2px solid var(--green);
+}
+button.secondary { background: transparent; color: var(--green); }
+button.danger { background: var(--red); border-color: var(--red); color: var(--paper); }
+button.link { background: none; border: none; color: var(--green); text-decoration: underline; padding: 0; }
+button.copy, button.print { background: transparent; color: var(--green); min-height: 36px; padding: .25rem .8rem; }
+:focus-visible { outline: 3px solid var(--green); outline-offset: 2px; }
+meter { width: 8rem; vertical-align: middle; }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: .4rem .5rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: .25rem 1rem; }
+dt { font-weight: 600; }
+dd { margin: 0; }
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.sheet .word { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-weight: 700; }
+.sheet .num { color: var(--muted); font-size: .8em; }
+footer { margin-top: 2rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .85rem; }
+@media (max-width: 40rem) {
+  table, thead, tbody, tr, th, td { display: block; }
+  thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  tr { border: 1px solid var(--line); border-radius: 8px; margin: .5rem 0; padding: .25rem .5rem; }
+  td, th { border: none; padding: .15rem 0; }
+  td[data-label]::before { content: attr(data-label) ": "; font-weight: 600; }
+  dl { grid-template-columns: 1fr; }
+  /* The recovery sheet keeps its table on a phone: as blocks, a row's
+     check word would read like a fifth key word. */
+  table.words { display: table; font-size: .85em; }
+  table.words thead { display: table-header-group; position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
+  table.words tbody { display: table-row-group; }
+  table.words tr { display: table-row; border: none; margin: 0; padding: 0; }
+  table.words th, table.words td { display: table-cell; padding: .15rem .25rem; }
+  table.words td::before { content: none; }
+}
+@media print {
+  header.top, nav, footer, .noprint, .flash, .banner, .skip, h1 { display: none; }
+  body { background: #fff; color: #000; }
+  .sheet { border: none; }
+}

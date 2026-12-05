@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<!-- Saved from a real run of two bwfd boxes (alice and bob) on one machine, M6 review round. Placeholders replace ids, tokens, words, addresses and paths: FRIEND-ID, SET-ID, JOB-ID-n, SNAPSHOT, CSRF-TOKEN, WORD, /home/alice. Open in a browser: style.css sits next to the pages. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Photos &lt;&amp;&gt; · Alice&#39;s &lt;box&gt; &amp; &#34;co&#34; · bwf</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top">
+<div class="wrap">
+<p class="brand"><span class="mark" aria-hidden="true"></span><span class="name">bwf</span> <span class="box">Alice&#39;s &lt;box&gt; &amp; &#34;co&#34;</span></p>
+<nav aria-label="Main">
+<ul>
+<li><a href="dashboard.html">Home</a></li>
+<li><a href="/friends">Friends</a></li>
+<li><a href="/sets" aria-current="page">Backup sets</a></li>
+<li><a href="/recovery">Recovery sheet</a></li>
+<li><a href="/settings">Settings</a></li>
+<li><a href="/diagnostics">Diagnostics</a></li>
+<li><form id="logout-form" method="post" action="/logout"><input type="hidden" name="csrf" value="CSRF-TOKEN"><button type="submit" class="link">Sign out</button></form></li>
+</ul>
+</nav>
+
+</div>
+</header>
+<main id="main" class="wrap">
+
+
+
+<h1>Photos &lt;&amp;&gt;</h1>
+
+
+<section aria-labelledby="h-state">
+<h2 id="h-state">State</h2>
+<p id="run-state" data-state="idle">✓ Idle, waiting for the next backup</p>
+<p>Last successful backup: <time id="last-success" datetime="2026-12-05T10:13:58Z">2026-12-05 04:13 CST (less than a minute ago)</time>.
+Next: <time datetime="2026-12-06T08:46:38Z">2026-12-06 02:46 CST (in 22 hours)</time>.</p>
+
+
+
+<p>At the last backup: 1 snapshot, 7.3 KB on this box (<code>/home/alice/bwf/sets/SET-ID/repo</code>).</p>
+<form id="run-form" method="post" action="/sets/SET-ID/run">
+<input type="hidden" name="csrf" value="CSRF-TOKEN">
+<p><button type="submit">Back up now</button></p>
+</form>
+
+</section>
+
+<section aria-labelledby="h-dest">
+<h2 id="h-dest">Copies on friends' boxes</h2>
+<p class="muted">Note: the copies on friends' boxes only grow. Snapshots that this box's retention removes stay on the friends' boxes until deletion is supported, so they need room for that.</p>
+
+<article class="card" data-mirror-partner="FRIEND-ID" data-state="idle" data-newest-snapshot="SNAPSHOT">
+<h3>Bob&#39;s &lt;box&gt; &amp; &#34;co&#34;</h3>
+<p><span class="mirror">✓ Copy up to date</span>; newest snapshot there: <code>SNAPSHOT</code>, taken <time datetime="2026-12-05T10:13:58Z">2026-12-05 04:13 CST (less than a minute ago)</time></p>
+<p>Last checked: <time datetime="2026-12-05T10:14:03Z">2026-12-05 04:14 CST (less than a minute ago)</time>. Uses 0 B on their box.</p>
+<p><a href="/sets/SET-ID/snapshots?from=FRIEND-ID">Snapshots there</a> · <a href="/sets/SET-ID/restore?from=FRIEND-ID">Restore from there</a></p>
+</article>
+
+
+</section>
+
+
+<section aria-labelledby="h-restores">
+<h2 id="h-restores">Restores started here</h2>
+<ul><li><a href="/restores/JOB-ID-2">✓ Done</a>, into <code>/home/alice/restored</code>, started <time datetime="2026-12-05T10:14:05Z">2026-12-05 04:14 CST (less than a minute ago)</time></li></ul>
+</section>
+
+
+<section aria-labelledby="h-def">
+<h2 id="h-def">Definition</h2>
+<dl>
+<dt>Folders</dt><dd><code>/home/alice/src</code><br></dd>
+
+<dt>Goes to</dt><dd>all friends, including friends added later</dd>
+<dt>Schedule</dt><dd>every 1 day, from 02:32, with up to 30 minutes random delay</dd>
+<dt>Keeps</dt><dd>7 daily, 4 weekly, 12 monthly, 3 yearly snapshots</dd>
+<dt>Created</dt><dd><time datetime="2026-12-05T10:13:54Z">2026-12-05 04:13 CST (less than a minute ago)</time></dd>
+<dt>ID</dt><dd><code>SET-ID</code></dd>
+</dl>
+<p><a href="/sets/SET-ID/snapshots?from=local">Snapshots on this box</a> · <a href="/sets/SET-ID/restore">Restore</a> · <a href="/sets/SET-ID/edit">Edit</a> · <a href="/sets/SET-ID/delete">Delete</a></p>
+</section>
+
+</main>
+<footer class="wrap"><p>bwf/0.0.0-dev</p></footer>
+</body>
+</html>

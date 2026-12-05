@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<!-- Saved from a real run of two bwfd boxes (alice and bob) on one machine, M6 review round. Placeholders replace ids, tokens, words, addresses and paths: FRIEND-ID, SET-ID, JOB-ID-n, SNAPSHOT, CSRF-TOKEN, WORD, /home/alice. Open in a browser: style.css sits next to the pages. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Home · Alice&#39;s &lt;box&gt; &amp; &#34;co&#34; · bwf</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top">
+<div class="wrap">
+<p class="brand"><span class="mark" aria-hidden="true"></span><span class="name">bwf</span> <span class="box">Alice&#39;s &lt;box&gt; &amp; &#34;co&#34;</span></p>
+<nav aria-label="Main">
+<ul>
+<li><a href="dashboard.html" aria-current="page">Home</a></li>
+<li><a href="/friends">Friends</a></li>
+<li><a href="/sets">Backup sets</a></li>
+<li><a href="/recovery">Recovery sheet</a></li>
+<li><a href="/settings">Settings</a></li>
+<li><a href="/diagnostics">Diagnostics</a></li>
+<li><form id="logout-form" method="post" action="/logout"><input type="hidden" name="csrf" value="CSRF-TOKEN"><button type="submit" class="link">Sign out</button></form></li>
+</ul>
+</nav>
+
+</div>
+</header>
+<main id="main" class="wrap">
+
+<div class="banner note"><p>Your printed recovery sheet does not list Bob&#39;s &lt;box&gt; &amp; &#34;co&#34; yet: you paired after printing it. <a href="/recovery">Print it again</a></p></div>
+
+
+<h1>Home</h1>
+
+
+<section aria-labelledby="h-friends">
+<h2 id="h-friends">Friends</h2>
+
+
+<article class="card">
+<h3><a href="friend.html">Bob&#39;s &lt;box&gt; &amp; &#34;co&#34;</a></h3>
+<p><span class="conn">● Connected</span> · last answered <time datetime="2026-12-05T10:13:54Z">2026-12-05 04:13 CST (less than a minute ago)</time></p>
+<p>Mine on their box: <meter min="0" max="3000000000" value="0">0 %</meter> 0 B of 3 GB, 0 % (their report from less than a minute ago)</p>
+<p>Theirs on this box: <meter min="0" max="2000000000" value="0">0 %</meter> 0 B of 2 GB, 0 %</p>
+</article>
+
+
+
+
+
+</section>
+
+<section aria-labelledby="h-sets">
+<h2 id="h-sets">Backup sets</h2>
+
+<article class="card">
+<h3><a href="set.html">Photos &lt;&amp;&gt;</a></h3>
+
+<p>✓ Idle, waiting for the next backup. Last successful backup: <time datetime="2026-12-05T10:13:58Z">2026-12-05 04:13 CST (less than a minute ago)</time>. Next: <time datetime="2026-12-06T08:46:38Z">2026-12-06 02:46 CST (in 22 hours)</time>.</p>
+
+<ul><li>Bob&#39;s &lt;box&gt; &amp; &#34;co&#34;: <span class="mirror">✓ Copy up to date</span>; newest snapshot there: <code>SNAPSHOT</code>, taken <time datetime="2026-12-05T10:13:58Z">2026-12-05 04:13 CST (less than a minute ago)</time></li></ul>
+
+</article>
+
+</section>
+
+<section aria-labelledby="h-alerts">
+<h2 id="h-alerts">Alerts</h2>
+
+<p>✓ No active alerts.</p>
+
+
+</section>
+
+</main>
+<footer class="wrap"><p>bwf/0.0.0-dev</p></footer>
+</body>
+</html>
