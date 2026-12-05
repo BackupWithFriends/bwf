@@ -384,21 +384,37 @@ response: {"control_version":1,"control_versions":[1],"software":"bwf/0.1.0"}
   "connected" until one is updated; the check is retried hourly.
 
 `GET http://[partner tunnel address]:8001/v1/status` reports the caller's
-own repositories on the answering box (never another partner's):
+own repositories on the answering box (never another partner's): the
+`"default"` repository first, then each backup set repository the caller
+keeps there, by set id (sections 9.2 and 9.4), with the totals for the
+whole pairing:
 
 ```
-{"repositories":[{"id":"default","used_bytes":123904,"quota_bytes":500000000000,
-  "files":57,"max_files":7629394,"repo_initialized":true,
-  "last_snapshot_at":"2026-12-04T10:00:00Z","append_only":true,
-  "prune_window_until":null,"grace_until":null}]}
+{"total":{"used_bytes":2221056,"quota_bytes":500000000000,"files":468,"max_files":7629394},
+ "max_sets":15,
+ "repositories":[
+  {"id":"default","used_bytes":123904,"quota_bytes":500000000000,
+   "files":57,"max_files":7629394,"repo_initialized":true,
+   "last_snapshot_at":"2026-12-04T10:00:00Z","append_only":true,
+   "prune_window_until":null,"grace_until":null},
+  {"id":"0d3c5e7a9b1f2d4c6e8a0b2d4f6a8c0e","used_bytes":2097152,"files":411,"...":"as above"}]}
 ```
 
-- Today each pairing has exactly one repository each way (`"default"`);
-  the list leaves room for several. A reply listing more than 16
-  repositories, an id outside `[a-z0-9_-]{1,64}`, or the same id twice is
-  refused by the asking box. Alerts use only the repositories the asking
-  box knows the pairing has (today `"default"`), so the reply cannot grow
-  what the asking box stores.
+- `total` is what the quota limits: everything the caller stores on the
+  answering box, summed over all its repositories. In each entry,
+  `used_bytes` and `files` are that repository's own, while `quota_bytes`
+  and `max_files` are the pairing's (the same in every entry). `max_sets`
+  is how many set repositories the answering box stores per partner (15);
+  a box older than backup sets sends neither field, lists only
+  `"default"`, and stores no sets.
+- Set repositories are listed by id only: the storing box never learns a
+  set's label (section 9.4).
+- A reply listing more than 16 repositories, an id outside
+  `[a-z0-9_-]{1,64}`, or the same id twice is refused by the asking box.
+  The asking box keeps state (alerts, "seen initialised") only for
+  repositories it already knows the pairing has: `"default"` and the sets
+  it sends there, and, for what it stores itself, the set directories on
+  its own disk. So the reply cannot grow what the asking box stores.
 - `repo_initialized` is whether the repository's `config` file exists;
   `last_snapshot_at` is the modification time of the newest file in its
   `snapshots/` directory (no restic parsing), `null` if none.
@@ -412,16 +428,30 @@ own repositories on the answering box (never another partner's):
 
 `http://[box tunnel address]:8000/` speaks the restic REST backend
 protocol (version 1 and 2 listings), implemented by rest-server v0.15.0's
-`repo` package. Each partner has one repository on the box, in
-`<data>/repos/<pairing_id>/`.
+`repo` package. Each partner has an area on the box,
+`<data>/repos/<pairing_id>/`, holding:
+
+- its `"default"` repository, at the area's root and served at `/`, as
+  before backup sets existed (bring-your-own restic through the
+  forwarder uses it);
+- up to 15 backup set repositories, each in
+  `<data>/repos/<pairing_id>/sets/<set_id>/` and served at
+  `/sets/<set_id>/` (section 9.4).
+
+The quota, the file allowance and the connection limit below are the
+area's, for all of the partner's repositories together.
 
 - **Who is calling.** The box looks only at the TCP source address. It
   is the partner's derived address, because WireGuard delivers a packet
   only if its source is in the sending peer's allowed addresses, and each
   peer has exactly its own `/128`. A connection from any other address is
-  closed before anything is read. The URL path never names a directory,
-  so a partner cannot reach another partner's repository; `/`, `/config`,
-  `/data/<id>` and so on always mean the caller's own repository.
+  closed before anything is read. The URL path never names a partner,
+  so a partner cannot reach another partner's repositories; `/`,
+  `/config`, `/data/<id>` and so on always mean the caller's own
+  `"default"` repository, and `/sets/<set_id>/...` one of the caller's
+  own sets. A set id is exactly 32 lowercase hex characters (anything
+  else under `/sets/` is `404` and touches nothing), so it cannot leave
+  `sets/`.
 - **Append-only.** Deletes are refused with `403`, except of lock files,
   which restic removes after every operation. A later prune window (M7)
   lifts this for a limited time.
@@ -439,6 +469,16 @@ protocol (version 1 and 2 listings), implemented by rest-server v0.15.0's
 - **Objects are checked.** Every object is stored under the SHA-256 of
   its contents, and an upload whose body does not match its name is
   refused (`400`). A config is never replaced (`403`).
+- **Set repositories are created by their first write.** A set that does
+  not exist yet is created only by `POST /sets/<set_id>/?create=true`
+  (restic init) or `POST /sets/<set_id>/config`; any other request for it
+  is `404` and creates nothing. A creating request that is refused
+  (`403` when the partner already has 15 sets, `411`, `413`, `507`, or a
+  body cut short) creates nothing either; `create=true` needs at least
+  4 KiB of the quota free. A set directory that holds no file is removed
+  when the box starts. Until deletion exists, a set keeps its place among
+  the 15 for as long as its directory exists, also after its owner
+  deleted it.
 
 ### 9.3 Local forwarder
 
@@ -446,12 +486,25 @@ Each box runs, per partner, a plain TCP forwarder on
 `<forwarder bind>:<port>` (default bind `127.0.0.1`, ports from 8431,
 fixed per pairing). Each local connection is relayed to the partner's
 storage port through the tunnel, so the restic repository URL is
-`rest:http://<bind>:<port>/`. There is no authentication on the forwarder:
+`rest:http://<bind>:<port>/` (the `"default"` repository) or
+`rest:http://<bind>:<port>/sets/<set_id>/` (a backup set). There is no authentication on the forwarder:
 whoever can connect to it can write (encrypted) data into this box's quota
 on the partner, which is why it binds to loopback by default. When the
 tunnel is down the forwarder answers `503` with a sentence saying so, and
 when the partner cannot be reached within 10 seconds it answers `503`
 too, instead of hanging.
+
+### 9.4 Backup sets on a friend's box
+
+A box can keep several restic repositories, "backup sets", on each
+partner's box besides `"default"`. Only the owning box knows a set's
+label ("Photos"): it is never sent to a partner, in a URL, a control
+answer or a file. A partner sees a set only as its id, 16 random bytes
+written as 32 lowercase hex characters, chosen by the owning box and
+never reused; the id reveals nothing but how many sets there are. The
+contents are restic's, encrypted before they leave the owning box with a
+password derived from the owning box's household key, which never leaves
+it except on its printed recovery sheet.
 
 ## 10. Rendezvous HTTP API
 
@@ -504,7 +557,7 @@ restic repository password is never involved and never known to bwf.
 | **Rendezvous operator** | both boxes' IP addresses and timing; that a mailbox's two slots, and a `pair_id`'s two slots, belong together; message and blob sizes | read pairing messages or endpoint blobs, learn any WireGuard key or the pair secret, insert itself into a pairing, read or change backup data. It *can* refuse service, delay or drop messages, serve the latest blob again (ignored, because the counter did not increase), or serve an older blob that the box has not seen yet instead of the latest (section 7); all of these only delay connecting. Its echo can also answer with a false observed address and a false mapping (see "Lying echo" in 12.3) |
 | **Network observer** | that a box talks to the rendezvous (TLS) and to its partner (WireGuard); the echo exchange, which is unencrypted (the nonce and the observed address) | read anything inside TLS or WireGuard |
 | **On-path attacker near a box** | the above; it can forge echo responses for requests it saw, and so can whoever controls the DNS answer for the rendezvous host (the echo address comes from DNS, which TLS does not protect) | make a box accept a false partner, because WireGuard authenticates every packet. A forged echo answer can publish a wrong address (a denial of service) and misdirect handshakes as under "Lying echo" (12.3) |
-| **Partner** | your display name, public key, addresses (from the endpoint blob) and repository metadata (size, timestamps) | read your backup contents (restic encrypts them before upload), reach anything but the two in-tunnel ports, reach other partners. A malicious partner *can* make your box send WireGuard handshake packets to addresses it names while your tunnel to it is down (see "Where handshakes go" in 12.3) |
+| **Partner** | your display name, public key, addresses (from the endpoint blob) and repository metadata (size, timestamps; how many backup sets you keep there, by id only) | read your backup contents (restic encrypts them before upload) or learn your backup sets' labels, reach anything but the two in-tunnel ports, reach other partners. A malicious partner *can* make your box send WireGuard handshake packets to addresses it names while your tunnel to it is down (see "Where handshakes go" in 12.3) |
 | **Someone who sees the invite string** (before or after it is used) | the display names, public keys, offered quotas and software versions in both pairing messages, while the mailbox exists (at most 24 hours) | learn the pair secret, `wg_psk`, the endpoint keys or the partners' addresses without replacing a key share, which the verification phrase shows (12.2). Before the invite is used, it *can* answer it first and so become the partner, visibly |
 
 ### 12.2 The invite string is the root secret
