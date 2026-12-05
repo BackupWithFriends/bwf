@@ -28,6 +28,7 @@ package daemon
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -112,6 +113,14 @@ type Config struct {
 	// mean production.
 	WebHostname string
 	WebKDF      *web.KDFParams
+	// WebACMEOverride are the Let's Encrypt fields bwfd flags or variables
+	// set for this run (contracts §21.12.5; web_acme.go).
+	WebACMEOverride WebACMEOverride
+	// ACMEDirectoryURL and ACMERoots are test hooks (bwfd:
+	// BWF_TEST_ACME_DIRECTORY, BWF_TEST_ACME_ROOTS): an ACME directory in
+	// place of the setting's, and the roots its HTTPS is trusted with.
+	ACMEDirectoryURL string
+	ACMERoots        *x509.CertPool
 	// Logger receives the daemon's logs; nil discards them.
 	Logger *slog.Logger
 	// Software is sent to partners and the rendezvous; "" means

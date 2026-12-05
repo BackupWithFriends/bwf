@@ -510,7 +510,7 @@ type envOpts struct {
 	kdf      *KDFParams
 	clockAt  time.Time
 	fakeData *fakeAPI
-	// configure, if set, changes the Config before New (test hooks).
+	// configure, if set, changes the Config before New (ACME test hooks).
 	configure func(*Config)
 }
 

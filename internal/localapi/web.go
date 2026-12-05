@@ -40,6 +40,46 @@ type WebStatus struct {
 	// AllowedHosts is the effective allow-list of DNS names (contracts
 	// §20.4); never null.
 	AllowedHosts []string `json:"allowed_hosts"`
+	// ACME is the Let's Encrypt part (contracts §21.12.4); nil while off.
+	// The cert_* fields above stay those of the self-signed (or own)
+	// certificate, which is still served for every other name.
+	ACME *ACMEStatus `json:"acme,omitempty"`
+}
+
+// WarnWebCertificate is the box warning while Let's Encrypt is on and the
+// web UI has no current certificate from it (contracts §21.12.4).
+const WarnWebCertificate = "web_certificate"
+
+// The states of ACMEStatus.State.
+const (
+	ACMEStateStarting      = "starting"
+	ACMEStateObtaining     = "obtaining"
+	ACMEStateOK            = "ok"
+	ACMEStateFailed        = "failed"
+	ACMEStateRestartNeeded = "restart_needed"
+)
+
+// LetsEncryptDirectory is Let's Encrypt's production ACME directory, the
+// default of settings.web.acme.directory_url.
+const LetsEncryptDirectory = "https://acme-v02.api.letsencrypt.org/directory"
+
+// ACMEStatus is the web UI's Let's Encrypt state (contracts §21.12.4). No
+// field is a secret.
+type ACMEStatus struct {
+	Domain    string `json:"domain"`
+	Email     string `json:"email,omitempty"`
+	Challenge string `json:"challenge"` // "tls-alpn-01" | "http-01"
+	Directory string `json:"directory"` // the directory URL in use
+	// State is "starting", "obtaining", "ok", "failed" or
+	// "restart_needed" (a changed setting is used for issuance from the
+	// next start of bwfd).
+	State         string    `json:"state"`
+	Error         string    `json:"error,omitempty"`
+	LastAttemptAt time.Time `json:"last_attempt_at,omitzero"`
+	NextAttemptAt time.Time `json:"next_attempt_at,omitzero"`
+	CertSHA256    string    `json:"cert_sha256,omitempty"`
+	CertNotAfter  time.Time `json:"cert_not_after,omitzero"`
+	CertIssuer    string    `json:"cert_issuer,omitempty"`
 }
 
 // WebSettings is the web UI part of Settings. In a PUT, fields present are
@@ -50,6 +90,27 @@ type WebSettings struct {
 	Listen *string `json:"listen,omitempty"`
 	// AllowedHosts are extra DNS names the UI answers to; live.
 	AllowedHosts *[]string `json:"allowed_hosts,omitempty"`
+	// ACME is the Let's Encrypt setting (contracts §21.12.5); in a PUT,
+	// the fields present are set.
+	ACME *ACMESettings `json:"acme,omitempty"`
+}
+
+// ACMESettings is the web UI's Let's Encrypt setting. In a PUT, fields
+// present are set and absent ones are unchanged; domain "" turns it off.
+type ACMESettings struct {
+	Domain       *string `json:"domain,omitempty"`
+	Email        *string `json:"email,omitempty"`
+	Challenge    *string `json:"challenge,omitempty"` // "tls-alpn-01" (default) or "http-01"
+	DirectoryURL *string `json:"directory_url,omitempty"`
+	// AcceptTerms (PUT only) accepts the certificate authority's
+	// subscriber agreement; needed to turn it on unless accepted before.
+	AcceptTerms *bool `json:"accept_terms,omitempty"`
+	// TermsAcceptedAt (GET only) is when the terms were accepted.
+	TermsAcceptedAt time.Time `json:"terms_accepted_at,omitzero"`
+	// Overridden (GET only) names the fields set for this run by a bwfd
+	// flag or variable ("domain", "email", "challenge"); they cannot be
+	// changed here, and GET shows the values in force.
+	Overridden []string `json:"overridden,omitempty"`
 }
 
 // WebSetupTokenAnswer is the answer to POST /v1/web/setup-token.
@@ -90,6 +151,12 @@ func (c *Client) WebSetPassword(ctx context.Context, password string) (WebStatus
 	var out WebStatus
 	err := c.do(ctx, http.MethodPost, "/v1/web/password", WebPasswordRequest{Password: password}, &out)
 	return out, err
+}
+
+// SetACME changes the web UI's Let's Encrypt setting: a PUT /v1/settings
+// with only web.acme (contracts §21.10).
+func (c *Client) SetACME(ctx context.Context, a ACMESettings) (Settings, error) {
+	return c.UpdateSettings(ctx, Settings{Web: &WebSettings{ACME: &a}})
 }
 
 // WebLogoutAll calls POST /v1/web/logout-all and returns how many sessions

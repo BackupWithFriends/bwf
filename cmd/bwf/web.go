@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"flag"
 	"fmt"
 	"strings"
 
@@ -19,14 +20,20 @@ func (c *cli) web(g globals, args []string) error {
 	}
 	fs := c.newFlagSet("web "+sub, &g)
 	asJSON := fs.Bool("json", false, "print JSON")
+	var acme *acmeFlags
+	if sub == "acme" {
+		acme = addACMEFlags(fs)
+	}
 	pos, err := parseArgs(fs, args)
 	if err != nil {
 		return err
 	}
 	switch sub {
 	case "status", "token", "password", "logout-all":
+	case "acme":
+		return c.webACME(g, fs, acme, pos, *asJSON)
 	default:
-		return usagef("unknown web command %q; use status, token, password or logout-all", sub)
+		return usagef("unknown web command %q; use status, token, password, logout-all or acme", sub)
 	}
 	if len(pos) > 0 {
 		if sub == "password" {
@@ -131,5 +138,121 @@ func (c *cli) printWeb(ws localapi.WebStatus) {
 	}
 	if ws.Error != "" {
 		fmt.Fprintf(w, "problem          %s\n", ws.Error)
+	}
+	c.printACME(ws.ACME)
+}
+
+// ---- web acme (contracts §21.12.5): the Let's Encrypt setting.
+
+// acmeFlags are the flags of bwf web acme.
+type acmeFlags struct {
+	email, challenge, directory *string
+	acceptTerms                 *bool
+}
+
+func addACMEFlags(fs *flag.FlagSet) *acmeFlags {
+	return &acmeFlags{
+		email:       fs.String("email", "", "contact address given to Let's Encrypt (optional; \"\" clears)"),
+		challenge:   fs.String("challenge", "", "tls-alpn-01 (public port 443 forwarded to the web UI's port; the default) or http-01 (public port 80)"),
+		directory:   fs.String("directory", "", "ACME directory URL (default: Let's Encrypt's production service; \"\" restores it)"),
+		acceptTerms: fs.Bool("accept-terms", false, "accept the certificate authority's subscriber agreement (https://letsencrypt.org/repository/)"),
+	}
+}
+
+// webACME is bwf web acme [NAME|off]: without an argument it prints the
+// Let's Encrypt state; with one it changes the setting (only the flags
+// given change their fields).
+func (c *cli) webACME(g globals, fs *flag.FlagSet, f *acmeFlags, pos []string, asJSON bool) error {
+	if len(pos) > 1 {
+		return usagef("web acme takes one name, or off")
+	}
+	set := map[string]bool{}
+	fs.Visit(func(fl *flag.Flag) { set[fl.Name] = true })
+	if len(pos) == 0 && (set["email"] || set["challenge"] || set["directory"] || set["accept-terms"]) {
+		return usagef("web acme: give the name (or off) with the flags, e.g. bwf web acme backup.example.org --accept-terms")
+	}
+	if err := c.connect(g); err != nil {
+		return err
+	}
+	cx, cancel := ctx()
+	defer cancel()
+	if len(pos) == 1 {
+		req := localapi.ACMESettings{}
+		name := pos[0]
+		if name == "off" {
+			name = ""
+		}
+		req.Domain = &name
+		if name != "" {
+			if set["email"] {
+				req.Email = f.email
+			}
+			if set["challenge"] {
+				req.Challenge = f.challenge
+			}
+			if set["directory"] {
+				req.DirectoryURL = f.directory
+			}
+			if *f.acceptTerms {
+				req.AcceptTerms = f.acceptTerms
+			}
+		}
+		st, err := c.api.SetACME(cx, req)
+		if err != nil {
+			return err
+		}
+		if st.Web != nil && st.Web.ACME != nil && len(st.Web.ACME.Overridden) > 0 {
+			fmt.Fprintf(c.errw, "Note: a bwfd flag or variable sets %s for this run; the stored setting applies once it is removed.\n",
+				strings.Join(st.Web.ACME.Overridden, ", "))
+		}
+	}
+	ws, err := c.api.Web(cx)
+	if err != nil {
+		return err
+	}
+	if asJSON {
+		return printJSON(c.out, ws.ACME)
+	}
+	if ws.ACME == nil {
+		fmt.Fprintln(c.out, "Let's Encrypt    off (the web UI uses its self-signed certificate)")
+		return nil
+	}
+	c.printACME(ws.ACME)
+	if len(pos) == 1 && ws.ACME.Domain != "" && ws.ACME.State != localapi.ACMEStateRestartNeeded {
+		fmt.Fprintln(c.out, "The web UI asks Let's Encrypt for a certificate now; check with: bwf web acme")
+	}
+	return nil
+}
+
+// printACME prints the Let's Encrypt block of bwf web.
+func (c *cli) printACME(a *localapi.ACMEStatus) {
+	if a == nil {
+		return
+	}
+	w := c.out
+	if a.Domain == "" {
+		fmt.Fprintln(w, "Let's Encrypt    off; restart bwfd to stop renewing the old certificate")
+		return
+	}
+	fmt.Fprintf(w, "Let's Encrypt    %s (challenge %s)\n", a.Domain, a.Challenge)
+	if a.Directory != localapi.LetsEncryptDirectory {
+		fmt.Fprintf(w, "  authority      %s\n", a.Directory)
+	}
+	switch a.State {
+	case localapi.ACMEStateOK:
+		fmt.Fprintf(w, "  certificate    from %s, valid until %s\n", a.CertIssuer, formatTime(a.CertNotAfter))
+		fmt.Fprintf(w, "  fingerprint    %s\n", a.CertSHA256)
+	case localapi.ACMEStateFailed:
+		fmt.Fprintf(w, "  problem        %s\n", a.Error)
+		fmt.Fprintln(w, "                 (the web UI uses its self-signed certificate meanwhile)")
+		if !a.NextAttemptAt.IsZero() {
+			fmt.Fprintf(w, "  next try       %s\n", formatTime(a.NextAttemptAt))
+		}
+	case localapi.ACMEStateObtaining:
+		fmt.Fprintln(w, "  state          asking Let's Encrypt for a certificate")
+	case localapi.ACMEStateRestartNeeded:
+		fmt.Fprintln(w, "  state          changed after a certificate was obtained: restart bwfd to use the new setting")
+	default:
+		fmt.Fprintln(w, "  state          starting")
 	}
 }

@@ -1,6 +1,7 @@
 package web
 
 import (
+	"net"
 	"net/http"
 	"net/netip"
 	"slices"
@@ -50,6 +51,24 @@ type settingsData struct {
 	WebListenFixed  bool // set by --web or BWF_WEB for this run
 	AllowedHosts    string
 	Info            Info
+
+	// Let's Encrypt (contracts §21.12.5): the stored setting (or the one
+	// in force, for fields a bwfd flag or variable sets), and which fields
+	// are fixed for this run.
+	ACMEDomain          string
+	ACMEEmail           string
+	ACMEChallenge       string // "tls-alpn-01" or "http-01"
+	ACMEDirectory       string
+	ACMETermsAccepted   bool
+	ACMEDomainFixed     bool
+	ACMEEmailFixed      bool
+	ACMEChallengeFixed  bool
+	ACMEFixed           bool // any field fixed
+	ACMEStaging         bool // the directory is not Let's Encrypt's production one
+	ACMEProductionURL   string
+	ACMEChallengeTLS    string
+	ACMEChallengeHTTP01 string
+	WebPort             string // the port the UI listens on, for the port-forward sentences
 }
 
 // daysText prints seconds as days with at most two decimals.
@@ -134,6 +153,34 @@ func (s *Server) loadSettings(r *http.Request, p *page) (*settingsData, error) {
 		}
 	}
 	d.WebListenFixed = d.WebListenSource == "flag" || d.WebListenSource == "env"
+	d.ACMEChallenge = ACMEChallengeTLSALPN
+	d.WebPort = strconv.Itoa(DefaultPort)
+	if len(d.Info.Addresses) > 0 {
+		if _, p, err := net.SplitHostPort(d.Info.Addresses[0]); err == nil {
+			d.WebPort = p
+		}
+	}
+	d.ACMEProductionURL, d.ACMEChallengeTLS, d.ACMEChallengeHTTP01 = LetsEncryptDirectory, ACMEChallengeTLSALPN, ACMEChallengeHTTP
+	if set.Web != nil && set.Web.ACME != nil {
+		a := set.Web.ACME
+		d.ACMEDomain, d.ACMEEmail, d.ACMEDirectory = deref(a.Domain), deref(a.Email), deref(a.DirectoryURL)
+		if c := deref(a.Challenge); c != "" {
+			d.ACMEChallenge = c
+		}
+		d.ACMETermsAccepted = !a.TermsAcceptedAt.IsZero()
+		for _, f := range a.Overridden {
+			switch f {
+			case "domain":
+				d.ACMEDomainFixed = true
+			case "email":
+				d.ACMEEmailFixed = true
+			case "challenge":
+				d.ACMEChallengeFixed = true
+			}
+		}
+		d.ACMEFixed = len(a.Overridden) > 0
+	}
+	d.ACMEStaging = d.ACMEDirectory != "" && d.ACMEDirectory != LetsEncryptDirectory
 	if al, err := s.api.Alerts(ctx); err == nil {
 		d.Destinations = al.Destinations
 	}
@@ -364,6 +411,64 @@ func (s *Server) settingsWebPost(w http.ResponseWriter, r *http.Request, c *reqC
 		d.AllowedHosts = f.Get("allowed_hosts")
 	}
 	s.putSettings(w, r, c, localapi.Settings{Web: web}, "The web UI settings were saved. A new listen address takes effect when bwfd restarts.", overlay)
+}
+
+// settingsACMEPost saves the Let's Encrypt form (contracts §21.12.5), or
+// turns it off with the "Turn off" button. Fields a bwfd flag or variable
+// sets for this run are shown read-only and not sent. The daemon checks
+// the values and the acceptance of the terms.
+func (s *Server) settingsACMEPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
+	f := r.PostForm
+	a := &localapi.ACMESettings{}
+	off := f.Get("action") == "off"
+	if off {
+		empty := ""
+		a.Domain = &empty
+	} else {
+		if f.Has("acme_domain") {
+			v := strings.TrimSpace(f.Get("acme_domain"))
+			a.Domain = &v
+		}
+		if f.Has("acme_email") {
+			v := strings.TrimSpace(f.Get("acme_email"))
+			a.Email = &v
+		}
+		if f.Has("acme_challenge") {
+			v := f.Get("acme_challenge")
+			a.Challenge = &v
+		}
+		if f.Get("accept_terms") != "" {
+			yes := true
+			a.AcceptTerms = &yes
+		}
+	}
+	overlay := func(d *settingsData) {
+		if a.Domain != nil {
+			d.ACMEDomain = *a.Domain
+		}
+		if a.Email != nil {
+			d.ACMEEmail = *a.Email
+		}
+		if a.Challenge != nil {
+			d.ACMEChallenge = *a.Challenge
+		}
+	}
+	ctx, cancel := apiCtx(r, apiDefault)
+	defer cancel()
+	if _, err := s.api.UpdateSettings(ctx, localapi.Settings{Web: &localapi.WebSettings{ACME: a}}); err != nil {
+		status, msg := apiMessage(err)
+		s.renderSettings(w, r, c, status, msg, overlay)
+		return
+	}
+	msg := "The Let's Encrypt setting was saved. The web UI asks for a certificate now; the Web UI section shows how it went."
+	if off {
+		msg = "Let's Encrypt was turned off; the web UI uses its self-signed certificate."
+	}
+	if st := s.acme.status(); st != nil && st.State == ACMEStateRestartNeeded {
+		msg += " Restart bwfd to use the new setting for the next certificate."
+	}
+	s.flash(c, msg)
+	s.redirect(w, r, "/settings#acme")
 }
 
 // settingsPasswordPost changes the admin password: the current one always,

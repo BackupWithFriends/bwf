@@ -340,5 +340,7 @@ func (d *Daemon) boxWarnings(st *state.State, rs localapi.ResticStatus) []locala
 	if grows {
 		out = append(out, localapi.Warning{Code: localapi.WarnMirrorsGrow, Message: mirrorsGrowNote})
 	}
+	// The web UI's Let's Encrypt certificate (contracts §21.12.4).
+	out = append(out, d.webCertificateWarning()...)
 	return out
 }

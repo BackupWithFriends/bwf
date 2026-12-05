@@ -121,6 +121,9 @@ func (d *Daemon) startWeb(ctx context.Context) (stop func()) {
 		Now:          d.cfg.Now,
 		Hostname:     d.cfg.WebHostname,
 		KDF:          d.cfg.WebKDF,
+		// Let's Encrypt (contracts §21.12; web_acme.go).
+		ACME:           func() web.ACMEConfig { return d.webACME(d.store.Get()) },
+		ACMEHTTPClient: d.webACMEHTTPClient(),
 	})
 	if err != nil {
 		d.log.Error("web UI: cannot start", "err", err)
@@ -184,6 +187,7 @@ func (d *Daemon) webStatus() localapi.WebStatus {
 		ws.Addresses, ws.URLs, ws.Error = in.Addresses, in.URLs, in.Error
 		ws.CertSHA256, ws.CertNotAfter, ws.CertSelfSigned = in.CertSHA256, in.CertNotAfter, in.CertSelfSigned
 		ws.Sessions, ws.AllowedHosts = in.Sessions, in.AllowedHosts
+		ws.ACME = in.ACME
 	}
 	if !d.cfg.WebUI && ws.Error == "" {
 		ws.Error = "this bwfd does not serve the web UI"

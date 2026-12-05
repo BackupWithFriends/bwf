@@ -110,6 +110,54 @@
 <textarea id="allowed_hosts" name="allowed_hosts" rows="3" autocapitalize="none" spellcheck="false">{{.AllowedHosts}}</textarea></p>
 <p><button type="submit">Save</button></p>
 </form>
+
+<h3 id="acme">Let's Encrypt certificate (optional)</h3>
+<p>For a box with a public DNS name, such as <code>backup.example.org</code>, bwf can get a certificate from Let's Encrypt that browsers trust. The self-signed certificate above stays in use for every other name.</p>
+{{with .Info.ACME}}
+<p id="acme-state">Now: {{if eq .State "ok"}}✓ certificate for <code>{{.Domain}}</code> from {{.CertIssuer}}, valid until {{template "time" .CertNotAfter}}; renewed by itself.
+{{else if eq .State "failed"}}! could not get a certificate for <code>{{.Domain}}</code>: {{.Error}}. The self-signed certificate is used meanwhile; next try {{template "time" .NextAttemptAt}}.
+{{else if eq .State "obtaining"}}asking Let's Encrypt for a certificate for <code>{{.Domain}}</code>…
+{{else if eq .State "restart_needed"}}! the setting changed after a certificate was obtained. Restart bwfd to use it for the next certificate.{{if not .Domain}} The old certificate is no longer used.{{end}}
+{{else}}waiting to start.{{end}}</p>
+{{with .CertSHA256}}<p>Let's Encrypt certificate fingerprint (SHA-256): <code id="acme-fingerprint">{{.}}</code></p>{{end}}
+{{end}}
+<form id="acme-form" method="post" action="/settings/web/acme">
+{{template "csrf" $}}
+{{if .ACMEFixed}}<p class="muted">Fields set by a bwfd flag or variable (--web-acme, BWF_WEB_ACME and the like) are shown as they are in force and cannot be changed here.</p>{{end}}
+{{if .ACMEDomainFixed}}
+<p>Public name: <code>{{.ACMEDomain}}</code> (set for this run)</p>
+{{else}}
+<p><label for="acme_domain">Public name of this box (empty: off)</label><br>
+<input id="acme_domain" name="acme_domain" type="text" value="{{.ACMEDomain}}" autocapitalize="none" spellcheck="false" aria-describedby="acme-domain-help"></p>
+<p id="acme-domain-help" class="muted">The name must resolve, from the internet, to your home's public address (dynamic DNS is fine). Inside your home it must reach this box too (your router's hairpin NAT or a local DNS entry); otherwise keep using the box's address and the self-signed certificate.</p>
+{{end}}
+{{if .ACMEEmailFixed}}
+<p>Contact address: {{if .ACMEEmail}}<code>{{.ACMEEmail}}</code>{{else}}none{{end}} (set for this run)</p>
+{{else}}
+<p><label for="acme_email">Contact address for Let's Encrypt (optional)</label><br>
+<input id="acme_email" name="acme_email" type="email" value="{{.ACMEEmail}}" autocapitalize="none" spellcheck="false"></p>
+{{end}}
+<fieldset>
+<legend>How Let's Encrypt checks the name</legend>
+{{if .ACMEChallengeFixed}}
+<p><code>{{.ACMEChallenge}}</code> (set for this run)</p>
+{{else}}
+<p><input id="acme_tls" name="acme_challenge" type="radio" value="{{.ACMEChallengeTLS}}"{{if eq .ACMEChallenge .ACMEChallengeTLS}} checked{{end}}>
+<label for="acme_tls">TLS on port 443 (recommended): forward your router's public TCP port 443 to this box's port {{.WebPort}}.</label></p>
+<p><input id="acme_http" name="acme_challenge" type="radio" value="{{.ACMEChallengeHTTP01}}"{{if eq .ACMEChallenge .ACMEChallengeHTTP01}} checked{{end}}>
+<label for="acme_http">Plain HTTP on port 80: forward your router's public TCP port 80 to this box's port {{.WebPort}}.</label></p>
+{{end}}
+<p class="muted">The forward must stay for renewals (about every 60 days). It makes this sign-in page reachable from the internet; the admin password, the sign-in limits and the name check protect it.</p>
+</fieldset>
+{{if .ACMEStaging}}<p>Certificate authority: <code>{{.ACMEDirectory}}</code> (not Let's Encrypt's production service; set with bwf web acme --directory).</p>{{end}}
+{{if .ACMETermsAccepted}}
+<p class="muted">You accepted the certificate authority's subscriber agreement.</p>
+{{else}}
+<p><input id="accept_terms" name="accept_terms" type="checkbox" value="1"> <label for="accept_terms">I accept Let's Encrypt's subscriber agreement</label> (<a href="https://letsencrypt.org/repository/" rel="noopener noreferrer">letsencrypt.org/repository</a>).</p>
+{{end}}
+<p><button type="submit" name="action" value="save">Save</button>{{if and .ACMEDomain (not .ACMEDomainFixed)}} <button type="submit" name="action" value="off" class="secondary">Turn off</button>{{end}}</p>
+<p class="muted">A new name or challenge is used at once until the first certificate; after that, from the next start of bwfd.</p>
+</form>
 </section>
 
 <section aria-labelledby="h-pw">

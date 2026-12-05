@@ -12,6 +12,10 @@
 //	--rendezvous  BWF_RENDEZVOUS  rendezvous: host[:port], https://... or http://...
 //	--socket      BWF_SOCKET      local API socket (default <data>/bwfd.sock)
 //	--web         BWF_WEB         web UI listen address: host:port or off (default: setting, :8420)
+//	--web-acme    BWF_WEB_ACME    Let's Encrypt for the web UI: a public DNS name (accepts the
+//	                              CA's subscriber agreement) or off (default: the setting)
+//	--web-acme-email      BWF_WEB_ACME_EMAIL      contact address for Let's Encrypt
+//	--web-acme-challenge  BWF_WEB_ACME_CHALLENGE  tls-alpn-01 (public 443 forwarded) or http-01 (public 80)
 //	--log-level   BWF_LOG_LEVEL   debug, info, warn or error (default info)
 //	--restic      BWF_RESTIC      the restic binary for backup sets (default: restic on PATH)
 //
@@ -34,11 +38,16 @@
 // interval) and BWF_TEST_HOLD_WINDOW (the burst alert window) shorten
 // the delete hold (contracts §21.13).
 //
+// And (no flags): BWF_TEST_ACME_DIRECTORY replaces the Let's Encrypt
+// directory URL and BWF_TEST_ACME_ROOTS names a PEM file of the roots its
+// HTTPS is trusted with (a test's fake ACME directory, contracts §21.13).
+//
 // Logs go to stderr. bwfd stops cleanly on SIGINT or SIGTERM.
 package main
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"flag"
 	"fmt"
@@ -81,6 +90,9 @@ func run(args []string, getenv func(string) string, stderr io.Writer) int {
 		cfg.Logger.Warn("a BWF_TEST_* schedule variable is set: using a test schedule; do not use this in production")
 		storage.MinPurgeHold = minPurgeHold(cfg.Timing, storage.MinPurgeHold)
 	}
+	if cfg.ACMEDirectoryURL != "" || cfg.ACMERoots != nil {
+		cfg.Logger.Warn("BWF_TEST_ACME_DIRECTORY or BWF_TEST_ACME_ROOTS is set: the web UI uses a test certificate authority; do not use this in production")
+	}
 
 	d, err := daemon.New(cfg)
 	if err != nil {
@@ -106,6 +118,9 @@ func parseConfig(args []string, getenv func(string) string, stderr io.Writer) (d
 		rendezvous = fs.String("rendezvous", "", "rendezvous address: host[:port], https://... or http://... (env BWF_RENDEZVOUS; default: the stored setting)")
 		socket     = fs.String("socket", "", "local API socket (env BWF_SOCKET; default <data>/bwfd.sock)")
 		web        = fs.String("web", "", "web UI listen address: host:port or off (env BWF_WEB; default: the stored setting, :8420)")
+		webACME    = fs.String("web-acme", "", "Let's Encrypt for the web UI: the box's public DNS name, or off (env BWF_WEB_ACME; default: the stored setting). Giving a name accepts Let's Encrypt's subscriber agreement (https://letsencrypt.org/repository/)")
+		acmeEmail  = fs.String("web-acme-email", "", "contact address given to Let's Encrypt (env BWF_WEB_ACME_EMAIL; default: the stored setting)")
+		acmeChal   = fs.String("web-acme-challenge", "", "tls-alpn-01 (public port 443 forwarded to the web UI's port) or http-01 (public port 80) (env BWF_WEB_ACME_CHALLENGE; default: the stored setting)")
 		logLevel   = fs.String("log-level", "", "debug, info, warn or error (env BWF_LOG_LEVEL; default info)")
 		resticBin  = fs.String("restic", "", "the restic binary for backup sets (env BWF_RESTIC; default: restic on PATH)")
 		showVer    = fs.Bool("version", false, "print the version and exit")
@@ -154,6 +169,9 @@ func parseConfig(args []string, getenv func(string) string, stderr io.Writer) (d
 	cfg.WebUI = true
 	cfg.WebAddr, cfg.WebAddrSource = pick("web", "BWF_WEB", *web)
 	cfg.WebAddr = strings.TrimSpace(cfg.WebAddr)
+	if err := parseACME(&cfg, pick, *webACME, *acmeEmail, *acmeChal, getenv); err != nil {
+		return cfg, 0, err
+	}
 	cfg.Rendezvous, cfg.RendezvousSource = pick("rendezvous", "BWF_RENDEZVOUS", *rendezvous)
 	if p, src := pick("udp-port", "BWF_UDP_PORT", *udpPort); src != "" {
 		n, err := strconv.ParseUint(strings.TrimSpace(p), 10, 16)
@@ -222,6 +240,45 @@ func parseConfig(args []string, getenv func(string) string, stderr io.Writer) (d
 		}
 	}
 	return cfg, level, nil
+}
+
+// parseACME reads the Let's Encrypt flags and variables (contracts
+// §21.12.5) and the test hooks BWF_TEST_ACME_DIRECTORY and
+// BWF_TEST_ACME_ROOTS (§21.13) into cfg. A flag or variable that is given
+// overrides its field of the stored setting for this run; none writes
+// state.json. The daemon checks the values.
+func parseACME(cfg *daemon.Config, pick func(name, env, flagVal string) (string, string),
+	domainVal, emailVal, chalVal string, getenv func(string) string) error {
+	if v, src := pick("web-acme", "BWF_WEB_ACME", domainVal); src != "" {
+		cfg.WebACMEOverride.Domain = &v
+	}
+	if v, src := pick("web-acme-email", "BWF_WEB_ACME_EMAIL", emailVal); src != "" {
+		cfg.WebACMEOverride.Email = &v
+	}
+	if v, src := pick("web-acme-challenge", "BWF_WEB_ACME_CHALLENGE", chalVal); src != "" {
+		cfg.WebACMEOverride.Challenge = &v
+	}
+	if err := cfg.WebACMEOverride.Normalize(); err != nil {
+		return fmt.Errorf("%v (--web-acme flags or BWF_WEB_ACME variables)", err)
+	}
+	if v := strings.TrimSpace(getenv("BWF_TEST_ACME_DIRECTORY")); v != "" {
+		if err := daemon.CheckACMEDirectoryURL(v); err != nil {
+			return fmt.Errorf("invalid BWF_TEST_ACME_DIRECTORY (env): %v", err)
+		}
+		cfg.ACMEDirectoryURL = v
+	}
+	if p := strings.TrimSpace(getenv("BWF_TEST_ACME_ROOTS")); p != "" {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return fmt.Errorf("BWF_TEST_ACME_ROOTS (env): %v", err)
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(b) {
+			return fmt.Errorf("BWF_TEST_ACME_ROOTS (env): %s holds no PEM certificate", p)
+		}
+		cfg.ACMERoots = pool
+	}
+	return nil
 }
 
 // minPurgeHold is the shortest hold that purges (storage.MinPurgeHold)

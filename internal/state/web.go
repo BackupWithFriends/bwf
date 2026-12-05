@@ -34,6 +34,9 @@ type WebSettings struct {
 	// AllowedHosts are extra DNS names the web UI answers to (the Host
 	// allow-list, contracts §20.4), lowercase. Read per request.
 	AllowedHosts []string
+	// ACME is the optional Let's Encrypt setting (schema v5, contracts
+	// §21.12; acme.go). The zero value is off.
+	ACME ACMESettings
 }
 
 // WebAdmin is the web UI's own record (schema v4, contracts §20.12).
@@ -123,7 +126,7 @@ func (w WebSettings) validate() error {
 		}
 		seen[h] = true
 	}
-	return nil
+	return w.ACME.validate()
 }
 
 // validate checks the admin record. It never prints the hash.
@@ -143,6 +146,8 @@ func (a WebAdmin) validate() error {
 type diskWebSettings struct {
 	Listen       string   `json:"listen"`
 	AllowedHosts []string `json:"allowed_hosts"`
+	// ACME is absent in schema v4 files (decoded as off); always written.
+	ACME *diskACME `json:"acme,omitempty"`
 }
 
 type diskWebAdmin struct {
@@ -153,11 +158,11 @@ type diskWebAdmin struct {
 }
 
 func encodeWebSettings(w WebSettings) diskWebSettings {
-	return diskWebSettings{Listen: w.Listen, AllowedHosts: nonNil(w.AllowedHosts)}
+	return diskWebSettings{Listen: w.Listen, AllowedHosts: nonNil(w.AllowedHosts), ACME: encodeACME(w.ACME)}
 }
 
 func decodeWebSettings(d diskWebSettings) WebSettings {
-	w := WebSettings{Listen: d.Listen}
+	w := WebSettings{Listen: d.Listen, ACME: decodeACME(d.ACME)}
 	if len(d.AllowedHosts) > 0 {
 		w.AllowedHosts = d.AllowedHosts
 	}

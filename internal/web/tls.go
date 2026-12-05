@@ -455,13 +455,19 @@ type peekedConn struct {
 
 func (c *peekedConn) Read(b []byte) (int, error) { return c.r.Read(b) }
 
-// servePlainHTTP answers one plain HTTP request on the TLS port: 302 to
+// servePlainHTTP answers one plain HTTP request on the TLS port: an
+// HTTP-01 validation for the Let's Encrypt name while that challenge is
+// chosen (acme.go, contracts §21.12.1); otherwise 302 to
 // https://<Host as received>/ when the Host passes the allow-list, else
 // 421 (contracts §20.2). Nothing else is served over plain HTTP.
 func (s *Server) servePlainHTTP(c net.Conn) {
 	_ = c.SetDeadline(time.Now().Add(peekTimeout))
 	req, err := http.ReadRequest(bufio.NewReader(io.LimitReader(c, 8<<10)))
 	if err != nil {
+		return
+	}
+	if resp, ok := s.acmeHTTPChallenge(req); ok {
+		_ = resp.Write(c)
 		return
 	}
 	resp := &http.Response{

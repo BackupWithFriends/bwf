@@ -279,7 +279,7 @@ var postRoutes = []string{
 	"/sets/" + setID + "/resume", "/sets/" + setID + "/restore", "/restores/" + jobID + "/cancel",
 	"/recovery/sheet", "/recovery/challenge", "/recovery/confirm", "/recovery/import", "/recovery/adopt",
 	"/settings/box", "/settings/network", "/settings/forwarder", "/settings/alerts", "/settings/alerts/test",
-	"/settings/web", "/settings/password",
+	"/settings/web", "/settings/web/acme", "/settings/password",
 }
 
 func TestCSRF(t *testing.T) {

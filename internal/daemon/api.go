@@ -266,7 +266,15 @@ func (d *Daemon) handlePartnerAction(_ http.ResponseWriter, r *http.Request) (an
 }
 
 func (d *Daemon) handleGetSettings(_ http.ResponseWriter, _ *http.Request) (any, error) {
-	return settingsOf(d.store.Get()), nil
+	return d.settingsWithACME(d.store.Get()), nil
+}
+
+// settingsWithACME is settingsOf with web.acme (contracts §21.12.5), which
+// shows the fields bwfd flags set for this run as they are in force.
+func (d *Daemon) settingsWithACME(st *state.State) localapi.Settings {
+	s := settingsOf(st)
+	s.Web.ACME = d.acmeSettingsOf(st)
+	return s
 }
 
 func settingsOf(st *state.State) localapi.Settings {
@@ -336,9 +344,13 @@ func (d *Daemon) handlePutSettings(_ http.ResponseWriter, r *http.Request) (any,
 	}
 	var webListen *string
 	var webHosts *[]string
+	var acme *acmeChange
 	if req.Web != nil {
 		var err error
 		if webListen, webHosts, err = checkWebSettings(req.Web); err != nil {
+			return nil, err
+		}
+		if acme, err = checkACMESettings(req.Web.ACME, d.store.Get().Settings.Web.ACME); err != nil {
 			return nil, err
 		}
 	}
@@ -350,8 +362,17 @@ func (d *Daemon) handlePutSettings(_ http.ResponseWriter, r *http.Request) (any,
 		}
 	}
 
-	var manualChanged, rvChanged, bindChanged, alertsChanged, listenChanged bool
+	var manualChanged, rvChanged, bindChanged, alertsChanged, listenChanged, acmeChanged bool
+	now := d.now()
 	err := d.store.Update(func(s *state.State) error {
+		if acme != nil {
+			// Checked again against the state inside the update (a
+			// concurrent change may have turned it off meanwhile).
+			if _, err := checkACMESettings(req.Web.ACME, s.Settings.Web.ACME); err != nil {
+				return err
+			}
+			acmeChanged = acme.apply(&s.Settings.Web.ACME, now)
+		}
 		if webListen != nil && s.Settings.Web.Listen != *webListen {
 			s.Settings.Web.Listen = *webListen
 			listenChanged = true
@@ -419,12 +440,15 @@ func (d *Daemon) handlePutSettings(_ http.ResponseWriter, r *http.Request) (any,
 		d.log.Info("web UI listen setting changed; it takes effect when bwfd restarts", "listen", *webListen)
 		d.event(evWeb, "", "", "The web UI address changes to %s when bwfd restarts.", to)
 	}
+	if acmeChanged {
+		d.acmeChanged()
+	}
 	if rvChanged {
 		// Address discovery uses the new rendezvous from its next round
 		// (unless --rendezvous overrides the setting for this run).
 		d.kickDiscovery()
 	}
-	return settingsOf(d.store.Get()), nil
+	return d.settingsWithACME(d.store.Get()), nil
 }
 
 // checkManualEndpoint validates a manual endpoint ("" clears it) with the

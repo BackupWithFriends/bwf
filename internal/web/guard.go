@@ -232,6 +232,8 @@ func (s *Server) allowList() []string {
 			add(strings.TrimSuffix(strings.ToLower(h), "."))
 		}
 	}
+	// The Let's Encrypt name, while that is on (contracts §21.12.2).
+	add(s.acme.domain())
 	return out
 }
 

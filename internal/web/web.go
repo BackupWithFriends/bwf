@@ -6,7 +6,8 @@
 // with localapi.Client over bwfd's unix socket, the same calls the bwf
 // command makes; this package holds no backup, pairing or set logic. What
 // it owns is what only a browser front end needs: TLS (a self-signed
-// certificate, tls.go), the request guards (guard.go), the admin password
+// certificate, tls.go, and optionally Let's Encrypt, acme.go), the request
+// guards (guard.go), the admin password
 // (auth.go, ratelimit.go), sessions and CSRF tokens (session.go), the
 // setup token and first-run wizard (setup.go), the templates (render.go,
 // templates/) and the bring-your-own restic command text (commands.go).
@@ -74,6 +75,9 @@ type Config struct {
 	// ListenSource is where Listen came from ("flag", "env", "config",
 	// "state" or "default"), shown on the Settings page.
 	ListenSource string
+	// ACME returns the resolved Let's Encrypt setting (contracts §21.12);
+	// read by New, then changed with SetACME. nil: off.
+	ACME func() ACMEConfig
 
 	// Test hooks; zero values mean production.
 
@@ -86,6 +90,13 @@ type Config struct {
 	Hostname string
 	// KDF are the Argon2id parameters; nil means the production ones.
 	KDF *KDFParams
+	// ACMEHTTPClient's Transport carries the requests to the ACME
+	// directory (a test trusts a fake directory with it); nil: a default
+	// transport.
+	ACMEHTTPClient *http.Client
+	// ACMERetry, ACMERetryMax and ACMERecheck replace the obtainer's 30
+	// min, 24 h and 12 h; ACMERenewBefore is autocert's RenewBefore.
+	ACMERetry, ACMERetryMax, ACMERecheck, ACMERenewBefore time.Duration
 }
 
 // AdminRecord is the web UI's persistent record (state's web_admin).
@@ -116,6 +127,8 @@ type Info struct {
 	CertSelfSigned bool
 	Sessions       int
 	AllowedHosts   []string
+	// ACME is the Let's Encrypt part; nil while off (acme.go).
+	ACME *localapi.ACMEStatus
 }
 
 // Server is the web UI. Make it with New and serve it with Run.
@@ -128,8 +141,9 @@ type Server struct {
 	kdf      KDFParams
 	hostname string // lowercase
 
-	cert       atomic.Pointer[certificate] // the served certificate (tls.go)
+	cert       atomic.Pointer[certificate] // the self-signed or own certificate (tls.go)
 	certMu     sync.Mutex                  // serialises renewals
+	acme       *acmeRunner                 // Let's Encrypt (acme.go)
 	tlsConfig  *tls.Config
 	pages      map[string]*template.Template // by template file name (render.go)
 	standalone *template.Template            // host_refused.html
@@ -202,11 +216,13 @@ func New(cfg Config) (*Server, error) {
 	if err := s.loadCertificate(); err != nil {
 		return nil, err
 	}
+	// New never contacts a certificate authority: Run starts the Let's
+	// Encrypt obtainer once the listener accepts connections.
+	s.acme = newACMERunner(s)
 	s.tlsConfig = &tls.Config{
-		MinVersion: tls.VersionTLS12,
-		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
-			return &s.cert.Load().pair, nil
-		},
+		MinVersion:         tls.VersionTLS12,
+		GetCertificate:     s.getCertificate,
+		GetConfigForClient: s.getConfigForClient,
 	}
 	if s.admin.Admin().PasswordHash == "" {
 		tok, err := newSetupToken()
@@ -276,6 +292,17 @@ func (s *Server) Run(ctx context.Context) error {
 	pl := newProtoListener(ln, s)
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ServeTLS(pl, "", "") }()
+
+	// The Let's Encrypt obtainer starts once the listener accepts
+	// connections (the TLS-ALPN-01 challenge needs it); it does nothing
+	// while the setting is off.
+	acmeCtx, stopACME := context.WithCancel(ctx)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		s.acme.loop(acmeCtx)
+	}()
+	defer stopACME()
 
 	select {
 	case <-ctx.Done():
@@ -354,6 +381,7 @@ func (s *Server) Info() Info {
 		CertSelfSigned: c.selfSigned,
 		Sessions:       s.sessions.signedIn(),
 		AllowedHosts:   s.allowList(),
+		ACME:           s.acme.status(),
 	}
 	if len(addrs) > 0 {
 		in.URLs = s.urls(addrs[0])

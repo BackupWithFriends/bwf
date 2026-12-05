@@ -104,6 +104,13 @@ Commands:
   web password                       set a new admin password (read from
                                      standard input); signs every session out
   web logout-all                     sign every web session out
+  web acme NAME [--email A] [--challenge tls-alpn-01|http-01]
+           [--directory URL] --accept-terms
+                                     get a browser-trusted certificate from
+                                     Let's Encrypt for this box's public DNS
+                                     name (forward public port 443, or 80 with
+                                     http-01, to the web UI's port)
+  web acme off                       stop using Let's Encrypt
   diagnose [--json]                  check the rendezvous and this box's network,
                                      explain partners that are not connected,
                                      and list recent connection events
