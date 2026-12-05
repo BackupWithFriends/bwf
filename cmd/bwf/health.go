@@ -366,7 +366,11 @@ func (c *cli) alerts(g globals, args []string) error {
 			if a.Repository != "" {
 				cond += " (" + a.Repository + ")"
 			}
-			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\n", a.Partner, cond, formatTime(a.Since), a.Message)
+			who := a.Partner
+			if a.PartnerID == "" {
+				who = "(this box)" // a backup set's own alert
+			}
+			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\n", who, cond, formatTime(a.Since), a.Message)
 		}
 		tw.Flush()
 	}

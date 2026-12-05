@@ -58,11 +58,26 @@ Commands:
                                      replace their lists
   set delete REF [--json]            remove a set's definition (no data is
                                      deleted, here or on friends' boxes)
+  set run REF [--json]               back the set up now
+  snapshots SET [--from local|FRIEND] [--json]
+                                     the set's snapshots, here or on a friend
+  restore SET [--from local|FRIEND] [--snapshot ID] --target DIR
+          [--include PATH]... [--wait] [--json]
+                                     restore a snapshot (default the latest)
+                                     into a new or empty directory; from a
+                                     friend it reads their copy, read-only
   recovery [status] [--json]         the household key and its recovery sheet
   recovery init                      create the household key, print the sheet
   recovery show [--json]             print the recovery sheet
   recovery confirm [--json]          type 4 words from the sheet (read from
                                      standard input) to confirm you saved it
+  recovery import [--json]           bring the household key back from the
+                                     sheet's 42 words (standard input)
+  recovery remote-sets [--json]      backup sets of this box that friends
+                                     hold and this box no longer knows
+  recovery adopt FRIEND SET_ID       bring such a set's definition back
+  recovery password SET_ID           print a set's restic password from the
+                                     sheet (standard input); needs no bwfd
   diagnose [--json]                  check the rendezvous and this box's network,
                                      explain partners that are not connected,
                                      and list recent connection events
@@ -265,6 +280,10 @@ func (c *cli) dispatch(args []string) error {
 		return c.set(g, rest)
 	case "recovery":
 		return c.recovery(g, rest)
+	case "snapshots":
+		return c.snapshots(g, rest)
+	case "restore":
+		return c.restore(g, rest)
 	case "version":
 		fmt.Fprintln(c.out, version.Software())
 		return nil
@@ -312,8 +331,21 @@ func (c *cli) status(g globals, args []string) error {
 	fmt.Fprintf(c.out, "  software        %s\n", b.Software)
 	fmt.Fprintln(c.out)
 	fmt.Fprintln(c.out, setsLine(s.Sets))
+	for _, set := range s.Sets {
+		fmt.Fprintf(c.out, "  %s (%s): %s\n", set.Label, shortRef(set), runLine(set))
+		for _, d := range set.Destinations {
+			fmt.Fprintf(c.out, "    copy on %s: %s\n", d.Partner, mirrorLine(d.Mirror))
+		}
+	}
 	if s.Recovery.Warning != "" {
 		fmt.Fprintln(c.out, "warning: "+s.Recovery.Warning)
+	}
+	for _, w := range s.Warnings {
+		if w.Code == localapi.WarnMirrorsGrow {
+			fmt.Fprintln(c.out, "note: "+w.Message)
+		} else {
+			fmt.Fprintln(c.out, "warning: "+w.Message)
+		}
 	}
 
 	fmt.Fprintln(c.out)

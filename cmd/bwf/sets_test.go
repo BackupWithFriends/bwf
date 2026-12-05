@@ -249,10 +249,10 @@ func TestSheetPlaceAgrees(t *testing.T) {
 	}
 }
 
-// TestCLIImports: the bwf binary links no internal package but localapi
-// and version (contracts §19 import rules): it never handles the
-// household key or the sheet's encoding, only words the daemon returns.
-// (S2's offline "bwf recovery password" will add internal/household.)
+// TestCLIImports: the bwf binary links no internal package but localapi,
+// version and, since M5b slice 2's offline "bwf recovery password",
+// household with what it imports (contracts §19 import rules, §19.17
+// item 24).
 func TestCLIImports(t *testing.T) {
 	gobin, err := exec.LookPath("go")
 	if err != nil {
@@ -262,10 +262,18 @@ func TestCLIImports(t *testing.T) {
 	if err != nil {
 		t.Fatalf("go list: %v", err)
 	}
+	// M5b slice 2: the offline `bwf recovery password` derives a set's
+	// password from the sheet, so household (and what it needs: state for
+	// SecretString, which brings pairing, tunnel and echo) is linked too.
 	allowed := map[string]bool{
-		"github.com/bwf/bwf/cmd/bwf":           true,
-		"github.com/bwf/bwf/internal/localapi": true,
-		"github.com/bwf/bwf/internal/version":  true,
+		"github.com/bwf/bwf/cmd/bwf":            true,
+		"github.com/bwf/bwf/internal/localapi":  true,
+		"github.com/bwf/bwf/internal/version":   true,
+		"github.com/bwf/bwf/internal/household": true,
+		"github.com/bwf/bwf/internal/state":     true,
+		"github.com/bwf/bwf/internal/pairing":   true,
+		"github.com/bwf/bwf/internal/tunnel":    true,
+		"github.com/bwf/bwf/internal/echo":      true,
 	}
 	for _, p := range strings.Fields(string(out)) {
 		if strings.HasPrefix(p, "github.com/bwf/bwf/") && !allowed[p] {

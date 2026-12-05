@@ -1,0 +1,332 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/bwf/bwf/internal/household"
+	"github.com/bwf/bwf/internal/localapi"
+)
+
+// Commands of M5b slice 2 (contracts §19.9 to §19.12): running a set,
+// snapshots, restore and household recovery.
+
+// setRun is `bwf set run REF`: a backup of the set now.
+func (c *cli) setRun(g globals, args []string) error {
+	fs := c.newFlagSet("set run", &g)
+	asJSON := fs.Bool("json", false, "print JSON")
+	pos, err := parseArgs(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 {
+		return usagef("usage: bwf set run REF")
+	}
+	if err := c.connect(g); err != nil {
+		return err
+	}
+	cx, cancel := ctx()
+	defer cancel()
+	s, err := c.api.RunSet(cx, pos[0])
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		return printJSON(c.out, s)
+	}
+	fmt.Fprintf(c.out, "Backup of %q started. Follow it with: bwf set show %s\n", s.Label, shortRef(s))
+	return nil
+}
+
+// snapshots is `bwf snapshots SET [--from local|FRIEND] [--json]`.
+func (c *cli) snapshots(g globals, args []string) error {
+	fs := c.newFlagSet("snapshots", &g)
+	asJSON := fs.Bool("json", false, "print JSON")
+	from := fs.String("from", "local", `"local" or a friend`)
+	pos, err := parseArgs(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 {
+		return usagef("usage: bwf snapshots SET [--from local|FRIEND] [--json]")
+	}
+	if err := c.connect(g); err != nil {
+		return err
+	}
+	cx, cancel := ctx()
+	defer cancel()
+	l, err := c.api.Snapshots(cx, pos[0], *from)
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		return printJSON(c.out, l)
+	}
+	if len(l.Snapshots) == 0 {
+		fmt.Fprintf(c.out, "No snapshots (%s).\n", l.From)
+		return nil
+	}
+	fmt.Fprintf(c.out, "Snapshots (%s):\n", l.From)
+	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "  ID\tTIME\tLABEL\tPATHS")
+	for _, s := range l.Snapshots {
+		id := s.ID
+		if len(id) > 8 {
+			id = id[:8]
+		}
+		fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\n", id, formatTime(s.Time), s.TagsLabel, strings.Join(s.Paths, ", "))
+	}
+	return tw.Flush()
+}
+
+// restore is `bwf restore SET [--from local|FRIEND] [--snapshot ID]
+// --target DIR [--include PATH]... [--wait] [--json]`.
+func (c *cli) restore(g globals, args []string) error {
+	fs := c.newFlagSet("restore", &g)
+	asJSON := fs.Bool("json", false, "print JSON")
+	from := fs.String("from", "local", `"local" or a friend`)
+	snapshot := fs.String("snapshot", "latest", `"latest" or a snapshot ID`)
+	target := fs.String("target", "", "an absolute directory that does not exist or is empty")
+	wait := fs.Bool("wait", false, "wait until the restore has ended")
+	var includes listFlag
+	fs.Var(&includes, "include", "restore only this path (repeatable)")
+	pos, err := parseArgs(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 || *target == "" {
+		return usagef("usage: bwf restore SET [--from local|FRIEND] [--snapshot ID] --target DIR [--include PATH]... [--wait]")
+	}
+	if err := c.connect(g); err != nil {
+		return err
+	}
+	cx, cancel := ctx()
+	job, err := c.api.Restore(cx, pos[0], localapi.RestoreRequest{From: *from, Snapshot: *snapshot, Target: *target, Include: includes})
+	cancel()
+	if err != nil {
+		return err
+	}
+	if !*wait {
+		if *asJSON {
+			return printJSON(c.out, job)
+		}
+		fmt.Fprintf(c.out, "Restore %s started from %s into %s.\n", job.ID, job.From, job.Target)
+		return nil
+	}
+	for job.State == localapi.RestoreRunning {
+		time.Sleep(pollInterval / 4)
+		cx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		job, err = c.api.RestoreStatus(cx, job.ID)
+		cancel()
+		if err != nil {
+			return err
+		}
+	}
+	if *asJSON {
+		if err := printJSON(c.out, job); err != nil {
+			return err
+		}
+	}
+	if job.State == localapi.RestoreFailed {
+		return errors.New("the restore failed: " + job.Error)
+	}
+	if !*asJSON {
+		fmt.Fprintf(c.out, "Restored %d files (%s) from %s into %s.\n", job.Files, localapi.FormatQuota(uint64(max(job.Bytes, 0))), job.From, job.Target)
+	}
+	return nil
+}
+
+// readWords reads whitespace-separated words from r (the recovery
+// sheet). A row number such as "1." or "3:" at the start of a line is
+// skipped, so a sheet typed as printed works too.
+func readWords(r io.Reader) ([]string, error) {
+	var words []string
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 64<<10), 64<<10)
+	for sc.Scan() {
+		for _, w := range strings.Fields(sc.Text()) {
+			if strings.Trim(w, "0123456789.:)") == "" {
+				continue
+			}
+			words = append(words, w)
+		}
+	}
+	return words, sc.Err()
+}
+
+// recoveryImport is `bwf recovery import` (42 words on standard input).
+func (c *cli) recoveryImport(cx context.Context, asJSON bool) error {
+	words, err := readWords(c.stdin)
+	if err != nil {
+		return err
+	}
+	rs, err := c.api.RecoveryImport(cx, words)
+	if err != nil {
+		return err
+	}
+	if asJSON {
+		return printJSON(c.out, rs)
+	}
+	fmt.Fprintln(c.out, "The household key was imported; the recovery sheet counts as confirmed.")
+	if rs.Notice != "" {
+		fmt.Fprintln(c.out, "note: "+rs.Notice)
+	}
+	fmt.Fprintln(c.out, "Next: bwf recovery remote-sets, then bwf recovery adopt FRIEND SET_ID.")
+	return nil
+}
+
+// recoveryRemoteSets is `bwf recovery remote-sets`.
+func (c *cli) recoveryRemoteSets(cx context.Context, asJSON bool) error {
+	rs, err := c.api.RecoveryRemoteSets(cx)
+	if err != nil {
+		return err
+	}
+	if asJSON {
+		return printJSON(c.out, rs)
+	}
+	if len(rs.Partners) == 0 {
+		fmt.Fprintln(c.out, "No partners.")
+		return nil
+	}
+	for _, p := range rs.Partners {
+		fmt.Fprintf(c.out, "%s:\n", p.Partner)
+		if p.Error != "" {
+			fmt.Fprintf(c.out, "  %s\n", p.Error)
+		}
+		if len(p.Sets) == 0 && p.Error == "" {
+			fmt.Fprintln(c.out, "  no backup sets of this box that it does not know")
+			continue
+		}
+		tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
+		for _, s := range p.Sets {
+			if s.Error != "" {
+				fmt.Fprintf(tw, "  %s\t%s\n", s.ID, s.Error)
+				continue
+			}
+			fmt.Fprintf(tw, "  %s\t%s\tnewest snapshot %s\t%d snapshots\n", s.ID, s.Label, formatTime(s.NewestSnapshotAt), s.Snapshots)
+		}
+		tw.Flush()
+	}
+	return nil
+}
+
+// recoveryAdopt is `bwf recovery adopt FRIEND SET_ID`.
+func (c *cli) recoveryAdopt(cx context.Context, friend, setID string, asJSON bool) error {
+	s, err := c.api.RecoveryAdopt(cx, friend, setID)
+	if err != nil {
+		return err
+	}
+	if asJSON {
+		return printJSON(c.out, s)
+	}
+	fmt.Fprintf(c.out, "Backup set %q is back (paused). Restore it with: bwf restore %s --from %s --target DIR\n", s.Label, shortRef(s), friend)
+	fmt.Fprintf(c.out, "Its sources were taken from the newest snapshot: %s\n", strings.Join(s.Sources, ", "))
+	return nil
+}
+
+// recoveryPassword is the offline `bwf recovery password SET_ID`: it reads
+// the sheet from standard input and prints that set's restic password,
+// for restoring with plain restic from a copy of a friend's directory.
+// It needs no bwfd.
+func (c *cli) recoveryPassword(setID string) error {
+	if !household.ValidSetID(setID) {
+		return usagef("SET_ID must be the set's 32 hex characters")
+	}
+	words, err := readWords(c.stdin)
+	if err != nil {
+		return err
+	}
+	key, miscopied, err := household.ParseSheet(words)
+	if err != nil {
+		var se *household.SheetError
+		if !errors.As(err, &se) || !se.FinalMismatch || key.IsZero() {
+			return err
+		}
+		fmt.Fprintf(c.errw, "warning: %v. The password below may be wrong; restic will refuse it if so.\n", err)
+	}
+	if len(miscopied) > 0 {
+		fmt.Fprintf(c.errw, "note: the check words at positions %v of your sheet were copied wrong; the key is right.\n", miscopied)
+	}
+	pw, err := household.SetPassword(key, setID)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(c.errw, "The restic password of backup set %s (keep it secret; give it to restic on standard input):\n", setID)
+	fmt.Fprintln(c.out, pw.Reveal())
+	return nil
+}
+
+// runLine is one line about a set's backup state.
+func runLine(s localapi.Set) string {
+	r := s.Run
+	var parts []string
+	switch r.State {
+	case localapi.RunRunning:
+		op := r.Operation
+		if op == "" {
+			op = "backup"
+		}
+		parts = append(parts, "running ("+op+")")
+	default:
+		parts = append(parts, r.State)
+	}
+	if r.LastSuccessAt.IsZero() {
+		parts = append(parts, "no successful backup yet")
+	} else {
+		parts = append(parts, "last success "+formatTime(r.LastSuccessAt))
+	}
+	parts = append(parts, fmt.Sprintf("%d snapshots", r.Snapshots))
+	return strings.Join(parts, ", ")
+}
+
+// mirrorLine is one line about a set's copy on a friend.
+func mirrorLine(m localapi.MirrorState) string {
+	parts := []string{m.State}
+	if !m.LastCompleteAt.IsZero() {
+		parts = append(parts, "complete "+formatTime(m.LastCompleteAt))
+	}
+	if m.FilesBehind > 0 {
+		parts = append(parts, fmt.Sprintf("%d files (%s) behind", m.FilesBehind, localapi.FormatQuota(uint64(max(m.BytesBehind, 0)))))
+	}
+	if m.LastError != "" {
+		parts = append(parts, m.LastError)
+	}
+	return strings.Join(parts, ", ")
+}
+
+// printRun prints the run part of `bwf set show`.
+func (c *cli) printRun(s localapi.Set) {
+	r := s.Run
+	fmt.Fprintf(c.out, "  backup             %s\n", r.State)
+	if r.Operation != "" {
+		fmt.Fprintf(c.out, "  running            %s\n", r.Operation)
+	}
+	fmt.Fprintf(c.out, "  last run           %s\n", formatTime(r.LastRunAt))
+	fmt.Fprintf(c.out, "  last success       %s\n", formatTime(r.LastSuccessAt))
+	if !r.NextRunAt.IsZero() {
+		fmt.Fprintf(c.out, "  next run           %s\n", formatTime(r.NextRunAt))
+	}
+	fmt.Fprintf(c.out, "  snapshots          %d (%s on disk)\n", r.Snapshots, localapi.FormatQuota(r.SizeBytes))
+	if r.LastError != "" {
+		fmt.Fprintf(c.out, "  last error         %s\n", r.LastError)
+	}
+	if r.Warning != "" {
+		fmt.Fprintf(c.out, "  warning            %s\n", r.Warning)
+	}
+	for _, w := range s.Warnings {
+		if w.Code == localapi.WarnResticUnavailable {
+			continue // shown as the last error
+		}
+		prefix := "warning"
+		if w.Code == localapi.WarnMirrorsGrow {
+			prefix = "note"
+		}
+		fmt.Fprintf(c.out, "  %s: %s\n", prefix, w.Message)
+	}
+}

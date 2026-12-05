@@ -173,7 +173,7 @@ func ptrTo[T any](v T) *T { return &v }
 // set runs "bwf set ...".
 func (c *cli) set(g globals, args []string) error {
 	if len(args) == 0 {
-		return usagef("usage: bwf set create|list|show|edit|delete ...")
+		return usagef("usage: bwf set create|list|show|edit|delete|run ...")
 	}
 	sub, rest := args[0], args[1:]
 	switch sub {
@@ -187,8 +187,10 @@ func (c *cli) set(g globals, args []string) error {
 		return c.setEdit(g, rest)
 	case "delete", "rm":
 		return c.setDelete(g, rest)
+	case "run":
+		return c.setRun(g, rest)
 	}
-	return usagef("unknown set command %q; use create, list, show, edit or delete", sub)
+	return usagef("unknown set command %q; use create, list, show, edit, delete or run", sub)
 }
 
 func (c *cli) setCreate(g globals, args []string) error {
@@ -398,7 +400,7 @@ func (c *cli) printSet(s localapi.Set) {
 	}
 	fmt.Fprintf(c.out, "  goes to            %s\n", goesToText(s))
 	for _, d := range s.Destinations {
-		fmt.Fprintf(c.out, "    %-16s since %s\n", d.Partner, formatTime(d.AddedAt))
+		fmt.Fprintf(c.out, "    %-16s since %s; copy: %s\n", d.Partner, formatTime(d.AddedAt), mirrorLine(d.Mirror))
 	}
 	fmt.Fprintf(c.out, "  schedule           %s\n", scheduleText(s.Schedule))
 	r := s.Retention
@@ -406,6 +408,7 @@ func (c *cli) printSet(s localapi.Set) {
 	fmt.Fprintf(c.out, "  paused             %s\n", yesNo(s.Paused))
 	fmt.Fprintf(c.out, "  created            %s\n", formatTime(s.CreatedAt))
 	fmt.Fprintf(c.out, "  local repository   %s\n", s.LocalRepo)
+	c.printRun(s)
 }
 
 // shortRef is how messages name a set for a later command.
@@ -477,13 +480,20 @@ func (c *cli) recovery(g globals, args []string) error {
 	if err != nil {
 		return err
 	}
-	if len(pos) > 0 {
+	want := map[string]int{"status": 0, "init": 0, "show": 0, "confirm": 0, "import": 0, "remote-sets": 0, "adopt": 2, "password": 1}
+	n, ok := want[sub]
+	switch {
+	case !ok:
+		return usagef("unknown recovery command %q; use status, init, show, confirm, import, remote-sets, adopt or password", sub)
+	case sub == "adopt" && len(pos) != 2:
+		return usagef("usage: bwf recovery adopt FRIEND SET_ID")
+	case sub == "password" && len(pos) != 1:
+		return usagef("usage: bwf recovery password SET_ID (the sheet's 42 words on standard input)")
+	case len(pos) != n:
 		return usagef("recovery %s takes no arguments", sub)
 	}
-	switch sub {
-	case "status", "init", "show", "confirm":
-	default:
-		return usagef("unknown recovery command %q; use status, init, show or confirm", sub)
+	if sub == "password" {
+		return c.recoveryPassword(pos[0]) // offline: no bwfd
 	}
 	if err := c.connect(g); err != nil {
 		return err
@@ -491,6 +501,12 @@ func (c *cli) recovery(g globals, args []string) error {
 	cx, cancel := ctx()
 	defer cancel()
 	switch sub {
+	case "import":
+		return c.recoveryImport(cx, *asJSON)
+	case "remote-sets":
+		return c.recoveryRemoteSets(cx, *asJSON)
+	case "adopt":
+		return c.recoveryAdopt(cx, pos[0], pos[1], *asJSON)
 	case "status":
 		rs, err := c.api.Recovery(cx)
 		if err != nil {
