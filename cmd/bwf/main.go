@@ -44,6 +44,25 @@ Commands:
            [--forwarder-bind IP] [--rendezvous ADDR] [--udp-port N]
            [alert flags, see below] [--test-alert]
   alerts [--json]                    active alerts and alert delivery
+  set create --label L --source P [--source P]... [--exclude PAT]...
+             [--to FRIEND]... [--all-friends] [--every D] [--at HH:MM]
+             [--jitter D] [--keep-daily N] [--keep-weekly N]
+             [--keep-monthly N] [--keep-yearly N] [--paused] [--json]
+                                     define a backup set (what to back up, to
+                                     which friends, when, how long to keep)
+  set list [--json]                  the backup sets
+  set show REF [--json]              one set (REF: label, ID or ID prefix)
+  set edit REF [flags of create] [--no-excludes] [--home-only]
+           [--all-friends=false] [--pause] [--resume] [--json]
+                                     change a set; --source, --exclude and --to
+                                     replace their lists
+  set delete REF [--json]            remove a set's definition (no data is
+                                     deleted, here or on friends' boxes)
+  recovery [status] [--json]         the household key and its recovery sheet
+  recovery init                      create the household key, print the sheet
+  recovery show [--json]             print the recovery sheet
+  recovery confirm [--json]          type 4 words from the sheet (read from
+                                     standard input) to confirm you saved it
   diagnose [--json]                  check the rendezvous and this box's network,
                                      explain partners that are not connected,
                                      and list recent connection events
@@ -242,6 +261,10 @@ func (c *cli) dispatch(args []string) error {
 		return c.diagnose(g, rest)
 	case "alerts":
 		return c.alerts(g, rest)
+	case "set", "sets":
+		return c.set(g, rest)
+	case "recovery":
+		return c.recovery(g, rest)
 	case "version":
 		fmt.Fprintln(c.out, version.Software())
 		return nil
@@ -287,6 +310,11 @@ func (c *cli) status(g globals, args []string) error {
 	fmt.Fprintf(c.out, "  UDP port        %d\n", b.UDPPort)
 	fmt.Fprintf(c.out, "  rendezvous      %s (%s)\n", b.Rendezvous, b.RendezvousSource)
 	fmt.Fprintf(c.out, "  software        %s\n", b.Software)
+	fmt.Fprintln(c.out)
+	fmt.Fprintln(c.out, setsLine(s.Sets))
+	if s.Recovery.Warning != "" {
+		fmt.Fprintln(c.out, "warning: "+s.Recovery.Warning)
+	}
 
 	fmt.Fprintln(c.out)
 	if len(s.Partners) == 0 {

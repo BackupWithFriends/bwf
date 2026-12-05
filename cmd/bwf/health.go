@@ -60,7 +60,26 @@ func (c *cli) printDataView(title string, v localapi.DataView, mine bool) {
 		fmt.Fprintf(c.out, "  problem              %s\n", v.Error)
 	}
 	for _, r := range v.Repositories {
-		fmt.Fprintf(c.out, "  repository %s\n", r.ID)
+		switch {
+		case r.ID == "default":
+			fmt.Fprintf(c.out, "  repository default\n")
+		case mine && r.Label != "":
+			fmt.Fprintf(c.out, "  backup set %q (%s)\n", r.Label, r.ID)
+		case mine:
+			fmt.Fprintf(c.out, "  backup set %s (deleted on this box)\n", r.ID)
+		default:
+			fmt.Fprintf(c.out, "  backup set %s\n", r.ID)
+		}
+		if r.Missing {
+			fmt.Fprintln(c.out, "    not there yet")
+			continue
+		}
+		if r.Orphan {
+			fmt.Fprintln(c.out, "    no longer sent there (its data stays, and counts against the quota)")
+		}
+		if r.RepoURL != "" && r.ID != "default" {
+			fmt.Fprintf(c.out, "    restic URL         %s\n", r.RepoURL)
+		}
 		fmt.Fprintf(c.out, "    used               %s of %s\n", localapi.FormatQuota(r.UsedBytes), localapi.FormatQuota(r.QuotaBytes))
 		fmt.Fprintf(c.out, "    files              %d of %d\n", r.Files, r.MaxFiles)
 		fmt.Fprintf(c.out, "    initialised        %s\n", yesNo(r.Initialized))
