@@ -76,6 +76,8 @@ type BackupSet struct {
 	Retention       Retention
 	CreatedAt       time.Time
 	Paused          bool
+	// Run is the runner's and the mirror's record (slice 2, runs.go).
+	Run SetRun
 }
 
 // SetDestination is one friend a set goes to.
@@ -153,6 +155,8 @@ func (s *State) RemovePairing(id string) bool {
 	for j := range s.Sets {
 		s.Sets[j].Destinations = slices.DeleteFunc(s.Sets[j].Destinations,
 			func(d SetDestination) bool { return d.PairingID == id })
+		s.Sets[j].Run.Mirrors = slices.DeleteFunc(s.Sets[j].Run.Mirrors,
+			func(m SetMirror) bool { return m.PairingID == id })
 	}
 	return true
 }
@@ -388,6 +392,9 @@ func (s *State) validateSets(pairingIDs map[string]bool) error {
 		if b.CreatedAt.IsZero() {
 			return fail("created_at is not set")
 		}
+		if err := b.Run.validate(pairingIDs); err != nil {
+			return fail("%v", err)
+		}
 	}
 	// The per-friend cap: a friend's box stores at most MaxSetsPerPartner
 	// sets of ours. The all_friends sets alone must fit, so that a new
@@ -410,6 +417,7 @@ func cloneSets(sets []BackupSet) []BackupSet {
 		out[i].Sources = slices.Clone(out[i].Sources)
 		out[i].Excludes = slices.Clone(out[i].Excludes)
 		out[i].Destinations = slices.Clone(out[i].Destinations)
+		out[i].Run = cloneRun(out[i].Run)
 	}
 	return out
 }

@@ -48,6 +48,7 @@ type diskSet struct {
 	Retention       diskRetention        `json:"retention"`
 	CreatedAt       string               `json:"created_at"`
 	Paused          bool                 `json:"paused"`
+	Run             *diskSetRun          `json:"run,omitempty"` // slice 2
 }
 
 type diskSetDestination struct {
@@ -100,6 +101,7 @@ type diskHealth struct {
 	LastSeenAt      string            `json:"last_seen_at,omitempty"`
 	InitializedSeen []string          `json:"initialized_seen"`
 	ActiveAlerts    []diskActiveAlert `json:"active_alerts"`
+	Scrub           []diskScrubRecord `json:"scrub,omitempty"` // schema v3, slice 2
 }
 
 type diskActiveAlert struct {
@@ -420,6 +422,7 @@ func encodeSet(b BackupSet) diskSet {
 		},
 		CreatedAt: formatTime(b.CreatedAt),
 		Paused:    b.Paused,
+		Run:       encodeRun(b.Run),
 	}
 	for _, dst := range b.Destinations {
 		d.Destinations = append(d.Destinations, diskSetDestination{PairingID: dst.PairingID, AddedAt: formatTime(dst.AddedAt)})
@@ -457,6 +460,9 @@ func decodeSet(d diskSet) (BackupSet, error) {
 	}
 	if b.CreatedAt, err = parseTime(d.CreatedAt); err != nil {
 		return BackupSet{}, fmt.Errorf("created_at: %w", err)
+	}
+	if b.Run, err = decodeRun(d.Run); err != nil {
+		return BackupSet{}, err
 	}
 	for i, dd := range d.Destinations {
 		dst := SetDestination{PairingID: dd.PairingID}
@@ -515,7 +521,7 @@ func decodeSettings(d diskSettings) Settings {
 }
 
 func encodeHealth(h Health) diskHealth {
-	d := diskHealth{InitializedSeen: nonNil(h.InitializedSeen), ActiveAlerts: []diskActiveAlert{}}
+	d := diskHealth{InitializedSeen: nonNil(h.InitializedSeen), ActiveAlerts: []diskActiveAlert{}, Scrub: encodeScrub(h.Scrub)}
 	if !h.LastSeenAt.IsZero() {
 		d.LastSeenAt = formatTime(h.LastSeenAt)
 	}
@@ -545,6 +551,9 @@ func decodeHealth(d diskHealth) (Health, error) {
 			return Health{}, fmt.Errorf("active alert %d: since: %w", i, err)
 		}
 		h.ActiveAlerts = append(h.ActiveAlerts, a)
+	}
+	if h.Scrub, err = decodeScrub(d.Scrub); err != nil {
+		return Health{}, err
 	}
 	return h, nil
 }

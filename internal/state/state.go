@@ -119,6 +119,9 @@ type Health struct {
 	InitializedSeen []string
 	// ActiveAlerts are the alert conditions currently on.
 	ActiveAlerts []ActiveAlert
+	// Scrub holds the last scrub pass over the partner's area on this box,
+	// one record per repository (slice 2, runs.go).
+	Scrub []ScrubRecord
 }
 
 // ActiveAlert is one alert condition that is on.
@@ -212,6 +215,7 @@ func (s *State) Clone() *State {
 		h := &c.Pairings[i].Health
 		h.InitializedSeen = slices.Clone(h.InitializedSeen)
 		h.ActiveAlerts = slices.Clone(h.ActiveAlerts)
+		h.Scrub = slices.Clone(h.Scrub)
 	}
 	c.PendingInvites = slices.Clone(s.PendingInvites)
 	for i := range c.PendingInvites {
@@ -433,5 +437,5 @@ func (h Health) validate() error {
 		}
 		seen[k] = true
 	}
-	return nil
+	return validateScrub(h.Scrub)
 }
