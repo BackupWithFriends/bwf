@@ -348,3 +348,21 @@ func TestLocalOnlyConfirmAndFormerCopies(t *testing.T) {
 		t.Error("the restore form does not offer the friend that still holds a copy")
 	}
 }
+
+// On a phone the recovery sheet stays a table, and each row's check word
+// is labelled for screen readers.
+func TestSheetCheckWordLabelled(t *testing.T) {
+	css := mustRead(t, "static/style.css")
+	narrow := css[strings.Index(css, "@media (max-width: 40rem)"):]
+	narrow = narrow[:strings.Index(narrow, "@media print")]
+	if !strings.Contains(narrow, "table.words { display: table") || !strings.Contains(narrow, "table.words th, table.words td { display: table-cell") {
+		t.Error("the sheet's table turns into blocks on a narrow screen")
+	}
+	e := newEnv(t, envOpts{})
+	b := e.browser()
+	e.login(b)
+	p := b.Submit(b.Get("/recovery"), "sheet-form", url.Values{"password": {testPassword}})
+	if strings.Count(p.Body, `<span class="vh">check word: </span>`) != 8 {
+		t.Error("the rows' check words are not labelled")
+	}
+}

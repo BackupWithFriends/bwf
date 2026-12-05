@@ -11,7 +11,7 @@
 <table class="words">
 <thead><tr><th scope="col">Row</th><th scope="col" colspan="4">Key words</th><th scope="col">Check</th></tr></thead>
 <tbody>
-{{range .Rows}}<tr><th scope="row">{{.N}}</th>{{range .Key}}<td><span class="num">{{.KeyPos}}</span> <span class="word" data-sheet-pos="{{.SheetPos}}" data-key-pos="{{.KeyPos}}">{{.Word}}</span></td>{{end}}<td><span class="word" data-sheet-pos="{{.Check.SheetPos}}">{{.Check.Word}}</span></td></tr>
+{{range .Rows}}<tr><th scope="row">{{.N}}</th>{{range .Key}}<td><span class="num">{{.KeyPos}}</span> <span class="word" data-sheet-pos="{{.SheetPos}}" data-key-pos="{{.KeyPos}}">{{.Word}}</span></td>{{end}}<td><span class="vh">check word: </span><span class="word" data-sheet-pos="{{.Check.SheetPos}}">{{.Check.Word}}</span></td></tr>
 {{end}}
 <tr><th scope="row">Check</th><td colspan="5">{{range .Final}}<span class="word" data-sheet-pos="{{.SheetPos}}">{{.Word}}</span> {{end}}</td></tr>
 </tbody>

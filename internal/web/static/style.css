@@ -95,6 +95,13 @@ footer { margin-top: 2rem; border-top: 1px solid var(--line); color: var(--muted
   td, th { border: none; padding: .15rem 0; }
   td[data-label]::before { content: attr(data-label) ": "; font-weight: 600; }
   dl { grid-template-columns: 1fr; }
+  /* The recovery sheet keeps its table on a phone: as blocks, a row's
+     check word would read like a fifth key word. */
+  table.words { display: table; font-size: .85em; }
+  table.words thead { display: table-header-group; position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
+  table.words tbody { display: table-row-group; }
+  table.words tr { display: table-row; border: none; margin: 0; padding: 0; }
+  table.words th, table.words td { display: table-cell; padding: .15rem .25rem; }
   table.words td::before { content: none; }
 }
 @media print {
