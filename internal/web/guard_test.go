@@ -122,6 +122,14 @@ func TestHostAllowList(t *testing.T) {
 	if resp := e.raw(b, "GET", "/login", nil, map[string]string{"Host": "backup.home.arpa:443"}); resp.StatusCode != 200 {
 		t.Errorf("configured name: %d", resp.StatusCode)
 	}
+	// Only exact names: a name that ends or starts with an allowed one is
+	// another name (a DNS-rebinding page may own it).
+	for _, host := range []string{"evilbackup.home.arpa", "x.backup.home.arpa", "evillocalhost", "eviltestbox",
+		"testbox.evil.example", "localhost.evil.example", "backup.home.arpa.evil.example"} {
+		if resp := e.raw(b, "GET", "/login", nil, map[string]string{"Host": host}); resp.StatusCode != 421 {
+			t.Errorf("Host %s: %d, want 421", host, resp.StatusCode)
+		}
+	}
 }
 
 func TestCrossOrigin(t *testing.T) {
