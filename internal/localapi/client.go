@@ -208,3 +208,76 @@ func (c *Client) TestAlert(ctx context.Context) (AlertTestResult, error) {
 	err := c.do(ctx, http.MethodPost, "/v1/alerts/test", struct{}{}, &out)
 	return out, err
 }
+
+// Sets calls GET /v1/sets.
+func (c *Client) Sets(ctx context.Context) (SetList, error) {
+	var out SetList
+	err := c.do(ctx, http.MethodGet, "/v1/sets", nil, &out)
+	return out, err
+}
+
+// CreateSet calls POST /v1/sets.
+func (c *Client) CreateSet(ctx context.Context, req SetRequest) (Set, error) {
+	var out Set
+	err := c.do(ctx, http.MethodPost, "/v1/sets", req, &out)
+	return out, err
+}
+
+// Set calls GET /v1/sets/{ref}: ref is a set id, a unique id prefix of at
+// least 4 hex characters, or a label.
+func (c *Client) Set(ctx context.Context, ref string) (Set, error) {
+	var out Set
+	err := c.do(ctx, http.MethodGet, "/v1/sets/"+url.PathEscape(ref), nil, &out)
+	return out, err
+}
+
+// UpdateSet calls PUT /v1/sets/{ref} with the non-nil fields of req.
+func (c *Client) UpdateSet(ctx context.Context, ref string, req SetRequest) (Set, error) {
+	var out Set
+	err := c.do(ctx, http.MethodPut, "/v1/sets/"+url.PathEscape(ref), req, &out)
+	return out, err
+}
+
+// DeleteSet calls DELETE /v1/sets/{ref}. It removes the definition only;
+// no data is deleted. It returns the definition removed.
+func (c *Client) DeleteSet(ctx context.Context, ref string) (Set, error) {
+	var out Set
+	err := c.do(ctx, http.MethodDelete, "/v1/sets/"+url.PathEscape(ref), nil, &out)
+	return out, err
+}
+
+// Recovery calls GET /v1/recovery.
+func (c *Client) Recovery(ctx context.Context) (RecoveryStatus, error) {
+	var out RecoveryStatus
+	err := c.do(ctx, http.MethodGet, "/v1/recovery", nil, &out)
+	return out, err
+}
+
+// RecoveryInit calls POST /v1/recovery/init: it creates the household key.
+func (c *Client) RecoveryInit(ctx context.Context) (RecoveryStatus, error) {
+	var out RecoveryStatus
+	err := c.do(ctx, http.MethodPost, "/v1/recovery/init", struct{}{}, &out)
+	return out, err
+}
+
+// RecoverySheet calls POST /v1/recovery/sheet. The answer contains the
+// household key as words: show it to the user and keep it nowhere else.
+func (c *Client) RecoverySheet(ctx context.Context) (RecoverySheet, error) {
+	var out RecoverySheet
+	err := c.do(ctx, http.MethodPost, "/v1/recovery/sheet", struct{}{}, &out)
+	return out, err
+}
+
+// RecoveryChallenge calls POST /v1/recovery/challenge.
+func (c *Client) RecoveryChallenge(ctx context.Context) (RecoveryChallenge, error) {
+	var out RecoveryChallenge
+	err := c.do(ctx, http.MethodPost, "/v1/recovery/challenge", struct{}{}, &out)
+	return out, err
+}
+
+// RecoveryConfirm calls POST /v1/recovery/confirm.
+func (c *Client) RecoveryConfirm(ctx context.Context, req RecoveryConfirmRequest) (RecoveryConfirmResult, error) {
+	var out RecoveryConfirmResult
+	err := c.do(ctx, http.MethodPost, "/v1/recovery/confirm", req, &out)
+	return out, err
+}

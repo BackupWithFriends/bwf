@@ -17,6 +17,10 @@ type Status struct {
 	Box            BoxStatus    `json:"box"`
 	Partners       []Partner    `json:"partners"`
 	PendingInvites []InviteInfo `json:"pending_invites"`
+	// Sets are this box's backup sets (contracts §19.4); never null.
+	Sets []Set `json:"sets"`
+	// Recovery is the household key's state, with the recovery warning.
+	Recovery RecoveryStatus `json:"recovery"`
 }
 
 // BoxStatus describes this box.
@@ -122,14 +126,23 @@ type Partner struct {
 }
 
 // DataView is one direction of a pairing's storage: a list of
-// repositories (today exactly one, id "default").
+// repositories ("default" and the backup sets, contracts §19.7).
 type DataView struct {
-	// QuotaBytes is the space for this direction: for my_data what the
-	// partner reports (or, before its first report, what it offered at
-	// pairing); for their_data what this box offers.
+	// QuotaBytes is the space for this direction, for all repositories
+	// together: for my_data what the partner reports (or, before its
+	// first report, what it offered at pairing); for their_data what this
+	// box offers.
 	QuotaBytes uint64 `json:"quota_bytes"`
-	// UsedBytes is the sum over the repositories.
+	// UsedBytes is the pairing's total usage in this direction (what the
+	// quota limits).
 	UsedBytes uint64 `json:"used_bytes"`
+	// Files and MaxFiles are the pairing's stored files and allowance.
+	Files    int64 `json:"files"`
+	MaxFiles int64 `json:"max_files"`
+	// MaxSets (my_data only) is how many backup sets the partner's box
+	// stores for this box, from its report; 0 for an older partner that
+	// stores none.
+	MaxSets int `json:"max_sets,omitempty"`
 	// Repositories is never null; my_data is empty until the partner's
 	// first report.
 	Repositories []RepoStatus `json:"repositories"`
@@ -144,11 +157,23 @@ type DataView struct {
 	Error string `json:"error,omitempty"`
 }
 
-// RepoStatus is one repository in a DataView (contracts §18.1, §18.4).
+// RepoStatus is one repository in a DataView (contracts §18.1, §18.4,
+// §19.7). UsedBytes and Files are this repository's own; QuotaBytes and
+// MaxFiles are the pairing's (the same in every entry).
 type RepoStatus struct {
 	ID string `json:"id"`
+	// Label (my_data only) is the label of this box's backup set with
+	// this id. It is local: the partner never knows it.
+	Label string `json:"label,omitempty"`
+	// Missing (my_data only): a set this box sends to the partner that
+	// the partner's report does not list yet.
+	Missing bool `json:"missing,omitempty"`
+	// Orphan (my_data only): a set the partner reports that is no longer
+	// sent there (deleted, or the partner removed from its destinations);
+	// its data stays there until deletion exists (M5b slice 3).
+	Orphan bool `json:"orphan,omitempty"`
 	// RepoURL (my_data only) is the restic URL through this box's
-	// forwarder, as Partner.RepoURL.
+	// forwarder, as Partner.RepoURL; for a set it ends in /sets/<id>/.
 	RepoURL          string     `json:"repo_url,omitempty"`
 	UsedBytes        uint64     `json:"used_bytes"`
 	QuotaBytes       uint64     `json:"quota_bytes"`
@@ -174,6 +199,9 @@ const (
 	// than a few minutes ahead of this box's clock (a wrong clock on one
 	// of the boxes); the "last backup too old" alert cannot be evaluated.
 	WarnSnapshotInFuture = "snapshot_in_future"
+	// WarnSetsUnsupported: this box sends backup sets to a partner whose
+	// bwf is too old to store them (its report has no max_sets).
+	WarnSetsUnsupported = "sets_unsupported"
 
 	SideMyData    = "my_data"
 	SideTheirData = "their_data"
@@ -375,3 +403,135 @@ const (
 	CodeUnknownAPI      = "unknown_api"
 	CodeInternal        = "internal"
 )
+
+// ---- Backup sets and the household key (contracts §19.4)
+
+// SetList is the answer to GET /v1/sets.
+type SetList struct {
+	Sets     []Set          `json:"sets"` // never null
+	Recovery RecoveryStatus `json:"recovery"`
+}
+
+// Set is one backup set. Labels are local: they appear in local answers,
+// logs and events (they are the user's own), never on the wire to a
+// friend.
+type Set struct {
+	ID         string   `json:"id"`
+	Label      string   `json:"label"`
+	Sources    []string `json:"sources"`
+	Excludes   []string `json:"excludes"` // never null
+	AllFriends bool     `json:"all_friends"`
+	// Destinations is the effective list: with all_friends, every
+	// pairing; never null.
+	Destinations []SetDestination `json:"destinations"`
+	Schedule     SetSchedule      `json:"schedule"`
+	Retention    SetRetention     `json:"retention"`
+	CreatedAt    time.Time        `json:"created_at"`
+	Paused       bool             `json:"paused"`
+	// LocalRepo is where the box keeps the set's restic repository,
+	// <data>/sets/<id>/repo; the runner (M5b slice 2) creates it.
+	LocalRepo string `json:"local_repo"`
+}
+
+// SetDestination is one friend a set goes to.
+type SetDestination struct {
+	PartnerID string `json:"partner_id"`
+	Partner   string `json:"partner"` // name (alias or display name)
+	// AddedAt is when the friend was added; with all_friends the later of
+	// when all_friends was turned on and when the pairing was made.
+	AddedAt time.Time `json:"added_at"`
+}
+
+// SetSchedule is when a set's backup runs.
+type SetSchedule struct {
+	IntervalS int64  `json:"interval_s"`
+	At        string `json:"at"` // HH:MM, local time
+	JitterS   int64  `json:"jitter_s"`
+}
+
+// SetRetention is a set's restic forget policy.
+type SetRetention struct {
+	KeepDaily   int `json:"keep_daily"`
+	KeepWeekly  int `json:"keep_weekly"`
+	KeepMonthly int `json:"keep_monthly"`
+	KeepYearly  int `json:"keep_yearly"`
+}
+
+// SetRequest is the body of POST /v1/sets (absent fields take their
+// defaults) and PUT /v1/sets/{ref} (absent fields are unchanged). Unknown
+// keys are refused.
+type SetRequest struct {
+	Label    *string   `json:"label,omitempty"`
+	Sources  *[]string `json:"sources,omitempty"`
+	Excludes *[]string `json:"excludes,omitempty"`
+	// Destinations are partner references (an ID, a unique ID prefix of
+	// at least 4 hex characters, an alias or a display name).
+	Destinations *[]string            `json:"destinations,omitempty"`
+	AllFriends   *bool                `json:"all_friends,omitempty"`
+	Schedule     *SetScheduleRequest  `json:"schedule,omitempty"`
+	Retention    *SetRetentionRequest `json:"retention,omitempty"`
+	Paused       *bool                `json:"paused,omitempty"`
+}
+
+// SetScheduleRequest is the schedule part of a SetRequest; each field is
+// optional.
+type SetScheduleRequest struct {
+	IntervalS *int64  `json:"interval_s,omitempty"`
+	At        *string `json:"at,omitempty"`
+	JitterS   *int64  `json:"jitter_s,omitempty"`
+}
+
+// SetRetentionRequest is the retention part of a SetRequest; each field
+// is optional.
+type SetRetentionRequest struct {
+	KeepDaily   *int `json:"keep_daily,omitempty"`
+	KeepWeekly  *int `json:"keep_weekly,omitempty"`
+	KeepMonthly *int `json:"keep_monthly,omitempty"`
+	KeepYearly  *int `json:"keep_yearly,omitempty"`
+}
+
+// RecoveryStatus is the household key's state (GET /v1/recovery).
+type RecoveryStatus struct {
+	Initialized  bool      `json:"initialized"` // a household key exists
+	CreatedAt    time.Time `json:"created_at,omitzero"`
+	SheetShownAt time.Time `json:"sheet_shown_at,omitzero"`
+	Confirmed    bool      `json:"confirmed"`
+	ConfirmedAt  time.Time `json:"confirmed_at,omitzero"`
+	// Warning is set while a backup set exists and the sheet is not
+	// confirmed.
+	Warning string `json:"warning,omitempty"`
+}
+
+// RecoverySheet is the answer to POST /v1/recovery/sheet, the only local
+// API answer that contains the household key (as words).
+type RecoverySheet struct {
+	Format     int        `json:"format"` // 1
+	Rows       [][]string `json:"rows"`   // 8 rows: 4 key words, then the row's check word
+	Final      []string   `json:"final"`  // 2 final check words
+	Box        string     `json:"box"`
+	Rendezvous string     `json:"rendezvous"`
+	Partners   []string   `json:"partners"`
+	CreatedAt  time.Time  `json:"created_at"` // when the key was generated
+	Text       string     `json:"text"`       // the printable sheet
+}
+
+// RecoveryChallenge is the answer to POST /v1/recovery/challenge: four
+// key-word positions to type from the sheet.
+type RecoveryChallenge struct {
+	ID        string    `json:"challenge_id"` // 32 hex, random
+	Positions []int     `json:"positions"`    // 4 distinct key-word numbers, 1..32
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// RecoveryConfirmRequest is the body of POST /v1/recovery/confirm.
+type RecoveryConfirmRequest struct {
+	ChallengeID string   `json:"challenge_id"`
+	Words       []string `json:"words"` // in the order of Positions
+}
+
+// RecoveryConfirmResult is the answer to POST /v1/recovery/confirm.
+type RecoveryConfirmResult struct {
+	Confirmed bool           `json:"confirmed"`
+	Wrong     []int          `json:"wrong"` // positions typed wrong; never null
+	Recovery  RecoveryStatus `json:"recovery"`
+}
