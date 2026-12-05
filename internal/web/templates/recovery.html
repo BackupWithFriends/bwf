@@ -19,6 +19,8 @@
 <p>Type four words from your printed or written sheet to prove it is complete.</p>
 <form id="challenge-form" method="post" action="/recovery/challenge">
 {{template "csrf" $}}
+{{if .NeedPassword}}<p><label for="challenge-password">Admin password</label><br>
+<input id="challenge-password" name="password" type="password" required autocomplete="current-password"></p>{{end}}
 <p><button type="submit">Confirm the sheet</button></p>
 </form>
 {{end}}

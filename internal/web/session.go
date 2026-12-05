@@ -25,6 +25,14 @@ const (
 	// recentAuth is how long after entering the password the wizard shows
 	// the recovery sheet without asking again.
 	recentAuth = 5 * time.Minute
+	// sheetGrantTTL and maxGrantChallenges bound the sheet confirmation: a
+	// session that passed the sheet's gate (the password, or the wizard
+	// exemption) may ask for confirmation words for 30 minutes (a
+	// challenge's own lifetime), at most 3 times; then the password is
+	// asked again. The confirm answer marks each wrong word, so without
+	// this bound a signed-in session could guess the key word by word.
+	sheetGrantTTL      = 30 * time.Minute
+	maxGrantChallenges = 3
 )
 
 var janitorInterval = time.Minute
@@ -39,6 +47,10 @@ type session struct {
 	authAt        time.Time // last time a password or the setup token was entered
 	csrf          string    // 32 random bytes, base64url
 	flash         string    // at most one pending message
+	// The recovery sheet's gate (contracts §20.6).
+	sheetGrantAt    time.Time // when the session last passed the sheet's gate
+	grantChallenges int       // challenges asked for since then
+	challengeID     string    // the confirmation challenge given to this session
 }
 
 type sessionStore struct {
@@ -209,6 +221,65 @@ func (st *sessionStore) takeFlash(sess *session) string {
 	msg := s.flash
 	s.flash = ""
 	return msg
+}
+
+// grantSheet records that the session passed the sheet's gate now.
+func (st *sessionStore) grantSheet(sess *session) {
+	st.update(sess, func(s *session) {
+		s.sheetGrantAt, s.grantChallenges = st.now(), 0
+	})
+}
+
+// canChallenge reports whether the session may ask for confirmation words
+// without the password (its grant is live and not used up).
+func (st *sessionStore) canChallenge(sess *session) bool {
+	ok := false
+	st.update(sess, func(s *session) { ok = s.grantLive(st.now()) })
+	return ok
+}
+
+// takeChallenge uses one challenge of the session's grant; false when
+// there is none left.
+func (st *sessionStore) takeChallenge(sess *session) bool {
+	ok := false
+	st.update(sess, func(s *session) {
+		if s.grantLive(st.now()) {
+			s.grantChallenges++
+			ok = true
+		}
+	})
+	return ok
+}
+
+func (sess *session) grantLive(now time.Time) bool {
+	return !sess.sheetGrantAt.IsZero() && now.Sub(sess.sheetGrantAt) <= sheetGrantTTL && sess.grantChallenges < maxGrantChallenges
+}
+
+// setChallenge records the challenge given to the session.
+func (st *sessionStore) setChallenge(sess *session, id string) {
+	st.update(sess, func(s *session) { s.challengeID = id })
+}
+
+// ownsChallenge reports, in constant time, whether id is the challenge
+// given to the session.
+func (st *sessionStore) ownsChallenge(sess *session, id string) bool {
+	ok := false
+	st.update(sess, func(s *session) {
+		ok = s.challengeID != "" && subtle.ConstantTimeCompare([]byte(s.challengeID), []byte(id)) == 1
+	})
+	return ok
+}
+
+// update applies fn to the stored session, if it still exists.
+func (st *sessionStore) update(sess *session, fn func(*session)) {
+	if sess == nil {
+		return
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if s, ok := st.byID[sess.key]; ok {
+		fn(s)
+	}
 }
 
 // sweep removes expired sessions.

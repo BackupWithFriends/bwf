@@ -144,13 +144,13 @@ type welcomeSheetData struct {
 func (s *Server) welcomeSheetPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 	ctx, cancel := apiCtx(r, apiDefault)
 	defer cancel()
-	rec, err := s.api.Recovery(ctx)
+	st, err := s.api.Status(ctx)
 	if err != nil {
 		s.apiError(w, r, c, err, "/welcome")
 		return
 	}
 	p := s.newPage(c, "Save your recovery sheet", "")
-	p.Data = welcomeSheetData{Step: 3, AskPassword: !s.recentlyAuthed(c), Initialized: rec.Initialized}
+	p.Data = welcomeSheetData{Step: 3, AskPassword: !s.wizardExempt(c, st), Initialized: st.Recovery.Initialized}
 	s.render(w, http.StatusOK, "welcome_sheet.html", p)
 }
 

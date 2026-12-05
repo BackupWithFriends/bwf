@@ -1,13 +1,24 @@
 {{define "content"}}{{with .Data}}
-<p>Type these four words from your sheet. Words are numbered 1 to 32 across the rows of key words. After 5 wrong tries, ask for a new set of words.</p>
+{{if .ChallengeID}}
+<p>Type these four words from your sheet. Words are numbered 1 to 32 across the rows of key words (the check word at the end of each row is not counted).</p>
 <form id="confirm-form" method="post" action="/recovery/confirm"{{if $.Error}} aria-describedby="form-error"{{end}}>
 {{template "csrf" $}}
 <input type="hidden" name="challenge_id" value="{{.ChallengeID}}">
 <input type="hidden" name="positions" value="{{.Positions}}">
 <input type="hidden" name="from" value="{{.From}}">
-{{range .Inputs}}<p><label for="{{.Field}}">{{.Label}}</label>{{if .Wrong}} <strong>! not right</strong>{{end}}<br>
-<input id="{{.Field}}" name="{{.Field}}" type="text" required autocomplete="off" autocapitalize="none" spellcheck="false"></p>
+{{range .Inputs}}<p><label for="{{.Field}}">{{.Label}}{{if .Wrong}} <strong id="{{.Field}}-wrong">! not right</strong>{{end}}</label><br>
+<input id="{{.Field}}" name="{{.Field}}" type="text" required autocomplete="off" autocapitalize="none" spellcheck="false"{{if .Wrong}} aria-invalid="true" aria-describedby="{{.Field}}-wrong"{{end}}></p>
 {{end}}
 <p><button type="submit">Confirm</button></p>
+</form>
+<h2>Other words</h2>
+<p>After 5 wrong tries these words stop working. You can ask for four other words at any time.</p>
+{{end}}
+<form id="new-words-form" method="post" action="/recovery/challenge">
+{{template "csrf" $}}
+<input type="hidden" name="from" value="{{.From}}">
+{{if .NeedPassword}}<p><label for="new-words-password">Admin password</label><br>
+<input id="new-words-password" name="password" type="password" required autocomplete="current-password"></p>{{end}}
+<p><button type="submit"{{if .ChallengeID}} class="secondary"{{end}}>Give me new words</button></p>
 </form>
 {{end}}{{end}}

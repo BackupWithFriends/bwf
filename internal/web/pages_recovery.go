@@ -27,6 +27,8 @@ type recoveryData struct {
 	Recovery      localapi.RecoveryStatus
 	ImportOffered bool
 	HasSets       bool
+	// NeedPassword: the confirm form must carry the admin password.
+	NeedPassword bool
 }
 
 func (s *Server) recoveryPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
@@ -51,7 +53,8 @@ func (s *Server) renderRecovery(w http.ResponseWriter, r *http.Request, c *reqCt
 	p := s.newPage(c, "Recovery sheet", "recovery")
 	s.withStatus(p, st)
 	p.Error = msg
-	p.Data = recoveryData{Recovery: rec, ImportOffered: !rec.Initialized && len(st.Sets) == 0, HasSets: len(st.Sets) > 0}
+	p.Data = recoveryData{Recovery: rec, ImportOffered: !rec.Initialized && len(st.Sets) == 0, HasSets: len(st.Sets) > 0,
+		NeedPassword: !s.sessions.canChallenge(c.sess)}
 	s.render(w, status, "recovery.html", p)
 }
 
@@ -99,12 +102,20 @@ func buildSheetData(sh localapi.RecoverySheet, now time.Time, from string) sheet
 	return d
 }
 
-// recoverySheetPost shows the sheet after the admin password (in the
-// wizard, a session that entered it at most 5 minutes ago is not asked
-// again). The sheet is in this answer only (no-store).
+// recoverySheetPost shows the sheet after the admin password, or under
+// the wizard's exemption (sheetExempt). The sheet is in this answer only
+// (no-store). Showing it grants the session a few confirmation challenges
+// without the password (session.go).
 func (s *Server) recoverySheetPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 	from := fromWelcome(r)
-	if from != "welcome" || !s.recentlyAuthed(c) {
+	ctx, cancel := apiCtx(r, apiDefault)
+	defer cancel()
+	st, err := s.api.Status(ctx)
+	if err != nil {
+		s.apiError(w, r, c, err, "/recovery")
+		return
+	}
+	if !s.sheetExempt(r, c, st) {
 		fail := func(status int, msg string) {
 			if from == "welcome" {
 				p := s.newPage(c, "Save your recovery sheet", "")
@@ -119,18 +130,31 @@ func (s *Server) recoverySheetPost(w http.ResponseWriter, r *http.Request, c *re
 			return
 		}
 	}
-	ctx, cancel := apiCtx(r, apiDefault)
-	defer cancel()
 	sh, err := s.api.RecoverySheet(ctx)
 	if err != nil {
 		s.apiError(w, r, c, err, "/recovery")
 		return
 	}
+	s.sessions.grantSheet(c.sess)
 	p := s.newPage(c, "Recovery sheet", "recovery")
 	p.Script = true
 	p.Box = sh.Box
 	p.Data = buildSheetData(sh, s.now(), from)
 	s.render(w, http.StatusOK, "recovery_sheet.html", p)
+}
+
+// wizardExempt is the wizard's exemption from typing the admin password
+// again for the recovery sheet (contracts §20.6), taken from the box's
+// state and never from the form alone: the wizard is not finished, the
+// sheet is not confirmed yet, and the session entered a password or the
+// setup token at most 5 minutes ago.
+func (s *Server) wizardExempt(c *reqCtx, st localapi.Status) bool {
+	return s.recentlyAuthed(c) && !s.wizard(st).Complete && !st.Recovery.Confirmed
+}
+
+// sheetExempt: the form comes from the wizard and wizardExempt holds.
+func (s *Server) sheetExempt(r *http.Request, c *reqCtx, st localapi.Status) bool {
+	return fromWelcome(r) == "welcome" && s.wizardExempt(c, st)
 }
 
 // fromWelcome is the form's "from": "welcome" or "".
@@ -149,11 +173,14 @@ type confirmInput struct {
 }
 
 type confirmData struct {
-	ChallengeID string
+	ChallengeID string // "": no valid challenge, only the new-words form
 	Positions   string // "7,12,19,30", carried in a hidden field
 	Inputs      []confirmInput
 	Wrong       []int
 	From        string
+	// NeedPassword: the new-words form must carry the admin password (the
+	// session's grant is used up or expired).
+	NeedPassword bool
 }
 
 // newConfirmData labels the challenge's positions.
@@ -177,7 +204,22 @@ func newConfirmData(id string, positions []int, wrong []int, from string) confir
 	return d
 }
 
+// recoveryChallengePost asks the daemon for four confirmation words. It
+// needs the session's sheet grant (from showing the sheet) or the admin
+// password typed into the form; a signed-in session alone gets no
+// challenge (contracts §20.6).
 func (s *Server) recoveryChallengePost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
+	from := fromWelcome(r)
+	if !s.sessions.takeChallenge(c.sess) {
+		fail := func(status int, msg string) {
+			s.renderNewWords(w, c, status, "Confirm the recovery sheet", msg, from)
+		}
+		if !s.reauth(w, r, c, "password", fail) {
+			return
+		}
+		s.sessions.grantSheet(c.sess)
+		s.sessions.takeChallenge(c.sess)
+	}
 	ctx, cancel := apiCtx(r, apiDefault)
 	defer cancel()
 	ch, err := s.api.RecoveryChallenge(ctx)
@@ -185,9 +227,22 @@ func (s *Server) recoveryChallengePost(w http.ResponseWriter, r *http.Request, c
 		s.apiError(w, r, c, err, "/recovery")
 		return
 	}
+	s.sessions.setChallenge(c.sess, ch.ID)
 	p := s.newPage(c, "Confirm the recovery sheet", "recovery")
-	p.Data = newConfirmData(ch.ID, ch.Positions, nil, fromWelcome(r))
+	d := newConfirmData(ch.ID, ch.Positions, nil, from)
+	d.NeedPassword = !s.sessions.canChallenge(c.sess)
+	p.Data = d
 	s.render(w, http.StatusOK, "recovery_confirm.html", p)
+}
+
+// renderNewWords shows the confirm page without a challenge: a message and
+// the form that asks for new words (with the password field when the
+// session's grant is used up).
+func (s *Server) renderNewWords(w http.ResponseWriter, c *reqCtx, status int, title, msg, from string) {
+	p := s.newPage(c, title, "recovery")
+	p.Error = msg
+	p.Data = confirmData{From: from, NeedPassword: !s.sessions.canChallenge(c.sess)}
+	s.render(w, status, "recovery_confirm.html", p)
 }
 
 // parsePositions reads the hidden positions field: 4 numbers 1..32.
@@ -219,6 +274,12 @@ func (s *Server) recoveryConfirmPost(w http.ResponseWriter, r *http.Request, c *
 		s.renderErrorBack(w, c.sess, http.StatusBadRequest, "This confirmation form is damaged; ask for a new one.", back)
 		return
 	}
+	// Only the challenge this session was given: a challenge made by
+	// "bwf recovery confirm" or another session is not usable here.
+	if !s.sessions.ownsChallenge(c.sess, id) {
+		s.renderNewWords(w, c, http.StatusConflict, "Confirmation expired", expiredWords, from)
+		return
+	}
 	words := make([]string, confirmSize)
 	for i := range words {
 		words[i] = strings.TrimSpace(r.PostFormValue(fmt.Sprintf("word%d", i+1)))
@@ -227,16 +288,24 @@ func (s *Server) recoveryConfirmPost(w http.ResponseWriter, r *http.Request, c *
 	defer cancel()
 	res, err := s.api.RecoveryConfirm(ctx, localapi.RecoveryConfirmRequest{ChallengeID: id, Words: words})
 	if err != nil {
+		if status, _ := apiMessage(err); status == http.StatusConflict {
+			s.sessions.setChallenge(c.sess, "")
+			s.renderNewWords(w, c, http.StatusConflict, "Confirmation expired", expiredWords, from)
+			return
+		}
 		s.apiError(w, r, c, err, back)
 		return
 	}
 	if !res.Confirmed {
 		p := s.newPage(c, "Confirm the recovery sheet", "recovery")
 		p.Error = "Some words do not match your sheet. Check the words marked below and try again."
-		p.Data = newConfirmData(id, positions, res.Wrong, from)
+		d := newConfirmData(id, positions, res.Wrong, from)
+		d.NeedPassword = !s.sessions.canChallenge(c.sess)
+		p.Data = d
 		s.render(w, http.StatusUnprocessableEntity, "recovery_confirm.html", p)
 		return
 	}
+	s.sessions.setChallenge(c.sess, "")
 	s.flash(c, "Your recovery sheet is confirmed.")
 	if from == "welcome" {
 		s.redirect(w, r, "/welcome")
@@ -244,6 +313,10 @@ func (s *Server) recoveryConfirmPost(w http.ResponseWriter, r *http.Request, c *
 	}
 	s.redirect(w, r, "/recovery")
 }
+
+// expiredWords is the message when the confirmation words can no longer
+// be used.
+const expiredWords = "These words can no longer be used: they are valid for 30 minutes and for 5 tries, and newer words replace them. Ask for new words below."
 
 type importData struct {
 	Offered  bool
