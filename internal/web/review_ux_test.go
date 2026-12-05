@@ -315,3 +315,36 @@ func TestPausedSetResume(t *testing.T) {
 		t.Errorf("resume sent %q", body)
 	}
 }
+
+// Unticking every friend asks for confirmation before the set stops
+// being copied; afterwards the friend's older copy is still offered for
+// snapshots and restores.
+func TestLocalOnlyConfirmAndFormerCopies(t *testing.T) {
+	e := newEnv(t, envOpts{})
+	b := e.browser()
+	e.login(b)
+	e.api.Calls()
+	p := b.Submit(b.Get("/sets/"+setID+"/edit"), "set-form", url.Values{"all_friends": nil, "dest": nil})
+	for _, c := range e.api.Calls() {
+		if c.Method == "PUT" {
+			t.Fatal("the set was saved without confirming local-only")
+		}
+	}
+	if p.Status != 409 || p.Forms()["set-form"].Fields == nil {
+		t.Fatalf("no confirmation asked: %d", p.Status)
+	}
+	p = b.Submit(p, "set-form", url.Values{"all_friends": nil, "dest": nil, "confirm_local_only": {"1"}})
+	if !strings.HasSuffix(p.URL, "/sets/"+setID) {
+		t.Fatalf("confirmed local-only edit: %d %s", p.Status, p.URL)
+	}
+	// The friend no longer is a destination but still lists the set.
+	e.api.editSet(func(s *localapi.Set) { s.AllFriends = false; s.Destinations = []localapi.SetDestination{} })
+	p = b.Get("/sets/" + setID)
+	if !strings.Contains(p.Body, "An older copy is still on") || !strings.Contains(p.Body, "/restore?from="+partnerID) {
+		t.Error("the set page does not offer the older copy")
+	}
+	f := b.Get("/sets/" + setID + "/restore")
+	if !strings.Contains(f.Body, `<option value="`+partnerID+`"`) {
+		t.Error("the restore form does not offer the friend that still holds a copy")
+	}
+}

@@ -37,6 +37,9 @@
 {{else}}
 <p>This set is kept on this box only.{{if .AllFriends}} It goes to every friend you add.{{end}}</p>
 {{end}}
+{{range $.Data.Former}}
+<p>An older copy is still on {{.Name}}'s box (this set no longer goes there): <a href="/sets/{{$.Data.Set.ID}}/snapshots?from={{.ID}}">Snapshots there</a> · <a href="/sets/{{$.Data.Set.ID}}/restore?from={{.ID}}">Restore from there</a></p>
+{{end}}
 </section>
 
 {{with $.Data.Restores}}

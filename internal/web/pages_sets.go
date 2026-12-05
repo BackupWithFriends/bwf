@@ -72,22 +72,25 @@ func (s *Server) setsPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 
 // setForm is the set form's values (create and edit).
 type setForm struct {
-	Edit       bool
-	ID         string
-	Label      string
-	Sources    string
-	Excludes   string
-	AllFriends bool
-	Friends    []friendChoice
-	Every      string
-	Choices    []string
-	At         string
-	JitterMin  string
-	KeepDaily  string
-	KeepWeekly string
-	KeepMonth  string
-	KeepYear   string
-	Paused     bool
+	// AskLocalOnly: the edit removes every friend; the form asks to
+	// confirm that with the confirm_local_only box.
+	AskLocalOnly bool
+	Edit         bool
+	ID           string
+	Label        string
+	Sources      string
+	Excludes     string
+	AllFriends   bool
+	Friends      []friendChoice
+	Every        string
+	Choices      []string
+	At           string
+	JitterMin    string
+	KeepDaily    string
+	KeepWeekly   string
+	KeepMonth    string
+	KeepYear     string
+	Paused       bool
 }
 
 type friendChoice struct {
@@ -246,6 +249,7 @@ func (s *Server) setNewPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 
 type setData struct {
 	Set      localapi.Set
+	Former   []friendChoice        // friends that still hold a copy but are no longer destinations
 	Restores []localapi.RestoreJob // restores started from the UI, newest first
 }
 
@@ -318,6 +322,7 @@ func (s *Server) setPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 		s.autoRefresh(p, r, refreshSet)
 	}
 	d := setData{Set: set}
+	_, d.Former = s.copyHolders(r, set)
 	ctx, cancel := apiCtx(r, apiDefault)
 	defer cancel()
 	ids := s.restores.of(set.ID)
@@ -384,6 +389,21 @@ func (s *Server) setEditPost(w http.ResponseWriter, r *http.Request, c *reqCtx) 
 	}
 	ctx, cancel := apiCtx(r, apiDefault)
 	defer cancel()
+	// Taking every friend off a set that goes to friends is confirmed
+	// first: one unticked box would otherwise stop all off-site copies.
+	if !f.AllFriends && req.Destinations != nil && len(*req.Destinations) == 0 && r.PostFormValue("confirm_local_only") == "" {
+		cur, err := s.api.Set(ctx, id)
+		if err != nil {
+			s.apiError(w, r, c, err, "/sets")
+			return
+		}
+		if cur.AllFriends || len(cur.Destinations) > 0 {
+			f.AskLocalOnly = true
+			s.renderSetForm(w, r, c, f, http.StatusConflict, fmt.Sprintf(
+				"With no friend ticked, %s will no longer be copied to any friend's box (the copies already there stay). Tick \"Keep this set on this box only\" below and save again to confirm.", strconv.Quote(cur.Label)))
+			return
+		}
+	}
 	if _, err := s.api.UpdateSet(ctx, id, req); err != nil {
 		status, msg := apiMessage(err)
 		s.renderSetForm(w, r, c, f, status, msg)
@@ -501,10 +521,43 @@ func fromName(set localapi.Set, from string) string {
 
 type restoreFormData struct {
 	Set      localapi.Set
+	Holders  []friendChoice // friends that hold a copy: destinations, then former ones
 	From     string
 	Snapshot string
 	Target   string
 	Include  string
+}
+
+// copyHolders lists the friends that hold a copy of set: its
+// destinations, then friends whose report still lists the set's
+// repository although the set no longer goes there (the copy stays until
+// deletion is supported, and a restore from it works).
+func (s *Server) copyHolders(r *http.Request, set localapi.Set) (all, former []friendChoice) {
+	seen := map[string]bool{}
+	for _, d := range set.Destinations {
+		all = append(all, friendChoice{ID: d.PartnerID, Name: d.Partner})
+		seen[d.PartnerID] = true
+	}
+	ctx, cancel := apiCtx(r, apiDefault)
+	defer cancel()
+	st, err := s.api.Status(ctx)
+	if err != nil {
+		return all, nil
+	}
+	for _, p := range st.Partners {
+		if seen[p.ID] {
+			continue
+		}
+		for _, repo := range p.MyData.Repositories {
+			if repo.ID == set.ID {
+				fc := friendChoice{ID: p.ID, Name: p.Name}
+				all = append(all, fc)
+				former = append(former, fc)
+				break
+			}
+		}
+	}
+	return all, former
 }
 
 func (s *Server) restoreFormPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
@@ -521,7 +574,8 @@ func (s *Server) restoreFormPage(w http.ResponseWriter, r *http.Request, c *reqC
 		return
 	}
 	p := s.newPage(c, "Restore "+set.Label, "sets")
-	p.Data = restoreFormData{Set: set, From: from, Snapshot: snap}
+	holders, _ := s.copyHolders(r, set)
+	p.Data = restoreFormData{Set: set, Holders: holders, From: from, Snapshot: snap}
 	s.render(w, http.StatusOK, "restore_form.html", p)
 }
 
@@ -547,6 +601,7 @@ func (s *Server) restorePost(w http.ResponseWriter, r *http.Request, c *reqCtx) 
 			return
 		}
 		d.Set = set
+		d.Holders, _ = s.copyHolders(r, set)
 		p := s.newPage(c, "Restore "+set.Label, "sets")
 		p.Error = msg
 		p.Data = d

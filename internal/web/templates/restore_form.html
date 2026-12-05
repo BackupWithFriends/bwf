@@ -5,7 +5,7 @@
 <p><label for="from">Restore from</label><br>
 <select id="from" name="from">{{$f := .From}}
 <option value="local"{{if eq $f "local"}} selected{{end}}>this box</option>
-{{range .Set.Destinations}}<option value="{{.PartnerID}}"{{if eq $f .PartnerID}} selected{{end}}>the copy on {{.Partner}}</option>{{end}}
+{{range .Holders}}<option value="{{.ID}}"{{if eq $f .ID}} selected{{end}}>the copy on {{.Name}}</option>{{end}}
 </select></p>
 <p><label for="snapshot">Snapshot ("latest" or a snapshot ID)</label><br>
 <input id="snapshot" name="snapshot" type="text" required value="{{.Snapshot}}" autocapitalize="none" spellcheck="false"></p>
