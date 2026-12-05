@@ -36,6 +36,8 @@ const (
 	xssBox    = `Box <i>"evil"</i>`
 	xssPath   = `/srv/<svg onload=alert(2)>`
 	partnerID = "9f2c4e6a00112233445566778899aabb"
+	oldSetID  = "0123456789abcdef0123456789abcdef"
+	oldSetID2 = "fedcba9876543210fedcba9876543210"
 	setID     = "aa11bb22cc33dd44ee55ff6600778899"
 	inviteID  = "0123456789abcdef0123456789abcdef"
 	jobID     = "fedcba9876543210fedcba9876543210"
@@ -124,12 +126,28 @@ func newFakeAPI(t *testing.T, empty bool) *fakeAPI {
 		MyData: localapi.DataView{QuotaBytes: 300e9, UsedBytes: 12e9, FetchedAt: now, Repositories: []localapi.RepoStatus{
 			{ID: "default", UsedBytes: 1e9, LastSnapshotAt: &ts, Scrub: &localapi.ScrubStatus{LastPassAt: ts, CheckedFiles: 10}},
 			{ID: setID, Label: xssLabel, UsedBytes: 11e9, Mirror: &mirror},
+			// Two old sets there: one being deleted, one not.
+			{ID: oldSetID, UsedBytes: 2e9, Orphan: true, Purge: &localapi.SetPurge{SetID: oldSetID, PartnerID: partnerID, Partner: xssName,
+				RequestedAt: ts, State: localapi.PurgeHeld, HeldBytes: 2e9, NextPurgeAt: now.Add(72 * time.Hour), LastError: xssAlert}},
+			{ID: oldSetID2, UsedBytes: 1e9, Orphan: true},
 		}},
 		TheirData: localapi.DataView{QuotaBytes: 500e9, UsedBytes: 40e9, FetchedAt: now, Repositories: []localapi.RepoStatus{
 			{ID: "default", UsedBytes: 40e9, Initialized: true, LastSnapshotAt: &ts},
 		}},
 		Warnings: []localapi.Warning{{Code: "quota_high", Side: "my_data", Repository: "default", Message: xssAlert}},
 		Alerts:   []localapi.Alert{{PartnerID: partnerID, Partner: xssName, Condition: "unreachable", Since: ts, Message: xssAlert}},
+		// Held both ways: here waiting for approval, there frozen by
+		// the friend (so the put back form shows), a pending change.
+		Hold: localapi.HoldView{
+			Mine:   localapi.HoldSetting{Known: true, Value: localapi.HoldValue{Days: 30}, Pending: &localapi.HoldPending{Value: localapi.HoldValue{Days: 7}, EffectiveAt: ptr(now.Add(30 * 24 * time.Hour))}},
+			Theirs: localapi.HoldSetting{Known: true, Value: localapi.HoldValue{UntilApproved: true}},
+			Here: localapi.HoldArea{Supported: true, Effective: localapi.HoldValue{UntilApproved: true}, HeldFiles: 12, HeldBytes: 3e6,
+				OldestHeldAt: ts, WaitingApproval: true},
+			There: localapi.HoldArea{Supported: true, Effective: localapi.HoldValue{Days: 30}, HeldFiles: 4, HeldBytes: 2e9,
+				FrozenByStorer: true, FrozenByStorerAt: ts},
+			PushError: xssAlert,
+			AsOf:      ts,
+		},
 	}
 	set := localapi.Set{
 		ID: setID, Label: xssLabel, Sources: []string{xssPath}, Excludes: []string{"*.tmp"},
@@ -275,8 +293,42 @@ func (f *fakeAPI) handler() http.Handler {
 	})
 	h("DELETE /v1/sets/{ref}", func(w http.ResponseWriter, r *http.Request, _ string) {
 		if s, ok := setOf(w, r.PathValue("ref")); ok {
+			if r.URL.Query().Get("purge_friends") == "true" {
+				f.reply(w, localapi.SetDeleteResult{Set: s, Purges: []localapi.SetPurge{{SetID: s.ID, PartnerID: partnerID, Partner: xssName, State: localapi.PurgeDeleting}}})
+				return
+			}
 			f.reply(w, s)
 		}
+	})
+	// The delete hold (contracts §21.10).
+	holdOf := func() localapi.HoldView {
+		if len(f.status.Partners) == 0 {
+			return localapi.HoldView{}
+		}
+		return f.status.Partners[0].Hold
+	}
+	h("GET /v1/hold", func(w http.ResponseWriter, r *http.Request, _ string) {
+		l := localapi.HoldList{Partners: []localapi.HoldPartner{}}
+		for _, p := range f.status.Partners {
+			l.Partners = append(l.Partners, localapi.HoldPartner{PartnerID: p.ID, Partner: p.Name, Hold: p.Hold})
+		}
+		f.reply(w, l)
+	})
+	h("PUT /v1/partners/{ref}/hold", func(w http.ResponseWriter, r *http.Request, _ string) { f.reply(w, holdOf()) })
+	for _, a := range []string{"freeze", "unfreeze"} {
+		h("POST /v1/partners/{ref}/hold/"+a, func(w http.ResponseWriter, r *http.Request, _ string) { f.reply(w, holdOf()) })
+	}
+	h("POST /v1/partners/{ref}/hold/approve", func(w http.ResponseWriter, r *http.Request, _ string) {
+		f.reply(w, localapi.HoldActionResult{Released: 12, Message: "Deleted 12 held files " + xssAlert, Hold: holdOf()})
+	})
+	h("POST /v1/partners/{ref}/hold/put-back", func(w http.ResponseWriter, r *http.Request, _ string) {
+		f.reply(w, localapi.PutBackResult{PutBack: 4, Message: "Put back 4 files " + xssAlert, Hold: holdOf()})
+	})
+	h("POST /v1/set-purges", func(w http.ResponseWriter, r *http.Request, _ string) {
+		f.reply(w, localapi.SetPurgeList{Purges: []localapi.SetPurge{}})
+	})
+	h("DELETE /v1/set-purges/{id}", func(w http.ResponseWriter, r *http.Request, _ string) {
+		f.reply(w, localapi.SetPurgeList{Purges: []localapi.SetPurge{}})
 	})
 	h("POST /v1/sets/{ref}/run", func(w http.ResponseWriter, r *http.Request, _ string) {
 		if s, ok := setOf(w, r.PathValue("ref")); ok {
@@ -446,6 +498,8 @@ type env struct {
 	certDir string
 	hosts   []string
 	hostsMu sync.Mutex
+	// stop ends Run and waits for it (also done at cleanup).
+	stop func()
 }
 
 type envOpts struct {
@@ -456,6 +510,8 @@ type envOpts struct {
 	kdf      *KDFParams
 	clockAt  time.Time
 	fakeData *fakeAPI
+	// configure, if set, changes the Config before New (test hooks).
+	configure func(*Config)
 }
 
 // shortDir makes a short temporary directory (unix socket paths are
@@ -514,7 +570,7 @@ func newEnv(t *testing.T, o envOpts) *env {
 	if kdf == nil {
 		kdf = &cheapKDF
 	}
-	e.srv, err = New(Config{
+	cfg := Config{
 		Listen:       "127.0.0.1:0",
 		ListenSource: "default",
 		CertDir:      e.certDir,
@@ -526,7 +582,11 @@ func newEnv(t *testing.T, o envOpts) *env {
 		Now:          e.clock.Now,
 		Hostname:     "testbox",
 		KDF:          kdf,
-	})
+	}
+	if o.configure != nil {
+		o.configure(&cfg)
+	}
+	e.srv, err = New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -541,10 +601,11 @@ func newEnv(t *testing.T, o envOpts) *env {
 		defer close(done)
 		e.srv.Run(ctx)
 	}()
-	t.Cleanup(func() {
+	e.stop = func() {
 		cancel()
 		<-done
-	})
+	}
+	t.Cleanup(e.stop)
 	e.base = "https://" + wl.Addr().String()
 	return e
 }

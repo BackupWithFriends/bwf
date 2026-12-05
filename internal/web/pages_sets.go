@@ -251,6 +251,9 @@ type setData struct {
 	Set      localapi.Set
 	Former   []friendChoice        // friends that still hold a copy but are no longer destinations
 	Restores []localapi.RestoreJob // restores started from the UI, newest first
+	// GrowOn names the destinations whose bwf cannot delete yet (no
+	// delete hold): the copies there only grow (contracts §21.11).
+	GrowOn []string
 }
 
 // restoreLog remembers the restore jobs started through the UI, the last
@@ -325,6 +328,17 @@ func (s *Server) setPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 	_, d.Former = s.copyHolders(r, set)
 	ctx, cancel := apiCtx(r, apiDefault)
 	defer cancel()
+	if hasWarningCode(set.Warnings, localapi.WarnMirrorsGrow) {
+		if list, err := s.api.Hold(ctx); err == nil {
+			for _, dst := range set.Destinations {
+				for _, hp := range list.Partners {
+					if hp.PartnerID == dst.PartnerID && !hp.Hold.There.Supported {
+						d.GrowOn = append(d.GrowOn, dst.Partner)
+					}
+				}
+			}
+		}
+	}
 	ids := s.restores.of(set.ID)
 	for i := len(ids) - 1; i >= 0; i-- {
 		// A job bwfd no longer knows (it restarted) is left out.
@@ -419,8 +433,45 @@ func (s *Server) setDeletePage(w http.ResponseWriter, r *http.Request, c *reqCtx
 		return
 	}
 	p := s.newPage(c, "Delete "+set.Label, "sets")
-	p.Data = setData{Set: set}
+	p.Data = setDeleteData{Set: set, Holds: s.destinationHolds(r, set)}
 	s.render(w, http.StatusOK, "set_delete.html", p)
+}
+
+// setDeleteData is the set delete page: the set, and for the checkbox
+// "also delete its copies on friends' boxes" how long each destination
+// holds what is deleted there (contracts §21.11).
+type setDeleteData struct {
+	Set   localapi.Set
+	Holds []string // "30 days with Bob"; empty when unknown
+}
+
+// destinationHolds describes the delete hold that applies on each of the
+// set's destinations ("until approved by Bob", "30 days with Bob"). A
+// failure leaves it empty: the page then names no period.
+func (s *Server) destinationHolds(r *http.Request, set localapi.Set) []string {
+	ctx, cancel := apiCtx(r, apiDefault)
+	defer cancel()
+	list, err := s.api.Hold(ctx)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, d := range set.Destinations {
+		for _, p := range list.Partners {
+			if p.PartnerID != d.PartnerID {
+				continue
+			}
+			switch a := p.Hold.There; {
+			case !a.Supported:
+				out = append(out, "not yet with "+p.Partner+" (an older version: it waits)")
+			case a.Effective.UntilApproved:
+				out = append(out, "until "+p.Partner+" approves")
+			default:
+				out = append(out, strconv.Itoa(a.Effective.Days)+" days with "+p.Partner)
+			}
+		}
+	}
+	return out
 }
 
 func (s *Server) setDeletePost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
@@ -431,6 +482,20 @@ func (s *Server) setDeletePost(w http.ResponseWriter, r *http.Request, c *reqCtx
 	}
 	ctx, cancel := apiCtx(r, apiDefault)
 	defer cancel()
+	if r.PostFormValue("purge_friends") != "" {
+		res, err := s.api.DeleteSetPurgingFriends(ctx, id)
+		if err != nil {
+			s.apiError(w, r, c, err, "/sets/"+id)
+			return
+		}
+		msg := "Set deleted; its data is kept on this box."
+		if len(res.Purges) > 0 {
+			msg += " Its copies on your friends' boxes are being deleted; they are held there for the delete protection period, then removed (see each friend's page)."
+		}
+		s.flash(c, msg)
+		s.redirect(w, r, "/sets")
+		return
+	}
 	if _, err := s.api.DeleteSet(ctx, id); err != nil {
 		s.apiError(w, r, c, err, "/sets/"+id)
 		return

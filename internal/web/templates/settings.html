@@ -80,6 +80,8 @@
 <input id="snapshot_age_days" name="snapshot_age_days" type="text" inputmode="decimal" value="{{.SnapshotDays}}"></p>
 <p><label for="quota_percent">Space used above (percent)</label><br>
 <input id="quota_percent" name="quota_percent" type="number" min="0" max="100" value="{{.QuotaPercent}}"></p>
+<p><label for="hold_burst_percent">Alert when more than this percentage of a backup is deleted within a day (0 turns it off)</label><br>
+<input id="hold_burst_percent" name="hold_burst_percent" type="number" min="0" max="100" value="{{.HoldBurst}}"></p>
 </fieldset>
 <p><button type="submit">Save the alert settings</button></p>
 </form>

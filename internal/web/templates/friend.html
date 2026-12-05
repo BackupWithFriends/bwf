@@ -1,4 +1,4 @@
-{{define "content"}}{{with .Data}}{{$recent := .Recent}}{{with .P}}
+{{define "content"}}{{$page := .}}{{with .Data}}{{$recent := .Recent}}{{with .P}}{{$friend := .Name}}{{$fid := .ID}}
 <section aria-labelledby="h-verify">
 <h2 id="h-verify">Verification phrase</h2>
 {{if $recent}}<p>You paired {{template "time" .CreatedAt}}. Compare these six words with your friend now, for example by phone.</p>{{end}}
@@ -36,7 +36,15 @@
 <h3>{{if eq .ID "default"}}Your own restic repository{{else if .Label}}{{.Label}}{{else}}Backup set {{short .ID}}{{end}}</h3>
 <p>{{bytes .UsedBytes}}, {{.Files}} files. Last new snapshot arrived there: {{template "time" (ptrTime .LastSnapshotAt)}}.</p>
 {{if .Missing}}{{if and .Mirror .Mirror.NewestSnapshotMirrored}}<p>✓ Copied after their last report; their next report will show it.</p>{{else}}<p>○ Not there yet.</p>{{end}}{{end}}
-{{if .Orphan}}<p>○ No longer sent there; the data stays until deletion is supported.</p>{{end}}
+{{if .Orphan}}{{with .Purge}}<p>Being deleted there: {{.State}}{{if eq .State "deleting"}}, {{.FilesLeft}} files left{{end}}{{if eq .State "held"}}; gone there, {{ubytes .HeldBytes}} held{{if not (isZero .NextPurgeAt)}} until {{template "time" .NextPurgeAt}}{{end}}{{end}}{{if eq .State "unsupported"}} (their bwf cannot delete yet){{end}}{{if eq .State "frozen"}} (frozen: nothing is deleted){{end}}.{{with .LastError}} Last error: {{.}}{{end}}</p>
+<form id="purge-cancel-{{.SetID}}" method="post" action="/friends/{{$fid}}/sets/{{.SetID}}/purge/cancel">{{template "csrf" $page}}<p><button type="submit" class="secondary">Stop</button></p></form>
+{{else}}<p>○ No longer sent there; the copy stays until you delete it.</p>
+<details><summary>Delete from {{$friend}}</summary>
+<form id="purge-form-{{.ID}}" method="post" action="/friends/{{$fid}}/sets/{{.ID}}/purge">{{template "csrf" $page}}
+<p>The copy is deleted on {{$friend}}'s box and held there for the delete protection period, then removed.</p>
+<p><label for="purge-pw-{{.ID}}">Your admin password</label><br><input id="purge-pw-{{.ID}}" name="password" type="password" autocomplete="current-password" required></p>
+<p><button type="submit" class="danger">Delete from {{$friend}}</button></p>
+</form></details>{{end}}{{end}}
 {{with .Mirror}}<p>{{template "mirror" .}}</p>{{end}}
 {{with .Scrub}}<p>Checked by their box {{template "time" .LastPassAt}}: {{.CheckedFiles}} files{{if .CorruptFiles}}, <strong>! {{.CorruptFiles}} damaged</strong>{{end}}.</p>{{end}}
 </article>
@@ -54,6 +62,8 @@
 </article>
 {{end}}{{else}}<p>Nothing yet.</p>{{end}}
 </section>
+
+{{template "hold" (holdArgs $page .)}}
 
 {{if or .Warnings .Alerts}}
 <section aria-labelledby="h-warn">
@@ -91,8 +101,64 @@
 {{end}}
 <h3>Every night at 02:30 (a crontab line)</h3>
 <pre id="byo-cron">{{.Cron}}</pre>{{template "copy-button" "byo-cron"}}
-<p>Deleting old snapshots (restic forget --prune) is refused: your friend's box keeps everything (append-only).</p>
+<p>Deleting old snapshots (restic forget --prune) works: your friend's box holds what you delete for the delete protection period above, then removes it.</p>
 </section>
 {{end}}
-<p class="muted">Allow pruning, replace device and unpair are not available in this version yet.</p>
+<p class="muted">Replace device and unpair are not available in this version yet.</p>
 {{end}}{{end}}
+
+{{define "hold"}}{{$page := .Page}}{{with .P}}{{$friend := .Name}}{{$fid := .ID}}{{with .Hold}}
+<section id="hold" aria-labelledby="h-hold">
+<h2 id="h-hold">Delete protection</h2>
+<p>What one of you deletes on the other's box is held there for a while and can be put back.</p>
+<dl>
+<dt>Your setting</dt><dd id="hold-mine">{{holdSetting .Mine}}</dd>
+<dt>{{$friend}}'s setting</dt><dd id="hold-theirs">{{holdSetting .Theirs}}</dd>
+</dl>
+<form id="hold-form" method="post" action="/friends/{{$fid}}/hold">{{template "csrf" $page}}
+<fieldset><legend>Your setting for {{$friend}}</legend>
+<p><label><input type="radio" name="mode" value="days"{{if not .Mine.Value.UntilApproved}} checked{{end}}> Hold deletes for <input id="hold-days" name="days" type="number" min="7" max="365" value="{{if .Mine.Value.Days}}{{.Mine.Value.Days}}{{else}}30{{end}}"> days</label></p>
+<p><label><input type="radio" name="mode" value="until_approved"{{if .Mine.Value.UntilApproved}} checked{{end}}> Hold until {{$friend}} approves</label></p>
+<p class="muted">The longer of both settings applies. A shorter setting waits for the old period first.</p>
+</fieldset>
+<p><button type="submit">Save</button></p>
+</form>
+
+<h3>Held for them here</h3>
+{{with .Here}}
+<p id="hold-here">Applies: {{holdValue .Effective}}. {{if .HeldFiles}}{{ubytes .HeldBytes}} in {{.HeldFiles}} files, the oldest from {{template "time" .OldestHeldAt}}{{if and (not .FrozenByOwner) (not .FrozenByStorer) (not (isZero .NextPurgeAt))}}; next deletion {{template "time" .NextPurgeAt}}{{end}}{{if .WaitingApproval}}; waiting for your approval{{end}}.{{else}}Nothing held.{{end}}</p>
+{{if .FrozenByStorer}}<p><strong>Frozen by you</strong> since {{template "time" .FrozenByStorerAt}}.</p>{{end}}
+{{if .FrozenByOwner}}<p><strong>Frozen by {{$friend}}</strong> since {{template "time" .FrozenByOwnerAt}}; only {{$friend}} can unfreeze it.</p>{{end}}
+<div class="buttons">
+<form id="hold-freeze-here" method="post" action="/friends/{{$fid}}/hold/freeze">{{template "csrf" $page}}<input type="hidden" name="where" value="here">
+<p><button type="submit" class="secondary"{{if .FrozenByStorer}} disabled{{end}}>Freeze</button></p></form>
+<form id="hold-unfreeze-here" method="post" action="/friends/{{$fid}}/hold/unfreeze">{{template "csrf" $page}}<input type="hidden" name="where" value="here">
+<p><button type="submit" class="secondary"{{if not .FrozenByStorer}} disabled{{end}}>Unfreeze</button></p></form>
+</div>
+{{if and .HeldFiles (not .FrozenByOwner) (not .FrozenByStorer)}}<p><a class="button" href="/friends/{{$fid}}/hold/approve">{{if .WaitingApproval}}Approve deletions{{else}}Delete held files now{{end}}</a></p>{{end}}
+{{if and .HeldFiles (or .FrozenByOwner .FrozenByStorer)}}
+<form id="hold-putback-here" method="post" action="/friends/{{$fid}}/hold/put-back">{{template "csrf" $page}}<input type="hidden" name="where" value="here">
+<p><label for="putback-here-pw">Your admin password</label><br><input id="putback-here-pw" name="password" type="password" autocomplete="current-password" required></p>
+<p><button type="submit">Put back</button></p></form>{{end}}
+{{end}}
+
+<h3>Held for you there</h3>
+{{with .There}}{{if not .Supported}}<p id="hold-there">Their bwf cannot delete yet; your copies there only grow.</p>{{else}}
+<p id="hold-there">Applies: {{holdValue .Effective}}. {{if .HeldFiles}}{{ubytes .HeldBytes}} in {{.HeldFiles}} files{{if and (not .FrozenByOwner) (not .FrozenByStorer) (not (isZero .NextPurgeAt))}}; next deletion {{template "time" .NextPurgeAt}}{{end}}{{if .WaitingApproval}}; waiting for {{$friend}}'s approval{{end}}.{{else}}Nothing held.{{end}}</p>
+{{if .FrozenByOwner}}<p><strong>Frozen by you</strong> since {{template "time" .FrozenByOwnerAt}}.</p>{{end}}
+{{if .FrozenByStorer}}<p><strong>Frozen by {{$friend}}</strong> since {{template "time" .FrozenByStorerAt}}; only {{$friend}} can unfreeze it.</p>{{end}}
+<div class="buttons">
+<form id="hold-freeze-there" method="post" action="/friends/{{$fid}}/hold/freeze">{{template "csrf" $page}}<input type="hidden" name="where" value="there">
+<p><button type="submit" class="secondary"{{if .FrozenByOwner}} disabled{{end}}>Freeze</button></p></form>
+<form id="hold-unfreeze-there" method="post" action="/friends/{{$fid}}/hold/unfreeze">{{template "csrf" $page}}<input type="hidden" name="where" value="there">
+<p><button type="submit" class="secondary"{{if not .FrozenByOwner}} disabled{{end}}>Unfreeze</button></p></form>
+</div>
+{{if and .HeldFiles (or .FrozenByOwner .FrozenByStorer)}}
+<form id="hold-putback-there" method="post" action="/friends/{{$fid}}/hold/put-back">{{template "csrf" $page}}<input type="hidden" name="where" value="there">
+<p><label for="putback-there-pw">Your admin password</label><br><input id="putback-there-pw" name="password" type="password" autocomplete="current-password" required></p>
+<p><button type="submit">Ask to put back</button></p></form>{{end}}
+{{end}}{{end}}
+{{if .FreezeRequested}}{{if not .There.FrozenByOwner}}<p class="muted">Freeze asked; it is sent when {{$friend}}'s box answers.</p>{{end}}{{end}}
+{{with .PushError}}<p class="problem-text"><strong>Problem:</strong> your setting could not be sent: {{.}}</p>{{end}}
+</section>
+{{end}}{{end}}{{end}}

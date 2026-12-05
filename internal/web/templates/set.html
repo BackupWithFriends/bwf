@@ -1,4 +1,4 @@
-{{define "content"}}{{with .Data.Set}}
+{{define "content"}}{{$growOn := .Data.GrowOn}}{{with .Data.Set}}
 <section aria-labelledby="h-state">
 <h2 id="h-state">State</h2>
 <p id="run-state" data-state="{{.Run.State}}">{{runText .Run}}{{with .Run.Operation}} ({{.}}){{end}}</p>
@@ -22,7 +22,7 @@
 
 <section aria-labelledby="h-dest">
 <h2 id="h-dest">Copies on friends' boxes</h2>
-{{if .Destinations}}<p class="muted">Note: the copies on friends' boxes only grow. Snapshots that this box's retention removes stay on the friends' boxes until deletion is supported, so they need room for that.</p>{{end}}
+{{with $growOn}}<p id="grow-note" class="muted">Note: the copies on {{join . ", "}}'s boxes only grow: their bwf cannot delete yet, so snapshots that this box's retention removes stay there, and need room for that.</p>{{end}}
 {{range .Destinations}}
 <article class="card" data-mirror-partner="{{.PartnerID}}" data-state="{{.Mirror.State}}" data-newest-snapshot="{{.Mirror.NewestSnapshotMirrored}}">
 <h3>{{.Partner}}</h3>

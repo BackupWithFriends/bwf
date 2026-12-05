@@ -17,7 +17,7 @@ import (
 // getRoutes are every GET page of a configured box, with ids from the
 // fake.
 var getRoutes = []string{
-	"/", "/friends", "/friends/" + partnerID, "/invite", "/invites/" + inviteID, "/accept",
+	"/", "/friends", "/friends/" + partnerID, "/friends/" + partnerID + "/hold/approve", "/invite", "/invites/" + inviteID, "/accept",
 	"/sets", "/sets/new", "/sets/" + setID, "/sets/" + setID + "/edit", "/sets/" + setID + "/delete",
 	"/sets/" + setID + "/snapshots?from=local", "/sets/" + setID + "/snapshots?from=" + partnerID,
 	"/sets/" + setID + "/restore?from=" + partnerID + "&snapshot=latest", "/restores/" + jobID,

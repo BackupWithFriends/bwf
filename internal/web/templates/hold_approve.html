@@ -1,0 +1,14 @@
+{{define "content"}}{{with .Data.P}}{{with .Hold.Here}}
+<p>{{if .HeldFiles}}This deletes now the {{.HeldFiles}} files ({{ubytes .HeldBytes}}) that {{$.Data.P.Name}}'s box deleted on this box and that are held here. They cannot be put back afterwards.{{else}}Nothing is held for {{$.Data.P.Name}} here.{{end}} Files deleted after this page was shown stay held.</p>
+{{end}}
+{{if .Hold.BurstHere}}<p class="warning-text" id="burst-warning"><strong>Warning:</strong> {{.Name}}'s box deleted much of its data on this box recently (the mass deletion alert is on). If {{.Name}} did not mean this, do not approve: freeze the data on this friend's page instead.</p>{{end}}
+{{with $.Data.Promotes}}<p>This approval also completes a pending change:</p>
+<ul>{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}
+<form id="approve-form" method="post" action="/friends/{{.ID}}/hold/approve">
+{{template "csrf" $}}
+<input type="hidden" name="through" value="{{$.Data.Through}}">
+{{if .Hold.BurstHere}}<p><label><input type="checkbox" name="confirm_burst" value="yes" required> I know about the mass deletion and {{.Name}} meant it</label></p>{{end}}
+<p><label for="password">Your admin password</label><br><input id="password" name="password" type="password" autocomplete="current-password" required></p>
+<p><button type="submit" class="danger">Delete the held files</button> <a href="/friends/{{.ID}}#hold">Keep them</a></p>
+</form>
+{{end}}{{end}}

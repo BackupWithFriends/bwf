@@ -115,6 +115,7 @@ type alertFlagValues struct {
 	unreachable  *int64
 	snapshotAge  *int64
 	quotaPercent *int
+	holdBurst    *int
 }
 
 // registerAlertFlags adds the alert flags to fs.
@@ -172,6 +173,15 @@ func (c *cli) registerAlertFlags(fs *flag.FlagSet) *alertFlagValues {
 	}
 	dur("alert-unreachable", "alert when a partner is unreachable this long (e.g. 3d; 0 = off)", &a.unreachable)
 	dur("alert-snapshot-age", "alert when your last backup on a partner is this old (e.g. 7d; 0 = off)", &a.snapshotAge)
+	fs.Func("alert-hold-burst", "alert when more than this % of a backup is deleted within a day (0 = off)", func(v string) error {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 || n > 100 {
+			return errors.New("use a number from 0 to 100")
+		}
+		a.holdBurst = &n
+		a.set = true
+		return nil
+	})
 	fs.Func("alert-quota-percent", "alert when a repository uses this % of its quota (0 = off)", func(v string) error {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 0 || n > 100 {
@@ -220,6 +230,7 @@ func (a *alertFlagValues) finish(stdin io.Reader, s *localapi.Settings) error {
 		UnreachableAfterS: a.unreachable,
 		SnapshotMaxAgeS:   a.snapshotAge,
 		QuotaPercent:      a.quotaPercent,
+		HoldBurstPercent:  a.holdBurst,
 	}
 	if a.smtpSet {
 		sm := a.smtp
@@ -328,6 +339,13 @@ func (c *cli) printAlertSettings(a *localapi.AlertSettings) {
 			q = fmt.Sprintf("%d%%", *a.QuotaPercent)
 		}
 		fmt.Fprintf(c.out, "  quota above      %s\n", q)
+	}
+	if a.HoldBurstPercent != nil {
+		q := "off"
+		if *a.HoldBurstPercent > 0 {
+			q = fmt.Sprintf("%d%% within a day", *a.HoldBurstPercent)
+		}
+		fmt.Fprintf(c.out, "  deleted above    %s\n", q)
 	}
 }
 

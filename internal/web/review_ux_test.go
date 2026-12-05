@@ -255,8 +255,19 @@ func TestMirrorsGrowIsANote(t *testing.T) {
 			t.Errorf("%s: the mirrors-grow note is shown as a warning", path)
 		}
 	}
-	if p := b.Get("/sets/" + setID); !strings.Contains(p.Body, "copies on friends&#39; boxes only grow") && !strings.Contains(p.Body, "copies on friends' boxes only grow") {
-		t.Error("the set page has no note that copies only grow")
+	// Named: the friend whose bwf cannot delete yet.
+	e.api.mu.Lock()
+	e.api.status.Partners[0].Hold.There.Supported = false
+	e.api.mu.Unlock()
+	if note, _ := b.Get("/sets/" + setID).ByID("grow-note"); !strings.Contains(note, "only grow") || !strings.Contains(note, xssName) {
+		t.Errorf("the set page's note that copies only grow: %q", note)
+	}
+	// None when every destination holds deletes.
+	e.api.mu.Lock()
+	e.api.status.Partners[0].Hold.There.Supported = true
+	e.api.mu.Unlock()
+	if _, ok := b.Get("/sets/" + setID).ByID("grow-note"); ok {
+		t.Error("a grow note while the friend holds deletes")
 	}
 }
 

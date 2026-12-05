@@ -79,7 +79,7 @@ var pageTemplates = []string{
 	"invite_new.html", "invite_created.html", "invite.html", "accept.html",
 	"sets.html", "set.html", "set_form.html", "set_delete.html", "snapshots.html", "restore_form.html", "restore_job.html",
 	"recovery.html", "recovery_sheet.html", "recovery_confirm.html", "recovery_import.html", "recovery_remote.html",
-	"settings.html", "diagnostics.html",
+	"settings.html", "diagnostics.html", "hold_approve.html",
 }
 
 // parseTemplates parses every page; a parse error fails New.
@@ -147,6 +147,9 @@ func (s *Server) funcs() template.FuncMap {
 		"actionable":  actionable,
 		"inviteWord":  inviteWord,
 		"join":        strings.Join,
+		"holdValue":   holdText,
+		"holdSetting": holdSettingText,
+		"holdArgs":    func(page *page, p localapi.Partner) holdArgs { return holdArgs{Page: page, P: p} },
 		"every":       durationText,
 		"usage": func(used, quota uint64) usageArg {
 			pct := 0
@@ -280,8 +283,9 @@ func latestThere(run localapi.SetRun, m localapi.MirrorState) bool {
 }
 
 // actionable drops the informational "copies only grow" note from a
-// warning list: it is shown once, as a note on the set page, instead of
-// as a warning banner on every page (M6 review).
+// warning list: it is shown once, as a note on the set page naming the
+// friends whose bwf cannot delete yet, instead of as a warning banner on
+// every page (M6 review; contracts §21.11).
 func actionable(ws []localapi.Warning) []localapi.Warning {
 	out := make([]localapi.Warning, 0, len(ws))
 	for _, w := range ws {

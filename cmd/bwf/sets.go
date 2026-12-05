@@ -189,8 +189,12 @@ func (c *cli) set(g globals, args []string) error {
 		return c.setDelete(g, rest)
 	case "run":
 		return c.setRun(g, rest)
+	case "purge":
+		return c.setPurge(g, rest)
+	case "purges":
+		return c.setPurges(g, rest)
 	}
-	return usagef("unknown set command %q; use create, list, show, edit, delete or run", sub)
+	return usagef("unknown set command %q; use create, list, show, edit, delete, run, purge or purges", sub)
 }
 
 func (c *cli) setCreate(g globals, args []string) error {
@@ -356,18 +360,44 @@ func (c *cli) setEdit(g globals, args []string) error {
 func (c *cli) setDelete(g globals, args []string) error {
 	fs := c.newFlagSet("set delete", &g)
 	asJSON := fs.Bool("json", false, "print JSON")
+	purge := fs.Bool("purge-friends", false, "also delete the copies on friends' boxes, through their delete hold")
 	pos, err := parseArgs(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(pos) != 1 {
-		return usagef("usage: bwf set delete REF")
+		return usagef("usage: bwf set delete REF [--purge-friends]")
 	}
 	if err := c.connect(g); err != nil {
 		return err
 	}
 	cx, cancel := ctx()
 	defer cancel()
+	if *purge {
+		res, err := c.api.DeleteSetPurgingFriends(cx, pos[0])
+		if err != nil {
+			return err
+		}
+		if *asJSON {
+			return printJSON(c.out, res)
+		}
+		fmt.Fprintf(c.out, "Backup set %q (ID %s) deleted: it is no longer backed up.\n", res.Set.Label, res.Set.ID)
+		fmt.Fprintf(c.out, "The local repository stays at %s.\n", res.Set.LocalRepo)
+		for _, p := range res.Purges {
+			switch p.State {
+			case localapi.PurgeUnsupported:
+				fmt.Fprintf(c.out, "  %s: waits (%s's bwf cannot delete yet: older version)\n", p.Partner, p.Partner)
+			case localapi.PurgeFrozen:
+				fmt.Fprintf(c.out, "  %s: waits (frozen there)\n", p.Partner)
+			default:
+				fmt.Fprintf(c.out, "  %s: its copy is deleted there and held for the delete protection period, then removed\n", p.Partner)
+			}
+		}
+		if len(res.Purges) == 0 {
+			fmt.Fprintln(c.out, "No friend holds a copy.")
+		}
+		return nil
+	}
 	s, err := c.api.DeleteSet(cx, pos[0])
 	if err != nil {
 		return err

@@ -39,7 +39,18 @@ Commands:
                                      pair using a partner's invite; with no INVITE
                                      or "-", the invite is read from standard input
   partner REF [--json]               details, verification phrase, restic commands
-  partner REF allow-prune|replace|unpair
+  partner REF replace|unpair
+  hold [FRIEND] [--json]             delete protection: how long each friend's
+                                     box holds what you delete there (and you
+                                     theirs), what is held, frozen, pending
+  hold FRIEND set DAYS|until-approved
+                                     your setting for FRIEND (7 to 365 days)
+  hold FRIEND approve [--yes]        delete what is held for FRIEND here now
+  hold FRIEND put-back [--there] [--set SET_ID]...
+                                     put held files back (needs a freeze)
+  freeze FRIEND [--here|--there]     stop every deletion of held files (default
+                                     both: their data here, your data there)
+  unfreeze FRIEND [--here|--there]   clear your own freeze
   settings [--display-name S] [--manual-endpoint HOST:PORT]
            [--forwarder-bind IP] [--rendezvous ADDR] [--udp-port N]
            [--web-listen ADDR|off] [--web-allowed-hosts a,b]
@@ -57,8 +68,14 @@ Commands:
            [--all-friends=false] [--pause] [--resume] [--json]
                                      change a set; --source, --exclude and --to
                                      replace their lists
-  set delete REF [--json]            remove a set's definition (no data is
-                                     deleted, here or on friends' boxes)
+  set delete REF [--purge-friends] [--json]
+                                     remove a set's definition (no data is
+                                     deleted here; with --purge-friends the
+                                     copies on friends' boxes are deleted
+                                     through their delete hold)
+  set purge SET_ID [--from FRIEND]... [--cancel] [--json]
+                                     delete an old set's copies on friends
+  set purges [--json]                the sets being deleted from friends
   set run REF [--json]               back the set up now
   snapshots SET [--from local|FRIEND] [--json]
                                      the set's snapshots, here or on a friend
@@ -107,6 +124,8 @@ Alert flags of settings (alerts go to a webhook, by email, or both):
                                      D (default 7d)
   --alert-quota-percent N            a repository above N% of its quota
                                      (default 90)
+  --alert-hold-burst N               more than N% of a backup deleted within a
+                                     day (default 20; 0 = off)
   D is a duration such as 3d, 36h or 90m; 0 turns that alert off.
   --test-alert                       send a test alert to every destination
 
@@ -287,6 +306,12 @@ func (c *cli) dispatch(args []string) error {
 		return c.alerts(g, rest)
 	case "set", "sets":
 		return c.set(g, rest)
+	case "hold":
+		return c.hold(g, rest)
+	case "freeze":
+		return c.freeze(g, rest, true)
+	case "unfreeze":
+		return c.freeze(g, rest, false)
 	case "recovery":
 		return c.recovery(g, rest)
 	case "snapshots":
@@ -380,6 +405,9 @@ func (c *cli) status(g globals, args []string) error {
 		tw.Flush()
 		for _, p := range s.Partners {
 			var lines []string
+			if l := holdLine(p.Name, p.Hold); l != "" {
+				lines = append(lines, l)
+			}
 			for _, w := range p.Warnings {
 				lines = append(lines, "warning: "+w.Message)
 			}
@@ -602,7 +630,7 @@ func (c *cli) partner(g globals, args []string) error {
 		return err
 	}
 	if len(pos) == 0 || len(pos) > 2 {
-		return usagef("usage: bwf partner REF [allow-prune|replace|unpair]")
+		return usagef("usage: bwf partner REF [replace|unpair]")
 	}
 	if err := c.connect(g); err != nil {
 		return err
@@ -614,7 +642,7 @@ func (c *cli) partner(g globals, args []string) error {
 		switch action {
 		case "allow-prune", "replace", "unpair":
 		default:
-			return usagef("unknown partner action %q; use allow-prune, replace or unpair", action)
+			return usagef("unknown partner action %q; use replace or unpair", action)
 		}
 		raw, err := c.api.PartnerAction(cx, pos[0], action, nil)
 		if err != nil {
@@ -654,8 +682,6 @@ func (c *cli) partner(g globals, args []string) error {
 	}
 	if p.StorageAppendOnly {
 		fmt.Fprintln(c.out, "  append-only          yes (they cannot delete or prune)")
-	} else {
-		fmt.Fprintln(c.out, "  append-only          no (they may delete and prune now)")
 	}
 	fmt.Fprintf(c.out, "  forwarder            %s\n", p.Forwarder)
 	if p.ForwarderError != "" {
@@ -671,6 +697,8 @@ func (c *cli) partner(g globals, args []string) error {
 	}
 	c.printDataView(fmt.Sprintf("My data on %s's box", p.DisplayName), p.MyData, true)
 	c.printDataView("Their data on this box", p.TheirData, false)
+	fmt.Fprintln(c.out, "\nDelete protection:")
+	c.printHold(p.Name, p.Hold, "  ")
 	if len(p.Warnings) > 0 {
 		fmt.Fprintln(c.out, "\nWarnings:")
 		for _, w := range p.Warnings {

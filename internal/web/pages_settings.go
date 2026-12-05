@@ -40,6 +40,7 @@ type settingsData struct {
 	UnreachableDays string
 	SnapshotDays    string
 	QuotaPercent    string
+	HoldBurst       string // percent of a backup deleted within a day (contracts §21.7)
 	Destinations    []localapi.AlertDestination
 	TestResults     []localapi.AlertTestDelivery
 	TestOK          bool // every destination got the test alert
@@ -119,6 +120,9 @@ func (s *Server) loadSettings(r *http.Request, p *page) (*settingsData, error) {
 		}
 		d.UnreachableDays = daysText(a.UnreachableAfterS)
 		d.SnapshotDays = daysText(a.SnapshotMaxAgeS)
+		if a.HoldBurstPercent != nil {
+			d.HoldBurst = strconv.Itoa(*a.HoldBurstPercent)
+		}
 		if a.QuotaPercent != nil {
 			d.QuotaPercent = strconv.Itoa(*a.QuotaPercent)
 		}
@@ -247,6 +251,7 @@ func (s *Server) settingsAlertsPost(w http.ResponseWriter, r *http.Request, c *r
 		d.SMTPHost, d.SMTPUser, d.SMTPFrom, d.SMTPTo = host, user, from, to
 		d.SMTPPort = f.Get("smtp_port")
 		d.UnreachableDays, d.SnapshotDays, d.QuotaPercent = f.Get("unreachable_days"), f.Get("snapshot_age_days"), f.Get("quota_percent")
+		d.HoldBurst = f.Get("hold_burst_percent")
 	}
 	bad := func(msg string) { s.renderSettings(w, r, c, http.StatusBadRequest, msg, overlay) }
 	if v := strings.TrimSpace(f.Get("smtp_port")); v != "" {
@@ -295,6 +300,14 @@ func (s *Server) settingsAlertsPost(w http.ResponseWriter, r *http.Request, c *r
 			return
 		}
 		a.QuotaPercent = &n
+	}
+	if v := strings.TrimSpace(f.Get("hold_burst_percent")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 || n > 100 {
+			bad("Deleted within a day: use a percentage from 0 to 100.")
+			return
+		}
+		a.HoldBurstPercent = &n
 	}
 	s.putSettings(w, r, c, localapi.Settings{Alerts: a}, "The alert settings were saved.", overlay)
 }

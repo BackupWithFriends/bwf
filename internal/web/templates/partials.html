@@ -53,6 +53,7 @@
 {{- if .NewestSnapshotMirrored}}; newest snapshot there: <code>{{short .NewestSnapshotMirrored}}</code>, taken {{template "time" .NewestSnapshotMirroredAt}}{{end}}
 {{- if .FilesBehind}}; {{.FilesBehind}} files ({{ubytes .BytesBehind}}) still to copy{{end}}
 {{- if .RemoteDamaged}}; {{.RemoteDamaged}} damaged files on their box{{end}}
+{{- if .DeletedFiles}}; {{.DeletedFiles}} old objects deleted there after the last prune{{end}}
 {{- with .LastError}}<br><strong>Problem:</strong> {{plainError .}}{{end}}{{end}}
 
 {{define "copy-button"}}<button type="button" class="copy" data-copy="{{.}}" hidden>Copy</button>{{end}}
@@ -70,6 +71,9 @@
 {{- end}}
 <p>Mine on their box: {{template "usage" (usage .MyData.UsedBytes .MyData.QuotaBytes)}}{{if .MyData.Stale}} (report from {{ago .MyData.FetchedAt}}, out of date){{else if not (isZero .MyData.FetchedAt)}} (their report from {{ago .MyData.FetchedAt}}){{end}}{{if noFit .Alerts}}. <strong>! Your data does not fit in this space</strong>{{end}}</p>
 <p>Theirs on this box: {{template "usage" (usage .TheirData.UsedBytes .TheirData.QuotaBytes)}}</p>
+{{- if or .Hold.Here.FrozenByOwner .Hold.Here.FrozenByStorer .Hold.There.FrozenByOwner .Hold.There.FrozenByStorer}}
+<p class="hold-frozen"><strong>Deletes frozen</strong> <a href="/friends/{{.ID}}#hold">Delete protection</a></p>
+{{- end}}
 {{- template "warnings" .Warnings}}
 {{- template "alerts" .Alerts}}
 </article>
