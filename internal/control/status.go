@@ -51,6 +51,18 @@ type RepoStatus struct {
 	// PruneWindowUntil and GraceUntil are always nil until M7.
 	PruneWindowUntil *time.Time `json:"prune_window_until"`
 	GraceUntil       *time.Time `json:"grace_until"`
+	// Scrub is the answering box's last scrub pass over this repository
+	// (contracts §19.11); null before the first pass, and from a partner
+	// older than M5b slice 2.
+	Scrub *ScrubStatus `json:"scrub"`
+}
+
+// ScrubStatus is the result of the last scrub pass over a repository:
+// every stored object re-read and compared with its name (its SHA-256).
+type ScrubStatus struct {
+	LastPassAt   time.Time `json:"last_pass_at"`
+	CheckedFiles int       `json:"checked_files"`
+	CorruptFiles int       `json:"corrupt_files"`
 }
 
 // StatusTotal is the pairing's whole storage on the answering box: what

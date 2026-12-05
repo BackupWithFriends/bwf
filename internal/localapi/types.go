@@ -21,6 +21,12 @@ type Status struct {
 	Sets []Set `json:"sets"`
 	// Recovery is the household key's state, with the recovery warning.
 	Recovery RecoveryStatus `json:"recovery"`
+	// Restic says whether this box can run restic for its backup sets
+	// (contracts §19.9).
+	Restic ResticStatus `json:"restic"`
+	// Warnings are box-wide warnings (Side ""), such as restic missing;
+	// never null.
+	Warnings []Warning `json:"warnings"`
 }
 
 // BoxStatus describes this box.
@@ -184,6 +190,13 @@ type RepoStatus struct {
 	AppendOnly       bool       `json:"append_only"`
 	PruneWindowUntil *time.Time `json:"prune_window_until"`
 	GraceUntil       *time.Time `json:"grace_until"`
+	// Scrub is the storing box's last scrub pass over the repository
+	// (contracts §19.11): for their_data this box's, for my_data the
+	// partner's report; null before the first pass.
+	Scrub *ScrubStatus `json:"scrub"`
+	// Mirror (my_data only, for a set this box sends there) is the state
+	// of the set's copy on the partner (contracts §19.10).
+	Mirror *MirrorState `json:"mirror,omitempty"`
 }
 
 // Warning codes and sides (plan §10).
@@ -431,6 +444,11 @@ type Set struct {
 	// LocalRepo is where the box keeps the set's restic repository,
 	// <data>/sets/<id>/repo; the runner (M5b slice 2) creates it.
 	LocalRepo string `json:"local_repo"`
+	// Run is the set's backup state (contracts §19.9).
+	Run SetRun `json:"run"`
+	// Warnings are the set's own warnings and notes (Side ""): restic
+	// unavailable, backup_old, local_corrupt, mirrors_grow; never null.
+	Warnings []Warning `json:"warnings"`
 }
 
 // SetDestination is one friend a set goes to.
@@ -440,6 +458,9 @@ type SetDestination struct {
 	// AddedAt is when the friend was added; with all_friends the later of
 	// when all_friends was turned on and when the pairing was made.
 	AddedAt time.Time `json:"added_at"`
+	// Mirror is the state of the set's copy on this friend (contracts
+	// §19.10).
+	Mirror MirrorState `json:"mirror"`
 }
 
 // SetSchedule is when a set's backup runs.
@@ -500,6 +521,11 @@ type RecoveryStatus struct {
 	// Warning is set while a backup set exists and the sheet is not
 	// confirmed.
 	Warning string `json:"warning,omitempty"`
+	// Miscopied and Notice (POST /v1/recovery/import only) report check
+	// words copied wrong on a sheet whose key is right: their positions
+	// (1..42) and what to do.
+	Miscopied []int  `json:"miscopied,omitempty"`
+	Notice    string `json:"notice,omitempty"`
 }
 
 // RecoverySheet is the answer to POST /v1/recovery/sheet, the only local

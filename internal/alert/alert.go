@@ -28,6 +28,21 @@ const (
 	QuotaTheirData          = "quota_their_data"
 	NotInitializedMyData    = "not_initialized_my_data"
 	NotInitializedTheirData = "not_initialized_their_data"
+
+	// M5b slice 2 (contracts §19.9 to §19.11).
+
+	// BackupOld: a backup set's last successful local backup is older
+	// than snapshot_max_age_s. Per set; no partner.
+	BackupOld = "backup_old"
+	// LocalCorrupt: a mirror round found files in a set's local
+	// repository whose content does not match their name. Per set; no
+	// partner.
+	LocalCorrupt = "local_corrupt"
+	// ScrubCorruptTheirData: this box's scrub found damaged files in a
+	// partner's repository here; ScrubCorruptMyData: the partner's scrub
+	// found damaged files in ours (from its status report).
+	ScrubCorruptTheirData = "scrub_corrupt_their_data"
+	ScrubCorruptMyData    = "scrub_corrupt_my_data"
 )
 
 // Notification states and events.
