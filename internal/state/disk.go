@@ -24,6 +24,49 @@ type diskState struct {
 	Pairings       []diskPairing       `json:"pairings"`
 	PendingInvites []diskPendingInvite `json:"pending_invites"`
 	AlertOutbox    []diskAlertNotice   `json:"alert_outbox"` // schema v2
+	Recovery       diskRecovery        `json:"recovery"`     // schema v3
+	Sets           []diskSet           `json:"sets"`         // schema v3
+}
+
+// diskRecovery: the household key is a secret (contracts §19.2.1).
+type diskRecovery struct {
+	HouseholdKey     string `json:"household_key"` // secret
+	CreatedAt        string `json:"created_at,omitempty"`
+	SheetShownAt     string `json:"sheet_shown_at,omitempty"`
+	SheetConfirmedAt string `json:"sheet_confirmed_at,omitempty"`
+}
+
+type diskSet struct {
+	ID              string               `json:"id"`
+	Label           string               `json:"label"`
+	Sources         []string             `json:"sources"`
+	Excludes        []string             `json:"excludes"`
+	Destinations    []diskSetDestination `json:"destinations"`
+	AllFriends      bool                 `json:"all_friends"`
+	AllFriendsSince string               `json:"all_friends_since,omitempty"`
+	Schedule        diskSchedule         `json:"schedule"`
+	Retention       diskRetention        `json:"retention"`
+	CreatedAt       string               `json:"created_at"`
+	Paused          bool                 `json:"paused"`
+}
+
+type diskSetDestination struct {
+	PairingID string `json:"pairing_id"`
+	AddedAt   string `json:"added_at"`
+}
+
+// diskSchedule: durations are whole seconds.
+type diskSchedule struct {
+	IntervalS int64  `json:"interval_s"`
+	At        string `json:"at"`
+	JitterS   int64  `json:"jitter_s"`
+}
+
+type diskRetention struct {
+	KeepDaily   int `json:"keep_daily"`
+	KeepWeekly  int `json:"keep_weekly"`
+	KeepMonthly int `json:"keep_monthly"`
+	KeepYearly  int `json:"keep_yearly"`
 }
 
 type diskSettings struct {
@@ -141,6 +184,11 @@ func encode(s *State, schema int) ([]byte, error) {
 		Pairings:       []diskPairing{},
 		PendingInvites: []diskPendingInvite{},
 		AlertOutbox:    []diskAlertNotice{},
+		Recovery:       encodeRecovery(s.Recovery),
+		Sets:           []diskSet{},
+	}
+	for _, b := range s.Sets {
+		d.Sets = append(d.Sets, encodeSet(b))
 	}
 	for _, p := range s.Pairings {
 		dp := diskPairing{
@@ -300,7 +348,124 @@ func decode(data []byte) (*State, error) {
 		}
 		s.AlertOutbox = append(s.AlertOutbox, n)
 	}
+	if s.Recovery, err = decodeRecovery(d.Recovery); err != nil {
+		return nil, fmt.Errorf("state.json is damaged: recovery: %w", err)
+	}
+	for i, ds := range d.Sets {
+		b, err := decodeSet(ds)
+		if err != nil {
+			return nil, fmt.Errorf("state.json is damaged: backup set %d: %w", i, err)
+		}
+		s.Sets = append(s.Sets, b)
+	}
 	return s, nil
+}
+
+// formatOptTime formats t, or "" for the zero time (an omitted field).
+func formatOptTime(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return formatTime(t)
+}
+
+// parseOptTime parses an optional time: "" is the zero time.
+func parseOptTime(s string) (time.Time, error) {
+	if s == "" {
+		return time.Time{}, nil
+	}
+	return parseTime(s)
+}
+
+func encodeRecovery(r Recovery) diskRecovery {
+	return diskRecovery{
+		HouseholdKey:     r.HouseholdKey.Reveal(),
+		CreatedAt:        formatOptTime(r.CreatedAt),
+		SheetShownAt:     formatOptTime(r.SheetShownAt),
+		SheetConfirmedAt: formatOptTime(r.SheetConfirmedAt),
+	}
+}
+
+func decodeRecovery(d diskRecovery) (Recovery, error) {
+	r := Recovery{HouseholdKey: SecretString(d.HouseholdKey)}
+	var err error
+	if r.CreatedAt, err = parseOptTime(d.CreatedAt); err != nil {
+		return Recovery{}, fmt.Errorf("created_at: %w", err)
+	}
+	if r.SheetShownAt, err = parseOptTime(d.SheetShownAt); err != nil {
+		return Recovery{}, fmt.Errorf("sheet_shown_at: %w", err)
+	}
+	if r.SheetConfirmedAt, err = parseOptTime(d.SheetConfirmedAt); err != nil {
+		return Recovery{}, fmt.Errorf("sheet_confirmed_at: %w", err)
+	}
+	return r, nil
+}
+
+func encodeSet(b BackupSet) diskSet {
+	d := diskSet{
+		ID: b.ID, Label: b.Label,
+		Sources:         nonNil(b.Sources),
+		Excludes:        nonNil(b.Excludes),
+		Destinations:    []diskSetDestination{},
+		AllFriends:      b.AllFriends,
+		AllFriendsSince: formatOptTime(b.AllFriendsSince),
+		Schedule: diskSchedule{
+			IntervalS: int64(b.Schedule.Interval / time.Second),
+			At:        b.Schedule.At,
+			JitterS:   int64(b.Schedule.Jitter / time.Second),
+		},
+		Retention: diskRetention{
+			KeepDaily: b.Retention.KeepDaily, KeepWeekly: b.Retention.KeepWeekly,
+			KeepMonthly: b.Retention.KeepMonthly, KeepYearly: b.Retention.KeepYearly,
+		},
+		CreatedAt: formatTime(b.CreatedAt),
+		Paused:    b.Paused,
+	}
+	for _, dst := range b.Destinations {
+		d.Destinations = append(d.Destinations, diskSetDestination{PairingID: dst.PairingID, AddedAt: formatTime(dst.AddedAt)})
+	}
+	return d
+}
+
+func decodeSet(d diskSet) (BackupSet, error) {
+	b := BackupSet{
+		ID: d.ID, Label: d.Label, AllFriends: d.AllFriends, Paused: d.Paused,
+		Schedule: Schedule{
+			Interval: time.Duration(d.Schedule.IntervalS) * time.Second,
+			At:       d.Schedule.At,
+			Jitter:   time.Duration(d.Schedule.JitterS) * time.Second,
+		},
+		Retention: Retention{
+			KeepDaily: d.Retention.KeepDaily, KeepWeekly: d.Retention.KeepWeekly,
+			KeepMonthly: d.Retention.KeepMonthly, KeepYearly: d.Retention.KeepYearly,
+		},
+	}
+	// Durations far beyond any valid schedule would overflow; Validate
+	// refuses them, so only keep them from wrapping here.
+	if d.Schedule.IntervalS < 0 || d.Schedule.IntervalS > 1<<32 || d.Schedule.JitterS < 0 || d.Schedule.JitterS > 1<<32 {
+		return BackupSet{}, errors.New("schedule: out of range")
+	}
+	if len(d.Sources) > 0 {
+		b.Sources = d.Sources
+	}
+	if len(d.Excludes) > 0 {
+		b.Excludes = d.Excludes
+	}
+	var err error
+	if b.AllFriendsSince, err = parseOptTime(d.AllFriendsSince); err != nil {
+		return BackupSet{}, fmt.Errorf("all_friends_since: %w", err)
+	}
+	if b.CreatedAt, err = parseTime(d.CreatedAt); err != nil {
+		return BackupSet{}, fmt.Errorf("created_at: %w", err)
+	}
+	for i, dd := range d.Destinations {
+		dst := SetDestination{PairingID: dd.PairingID}
+		if dst.AddedAt, err = parseTime(dd.AddedAt); err != nil {
+			return BackupSet{}, fmt.Errorf("destination %d: added_at: %w", i, err)
+		}
+		b.Destinations = append(b.Destinations, dst)
+	}
+	return b, nil
 }
 
 // nonNil returns s, or an empty slice for nil, so that JSON shows [].

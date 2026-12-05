@@ -57,3 +57,67 @@ func migrateV1toV2(doc map[string]json.RawMessage) error {
 	doc["alert_outbox"] = json.RawMessage(`[]`)
 	return nil
 }
+
+// migrateV2toV3 adds what M5b stores (contracts §19.3.3): an empty
+// recovery record (no household key yet) and no backup sets. Quota alerts
+// become pairing-wide in M5b (contracts §19.7), so an active quota alert
+// stored for repository "default" is rewritten to repository "". Nothing
+// else changes; the outbox is left as it is (a pending "cleared" for such
+// an alert will carry "" where its "started" carried "default"; receivers
+// de-duplicate by id).
+func migrateV2toV3(doc map[string]json.RawMessage) error {
+	var pairings []map[string]json.RawMessage
+	if raw, ok := doc["pairings"]; ok && string(raw) != "null" {
+		if err := json.Unmarshal(raw, &pairings); err != nil {
+			return errors.New("pairings is not a list of objects")
+		}
+	}
+	for _, p := range pairings {
+		if p == nil {
+			return errors.New("a pairing is not an object")
+		}
+		var h map[string]json.RawMessage
+		if err := json.Unmarshal(p["health"], &h); err != nil || h == nil {
+			return errors.New("a pairing's health is not an object")
+		}
+		var active []map[string]json.RawMessage
+		if raw, ok := h["active_alerts"]; ok && string(raw) != "null" {
+			if err := json.Unmarshal(raw, &active); err != nil {
+				return errors.New("health.active_alerts is not a list of objects")
+			}
+		}
+		changed := false
+		for _, a := range active {
+			if a == nil {
+				return errors.New("an active alert is not an object")
+			}
+			var cond, repo string
+			_ = json.Unmarshal(a["condition"], &cond)
+			_ = json.Unmarshal(a["repository"], &repo)
+			if (cond == "quota_my_data" || cond == "quota_their_data") && repo == "default" {
+				a["repository"] = json.RawMessage(`""`)
+				changed = true
+			}
+		}
+		if !changed {
+			continue
+		}
+		var err error
+		if h["active_alerts"], err = json.Marshal(active); err != nil {
+			return err
+		}
+		if p["health"], err = json.Marshal(h); err != nil {
+			return err
+		}
+	}
+	if pairings != nil {
+		raw, err := json.Marshal(pairings)
+		if err != nil {
+			return err
+		}
+		doc["pairings"] = raw
+	}
+	doc["recovery"] = json.RawMessage(`{"household_key":""}`)
+	doc["sets"] = json.RawMessage(`[]`)
+	return nil
+}

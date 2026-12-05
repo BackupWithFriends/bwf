@@ -29,6 +29,7 @@ var currentSchema = SchemaVersion
 // migrations[i] upgrades a document from schema i+1 to schema i+2.
 var migrations = []func(doc map[string]json.RawMessage) error{
 	migrateV1toV2,
+	migrateV2toV3,
 }
 
 // afterTempWrite is a test hook, called after the temp file is written and

@@ -58,16 +58,23 @@ func TestV1StateFileMigrates(t *testing.T) {
 	if len(s.AlertOutbox) != 0 {
 		t.Errorf("outbox %+v", s.AlertOutbox)
 	}
-	// The v1 file is kept, the new file is v2 and loads without another
-	// migration.
+	// The v1 file is kept, the new file is v3 (M5b: the migration runs
+	// through v2) and loads without another migration. Only the v1 backup
+	// is made (contracts §19.3.3).
 	bak, err := os.ReadFile(path + ".v1.bak")
 	if err != nil || !bytes.Equal(bak, fixture) {
 		t.Errorf("v1 backup missing or different: %v", err)
 	}
+	if _, err := os.Stat(path + ".v2.bak"); err == nil {
+		t.Error("a v2 backup was made for a v1 file")
+	}
 	after, _ := os.ReadFile(path)
-	if !bytes.Contains(after, []byte(`"schema_version": 2,`)) || !bytes.Contains(after, []byte(`"alert_outbox": []`)) ||
-		!bytes.Contains(after, []byte(`"unreachable_after_s": 259200`)) {
-		t.Errorf("not written back as v2:\n%s", after)
+	if !bytes.Contains(after, []byte(`"schema_version": 3,`)) || !bytes.Contains(after, []byte(`"alert_outbox": []`)) ||
+		!bytes.Contains(after, []byte(`"unreachable_after_s": 259200`)) || !bytes.Contains(after, []byte(`"sets": []`)) {
+		t.Errorf("not written back as v3:\n%s", after)
+	}
+	if !s.Recovery.HouseholdKey.IsZero() || len(s.Sets) != 0 {
+		t.Errorf("recovery %v, sets %v after migration", s.Recovery, s.Sets)
 	}
 	again := mustOpen(t, dir).Get()
 	if !reflect.DeepEqual(again, s) {
@@ -97,6 +104,7 @@ func TestForwarderPortsStable(t *testing.T) {
 			p := &s.Pairings[len(s.Pairings)-1]
 			p.Alias, p.Setup = "", nil
 			s.PendingInvites = s.PendingInvites[:len(s.PendingInvites)-1]
+			s.Sets = nil // populate's set; this test is about ports
 			ids = append(ids, p.ID)
 			return nil
 		})

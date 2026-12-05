@@ -17,9 +17,9 @@ import (
 	"github.com/bwf/bwf/internal/tunnel"
 )
 
-// Schema and defaults (contracts §9.3, §18.7).
+// Schema and defaults (contracts §9.3, §18.7, §19.3).
 const (
-	SchemaVersion        = 2
+	SchemaVersion        = 3
 	FileName             = "state.json"
 	DefaultRendezvous    = "rv.backupwithfriends.com"
 	DefaultUDPPort       = 41820
@@ -66,6 +66,11 @@ type State struct {
 	// AlertOutbox holds alert notifications not yet delivered to every
 	// destination they were queued for, oldest first (contracts §18.5).
 	AlertOutbox []AlertNotice
+	// Recovery holds the household key (schema v3, contracts §19.2).
+	Recovery Recovery
+	// Sets are the box's backup sets, in creation order (schema v3,
+	// contracts §19.3).
+	Sets []BackupSet
 }
 
 // Settings are the box-wide settings.
@@ -109,7 +114,8 @@ type Health struct {
 	// tunnel goes down and at most hourly while it is up; zero if never.
 	LastSeenAt time.Time
 	// InitializedSeen lists "<side>/<repository id>" for every repository
-	// seen initialised at least once, side "my_data" or "their_data".
+	// seen initialised at least once, side "my_data" or "their_data". Only
+	// repositories this box knows are listed (at most MaxInitializedSeen).
 	InitializedSeen []string
 	// ActiveAlerts are the alert conditions currently on.
 	ActiveAlerts []ActiveAlert
@@ -215,6 +221,7 @@ func (s *State) Clone() *State {
 	for i := range c.AlertOutbox {
 		c.AlertOutbox[i].Pending = slices.Clone(c.AlertOutbox[i].Pending)
 	}
+	c.Sets = cloneSets(s.Sets)
 	return &c
 }
 
@@ -385,7 +392,11 @@ func (s *State) Validate() error {
 			}
 		}
 	}
-	return nil
+
+	if err := s.Recovery.validate(); err != nil {
+		return err
+	}
+	return s.validateSets(ids)
 }
 
 // validate checks the alert settings' ranges. It never includes the
@@ -405,6 +416,12 @@ func (a AlertSettings) validate() error {
 
 // validate checks a pairing's health record.
 func (h Health) validate() error {
+	if len(h.InitializedSeen) > MaxInitializedSeen {
+		return fmt.Errorf("health: %d initialized_seen entries, at most %d", len(h.InitializedSeen), MaxInitializedSeen)
+	}
+	if len(h.ActiveAlerts) > MaxActiveAlerts {
+		return fmt.Errorf("health: %d active alerts, at most %d", len(h.ActiveAlerts), MaxActiveAlerts)
+	}
 	seen := map[string]bool{}
 	for _, a := range h.ActiveAlerts {
 		if a.Condition == "" {

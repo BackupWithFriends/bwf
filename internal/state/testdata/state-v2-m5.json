@@ -1,0 +1,58 @@
+{
+  "schema_version": 2,
+  "private_key": "KOb54xQY27LRZ/O0+IW1cN05HqI9hunYZIZFZqjnKlE=",
+  "display_name": "Fixture A",
+  "settings": {
+    "rendezvous": "rv.backupwithfriends.com",
+    "udp_port": 41820,
+    "manual_endpoint": "192.168.0.2:41901",
+    "forwarder_bind": "127.0.0.1",
+    "alerts": {
+      "webhook_url": "https://hooks.example.org/services/T000/B000/fixture-token",
+      "smtp": {
+        "host": "smtp.example.org",
+        "port": 587,
+        "username": "fixture",
+        "password": "fixture-smtp-password",
+        "from": "bwf@example.org",
+        "to": "owner@example.org",
+        "insecure": false
+      },
+      "unreachable_after_s": 259200,
+      "snapshot_max_age_s": 604800,
+      "quota_percent": 90
+    }
+  },
+  "pairings": [
+    {
+      "id": "04c6b9350cdbdbd13e370bab5ed6aedf",
+      "kind": "pair",
+      "slot": "a",
+      "rendezvous": "http://127.0.0.1:18471",
+      "partner_public_key": "3CVHNg1MVKA/eF6zstmh7z/WC0UiN7fizRnF0uxrqyQ=",
+      "partner_display_name": "Fixture B",
+      "partner_software": "bwf/0.0.0-dev",
+      "alias": "",
+      "pair_secret": "g36OUiKfiVarWUTTN1EZvcCHNuK1NLldKl0+k9nty3Q=",
+      "proto_version": 1,
+      "quota_offered_bytes": 500000000000,
+      "quota_received_bytes": 300000000000,
+      "forwarder_port": 8431,
+      "status": "active",
+      "created_at": "2026-12-04T21:59:53.830334379Z",
+      "first_connected_at": "2026-12-04T21:59:55.836285825Z",
+      "partner_blob_counter": 1796421593831,
+      "our_blob_counter": 1796421593831,
+      "setup": null,
+      "health": {
+        "last_seen_at": "2026-12-04T21:59:55.836487068Z",
+        "initialized_seen": [
+          "their_data/default"
+        ],
+        "active_alerts": []
+      }
+    }
+  ],
+  "pending_invites": [],
+  "alert_outbox": []
+}
