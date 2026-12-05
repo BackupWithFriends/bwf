@@ -166,3 +166,16 @@ func TestWordList(t *testing.T) {
 		}
 	}
 }
+
+// TestWordListAccessor: WordList returns the pinned list (contracts
+// §19.2.3), as a copy that a caller cannot use to change the phrase words.
+func TestWordListAccessor(t *testing.T) {
+	got := WordList()
+	if len(got) != 256 || strings.Join(got, "\n")+"\n" != wordlistFile {
+		t.Fatal("WordList differs from wordlist.txt")
+	}
+	got[0] = "changed"
+	if words[0] == "changed" || WordList()[0] == "changed" {
+		t.Fatal("WordList does not return a copy")
+	}
+}

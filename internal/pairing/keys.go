@@ -191,6 +191,12 @@ func loadWords(file string) []string {
 	return w
 }
 
+// WordList returns a copy of the 256 words; word i encodes byte value i.
+// The household recovery sheet uses the same list (contracts §19.2.3).
+func WordList() []string {
+	return append([]string(nil), words...)
+}
+
 // verificationBytes returns the HKDF output that selects the phrase words.
 func verificationBytes(pk1, pk2 tunnel.PublicKey) ([VerificationWords]byte, error) {
 	var v [VerificationWords]byte
