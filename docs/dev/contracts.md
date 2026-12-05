@@ -4388,18 +4388,39 @@ Encoding (format 1), 42 words:
 The hashes are integrity checks against transcription errors, not
 cryptography; SHA-256 is used because it is already there.
 
-Parsing (`household.ParseSheet(words []string) (Key, error)`): exactly 42
-words in sheet order. Each word is lowercased and trimmed; it matches the
-list word that equals it or, when it has at least 4 letters, the list word
-with the same first four letters (the §2.3 rules make both unique, so the
-first four letters are always enough). Errors name **positions and rows
-only, never words**: `*household.SheetError{Unknown []int /* word
-positions 1..42 not on the list */; BadRows []int /* rows 1..8 whose check
-word does not match */; FinalMismatch bool}`.
+Parsing (`household.ParseSheet(words []string) (k Key, miscopied []int,
+err error)`): exactly 42 words in sheet order. Each word is lowercased
+and trimmed; it matches the list word that equals it or, when it has at
+least 4 letters, the list word with the same first four letters (the
+§2.3 rules make both unique, so the first four letters are always
+enough).
+
+**The key words decide, the check words only help find a mistake.**
+When the final check words match the 32 key words, the key is accepted
+even if row check words do not match: those were copied wrong, and
+`miscopied` lists their positions (1..42) for the caller to report ("the
+check words at positions 5, 20 were copied wrong; the key is right"). A
+wrong key word that still matches the final check words is 1 in 65536,
+and restic then refuses the derived password, so nothing is ever read
+with a wrong key. Without this rule a sheet confirmed by typing 4 key
+words (§19.2.4) could be refused for one miscopied check word, with no
+override.
+
+Otherwise the error is a `*household.SheetError` and names **positions
+and rows only, never words**: `Unknown []int` (word positions 1..42 not
+on the list); `BadRows []int` (rows 1..8 whose check word does not match,
+when the final check words do not match either: a word in those rows is
+wrong); `FinalMismatch bool` (every row checks, the final words do not:
+most likely word 41 or 42 was copied wrong, otherwise a key word slipped
+past its row check; the message says to check words 41 and 42 first).
+With `FinalMismatch` alone, `k` is still the key the key words spell, so
+that a caller that can test it against a repository does so (S2's
+`recovery import` and `bwf recovery password`, §19.12); with every other
+error `k` is zero.
 
 ```go
 func Sheet(k Key) (rows [8][5]string, final [2]string)
-func ParseSheet(words []string) (Key, error)
+func ParseSheet(words []string) (k Key, miscopied []int, err error)
 // CheckKeyWords compares typed key words (numbered 1..32) with k and
 // returns the positions typed wrong; matching as in ParseSheet.
 func CheckKeyWords(k Key, positions []int, typed []string) (wrong []int)
@@ -5300,6 +5321,14 @@ while `tunnelUp`). No password is involved.
   `rest:http://<forwarder>/sets/<id>/` (wildcard binds as loopback, §17.5)
   and the derived password on stdin.
 - `import` sets `sheet_confirmed_at` (typing the whole sheet proves it).
+  It accepts miscopied row check words and reports their positions
+  (§19.2.3). On `FinalMismatch` alone it does not refuse at once: it
+  tries the key the key words spell against the `keys/` of one of the
+  partners' set repositories (through the forwarder, with the derived
+  password); if restic opens it, the key is right and the answer says
+  that word 41 or 42 was copied wrong; if not, `400` as for any other
+  `SheetError`. `bwf recovery password` (offline) prints the password
+  with a warning in that case, since it cannot test it.
 - CLI: `bwf snapshots SET [--from local|FRIEND] [--json]`, `bwf restore
   SET [--from local|FRIEND] [--snapshot ID] --target DIR [--include
   PATH]... [--wait]`, `bwf recovery import` (42 words from stdin),
@@ -5339,7 +5368,9 @@ lift append-only. S3 will extend `control.RepoStatus`, the v3 schema
 
 - `internal/household`: the §19.16 vectors (sheet words, check words,
   passwords); `ParseSheet` round trip for random keys; each single-word
-  substitution is caught by its row or the final check; four-letter
+  substitution: a key word is refused (its row or the final check), a
+  row check word is accepted with its position as miscopied, a final
+  word is `FinalMismatch` with the spelled key returned; four-letter
   prefixes accepted, unknown words and bad rows reported by position;
   errors and every print of `Key` never contain a key word or byte;
   `SetPassword` refuses a bad id.
@@ -5458,7 +5489,9 @@ Additions and choices made here:
 5. Set password: fixed HKDF salt and base64url without padding
    (departures from §2.1 and the §0 base64 convention, §19.2.2).
 6. Recovery sheet: 42 words (row check words and two final check words)
-   from the pairing word list (§19.2.3).
+   from the pairing word list (§19.2.3). The key words decide: row check
+   words that do not match are reported, not fatal, when the final check
+   words match.
 7. Cap 15 sets per friend plus `default` = `control.MaxRepositories`
    (§19.5.3); 64 sets per box.
 8. Unknown keys in set requests are refused (§19.4.1).

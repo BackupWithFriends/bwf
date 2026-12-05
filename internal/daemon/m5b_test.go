@@ -448,9 +448,9 @@ func TestRecoveryFlow(t *testing.T) {
 		words = append(words, r...)
 	}
 	words = append(words, sheet.Final...)
-	key, err := household.ParseSheet(words)
-	if err != nil {
-		t.Fatal(err)
+	key, miscopied, err := household.ParseSheet(words)
+	if err != nil || len(miscopied) != 0 {
+		t.Fatal(miscopied, err)
 	}
 	stored, _ := household.ParseKey(a.d.store.Get().Recovery.HouseholdKey)
 	if key != stored {

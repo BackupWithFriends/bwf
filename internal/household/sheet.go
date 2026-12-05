@@ -14,10 +14,16 @@ import (
 // words; 42 words in all.
 //
 // The check words are integrity checks against transcription errors, not
-// cryptography: a wrong word is located to its row by the row's check
-// word, and a wrong word that slips past its row check (1 in 256) is
-// caught by the final check words (1 in 65536 more). SHA-256 is used
-// because it is already there.
+// cryptography: a wrong key word is located to its row by the row's check
+// word, and caught by the final check words, which cover the whole key
+// (a wrong key word that still matches them is 1 in 65536). SHA-256 is
+// used because it is already there.
+//
+// The key words decide, not the check words: a sheet whose 32 key words
+// match the final check words is accepted even when row check words do
+// not match (they were copied wrong; ParseSheet names their positions).
+// A sheet confirmed by typing key words (CheckKeyWords) therefore stays
+// usable with a miscopied row check word.
 const (
 	SheetFormat   = 1
 	SheetRows     = 8                             // SheetRows*WordsPerRow == KeySize (a test checks)
@@ -91,9 +97,13 @@ type SheetError struct {
 	// Unknown lists the word positions (1..42, in sheet order) that are
 	// not on the word list.
 	Unknown []int
-	// BadRows lists the rows (1..8) whose check word does not match.
+	// BadRows lists the rows (1..8) whose check word does not match, when
+	// the final check words do not match either: a key word in one of
+	// these rows, or the row's check word, was copied wrong.
 	BadRows []int
-	// FinalMismatch: every row checks, but the final check words do not.
+	// FinalMismatch: every row checks, but the final check words
+	// (positions 41 and 42) do not. Most likely one of those two was
+	// copied wrong; otherwise a key word slipped past its row check.
 	FinalMismatch bool
 }
 
@@ -106,10 +116,10 @@ func (e *SheetError) Error() string {
 		parts = append(parts, "words not on the list at positions "+joinInts(e.Unknown))
 	}
 	if len(e.BadRows) > 0 {
-		parts = append(parts, "check word does not match in rows "+joinInts(e.BadRows))
+		parts = append(parts, "a word was copied wrong in rows "+joinInts(e.BadRows)+" (their check words do not match)")
 	}
 	if e.FinalMismatch {
-		parts = append(parts, "the final check words do not match (a word was typed wrong)")
+		parts = append(parts, fmt.Sprintf("the final check words (words %d and %d) do not match: check those two first; if they are right, a key word was copied wrong", SheetWords-1, SheetWords))
 	}
 	if len(parts) == 0 {
 		return "the recovery sheet is not valid"
@@ -142,10 +152,25 @@ func LookupWord(typed string) (byte, bool) {
 }
 
 // ParseSheet parses the 42 words of a sheet, in sheet order, and checks
-// them. The error is a *SheetError.
-func ParseSheet(words []string) (Key, error) {
+// them (contracts §19.2.3).
+//
+// The key words decide. When the final check words match the 32 key
+// words, the key is returned even if row check words do not match:
+// those were copied wrong, and miscopied lists their positions (1..42),
+// for the caller to report. (A wrong key word that still matches the
+// final check words is 1 in 65536; restic then refuses the derived
+// password, so nothing is read with a wrong key.)
+//
+// Otherwise err is a *SheetError: Unknown for words not on the list;
+// BadRows when rows do not check either (a word in those rows is wrong);
+// FinalMismatch when every row checks but the final words do not. With
+// FinalMismatch alone, k is still the key the key words spell, for a
+// caller that can test it against a repository (S2's recovery import);
+// for every other error k is zero. Errors name positions and rows only,
+// never words.
+func ParseSheet(words []string) (k Key, miscopied []int, err error) {
 	if len(words) != SheetWords {
-		return Key{}, &SheetError{WrongCount: true, Words: len(words)}
+		return Key{}, nil, &SheetError{WrongCount: true, Words: len(words)}
 	}
 	var se SheetError
 	vals := make([]byte, SheetWords)
@@ -157,27 +182,29 @@ func ParseSheet(words []string) (Key, error) {
 		vals[i] = b
 	}
 	if len(se.Unknown) > 0 {
-		return Key{}, &se
+		return Key{}, nil, &se
 	}
-	var k Key
 	for r := range SheetRows {
 		base := r * (WordsPerRow + 1)
 		copy(k[r*WordsPerRow:(r+1)*WordsPerRow], vals[base:base+WordsPerRow])
 	}
+	var badChecks []int // positions of row check words that do not match
 	for r := range SheetRows {
-		if vals[r*(WordsPerRow+1)+WordsPerRow] != rowCheck(k, r) {
+		pos := r*(WordsPerRow+1) + WordsPerRow // 0-based
+		if vals[pos] != rowCheck(k, r) {
 			se.BadRows = append(se.BadRows, r+1)
+			badChecks = append(badChecks, pos+1)
 		}
 	}
-	if len(se.BadRows) > 0 {
-		return Key{}, &se
-	}
 	fc := finalCheck(k)
-	if vals[SheetWords-2] != fc[0] || vals[SheetWords-1] != fc[1] {
-		se.FinalMismatch = true
-		return Key{}, &se
+	if vals[SheetWords-2] == fc[0] && vals[SheetWords-1] == fc[1] {
+		return k, badChecks, nil
 	}
-	return k, nil
+	if len(se.BadRows) > 0 {
+		return Key{}, nil, &se
+	}
+	se.FinalMismatch = true
+	return k, nil, &se
 }
 
 // KeyWordRow returns the sheet row (1..8) and the place in it (1..4) of

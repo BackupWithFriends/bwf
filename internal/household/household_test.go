@@ -81,8 +81,8 @@ func TestSheetVectors(t *testing.T) {
 		if got := final[0] + " " + final[1]; got != v.final {
 			t.Errorf("key %s final: %q, want %q", v.name, got, v.final)
 		}
-		k, err := ParseSheet(sheetWords(rows, final))
-		if err != nil || k != v.key {
+		k, miscopied, err := ParseSheet(sheetWords(rows, final))
+		if err != nil || len(miscopied) != 0 || k != v.key {
 			t.Errorf("key %s: ParseSheet of its own sheet: %v", v.name, err)
 		}
 	}
@@ -141,8 +141,8 @@ func TestParseSheetRoundTrip(t *testing.T) {
 		}
 		rows, final := Sheet(k)
 		words := sheetWords(rows, final)
-		if got, err := ParseSheet(words); err != nil || got != k {
-			t.Fatalf("round trip failed: %v", err)
+		if got, miscopied, err := ParseSheet(words); err != nil || got != k || len(miscopied) != 0 {
+			t.Fatalf("round trip failed: %v %v", miscopied, err)
 		}
 		typed := slices.Clone(words)
 		for i, w := range typed {
@@ -155,33 +155,51 @@ func TestParseSheetRoundTrip(t *testing.T) {
 				}
 			}
 		}
-		if got, err := ParseSheet(typed); err != nil || got != k {
-			t.Fatalf("prefixes and case: %v", err)
+		if got, miscopied, err := ParseSheet(typed); err != nil || got != k || len(miscopied) != 0 {
+			t.Fatalf("prefixes and case: %v %v", miscopied, err)
 		}
 	}
 }
 
-// TestSingleSubstitutionCaught: every single-word substitution in a sheet,
-// key word or check word, is caught by its row or the final check.
-func TestSingleSubstitutionCaught(t *testing.T) {
+// TestSingleSubstitution: every single-word substitution in a sheet. A
+// wrong key word is always refused (its row check or the final check
+// words). A wrong row check word does not stop recovery: the key words
+// match the final check words, so the key is returned with that check
+// word's position as miscopied. A wrong final check word is
+// FinalMismatch, with the key the key words spell returned for a caller
+// that can test it.
+func TestSingleSubstitution(t *testing.T) {
 	list := wordList
 	for _, k := range []Key{keyA(), keyB()} {
 		rows, final := Sheet(k)
 		words := sheetWords(rows, final)
 		for pos := range words {
+			checkWord := pos%(WordsPerRow+1) == WordsPerRow && pos < SheetWords-2
+			finalWord := pos >= SheetWords-2
 			for _, w := range list {
 				if w == words[pos] {
 					continue
 				}
 				typed := slices.Clone(words)
 				typed[pos] = w
-				_, err := ParseSheet(typed)
+				got, miscopied, err := ParseSheet(typed)
 				var se *SheetError
-				if !errors.As(err, &se) {
-					t.Fatalf("substitution at %d not caught", pos+1)
-				}
-				if len(se.BadRows) == 0 && !se.FinalMismatch {
-					t.Fatalf("substitution at %d: %+v", pos+1, se)
+				switch {
+				case checkWord:
+					if err != nil || got != k || !slices.Equal(miscopied, []int{pos + 1}) {
+						t.Fatalf("row check word %d miscopied: %v %v", pos+1, miscopied, err)
+					}
+				case finalWord:
+					if !errors.As(err, &se) || !se.FinalMismatch || len(se.BadRows) != 0 || got != k {
+						t.Fatalf("final word %d miscopied: %v", pos+1, err)
+					}
+				default:
+					if !errors.As(err, &se) || (len(se.BadRows) == 0 && !se.FinalMismatch) || got == k {
+						t.Fatalf("key word %d miscopied: not refused (%v)", pos+1, err)
+					}
+					if len(se.BadRows) > 0 && (got != Key{}) {
+						t.Fatalf("key word %d: a key returned with BadRows", pos+1)
+					}
 				}
 			}
 		}
@@ -197,7 +215,7 @@ func TestSheetErrorsNamePositions(t *testing.T) {
 
 	typed := slices.Clone(words)
 	typed[2], typed[40] = "xylophonez", "qq"
-	_, err := ParseSheet(typed)
+	_, _, err := ParseSheet(typed)
 	var se *SheetError
 	if !errors.As(err, &se) || !slices.Equal(se.Unknown, []int{3, 41}) {
 		t.Fatalf("unknown words: %v", err)
@@ -205,7 +223,7 @@ func TestSheetErrorsNamePositions(t *testing.T) {
 
 	typed = slices.Clone(words)
 	typed[0], typed[6] = typed[1], typed[5] // row 1 and row 2 key words swapped for others
-	_, err = ParseSheet(typed)
+	_, _, err = ParseSheet(typed)
 	if !errors.As(err, &se) || !slices.Equal(se.BadRows, []int{1, 2}) {
 		t.Fatalf("bad rows: %v", err)
 	}
@@ -213,17 +231,34 @@ func TestSheetErrorsNamePositions(t *testing.T) {
 
 	typed = slices.Clone(words)
 	typed[41] = typed[40]
-	_, err = ParseSheet(typed)
-	if !errors.As(err, &se) || !se.FinalMismatch || len(se.BadRows) != 0 {
+	got, _, err := ParseSheet(typed)
+	if !errors.As(err, &se) || !se.FinalMismatch || len(se.BadRows) != 0 || got != k {
 		t.Fatalf("final mismatch: %v", err)
+	}
+	if !strings.Contains(err.Error(), "words 41 and 42") {
+		t.Errorf("the final mismatch does not name the final words' positions: %v", err)
 	}
 	checkNoWords(t, err.Error(), words)
 
-	_, err = ParseSheet(words[:41])
+	// Two row check words miscopied, the key words right: accepted, and
+	// their positions named.
+	typed = slices.Clone(words)
+	typed[4], typed[19] = typed[3], typed[18]
+	got, miscopied, err := ParseSheet(typed)
+	if err != nil || got != k || !slices.Equal(miscopied, []int{5, 20}) {
+		t.Fatalf("miscopied check words: %v %v", miscopied, err)
+	}
+	// A key word wrong too: refused, by rows.
+	typed[0] = typed[1]
+	if got, _, err := ParseSheet(typed); !errors.As(err, &se) || !slices.Contains(se.BadRows, 1) || (got != Key{}) {
+		t.Fatalf("a wrong key word with miscopied check words: %v", err)
+	}
+
+	_, _, err = ParseSheet(words[:41])
 	if !errors.As(err, &se) || !se.WrongCount || se.Words != 41 {
 		t.Fatalf("41 words: %v", err)
 	}
-	if _, err := ParseSheet(nil); !errors.As(err, &se) || !se.WrongCount || se.Words != 0 {
+	if _, _, err := ParseSheet(nil); !errors.As(err, &se) || !se.WrongCount || se.Words != 0 {
 		t.Fatalf("no words: %v", err)
 	}
 }
