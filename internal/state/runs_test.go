@@ -26,6 +26,8 @@ func TestRunAndScrubRoundTrip(t *testing.T) {
 		b.Run = SetRun{
 			LastRunAt: ts, LastSuccessAt: ts.Add(time.Minute), LastError: "", Snapshots: 3, SizeBytes: 12345,
 			LastPruneAt: ts, LastCheckAt: ts, LastReadCheckAt: ts, LocalCorrupt: 2, LocalCorruptAt: ts,
+			Warning: "restic could not read 1 source file", MissingSources: []string{"/srv/gone"},
+			CheckError: "check failed", ReadCheckError: "read check failed", PrunePostponedAt: ts,
 			Mirrors:      []SetMirror{{PairingID: pid, LastMirroredAt: ts, NewestSnapshotAt: ts, NewestSnapshot: strings.Repeat("ab", 32)}},
 			ActiveAlerts: []ActiveAlert{{Condition: "backup_old", Repository: b.ID, Since: ts, Message: "old"}},
 		}
@@ -41,7 +43,8 @@ func TestRunAndScrubRoundTrip(t *testing.T) {
 		t.Fatalf("round trip differs:\n got %+v\nwant %+v", got.Sets[0].Run, want.Sets[0].Run)
 	}
 	raw, _ := os.ReadFile(st.Path())
-	for _, k := range []string{`"run": {`, `"last_success_at"`, `"mirrors": [`, `"newest_snapshot_mirrored_at"`, `"scrub": [`, `"checked_files": 10`, `"corrupt_files": 1`} {
+	for _, k := range []string{`"run": {`, `"last_success_at"`, `"mirrors": [`, `"newest_snapshot_mirrored_at"`, `"scrub": [`, `"checked_files": 10`, `"corrupt_files": 1`,
+		`"missing_sources": [`, `"check_error"`, `"read_check_error"`, `"prune_postponed_at"`, `"warning"`} {
 		if !bytes.Contains(raw, []byte(k)) {
 			t.Errorf("state.json lacks %s", k)
 		}
@@ -85,6 +88,9 @@ func TestRunValidate(t *testing.T) {
 		"twice":           {Mirrors: []SetMirror{{PairingID: strings.Repeat("a", 32)}, {PairingID: strings.Repeat("a", 32)}}},
 		"bad snapshot":    {Mirrors: []SetMirror{{PairingID: strings.Repeat("a", 32), NewestSnapshot: "x"}}},
 		"long error":      {LastError: strings.Repeat("x", MaxRunError+1)},
+		"long warning":    {Warning: strings.Repeat("x", MaxRunError+1)},
+		"long check":      {CheckError: strings.Repeat("x", MaxRunError+1)},
+		"many missing":    {MissingSources: make([]string, MaxSetSources+1)},
 		"negative":        {Snapshots: -1},
 	} {
 		if err := r.validate(ids); err == nil {
