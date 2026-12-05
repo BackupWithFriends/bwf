@@ -191,7 +191,7 @@ func (d *Daemon) quotaFullFromMirror(cfg state.AlertSettings, st *state.State, p
 	for i := range obs {
 		if obs[i].Key.Condition == alert.QuotaMyData && obs[i].Reading != alert.On {
 			obs[i].Reading = alert.On
-			obs[i].Message = fmt.Sprintf("Your data on %s's box does not fit: it answered that it is full (507) to the copy of %s. Ask %s for more space, or send less there.",
+			obs[i].Message = fmt.Sprintf("Your data does not fit in the space %s's box offers you: the copy of %s stopped. Choose fewer folders for those sets, or stop sending them to %s. (Changing the space offered is not available yet.)",
 				p.PartnerDisplayName, strings.Join(full, ", "), p.PartnerDisplayName)
 		}
 	}

@@ -1,0 +1,29 @@
+package daemon
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/bwf/bwf/internal/alert"
+	"github.com/bwf/bwf/internal/localapi"
+)
+
+// The quota_my_data reading from a stopped copy says what the user can do
+// in this version: no "507", no "ask for more space" (no command changes
+// the space offered after pairing).
+func TestQuotaFullMessageIsActionable(t *testing.T) {
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	bobID := strings.Repeat("b", 32)
+	set := testSet(1, "Photos", now.Add(-time.Hour), bobID)
+	st, p := testSetState(now, set)
+	d := &Daemon{runner: newRunner()}
+	d.live(set.ID).mirrors[bobID] = &mirrorLive{state: localapi.MirrorQuotaFull}
+	obs := []alert.Observation{{Key: alert.Key{Condition: alert.QuotaMyData}, Reading: alert.Off}}
+	d.quotaFullFromMirror(st.Settings.Alerts, st, p, obs)
+	msg := obs[0].Message
+	if obs[0].Reading != alert.On || !strings.Contains(msg, `"Photos"`) || !strings.Contains(msg, "Choose fewer folders") ||
+		strings.Contains(msg, "507") || strings.Contains(msg, "more space") {
+		t.Errorf("quota_my_data from a stopped copy: %v %q", obs[0].Reading, msg)
+	}
+}

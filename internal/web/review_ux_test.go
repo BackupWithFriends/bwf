@@ -156,3 +156,27 @@ func TestRefreshCanBeStopped(t *testing.T) {
 		t.Error("a recent pairing does not ask to compare the phrase")
 	}
 }
+
+// A set that does not fit in a friend's space: the friend card says so
+// next to the meter, the set page links to the set's edit page, and no
+// "507" or "full" wording that suggests asking for more space.
+func TestDoesNotFit(t *testing.T) {
+	e := newEnv(t, envOpts{})
+	e.api.mu.Lock()
+	e.api.status.Partners[0].Alerts = []localapi.Alert{{PartnerID: partnerID, Partner: xssName, Condition: "quota_my_data", Since: time.Now(), Message: "does not fit"}}
+	e.api.mu.Unlock()
+	e.api.editSet(func(s *localapi.Set) {
+		s.Destinations[0].Mirror = localapi.MirrorState{State: localapi.MirrorQuotaFull, FilesBehind: 3, BytesBehind: 2e6}
+	})
+	b := e.browser()
+	e.login(b)
+	for _, path := range []string{"/", "/friends"} {
+		if p := b.Get(path); !strings.Contains(p.Body, "Your data does not fit in this space") {
+			t.Errorf("%s: the friend card does not say the data does not fit", path)
+		}
+	}
+	p := b.Get("/sets/" + setID)
+	if !strings.Contains(p.Body, "Does not fit in the space they offer you") || !strings.Contains(p.Body, `href="/sets/`+setID+`/edit">Edit the set`) {
+		t.Error("the set page does not say the set does not fit, or has no edit link")
+	}
+}

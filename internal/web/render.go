@@ -142,6 +142,7 @@ func (s *Server) funcs() template.FuncMap {
 		"mirrorWord":  mirrorWord,
 		"restoreWord": restoreWord,
 		"plainError":  plainError,
+		"noFit":       noFit,
 		"inviteWord":  inviteWord,
 		"join":        strings.Join,
 		"every":       durationText,
@@ -254,6 +255,17 @@ func runText(run localapi.SetRun) string {
 	return runWord(run.State)
 }
 
+// noFit reports whether a friend's alerts say that my data does not fit
+// in the space they offer (a copy stopped at their quota).
+func noFit(alerts []localapi.Alert) bool {
+	for _, a := range alerts {
+		if a.Condition == "quota_my_data" {
+			return true
+		}
+	}
+	return false
+}
+
 // offsite reports whether at least one friend holds a copy of the set.
 func offsite(set localapi.Set) bool {
 	for _, d := range set.Destinations {
@@ -275,7 +287,7 @@ func mirrorWord(st string) string {
 	case localapi.MirrorError:
 		return "! The last copy failed; retrying"
 	case localapi.MirrorQuotaFull:
-		return "! Your space on their box is full"
+		return "! Does not fit in the space they offer you"
 	case localapi.MirrorSetLimit:
 		return "! Their box stores no more sets from you"
 	case localapi.MirrorUnsupported:

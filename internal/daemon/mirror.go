@@ -368,7 +368,7 @@ func (d *Daemon) mirrorRound(ctx context.Context, m *manager, client *http.Clien
 		switch {
 		case errors.Is(err, mirror.ErrQuotaFull):
 			ml.state = localapi.MirrorQuotaFull
-			ml.lastErr = fmt.Sprintf("%s's box is full (quota reached, 507): %d files (%s) of this set are not copied there yet. Ask %s for more space, or send fewer sets there.",
+			ml.lastErr = fmt.Sprintf("This set does not fit in the space %s's box offers you: %d files (%s) are not copied there yet. Choose fewer folders for the set, or stop sending it to %s. (Changing the space offered is not available yet.)",
 				name, res.FilesBehind, localapi.FormatQuota(uint64(max(res.BytesBehind, 0))), name)
 		case errors.Is(err, mirror.ErrSetLimit):
 			ml.state = localapi.MirrorSetLimit

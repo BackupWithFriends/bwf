@@ -65,7 +65,7 @@
 <article class="card">
 <h3><a href="/friends/{{.ID}}">{{.Name}}</a></h3>
 <p>{{template "conn" .Connection}} · last answered {{template "time" .LastLivenessReplyAt}}</p>
-<p>Mine on their box: {{template "usage" (usage .MyData.UsedBytes .MyData.QuotaBytes)}}{{if .MyData.Stale}} (report from {{ago .MyData.FetchedAt}}, out of date){{end}}</p>
+<p>Mine on their box: {{template "usage" (usage .MyData.UsedBytes .MyData.QuotaBytes)}}{{if .MyData.Stale}} (report from {{ago .MyData.FetchedAt}}, out of date){{end}}{{if noFit .Alerts}}. <strong>! Your data does not fit in this space</strong>{{end}}</p>
 <p>Theirs on this box: {{template "usage" (usage .TheirData.UsedBytes .TheirData.QuotaBytes)}}</p>
 {{- with .Warnings}}<p>! {{len .}} warning{{if ne (len .) 1}}s{{end}}: see the friend's page</p>{{end}}
 {{- template "alerts" .Alerts}}
