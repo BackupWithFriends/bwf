@@ -5,6 +5,7 @@ package e2e
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -259,7 +260,24 @@ func TestRestoreHouseholdRecovery(t *testing.T) {
 	if dirExists(filepath.Join(a.dataDir, "sets")) {
 		t.Fatal("sets/ is still there")
 	}
-	a.mustCLI(stdin(sheetWords), "recovery", "import")
+	// Word 42 miscopied (§19.12): every row checks but the final words do
+	// not, so the key is tried on B's copy and accepted with a notice. (A
+	// review found it was always refused: the box's own key, which it does
+	// not have yet, was looked up first.)
+	final42 := slices.Clone(sheetWords)
+	final42[41] = wl[(slices.Index(wl, final42[41])+1)%256]
+	var imported map[string]any
+	waitFor(t, 60*time.Second, "import with word 42 miscopied", func() string {
+		code, text := a.apiText(http.MethodPost, "/v1/recovery/import", map[string]any{"words": final42})
+		if code != 200 {
+			return fmt.Sprintf("%d %s", code, text)
+		}
+		json.Unmarshal([]byte(text), &imported)
+		return ""
+	})
+	if n, _ := imported["notice"].(string); !strings.Contains(n, "41 or 42") {
+		t.Errorf("import with word 42 miscopied: notice %q", n)
+	}
 	if got := a.householdKey(); string(got) != string(key) {
 		t.Fatalf("the imported key differs from the original")
 	}
