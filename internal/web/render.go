@@ -143,6 +143,7 @@ func (s *Server) funcs() template.FuncMap {
 		"restoreWord": restoreWord,
 		"plainError":  plainError,
 		"noFit":       noFit,
+		"latestThere": latestThere,
 		"actionable":  actionable,
 		"inviteWord":  inviteWord,
 		"join":        strings.Join,
@@ -254,6 +255,28 @@ func runText(run localapi.SetRun) string {
 		}
 	}
 	return runWord(run.State)
+}
+
+// latestThere reports whether a set's latest successful backup is on a
+// friend's box. A snapshot's time is when restic started it, after bwfd
+// recorded LastRunAt, so when the last run is the successful one the
+// friend holds it exactly when its newest snapshot is not older than
+// LastRunAt. Comparing with LastSuccessAt (the end of the run) would
+// always say "not there", and a round's LastCompleteAt can be later than
+// the backup although the round listed the repository before the new
+// snapshot (rounds run alongside backups). After a failed run the start
+// of the last successful one is not known; then a round must have
+// completed after it, which is right unless that round overlapped it.
+func latestThere(run localapi.SetRun, m localapi.MirrorState) bool {
+	switch {
+	case run.LastSuccessAt.IsZero():
+		return true // nothing to be there yet; the page says so elsewhere
+	case m.NewestSnapshotMirrored == "":
+		return false
+	case !run.LastRunAt.After(run.LastSuccessAt):
+		return !m.NewestSnapshotMirroredAt.Before(run.LastRunAt)
+	}
+	return m.LastCompleteAt.After(run.LastSuccessAt)
 }
 
 // actionable drops the informational "copies only grow" note from a

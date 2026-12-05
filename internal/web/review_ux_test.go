@@ -197,6 +197,7 @@ func TestCopyStateAgrees(t *testing.T) {
 	pt.TheirData.Repositories = []localapi.RepoStatus{{ID: "default"}}
 	e.api.mu.Unlock()
 	e.api.editSet(func(s *localapi.Set) {
+		s.Run.LastRunAt = now.Add(-2 * time.Minute)
 		s.Run.LastSuccessAt = now.Add(-time.Minute)
 		s.Destinations[0].Mirror.NewestSnapshotMirroredAt = now.Add(-10 * time.Minute)
 		s.Destinations[0].Mirror.LastCompleteAt = now.Add(-5 * time.Minute)
@@ -225,6 +226,7 @@ func TestCopyStateAgrees(t *testing.T) {
 	// A round that completed after the backup: the latest backup is
 	// there, although its snapshot was taken before the backup ended.
 	e.api.editSet(func(s *localapi.Set) {
+		s.Run.LastRunAt = now.Add(-3 * time.Minute)
 		s.Run.LastSuccessAt = now.Add(-time.Minute)
 		s.Destinations[0].Mirror.NewestSnapshotMirroredAt = now.Add(-2 * time.Minute)
 		s.Destinations[0].Mirror.LastCompleteAt = now.Add(-30 * time.Second)
@@ -391,5 +393,37 @@ func TestRestoreFromFriendNamed(t *testing.T) {
 	e.login(b)
 	if p := b.Get("/restores/" + jobID); !strings.Contains(p.Body, "<dd>Bob&#39;s box</dd>") {
 		t.Error("the restore page does not name the friend")
+	}
+}
+
+// latestThere: the friend holds the latest backup when its newest
+// snapshot was taken after the last (successful) run started.
+func TestLatestThere(t *testing.T) {
+	t0 := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	at := func(m int) time.Time { return t0.Add(time.Duration(m) * time.Minute) }
+	for _, c := range []struct {
+		name                 string
+		runAt, success       time.Time
+		newest               string
+		newestAt, completeAt time.Time
+		want                 bool
+	}{
+		{"never backed up", time.Time{}, time.Time{}, "", time.Time{}, time.Time{}, true},
+		{"nothing copied", at(0), at(2), "", time.Time{}, time.Time{}, false},
+		{"nothing copied, after a failure", at(10), at(2), "", time.Time{}, at(3), false},
+		{"latest copied", at(0), at(2), "s", at(0).Add(time.Second), at(3), true},
+		// A round that listed the repository before the new snapshot
+		// and completed after the backup: still the older snapshot.
+		{"overlapping round", at(0), at(2), "s", at(-60), at(3), false},
+		{"older snapshot, no round since", at(0), at(2), "s", at(-60), at(1), false},
+		// The last run failed: a round completed after the success.
+		{"after a failure, round since", at(10), at(2), "s", at(0), at(3), true},
+		{"after a failure, no round since", at(10), at(2), "s", at(0), at(1), false},
+	} {
+		run := localapi.SetRun{LastRunAt: c.runAt, LastSuccessAt: c.success}
+		m := localapi.MirrorState{NewestSnapshotMirrored: c.newest, NewestSnapshotMirroredAt: c.newestAt, LastCompleteAt: c.completeAt}
+		if got := latestThere(run, m); got != c.want {
+			t.Errorf("%s: latestThere = %v, want %v", c.name, got, c.want)
+		}
 	}
 }
