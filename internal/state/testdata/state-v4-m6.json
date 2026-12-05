@@ -1,0 +1,112 @@
+{
+  "schema_version": 4,
+  "private_key": "qO8czRKY2EYO6ulnyjpJCrvrejSmf5lSfFg2OV86aHs=",
+  "display_name": "Fixture A",
+  "settings": {
+    "rendezvous": "rv.backupwithfriends.com",
+    "udp_port": 41820,
+    "manual_endpoint": "192.168.0.2:47391",
+    "forwarder_bind": "127.0.0.1",
+    "alerts": {
+      "webhook_url": "https://hooks.example.test/T000/B000/fixture-webhook-secret",
+      "smtp": {
+        "host": "smtp.example.test",
+        "port": 587,
+        "username": "fixture",
+        "password": "fixture-smtp-password",
+        "from": "bwf@example.test",
+        "to": "me@example.test",
+        "insecure": false
+      },
+      "unreachable_after_s": 259200,
+      "snapshot_max_age_s": 604800,
+      "quota_percent": 90
+    },
+    "web": {
+      "listen": "",
+      "allowed_hosts": [
+        "box.example.test"
+      ]
+    }
+  },
+  "pairings": [
+    {
+      "id": "9de6d94ad9060adc37d02db1dc1a767d",
+      "kind": "pair",
+      "slot": "a",
+      "rendezvous": "http://127.0.0.1:47380",
+      "partner_public_key": "9vaT0Kl/UAAw4EZYhzbRhfht/SL5oRG27szR1vkbbhg=",
+      "partner_display_name": "Fixture B",
+      "partner_software": "bwf/0.0.0-dev",
+      "alias": "",
+      "pair_secret": "4OrPdMHy6Zv5/A0n66m7EwdA8goOyJAuKL+13htN2rA=",
+      "proto_version": 1,
+      "quota_offered_bytes": 1000000000,
+      "quota_received_bytes": 1000000000,
+      "forwarder_port": 8431,
+      "status": "active",
+      "created_at": "2026-12-05T14:37:41.013580664Z",
+      "first_connected_at": "2026-12-05T14:37:41.266079429Z",
+      "partner_blob_counter": 1796481461013,
+      "our_blob_counter": 1796481461014,
+      "setup": null,
+      "health": {
+        "last_seen_at": "2026-12-05T14:37:41.266275662Z",
+        "initialized_seen": [],
+        "active_alerts": []
+      }
+    }
+  ],
+  "pending_invites": [],
+  "alert_outbox": [],
+  "recovery": {
+    "household_key": "/gyYUQpVEdOwg/81njFIiK2QAix67ORbSNzl+IKAK6g=",
+    "created_at": "2026-12-05T14:37:43.028955101Z",
+    "sheet_shown_at": "2026-12-05T14:37:43.029540945Z"
+  },
+  "sets": [
+    {
+      "id": "55b9ae3afb004b1a5552606d312fc25f",
+      "label": "Photos",
+      "sources": [
+        "/home/alice/src"
+      ],
+      "excludes": [],
+      "destinations": [],
+      "all_friends": true,
+      "all_friends_since": "2026-12-05T14:37:43.036226992Z",
+      "schedule": {
+        "interval_s": 86400,
+        "at": "03:01",
+        "jitter_s": 1800
+      },
+      "retention": {
+        "keep_daily": 7,
+        "keep_weekly": 4,
+        "keep_monthly": 12,
+        "keep_yearly": 3
+      },
+      "created_at": "2026-12-05T14:37:43.036226992Z",
+      "paused": false,
+      "run": {
+        "last_run_at": "2026-12-05T14:37:43.040829566Z",
+        "last_success_at": "2026-12-05T14:37:46.779643617Z",
+        "snapshots": 1,
+        "size_bytes": 204496,
+        "mirrors": [
+          {
+            "pairing_id": "9de6d94ad9060adc37d02db1dc1a767d",
+            "last_mirrored_at": "2026-12-05T14:37:46.795421467Z",
+            "newest_snapshot_mirrored_at": "2026-12-05T14:37:46.767998073Z",
+            "newest_snapshot_mirrored": "9b065bcdd473b07a5ee65e31b7709ce96aa48bf3a6f2c2faead1de1e2c7c7868"
+          }
+        ],
+        "active_alerts": []
+      }
+    }
+  ],
+  "web_admin": {
+    "password_hash": "$argon2id$v=19$m=65536,t=3,p=4$ZRhnyartY0vTTDZpuY0I6w$Q9mZf7CNTmgNoOYfTWs3D1K9YGYztNue5eg4Ys0TTLY",
+    "password_set_at": "2026-12-05T14:37:47.166969304Z"
+  }
+}

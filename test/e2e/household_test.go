@@ -78,8 +78,8 @@ func TestHouseholdRecoveryFlow(t *testing.T) {
 			t.Errorf("POST %s without a key = %d, want 409", p, code)
 		}
 	}
-	if rec, schema := a.recoveryOnDisk(); rec.HouseholdKey != "" || schema != 4 {
-		t.Fatalf("fresh state: key %q, schema %d; want no key, schema 4", rec.HouseholdKey, schema)
+	if rec, schema := a.recoveryOnDisk(); rec.HouseholdKey != "" || schema != 5 {
+		t.Fatalf("fresh state: key %q, schema %d; want no key, schema 5", rec.HouseholdKey, schema)
 	}
 
 	// The first set creates the key, with one event, and the warning.

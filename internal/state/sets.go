@@ -158,6 +158,7 @@ func (s *State) RemovePairing(id string) bool {
 		s.Sets[j].Run.Mirrors = slices.DeleteFunc(s.Sets[j].Run.Mirrors,
 			func(m SetMirror) bool { return m.PairingID == id })
 	}
+	s.SetPurges = slices.DeleteFunc(s.SetPurges, func(sp SetPurge) bool { return sp.PairingID == id })
 	return true
 }
 

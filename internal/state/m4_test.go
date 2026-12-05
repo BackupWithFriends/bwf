@@ -58,7 +58,7 @@ func TestV1StateFileMigrates(t *testing.T) {
 	if len(s.AlertOutbox) != 0 {
 		t.Errorf("outbox %+v", s.AlertOutbox)
 	}
-	// The v1 file is kept, the new file is v4 (M6: the migration runs
+	// The v1 file is kept, the new file is v5 (S3: the migration runs
 	// through v2 and v3) and loads without another migration. Only the v1 backup
 	// is made (contracts §19.3.3).
 	bak, err := os.ReadFile(path + ".v1.bak")
@@ -71,10 +71,10 @@ func TestV1StateFileMigrates(t *testing.T) {
 		}
 	}
 	after, _ := os.ReadFile(path)
-	if !bytes.Contains(after, []byte(`"schema_version": 4,`)) || !bytes.Contains(after, []byte(`"alert_outbox": []`)) ||
+	if !bytes.Contains(after, []byte(`"schema_version": 5,`)) || !bytes.Contains(after, []byte(`"alert_outbox": []`)) ||
 		!bytes.Contains(after, []byte(`"unreachable_after_s": 259200`)) || !bytes.Contains(after, []byte(`"sets": []`)) ||
 		!bytes.Contains(after, []byte(`"web_admin": {`)) {
-		t.Errorf("not written back as v4:\n%s", after)
+		t.Errorf("not written back as v5:\n%s", after)
 	}
 	if !s.Recovery.HouseholdKey.IsZero() || len(s.Sets) != 0 {
 		t.Errorf("recovery %v, sets %v after migration", s.Recovery, s.Sets)

@@ -356,6 +356,7 @@ func (d *Daemon) completeInvite(pi state.PendingInvite, mailbox pairing.MailboxI
 			ForwarderPort:      port,
 			Status:             state.StatusActive,
 			CreatedAt:          d.now(),
+			Hold:               state.NewHold(d.now()),
 		}
 		s.PendingInvites = append(s.PendingInvites[:i], s.PendingInvites[i+1:]...)
 		s.Pairings = append(s.Pairings, p)

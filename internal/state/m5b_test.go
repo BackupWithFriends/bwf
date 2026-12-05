@@ -18,7 +18,7 @@ import (
 )
 
 // TestV2StateFileMigrates: a schema v2 file written by a real M5 bwfd
-// loads (as v3 then, now as v4; contracts §19.3.3, §20.12). testdata/state-v2-m5.json was made by
+// loads (as v3 then, now as v5; contracts §19.3.3, §21.9). testdata/state-v2-m5.json was made by
 // building bwfd, bwf and bwf-rendezvous from the M5 commit (1a94230) in a
 // temporary git worktree, running a loopback rendezvous and two daemons
 // (BWF_TEST_FAST_TIMERS=1, manual endpoints on the host's LAN address),
@@ -103,9 +103,9 @@ func TestV2StateFileMigrates(t *testing.T) {
 		}
 	}
 	after, _ := os.ReadFile(path)
-	for _, want := range []string{`"schema_version": 4,`, `"sets": []`, `"household_key": ""`, `"password_hash": ""`} {
+	for _, want := range []string{`"schema_version": 5,`, `"sets": []`, `"household_key": ""`, `"password_hash": ""`} {
 		if !bytes.Contains(after, []byte(want)) {
-			t.Errorf("not written back as v4 (no %s)", want)
+			t.Errorf("not written back as v5 (no %s)", want)
 		}
 	}
 	if _, err := os.Stat(path + ".v3.bak"); err == nil {

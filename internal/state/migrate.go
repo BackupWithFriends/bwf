@@ -13,6 +13,7 @@ func DefaultAlertSettings() AlertSettings {
 		UnreachableAfter: DefaultUnreachableAfter,
 		SnapshotMaxAge:   DefaultSnapshotMaxAge,
 		QuotaPercent:     DefaultQuotaPercent,
+		HoldBurstPercent: DefaultHoldBurstPercent,
 	}
 }
 

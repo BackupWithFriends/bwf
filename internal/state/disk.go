@@ -27,6 +27,7 @@ type diskState struct {
 	Recovery       diskRecovery        `json:"recovery"`     // schema v3
 	Sets           []diskSet           `json:"sets"`         // schema v3
 	WebAdmin       diskWebAdmin        `json:"web_admin"`    // schema v4
+	SetPurges      []diskSetPurge      `json:"set_purges"`   // schema v5
 }
 
 // diskRecovery: the household key is a secret (contracts §19.2.1).
@@ -87,6 +88,7 @@ type diskAlertSettings struct {
 	UnreachableAfterS int64            `json:"unreachable_after_s"`
 	SnapshotMaxAgeS   int64            `json:"snapshot_max_age_s"`
 	QuotaPercent      int              `json:"quota_percent"`
+	HoldBurstPercent  int              `json:"hold_burst_percent"` // schema v5
 }
 
 type diskSMTPSettings struct {
@@ -147,6 +149,7 @@ type diskPairing struct {
 	OurBlobCounter     uint64     `json:"our_blob_counter"`
 	Setup              *diskSetup `json:"setup"`
 	Health             diskHealth `json:"health"` // schema v2
+	Hold               diskHold   `json:"hold"`   // schema v5
 }
 
 type diskSetup struct {
@@ -191,6 +194,7 @@ func encode(s *State, schema int) ([]byte, error) {
 		Recovery:       encodeRecovery(s.Recovery),
 		Sets:           []diskSet{},
 		WebAdmin:       encodeWebAdmin(s.WebAdmin),
+		SetPurges:      encodeSetPurges(s.SetPurges),
 	}
 	for _, b := range s.Sets {
 		d.Sets = append(d.Sets, encodeSet(b))
@@ -212,6 +216,7 @@ func encode(s *State, schema int) ([]byte, error) {
 			PartnerBlobCounter: p.PartnerBlobCounter,
 			OurBlobCounter:     p.OurBlobCounter,
 			Health:             encodeHealth(p.Health),
+			Hold:               encodeHold(p.Hold),
 		}
 		if !p.FirstConnectedAt.IsZero() {
 			dp.FirstConnectedAt = formatTime(p.FirstConnectedAt)
@@ -311,6 +316,9 @@ func decode(data []byte) (*State, error) {
 		if p.Health, err = decodeHealth(dp.Health); err != nil {
 			return nil, fmt.Errorf("state.json is damaged: pairing %d health: %w", i, err)
 		}
+		if p.Hold, err = decodeHold(dp.Hold); err != nil {
+			return nil, fmt.Errorf("state.json is damaged: pairing %d hold: %w", i, err)
+		}
 		s.Pairings = append(s.Pairings, p)
 	}
 	for i, dp := range d.PendingInvites {
@@ -365,6 +373,9 @@ func decode(data []byte) (*State, error) {
 	}
 	if s.WebAdmin, err = decodeWebAdmin(d.WebAdmin); err != nil {
 		return nil, fmt.Errorf("state.json is damaged: web_admin: %w", err)
+	}
+	if s.SetPurges, err = decodeSetPurges(d.SetPurges); err != nil {
+		return nil, fmt.Errorf("state.json is damaged: %w", err)
 	}
 	return s, nil
 }
@@ -503,6 +514,7 @@ func encodeSettings(s Settings) diskSettings {
 			UnreachableAfterS: int64(a.UnreachableAfter / time.Second),
 			SnapshotMaxAgeS:   int64(a.SnapshotMaxAge / time.Second),
 			QuotaPercent:      a.QuotaPercent,
+			HoldBurstPercent:  a.HoldBurstPercent,
 		},
 		Web: encodeWebSettings(s.Web),
 	}
@@ -523,6 +535,7 @@ func decodeSettings(d diskSettings) Settings {
 			UnreachableAfter: time.Duration(a.UnreachableAfterS) * time.Second,
 			SnapshotMaxAge:   time.Duration(a.SnapshotMaxAgeS) * time.Second,
 			QuotaPercent:     a.QuotaPercent,
+			HoldBurstPercent: a.HoldBurstPercent,
 		},
 		Web: decodeWebSettings(d.Web),
 	}

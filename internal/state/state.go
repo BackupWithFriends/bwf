@@ -17,9 +17,9 @@ import (
 	"github.com/bwf/bwf/internal/tunnel"
 )
 
-// Schema and defaults (contracts §9.3, §18.7, §19.3, §20.12).
+// Schema and defaults (contracts §9.3, §18.7, §19.3, §20.12, §21.9).
 const (
-	SchemaVersion        = 4
+	SchemaVersion        = 5
 	FileName             = "state.json"
 	DefaultRendezvous    = "rv.backupwithfriends.com"
 	DefaultUDPPort       = 41820
@@ -74,6 +74,9 @@ type State struct {
 	// WebAdmin is the web UI's admin password and wizard markers (schema
 	// v4, contracts §20.12).
 	WebAdmin WebAdmin
+	// SetPurges are this box's deletions of deleted sets' copies on
+	// friends (schema v5, contracts §21.6.2).
+	SetPurges []SetPurge
 }
 
 // Settings are the box-wide settings.
@@ -94,6 +97,9 @@ type AlertSettings struct {
 	UnreachableAfter time.Duration // whole seconds
 	SnapshotMaxAge   time.Duration // whole seconds
 	QuotaPercent     int           // 0 = off, else 1..100
+	// HoldBurstPercent is the burst alert's threshold (schema v5,
+	// contracts §21.7): 0 = off, else 1..100.
+	HoldBurstPercent int
 }
 
 // SMTPSettings configure alert email. Email is on when Host, From and To
@@ -172,6 +178,7 @@ type Pairing struct {
 	OurBlobCounter     uint64
 	Setup              *PairingSetup // acceptor only, until slot b is posted
 	Health             Health        // schema v2
+	Hold               Hold          // schema v5: the delete hold (contracts §21.2)
 }
 
 // PairingSetup is kept on the acceptor until its slot b PUT succeeds.
@@ -220,6 +227,10 @@ func (s *State) Clone() *State {
 		h.InitializedSeen = slices.Clone(h.InitializedSeen)
 		h.ActiveAlerts = slices.Clone(h.ActiveAlerts)
 		h.Scrub = slices.Clone(h.Scrub)
+		for j := range h.Scrub {
+			h.Scrub[j].CorruptObjects = slices.Clone(h.Scrub[j].CorruptObjects)
+		}
+		c.Pairings[i].Hold = c.Pairings[i].Hold.clone()
 	}
 	c.PendingInvites = slices.Clone(s.PendingInvites)
 	for i := range c.PendingInvites {
@@ -230,6 +241,7 @@ func (s *State) Clone() *State {
 		c.AlertOutbox[i].Pending = slices.Clone(c.AlertOutbox[i].Pending)
 	}
 	c.Sets = cloneSets(s.Sets)
+	c.SetPurges = cloneSetPurges(s.SetPurges)
 	c.Settings.Web.AllowedHosts = slices.Clone(s.Settings.Web.AllowedHosts)
 	return &c
 }
@@ -352,6 +364,9 @@ func (s *State) Validate() error {
 		if err := p.Health.validate(); err != nil {
 			return fmt.Errorf("state: pairing %d: %w", i, err)
 		}
+		if err := p.Hold.validate(); err != nil {
+			return fmt.Errorf("state: pairing %d: %w", i, err)
+		}
 		if p.Setup != nil {
 			if p.Setup.InviteSecret.IsZero() {
 				return fmt.Errorf("state: pairing %d: setup invite secret is not set", i)
@@ -409,6 +424,9 @@ func (s *State) Validate() error {
 	}
 
 	if err := s.Recovery.validate(); err != nil {
+		return err
+	}
+	if err := s.validateHoldState(ids); err != nil {
 		return err
 	}
 	return s.validateSets(ids)

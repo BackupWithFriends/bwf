@@ -163,6 +163,7 @@ func (d *Daemon) accept(ctx context.Context, inviteStr string, quota uint64) (lo
 			ForwarderPort:      port,
 			Status:             state.StatusActive,
 			CreatedAt:          d.now(),
+			Hold:               state.NewHold(d.now()),
 			Setup: &state.PairingSetup{
 				InviteSecret: state.InviteSecret(inv.Secret),
 				Rendezvous:   addr.String(),

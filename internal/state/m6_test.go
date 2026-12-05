@@ -12,7 +12,7 @@ import (
 )
 
 // TestV3StateFileMigrates: a schema v3 file written by a real M5b bwfd
-// loads as v4 (contracts §20.12). testdata/state-v3-m5b.json was made by
+// loads as v4 then, now as v5 (contracts §20.12, §21.9). testdata/state-v3-m5b.json was made by
 // building bwfd, bwf and bwf-rendezvous from commit f800b4e in a temporary
 // git worktree, running a loopback rendezvous and two daemons
 // (BWF_TEST_FAST_TIMERS=1, manual endpoints on the host's LAN address),
@@ -126,9 +126,9 @@ func TestV3StateFileMigrates(t *testing.T) {
 		}
 	}
 	after, _ := os.ReadFile(path)
-	for _, want := range []string{`"schema_version": 4,`, `"web": {`, `"allowed_hosts": []`, `"web_admin": {`, `"password_hash": ""`} {
+	for _, want := range []string{`"schema_version": 5,`, `"web": {`, `"allowed_hosts": []`, `"web_admin": {`, `"password_hash": ""`} {
 		if !bytes.Contains(after, []byte(want)) {
-			t.Errorf("not written back as v4 (no %s)", want)
+			t.Errorf("not written back as v5 (no %s)", want)
 		}
 	}
 	// Opening again needs no migration and makes no new backup.

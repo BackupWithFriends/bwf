@@ -82,6 +82,10 @@ type SetMirror struct {
 	// to be on the friend, and NewestSnapshot its id.
 	NewestSnapshotAt time.Time
 	NewestSnapshot   string
+	// LastPropagatedAt is when a round last finished deleting on the
+	// friend everything a local prune had removed (schema v5, contracts
+	// §21.8.3); zero before the first.
+	LastPropagatedAt time.Time
 }
 
 // Mirror returns a pointer into r to the record for pairingID, adding an
@@ -113,6 +117,10 @@ type ScrubRecord struct {
 	LastPassAt time.Time
 	Checked    int
 	Corrupt    int
+	// CorruptObjects names damaged objects ("data/<64 hex>"), at most
+	// MaxScrubCorruptObjects (schema v5, contracts §21.8.4); fewer than
+	// Corrupt when there is more damage than names kept.
+	CorruptObjects []string
 }
 
 // validate checks a set's run record against the pairings.
@@ -173,6 +181,14 @@ func validateScrub(recs []ScrubRecord) error {
 		if r.Checked < 0 || r.Corrupt < 0 || r.Corrupt > r.Checked {
 			return errors.New("health: a scrub record has impossible counts")
 		}
+		if len(r.CorruptObjects) > MaxScrubCorruptObjects || len(r.CorruptObjects) > r.Corrupt {
+			return fmt.Errorf("health: a scrub record lists more damaged objects than it counts, or more than %d", MaxScrubCorruptObjects)
+		}
+		for _, n := range r.CorruptObjects {
+			if !ValidObjectName(n) {
+				return errors.New("health: a scrub record names a damaged object that is not <type>/<64 hex>")
+			}
+		}
 	}
 	return nil
 }
@@ -226,6 +242,7 @@ type diskSetMirror struct {
 	LastMirroredAt   string `json:"last_mirrored_at,omitempty"`
 	NewestSnapshotAt string `json:"newest_snapshot_mirrored_at,omitempty"`
 	NewestSnapshot   string `json:"newest_snapshot_mirrored,omitempty"`
+	LastPropagatedAt string `json:"last_propagated_at,omitempty"` // schema v5
 }
 
 type diskScrubRecord struct {
@@ -233,6 +250,8 @@ type diskScrubRecord struct {
 	LastPassAt   string `json:"last_pass_at"`
 	CheckedFiles int    `json:"checked_files"`
 	CorruptFiles int    `json:"corrupt_files"`
+	// CorruptObjects: schema v5 (contracts §21.8.4).
+	CorruptObjects []string `json:"corrupt_objects,omitempty"`
 }
 
 func encodeRun(r SetRun) *diskSetRun {
@@ -251,6 +270,7 @@ func encodeRun(r SetRun) *diskSetRun {
 		d.Mirrors = append(d.Mirrors, diskSetMirror{
 			PairingID: m.PairingID, LastMirroredAt: formatOptTime(m.LastMirroredAt),
 			NewestSnapshotAt: formatOptTime(m.NewestSnapshotAt), NewestSnapshot: m.NewestSnapshot,
+			LastPropagatedAt: formatOptTime(m.LastPropagatedAt),
 		})
 	}
 	for _, a := range r.ActiveAlerts {
@@ -292,6 +312,9 @@ func decodeRun(d *diskSetRun) (SetRun, error) {
 		if m.NewestSnapshotAt, err = parseOptTime(dm.NewestSnapshotAt); err != nil {
 			return SetRun{}, fmt.Errorf("run: mirror %d: newest_snapshot_mirrored_at: %w", i, err)
 		}
+		if m.LastPropagatedAt, err = parseOptTime(dm.LastPropagatedAt); err != nil {
+			return SetRun{}, fmt.Errorf("run: mirror %d: last_propagated_at: %w", i, err)
+		}
 		r.Mirrors = append(r.Mirrors, m)
 	}
 	for i, da := range d.ActiveAlerts {
@@ -311,7 +334,8 @@ func encodeScrub(recs []ScrubRecord) []diskScrubRecord {
 	}
 	out := make([]diskScrubRecord, 0, len(recs))
 	for _, r := range recs {
-		out = append(out, diskScrubRecord{Repository: r.Repository, LastPassAt: formatTime(r.LastPassAt), CheckedFiles: r.Checked, CorruptFiles: r.Corrupt})
+		out = append(out, diskScrubRecord{Repository: r.Repository, LastPassAt: formatTime(r.LastPassAt), CheckedFiles: r.Checked, CorruptFiles: r.Corrupt,
+			CorruptObjects: slices.Clone(r.CorruptObjects)})
 	}
 	return out
 }
@@ -320,6 +344,9 @@ func decodeScrub(d []diskScrubRecord) ([]ScrubRecord, error) {
 	var out []ScrubRecord
 	for i, dr := range d {
 		r := ScrubRecord{Repository: dr.Repository, Checked: dr.CheckedFiles, Corrupt: dr.CorruptFiles}
+		if len(dr.CorruptObjects) > 0 {
+			r.CorruptObjects = dr.CorruptObjects
+		}
 		var err error
 		if r.LastPassAt, err = parseTime(dr.LastPassAt); err != nil {
 			return nil, fmt.Errorf("scrub record %d: last_pass_at: %w", i, err)
