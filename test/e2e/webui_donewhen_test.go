@@ -171,7 +171,7 @@ func TestWebUIDoneWhen(t *testing.T) {
 	// The wizard's folders step started the first backup; "Back up now"
 	// is offered once no backup of the set is running.
 	edited = brA.until(edited, 3*time.Minute, "the first backup to end", func(p *wpage) bool {
-		return p.formOf("run-form") != nil
+		return p.forms()["run-form"] != nil
 	})
 	run := edited.submit("run-form", nil)
 	if run.Status != 200 && run.Status != 409 {

@@ -226,7 +226,7 @@ func TestMirrorQuota(t *testing.T) {
 		if st, _ := mirrorOf(d)["state"].(string); st != "quota_full" {
 			return "mirror = " + dump(mirrorOf(d))
 		}
-		if e := mirrorErr(d); !anyContains(e, `quota|full|507|insufficient`) {
+		if e := mirrorErr(d); !anyContains(e, `does not fit|quota|full|507|insufficient`) {
 			return "last_error = " + e
 		}
 		return ""
