@@ -3,8 +3,10 @@ package web
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bwf/bwf/internal/localapi"
@@ -243,7 +245,37 @@ func (s *Server) setNewPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 }
 
 type setData struct {
-	Set localapi.Set
+	Set      localapi.Set
+	Restores []localapi.RestoreJob // restores started from the UI, newest first
+}
+
+// restoreLog remembers the restore jobs started through the UI, the last
+// few per set, so that the set page can link to them (the local API has
+// no list of jobs; jobs live in bwfd's memory only).
+type restoreLog struct {
+	mu    sync.Mutex
+	bySet map[string][]string // newest last
+}
+
+const restoresPerSet = 5
+
+func (l *restoreLog) add(setID, jobID string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.bySet == nil {
+		l.bySet = map[string][]string{}
+	}
+	ids := append(l.bySet[setID], jobID)
+	if len(ids) > restoresPerSet {
+		ids = ids[len(ids)-restoresPerSet:]
+	}
+	l.bySet[setID] = ids
+}
+
+func (l *restoreLog) of(setID string) []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.bySet[setID])
 }
 
 // setActive: the set page refreshes while something is moving.
@@ -285,7 +317,17 @@ func (s *Server) setPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 	if setActive(set) {
 		s.autoRefresh(p, r, refreshSet)
 	}
-	p.Data = setData{Set: set}
+	d := setData{Set: set}
+	ctx, cancel := apiCtx(r, apiDefault)
+	defer cancel()
+	ids := s.restores.of(set.ID)
+	for i := len(ids) - 1; i >= 0; i-- {
+		// A job bwfd no longer knows (it restarted) is left out.
+		if job, err := s.api.RestoreStatus(ctx, ids[i]); err == nil {
+			d.Restores = append(d.Restores, job)
+		}
+	}
+	p.Data = d
 	s.render(w, http.StatusOK, "set.html", p)
 }
 
@@ -505,7 +547,15 @@ func (s *Server) restorePost(w http.ResponseWriter, r *http.Request, c *reqCtx) 
 		fail(apiMessage(err))
 		return
 	}
+	s.restores.add(id, job.ID)
 	s.redirect(w, r, "/restores/"+job.ID)
+}
+
+// restoreJobData is a restore job with what the page says about it.
+type restoreJobData struct {
+	localapi.RestoreJob
+	FromName string   // "this box" or the friend's name
+	Sources  []string // the set's folders: the files are under Target + each
 }
 
 func (s *Server) restoreJobPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
@@ -525,7 +575,21 @@ func (s *Server) restoreJobPage(w http.ResponseWriter, r *http.Request, c *reqCt
 	if job.State == localapi.RestoreRunning {
 		s.autoRefresh(p, r, refreshRestore)
 	}
-	p.Data = job
+	d := restoreJobData{RestoreJob: job, FromName: "this box"}
+	if set, err := s.api.Set(ctx, job.SetID); err == nil {
+		d.Sources = set.Sources
+		if job.From != "local" {
+			d.FromName = "a friend's box"
+			for _, dst := range set.Destinations {
+				if dst.PartnerID == job.From {
+					d.FromName = dst.Partner + "'s box"
+				}
+			}
+		}
+	} else if job.From != "local" {
+		d.FromName = "a friend's box"
+	}
+	p.Data = d
 	s.render(w, http.StatusOK, "restore_job.html", p)
 }
 

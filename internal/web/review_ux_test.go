@@ -243,3 +243,29 @@ func TestMirrorsGrowIsANote(t *testing.T) {
 		t.Error("the set page has no note that copies only grow")
 	}
 }
+
+// Restore pages say where the files go, name the source in words, say
+// that no progress is shown, and the set page links to restores started
+// from the UI.
+func TestRestorePagesExplain(t *testing.T) {
+	e := newEnv(t, envOpts{})
+	e.api.mu.Lock()
+	e.api.restoreState = "running"
+	e.api.mu.Unlock()
+	b := e.browser()
+	e.login(b)
+	f := b.Get("/sets/" + setID + "/restore")
+	if !strings.Contains(f.Body, "full original paths") {
+		t.Error("the restore form does not say where the files go")
+	}
+	p := b.Submit(f, "restore-form", url.Values{"target": {"/restore/here"}})
+	if !strings.Contains(p.Body, "No progress figures") || !strings.Contains(p.Body, "full original paths") {
+		t.Error("the running restore page does not explain progress or paths")
+	}
+	if strings.Contains(p.Body, "<dd>local</dd>") || !strings.Contains(p.Body, "<dd>this box</dd>") {
+		t.Error("the restore page shows the raw source value")
+	}
+	if s := b.Get("/sets/" + setID); !strings.Contains(s.Body, `href="/restores/`+jobID+`"`) {
+		t.Error("the set page does not link to the restore started from it")
+	}
+}

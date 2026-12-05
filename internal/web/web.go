@@ -136,6 +136,7 @@ type Server struct {
 	handler    http.Handler
 
 	box      nameCache     // this box's name, for page headers (render.go)
+	restores restoreLog    // restore jobs started through the UI (pages_sets.go)
 	sessions *sessionStore // session.go
 	limits   *limiter      // ratelimit.go
 	hashSem  chan struct{} // one password hash at a time (auth.go)

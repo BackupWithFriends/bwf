@@ -1,11 +1,11 @@
 {{define "content"}}{{with .Data}}
-<p>Restore files of <a href="/sets/{{.Set.ID}}">{{.Set.Label}}</a> into a folder on this box. The folder must be an absolute path that is empty or does not exist; nothing is overwritten.</p>
+<p>Restore files of <a href="/sets/{{.Set.ID}}">{{.Set.Label}}</a> into a folder on this box. The folder must be an absolute path that is empty or does not exist; nothing is overwritten. The files are put under it with their full original paths{{with .Set.Sources}}{{with index . 0}}: restoring into /restore puts <code>{{.}}</code> at <code>/restore{{.}}</code>{{end}}{{end}}.</p>
 <form id="restore-form" method="post" action="/sets/{{.Set.ID}}/restore"{{if $.Error}} aria-describedby="form-error"{{end}}>
 {{template "csrf" $}}
 <p><label for="from">Restore from</label><br>
 <select id="from" name="from">{{$f := .From}}
 <option value="local"{{if eq $f "local"}} selected{{end}}>this box</option>
-{{range .Set.Destinations}}<option value="{{.PartnerID}}"{{if eq $f .PartnerID}} selected{{end}}>the copy on {{.Partner}}'s box</option>{{end}}
+{{range .Set.Destinations}}<option value="{{.PartnerID}}"{{if eq $f .PartnerID}} selected{{end}}>the copy on {{.Partner}}</option>{{end}}
 </select></p>
 <p><label for="snapshot">Snapshot ("latest" or a snapshot ID)</label><br>
 <input id="snapshot" name="snapshot" type="text" required value="{{.Snapshot}}" autocapitalize="none" spellcheck="false"></p>

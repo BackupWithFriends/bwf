@@ -34,6 +34,13 @@
 {{end}}
 </section>
 
+{{with $.Data.Restores}}
+<section aria-labelledby="h-restores">
+<h2 id="h-restores">Restores started here</h2>
+<ul>{{range .}}<li><a href="/restores/{{.ID}}">{{restoreWord .State}}</a>, into <code>{{.Target}}</code>, started {{template "time" .StartedAt}}</li>{{end}}</ul>
+</section>
+{{end}}
+
 <section aria-labelledby="h-def">
 <h2 id="h-def">Definition</h2>
 <dl>

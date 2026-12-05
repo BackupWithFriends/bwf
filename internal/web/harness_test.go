@@ -290,7 +290,7 @@ func (f *fakeAPI) handler() http.Handler {
 		f.reply(w, localapi.RestoreJob{ID: jobID, SetID: setID, State: "running"})
 	})
 	h("GET /v1/restores/{id}", func(w http.ResponseWriter, r *http.Request, _ string) {
-		job := localapi.RestoreJob{ID: r.PathValue("id"), SetID: setID, From: xssName, Snapshot: "latest", Target: xssPath,
+		job := localapi.RestoreJob{ID: r.PathValue("id"), SetID: setID, From: "local", Snapshot: "latest", Target: xssPath,
 			State: f.restoreState, StartedAt: time.Now(), Warnings: []string{xssAlert}}
 		if job.State != "running" {
 			job.EndedAt = time.Now()
