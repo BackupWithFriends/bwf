@@ -14,7 +14,6 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/bwf/bwf/internal/household"
 	"github.com/bwf/bwf/internal/localapi"
 )
 
@@ -551,6 +550,16 @@ func (c *cli) showSheet(cx context.Context, asJSON bool) error {
 	return nil
 }
 
+// sheetPlace returns the row (1..8) and the place in the row (1..4) of
+// key word n (1..32), for prompts such as "Word 7 (row 2, word 3)": the
+// sheet prints the key words 4 to a row (contracts §19.2.3). It is
+// household.KeyWordRow, which the CLI does not import: the CLI never
+// handles the key, only the words the daemon shows and the words typed
+// back (contracts §19, import rules; a test checks that they agree).
+func sheetPlace(n int) (row, col int) {
+	return (n-1)/4 + 1, (n-1)%4 + 1
+}
+
 // confirmSheet asks for a challenge and reads the four words, one per
 // line, from standard input (never from the command line, so that they
 // stay out of the shell history and the process list). Prompts go to
@@ -564,7 +573,7 @@ func (c *cli) confirmSheet(cx context.Context, asJSON bool) error {
 	in := bufio.NewReader(c.stdin)
 	words := make([]string, 0, len(ch.Positions))
 	for _, p := range ch.Positions {
-		row, col := household.KeyWordRow(p)
+		row, col := sheetPlace(p)
 		fmt.Fprintf(c.errw, "Word %d (row %d, word %d): ", p, row, col)
 		line, err := in.ReadString('\n')
 		if err != nil && (strings.TrimSpace(line) == "" || !errors.Is(err, io.EOF)) {
@@ -587,7 +596,7 @@ func (c *cli) confirmSheet(cx context.Context, asJSON bool) error {
 	if !res.Confirmed {
 		pos := make([]string, len(res.Wrong))
 		for i, p := range res.Wrong {
-			row, col := household.KeyWordRow(p)
+			row, col := sheetPlace(p)
 			pos[i] = fmt.Sprintf("word %d (row %d, word %d)", p, row, col)
 		}
 		return errors.New("not confirmed: wrong " + strings.Join(pos, ", ") + "; check the sheet and run bwf recovery confirm again")

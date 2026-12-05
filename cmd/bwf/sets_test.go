@@ -8,10 +8,12 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/bwf/bwf/internal/daemon"
 	"github.com/bwf/bwf/internal/household"
@@ -185,7 +187,7 @@ func TestSetAndRecoveryCommands(t *testing.T) {
 	if code != 0 || !strings.Contains(out, sheet.Text) {
 		t.Fatalf("recovery show text: %d %q", code, out)
 	}
-	keyWord := func(p int) string { r, c := household.KeyWordRow(p); return sheet.Rows[r-1][c-1] }
+	keyWord := func(p int) string { r, c := sheetPlace(p); return sheet.Rows[r-1][c-1] }
 
 	// confirm prompts on stderr and reads the words from stdin; wrong
 	// words are named by position.
@@ -208,8 +210,12 @@ func TestSetAndRecoveryCommands(t *testing.T) {
 	if code != 0 || !strings.Contains(outb.String(), "Confirmed.") {
 		t.Fatalf("confirm: %d %q %q", code, outb.String(), ans.prompts.String())
 	}
+	// Whole words, not substrings: the fixed prompt text itself contains
+	// list words ("letters" holds "letter"), which a substring check
+	// mistook for an echo whenever the challenge asked for that word.
+	shown := wordsIn(outb.String() + ans.prompts.String())
 	for _, w := range ans.typed {
-		if strings.Contains(outb.String(), w) || strings.Contains(ans.prompts.String(), w) {
+		if shown[strings.ToLower(w)] {
 			t.Errorf("the typed word %q was echoed", w)
 		}
 	}
@@ -222,6 +228,52 @@ func TestSetAndRecoveryCommands(t *testing.T) {
 // promptAnswerer is the CLI's stdin and stderr at once: it reads each
 // "Word N (row R, word C): " prompt written to stderr and answers it on
 // stdin with the right key word.
+// wordsIn returns the set of lower-case words (runs of letters) in text.
+func wordsIn(text string) map[string]bool {
+	out := map[string]bool{}
+	for _, w := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) }) {
+		out[w] = true
+	}
+	return out
+}
+
+// TestSheetPlaceAgrees: the CLI's own row and place of a key word are
+// household.KeyWordRow's, which the CLI does not import.
+func TestSheetPlaceAgrees(t *testing.T) {
+	for n := 1; n <= household.KeySize; n++ {
+		r1, c1 := sheetPlace(n)
+		r2, c2 := household.KeyWordRow(n)
+		if r1 != r2 || c1 != c2 {
+			t.Fatalf("key word %d: CLI row %d word %d, household row %d word %d", n, r1, c1, r2, c2)
+		}
+	}
+}
+
+// TestCLIImports: the bwf binary links no internal package but localapi
+// and version (contracts §19 import rules): it never handles the
+// household key or the sheet's encoding, only words the daemon returns.
+// (S2's offline "bwf recovery password" will add internal/household.)
+func TestCLIImports(t *testing.T) {
+	gobin, err := exec.LookPath("go")
+	if err != nil {
+		t.Skip("no go tool:", err)
+	}
+	out, err := exec.Command(gobin, "list", "-deps", "-f", "{{.ImportPath}}", ".").Output()
+	if err != nil {
+		t.Fatalf("go list: %v", err)
+	}
+	allowed := map[string]bool{
+		"github.com/bwf/bwf/cmd/bwf":           true,
+		"github.com/bwf/bwf/internal/localapi": true,
+		"github.com/bwf/bwf/internal/version":  true,
+	}
+	for _, p := range strings.Fields(string(out)) {
+		if strings.HasPrefix(p, "github.com/bwf/bwf/") && !allowed[p] {
+			t.Errorf("cmd/bwf links %s", p)
+		}
+	}
+}
+
 type promptAnswerer struct {
 	keyWord func(int) string
 	prompts strings.Builder
