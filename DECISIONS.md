@@ -531,7 +531,11 @@ Not built in M6 (out of scope, the pages say "not available yet" where it matter
 
 #### Review round (contracts §20.17, items 28–42)
 
-A review of the built UI reported 29 findings: 5 about security or abuse, 19 about usability and 5 test gaps. I checked each one against the code. The 27 fixes each have a regression test, and every test was mutation-checked: a mutant of the fixed line makes the test fail. Disposition:
+A review of the built UI reported 29 findings: 5 about security or abuse, 19 about usability and 5 test gaps. I checked each one against the code. None was rejected outright. 26 were fixed in full. Findings 16 and 21 were fixed in part, and the rest of each is listed below. Finding 29 needed only a test. Every fix has a regression test, and every test was mutation-checked: a mutant of the fixed line makes the test fail.
+
+**Test approach.** Unit tests in `internal/web` run the real handlers over HTTPS against a fake local API (`fakeAPI` records every call) and a fake clock, with sentinel sheet words. They cover gates, wording that matters (by hook id or exact phrase) and the requests the UI sends. Each fixed line was mutated with a scratch script, and the test had to fail. Daemon changes have tests in `internal/daemon`. The e2e leak check was widened. A real two-box run after the fixes, driven through the browser forms only, covered pairing, a backup copied to the friend, a restore from the friend's copy, every linked page and the bring-your-own commands. It found three copy-state errors and a wrongly named restore source that the fake API had hidden; all were fixed. The pages in `docs/dev/m6-pages/` come from that run. **Dependencies:** unchanged by the review round. No new module; see the Dependencies note: `golang.org/x/crypto/argon2` is a package of a module already required, and `x/net/html` is used only by the test helper.
+
+Disposition:
 
 | # | Finding | Disposition |
 |---|---------|-------------|
@@ -576,10 +580,11 @@ Other changes from the review round:
 - The list of restores is lost when bwfd restarts; bwfd forgets its jobs then too.
 - bwfd's challenge endpoint has no limit for socket clients.
 - Pages refresh only with `<meta>`.
+- `bwf status` and the other CLI output still say "not there yet" for a set that a friend's report does not list, even when this box's copy state shows it was copied after the report (§19.7). Only the web pages take the copy state into account.
 
 **For the owner:**
 - The sheet grant's 30 min and 3 challenges (item 28).
-- The cap of 16 connections per source behind a Docker bridge, where every client shares one address. A household with many tabs open stays far below it.
+- The cap of 16 connections per source behind a Docker bridge, where every client shares one address. Browsers use HTTP/2 with the UI (one connection per browser), so a household stays far below it.
 - Putting the right confirmation words back stays off (row 21).
 - The "Not there yet" rule assumes that the box's clock does not jump back between a backup's start and its snapshot.
 

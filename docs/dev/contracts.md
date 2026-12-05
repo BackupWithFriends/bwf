@@ -6522,26 +6522,26 @@ transport error renders `502` "bwfd did not answer: ...".
 | GET | `/welcome/name` | admin | `Settings` | `welcome_name.html` |
 | POST | `/welcome/name` | admin | `UpdateSettings{DisplayName}`, web: `wizard_named_at` | → `/welcome` |
 | GET | `/welcome/folders` | admin | `Status` | `welcome_folders.html` |
-| POST | `/welcome/folders` | admin | `CreateSet{Label, Sources, AllFriends}` | → `/welcome` |
+| POST | `/welcome/folders` | admin | `CreateSet{Label, Sources, AllFriends}`, then `RunSet` (error ignored) | → `/welcome` |
 | POST | `/welcome/folders/skip` | admin | `RecoveryInit` (only when not initialised) | → `/welcome` |
 | GET | `/welcome/sheet` | admin | `Recovery` | `welcome_sheet.html` |
-| GET | `/welcome/friend` | admin | `Status` | `welcome_friend.html` |
+| GET | `/welcome/friend` | admin | `Status` | `welcome_friend.html`; before W3 is done → the step not done (303) |
 | POST | `/welcome/finish` | admin | `Status`, web: `wizard_done_at` | → `/` (409 if W1..W3 not done) |
 | GET | `/{$}` | admin | `Status`, `Alerts` | `dashboard.html` (S2: → `/welcome`); `{$}` because the mux pattern `/` matches every path |
 | GET | `/friends` | admin | `Status` | `friends.html` |
 | GET | `/friends/{id}` | admin | `Partner(id)`, `Sets` | `friend.html`; meta refresh while connecting |
 | GET | `/invite` | admin | none | `invite_new.html` |
-| POST | `/invite` | admin | `CreateInvite(quota)` (+ web `wizard_done_at` with `wizard=1`) | ⚑ `invite_created.html` |
+| POST | `/invite` | admin | `CreateInvite(quota)` (+ web `wizard_done_at` with `wizard=1` once W1..W3 are done) | ⚑ `invite_created.html` |
 | GET | `/invites/{id}` | admin | `Invite(id)` | `invite.html`; meta refresh while waiting |
 | POST | `/invites/{id}/cancel` | admin | `CancelInvite(id)` | → `/friends` (409 shown: it was accepted) |
 | GET | `/accept` | admin | none | `accept.html` |
-| POST | `/accept` | admin | `Accept(invite, quota)` (+ web `wizard_done_at` with `wizard=1`) | → `/friends/{partner id}` |
+| POST | `/accept` | admin | `Accept(invite, quota)` (+ web `wizard_done_at` with `wizard=1` once W1..W3 are done) | → `/friends/{partner id}` |
 | GET | `/sets` | admin | `Sets` | `sets.html` |
 | GET | `/sets/new` | admin | `Status` (friends for the destination list) | `set_form.html` |
 | POST | `/sets/new` | admin | `CreateSet` | → `/sets/{id}` |
 | GET | `/sets/{id}` | admin | `Set(id)` | `set.html`; meta refresh while running or copying |
 | GET | `/sets/{id}/edit` | admin | `Set(id)`, `Status` | `set_form.html` |
-| POST | `/sets/{id}/edit` | admin | `UpdateSet` (every field, §20.9) | → `/sets/{id}` |
+| POST | `/sets/{id}/edit` | admin | `UpdateSet` (every field, §20.9) | → `/sets/{id}`; taking every friend off a set that goes to friends without `confirm_local_only`: `set_form.html` again (409), no API call |
 | GET | `/sets/{id}/delete` | admin | `Set(id)` | `set_delete.html` (what is kept, §19.4.1) |
 | POST | `/sets/{id}/delete` | admin | `DeleteSet` | → `/sets` (flash: data kept) |
 | POST | `/sets/{id}/run` | admin | `RunSet` | → `/sets/{id}` (409 shown) |
@@ -6553,8 +6553,8 @@ transport error renders `502` "bwfd did not answer: ...".
 | POST | `/restores/{id}/cancel` | admin | `CancelRestore` | → `/restores/{id}` |
 | GET | `/recovery` | admin | `Recovery`, `Status` | `recovery.html` |
 | POST | `/recovery/sheet` | admin+pw | `RecoverySheet` | ⚑ `recovery_sheet.html` (printable) |
-| POST | `/recovery/challenge` | admin | `RecoveryChallenge` | ⚑ `recovery_confirm.html` |
-| POST | `/recovery/confirm` | admin | `RecoveryConfirm` | right: → `/welcome` (`from=welcome`) or `/recovery`; wrong: `recovery_confirm.html` again with the same challenge and the wrong positions (422) |
+| POST | `/recovery/challenge` | admin + the sheet's grant, or pw (§20.6) | `RecoveryChallenge` | ⚑ `recovery_confirm.html`; without a grant or password: the form with a password field (403) |
+| POST | `/recovery/confirm` | admin + the session's own challenge (§20.6) | `RecoveryConfirm` | right: → `/welcome` (`from=welcome`) or `/recovery`; wrong: `recovery_confirm.html` again with the same challenge and the wrong positions (422); another session's or an old challenge, or the API's 409 (attempts used up): "Confirmation expired" with `new-words-form` (409) |
 | GET | `/recovery/import` | admin | `Recovery`, `Sets` | `recovery_import.html` (or why it is not offered) |
 | POST | `/recovery/import` | admin | `RecoveryImport(words)` | → `/recovery` (with `miscopied`/`notice` as flash) |
 | GET | `/recovery/remote-sets` | admin | `RecoveryRemoteSets` | `recovery_remote.html` |
@@ -6564,7 +6564,7 @@ transport error renders `502` "bwfd did not answer: ...".
 | POST | `/settings/network` | admin | `UpdateSettings{Rendezvous, UDPPort, ManualEndpoint}` (only fields not overridden by a flag or variable) | → `/settings` |
 | POST | `/settings/forwarder` | admin | `UpdateSettings{ForwarderBind}` | → `/settings` |
 | POST | `/settings/alerts` | admin | `UpdateSettings{Alerts}` (§20.9 write-only rules) | → `/settings` |
-| POST | `/settings/alerts/test` | admin | `TestAlert` | `settings.html` with the results (200) |
+| POST | `/settings/alerts/test` | admin | `TestAlert` | `settings.html` with the results (200): `#alert-test-ok` when every destination got it, else `#form-error` naming each failure; with no destination (400) a sentence about filling one in |
 | POST | `/settings/web` | admin | `UpdateSettings{Web}` | → `/settings` |
 | POST | `/settings/password` | admin (+ current password, always) | web: verify, policy, hash, revoke, rotate | → `/settings` |
 | GET | `/diagnostics` | admin | `Diagnose` (up to ~15 s), `Events` | `diagnostics.html` |
@@ -6642,6 +6642,7 @@ attributes; tests use these, never wording):
   `#repo-url`, `pre#byo-env`, `pre#byo-init`, `pre#byo-backup`,
   `pre#byo-restore` (each with `data-run`), `pre#byo-cron` (no
   `data-run`);
+- every self-reloading page: `#refresh-off` (the "Stop reloading" link);
 - set: `#run-state[data-state]` (a `SetRun.State`), `time#last-success`,
   one `[data-mirror-partner="<pairing id>"]` per destination with
   `data-state` (a `MirrorState.State`) and `data-newest-snapshot` (the
@@ -6659,7 +6660,12 @@ attributes; tests use these, never wording):
   `accept-form`, `set-form`, `run-form`, `delete-form`, `restore-form`,
   `restore-cancel-form`, `import-form`, `adopt-form-<set id>`,
   `box-form`, `network-form`, `forwarder-form`, `alerts-form`,
-  `alert-test-form`, `web-form`, `password-form`.
+  `alert-test-form`, `web-form`, `password-form`; since the review
+  round also `resume-form` (set page, a paused set) and
+  `new-words-form` (confirm page); the set form's checkbox
+  `confirm_local_only` appears when asked for (§20.8). The restore
+  form's sources are this box, the set's friends and friends that still
+  hold a copy of the set (`my_data` lists its repository).
 
 **Form field names** (the handlers' contract with the templates):
 
@@ -7289,7 +7295,9 @@ fingerprint and address from `localapi.Client.Web`):**
   `confirm-form`. Box A: W4 `invite-form` → `#invite-string`. Box B: W4
   `accept-form` with it → the friend page, `Until` `#connection`
   `data-state` is `connected` (following the meta refresh); both pages
-  show the same `#verification-phrase`. Box A: the set page `run-form`;
+  show the same `#verification-phrase`. Box A: the wizard has started
+  the first backup, so the set page has no `run-form` while it runs;
+  `Until` the form is back, then `run-form`;
   `Until` `#run-state` is `idle` with a `#last-success`, and the
   `[data-mirror-partner=<B>]` element has `data-newest-snapshot` equal
   to the newest local snapshot (from `/sets/{id}/snapshots?from=local`).
@@ -7325,6 +7333,25 @@ migration tests (they now expect v4) and any test that compares exact
 `Settings` or `BoxStatus` JSON (new `web` and `data_dir` keys).
 `cmd/bwfd` tests that start a daemon through `run` must pass `--web
 off` (or `127.0.0.1:0`), since `cmd/bwfd` always sets `WebUI`.
+
+**Review-round tests** (§20.17; each was mutation-checked against the
+line it guards): in `internal/web`, `recovery_gate_test.go`
+(`TestRecoveryGateAfterWizard`, `TestRecoveryChallengeNeedsPasswordAgain`,
+`TestRecoveryGrantExpires`, `TestRecoveryExemptionNeedsBoth`,
+`TestRecoveryGateInWizard`, `TestWizardSheetStepMandatory`,
+`TestSheetWordsOnlyOnTheSheet`), `TestSignInFormSurvivesFloods`,
+`TestKnownSourceNotLockedOut`, `TestConnectionsPerSource`,
+`TestSetupTokenRateLimited`, the suffix and prefix negatives of
+`TestHostAllowList`, `TestRestoreFormFullRequest`, `sheetwords_test.go`
+(`TestExplainSheetError`, `TestImportTypedLikeThePrintedSheet`), and
+`review_ux_test.go` (first backup, sheet wording, plain errors, refresh,
+does-not-fit, copy state and `TestLatestThere`, mirrors-grow note,
+restore pages, alert test, paused sets, local-only confirmation and old
+copies, the sheet on a phone); in `internal/daemon`,
+`TestQuotaFullMessageIsActionable`, `TestTheirDefaultWarningOnlyWithoutSets`
+and the copy state of a set missing from a report in
+`TestSetStatusAggregation`; in `test/e2e`, `TestSheetWordLeakPatterns`
+and the wider `assertNoSheetWords`.
 
 ### 20.16 Departures and additions (for `DECISIONS.md`)
 
