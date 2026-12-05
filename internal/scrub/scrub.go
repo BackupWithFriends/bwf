@@ -34,8 +34,15 @@ const DefaultRate = 8 << 20 // bytes per second
 // partner's area (provisional).
 const DefaultInterval = 30 * 24 * time.Hour
 
-// chunk is how much is read (and waited for) at once.
+// chunk is how much is read at once.
 const chunk = 256 << 10
+
+// FileCost is charged to the rate limit for each file besides its bytes:
+// opening and hashing a file costs about as much as reading a few KiB. The
+// limiter is charged with the bytes actually read, so a partner cannot
+// slow every pass of the box (and with it every other partner's scrub)
+// with a great many tiny files.
+const FileCost = 4 << 10
 
 // objectTypes are the directories whose files are restic objects named by
 // their hash. locks/ (deletable, short-lived) and config (named "config")
@@ -144,6 +151,9 @@ func validName(n string) bool {
 // check reads one file through the limiter and reports whether its
 // SHA-256 is name.
 func check(ctx context.Context, path, name string, lim *Limiter, buf []byte) (bool, int64, error) {
+	if err := lim.Wait(ctx, FileCost); err != nil {
+		return false, 0, err
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return false, 0, err
@@ -152,12 +162,15 @@ func check(ctx context.Context, path, name string, lim *Limiter, buf []byte) (bo
 	h := sha256.New()
 	var total int64
 	for {
-		if err := lim.Wait(ctx, len(buf)); err != nil {
-			return false, total, err
-		}
 		n, err := f.Read(buf)
 		h.Write(buf[:n])
 		total += int64(n)
+		if n > 0 {
+			// Charge what was read (at most one chunk).
+			if werr := lim.Wait(ctx, n); werr != nil {
+				return false, total, werr
+			}
+		}
 		if err == io.EOF {
 			break
 		}

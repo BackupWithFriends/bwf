@@ -132,3 +132,25 @@ func TestPassRateLimitedAndCancellable(t *testing.T) {
 		t.Errorf("stopping took %v", d)
 	}
 }
+
+// TestPassChargesBytesRead: tiny files cost their size plus FileCost, not
+// a whole read chunk each (a review found 300 files of a few bytes took
+// 18 s at 8 MiB/s: 512 KiB charged per file).
+func TestPassChargesBytesRead(t *testing.T) {
+	dir := t.TempDir()
+	for range 300 {
+		putObject(t, dir, "index", random(4))
+	}
+	// 300 * (4 KiB + 4 B) is about 1.2 MB: about 1.2 s at 1 MiB/s; at a
+	// chunk (or two) per file it would take minutes.
+	t0 := time.Now()
+	res, err := Pass(context.Background(), []Repo{{"default", dir}}, NewLimiter(1<<20))
+	if err != nil || res[0].Checked != 300 || res[0].Corrupt != 0 {
+		t.Fatal(res, err)
+	}
+	if d := time.Since(t0); d > 15*time.Second {
+		t.Errorf("300 tiny files at 1 MiB/s took %v", d)
+	} else if d < 500*time.Millisecond {
+		t.Errorf("300 tiny files at 1 MiB/s took only %v: FileCost is not charged", d)
+	}
+}
