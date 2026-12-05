@@ -275,6 +275,17 @@ type Repo struct {
 	// NoLock adds --no-lock: restic writes nothing to the repository
 	// (used for reading a friend's mirror, which bwf only reads).
 	NoLock bool
+	// NoCache adds --no-cache: restic reads every file from the
+	// repository itself. Used for a friend's mirror: the copy has the
+	// local repository's id (its config is copied byte for byte), so with
+	// the shared cache restic would answer from the local cache and a
+	// damaged or altered copy would go unnoticed (contracts §19.12).
+	NoCache bool
+	// KeyHint, if set, adds --key-hint: the key file restic tries first
+	// (it still tries the others if that one does not open). Used for a
+	// friend's mirror with the id of the local repository's key, so that
+	// restic does not spend its time on other key files there.
+	KeyHint string
 }
 
 // command builds the exec.Cmd for one restic operation on repo. args
@@ -285,6 +296,12 @@ func (r *Restic) command(ctx context.Context, repo Repo, args ...string) *exec.C
 	argv := []string{"-r", repo.URL}
 	if repo.NoLock {
 		argv = append(argv, "--no-lock")
+	}
+	if repo.NoCache {
+		argv = append(argv, "--no-cache")
+	}
+	if repo.KeyHint != "" {
+		argv = append(argv, "--key-hint", repo.KeyHint)
 	}
 	argv = append(argv, args...)
 	cmd := exec.CommandContext(ctx, r.Path, argv...)
@@ -302,12 +319,18 @@ func (r *Restic) command(ctx context.Context, repo Repo, args ...string) *exec.C
 // to onLine (nil: ignored). On failure it returns an *Error with restic's
 // message, or the context's error if the operation was cancelled.
 func (r *Restic) run(ctx context.Context, op string, repo Repo, onLine func([]byte), args ...string) (exitCode int, err error) {
+	return r.runWith(ctx, op, repo, onLine, &errCollector{}, args...)
+}
+
+// runWith is run with the caller's collector of standard error, for the
+// operations that report restic's warnings (lines on standard error of a
+// run that succeeded).
+func (r *Restic) runWith(ctx context.Context, op string, repo Repo, onLine func([]byte), stderr *errCollector, args ...string) (exitCode int, err error) {
 	cmd := r.command(ctx, repo, args...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return -1, &Error{Op: op, ExitCode: -1, Message: err.Error()}
 	}
-	stderr := &errCollector{}
 	cmd.Stderr = stderr
 	if err := cmd.Start(); err != nil {
 		return -1, &Error{Op: op, ExitCode: -1, Message: "cannot start restic: " + err.Error()}
@@ -358,7 +381,10 @@ type BackupOptions struct {
 	Host     string   // --host (bwf: fixed "bwf")
 	Tags     []string // --tag each
 	Excludes []string // --exclude each (patterns, as restic takes them)
-	Sources  []string // after "--"
+	// ExcludeIfPresent: --exclude-if-present each ("filename[:header]"):
+	// a directory holding such a file is left out (but for the file).
+	ExcludeIfPresent []string
+	Sources          []string // after "--"
 }
 
 // BackupResult is what a backup reported.
@@ -367,12 +393,17 @@ type BackupResult struct {
 	// Partial: restic exit code 3, some source files could not be read;
 	// the snapshot was written without them.
 	Partial bool
-	// Warnings counts restic's per-file error messages, and FirstWarning
-	// is the first of them ("" if none).
+	// Warnings counts restic's per-file error messages (the JSON lines of
+	// message_type "error" on standard error), and FirstWarning is the
+	// first of them ("" if none): "<path>: <reason>".
 	Warnings     int
 	FirstWarning string
-	FilesNew     int64
-	DataAdded    int64
+	// Missing are the sources restic skipped because they do not exist
+	// ("<path> does not exist, skipping"). restic 0.18 exits 0 when at
+	// least one source exists (measured), so this is the only sign.
+	Missing   []string
+	FilesNew  int64
+	DataAdded int64
 }
 
 // Backup runs "restic backup --json". Exit code 3 (some files could not be
@@ -385,6 +416,9 @@ func (r *Restic) Backup(ctx context.Context, repo Repo, o BackupOptions) (Backup
 	}
 	for _, t := range o.Tags {
 		args = append(args, "--tag", t)
+	}
+	for _, x := range o.ExcludeIfPresent {
+		args = append(args, "--exclude-if-present="+x)
 	}
 	for _, x := range o.Excludes {
 		args = append(args, "--exclude="+x)
@@ -406,11 +440,16 @@ func (r *Restic) Backup(ctx context.Context, repo Repo, o BackupOptions) (Backup
 			res.SnapshotID, res.FilesNew, res.DataAdded = m.SnapshotID, m.FilesNew, m.DataAdded
 		}
 	}
-	code, err := r.run(ctx, "backup", repo, onLine, args...)
+	ec := &errCollector{}
+	code, err := r.runWith(ctx, "backup", repo, onLine, ec, args...)
 	var re *Error
 	if errors.As(err, &re) && code == ExitPartial {
 		res.Partial, err = true, nil
 	}
+	ec.warningLines() // reads a last line without a newline
+	ec.mu.Lock()
+	res.Warnings, res.FirstWarning, res.Missing = ec.items, ec.firstItem, ec.missing
+	ec.mu.Unlock()
 	return res, err
 }
 
@@ -460,6 +499,16 @@ type Snapshot struct {
 // Snapshots lists the repository's snapshots, oldest first (restic's
 // order).
 func (r *Restic) Snapshots(ctx context.Context, repo Repo) ([]Snapshot, error) {
+	snaps, _, err := r.SnapshotsWithWarnings(ctx, repo)
+	return snaps, err
+}
+
+// SnapshotsWithWarnings is Snapshots that also returns restic's warnings.
+// restic 0.18 skips a snapshot file it cannot load ("Ignoring
+// \"<id>\": failed to load snapshot ...") and still exits 0 (measured): a
+// damaged or altered copy on a friend then shows fewer snapshots, and
+// only the warning says so.
+func (r *Restic) SnapshotsWithWarnings(ctx context.Context, repo Repo) ([]Snapshot, []string, error) {
 	var buf bytes.Buffer
 	over := false
 	onLine := func(line []byte) {
@@ -470,28 +519,41 @@ func (r *Restic) Snapshots(ctx context.Context, repo Repo) ([]Snapshot, error) {
 		buf.Write(line)
 		buf.WriteByte('\n')
 	}
-	if _, err := r.run(ctx, "snapshots", repo, onLine, "snapshots", "--json"); err != nil {
-		return nil, err
+	ec := &errCollector{}
+	if _, err := r.runWith(ctx, "snapshots", repo, onLine, ec, "snapshots", "--json"); err != nil {
+		return nil, nil, err
 	}
 	if over {
-		return nil, &Error{Op: "snapshots", Message: "the snapshot list is too large"}
+		return nil, nil, &Error{Op: "snapshots", Message: "the snapshot list is too large"}
 	}
 	var out []Snapshot
 	if err := json.Unmarshal(bytes.TrimSpace(buf.Bytes()), &out); err != nil {
-		return nil, &Error{Op: "snapshots", Message: "unexpected output: " + err.Error()}
+		return nil, nil, &Error{Op: "snapshots", Message: "unexpected output: " + err.Error()}
 	}
-	return out, nil
+	return out, ec.warningLines(), nil
 }
 
 // Restore restores snapshot (an id or "latest") into target, only the
 // paths in includes if any.
 func (r *Restic) Restore(ctx context.Context, repo Repo, snapshot, target string, includes []string) error {
+	_, err := r.RestoreWithWarnings(ctx, repo, snapshot, target, includes)
+	return err
+}
+
+// RestoreWithWarnings is Restore that also returns restic's warnings of a
+// restore that succeeded (snapshot files it ignored, files it could not
+// write).
+func (r *Restic) RestoreWithWarnings(ctx context.Context, repo Repo, snapshot, target string, includes []string) ([]string, error) {
 	args := []string{"restore", snapshot, "--target", target}
 	for _, p := range includes {
 		args = append(args, "--include", p)
 	}
-	_, err := r.run(ctx, "restore", repo, nil, args...)
-	return err
+	ec := &errCollector{}
+	_, err := r.runWith(ctx, "restore", repo, nil, ec, args...)
+	if err != nil {
+		return nil, err
+	}
+	return ec.warningLines(), nil
 }
 
 // errCollector keeps the end of restic's standard error and the messages
@@ -502,7 +564,20 @@ type errCollector struct {
 	tail    []string
 	size    int
 	fatal   string
+	// items counts the JSON per-item errors ({"message_type":"error",...}),
+	// firstItem is the first ("<item>: <message>").
+	items     int
+	firstItem string
+	// missing are the sources a backup skipped as not existing.
+	missing []string
+	// warnings are the lines that say something was skipped although
+	// restic succeeded ("Ignoring ...", per-item errors); at most
+	// maxWarnings are kept.
+	warnings []string
 }
+
+// maxWarnings bounds the warnings kept from one restic run.
+const maxWarnings = 20
 
 func (c *errCollector) Write(p []byte) (int, error) {
 	c.mu.Lock()
@@ -548,8 +623,24 @@ func (c *errCollector) line(s string) {
 				if m.Item != "" && !strings.Contains(s, m.Item) {
 					s = m.Item + ": " + s
 				}
+				c.items++
+				if c.firstItem == "" {
+					c.firstItem = truncate(s, 500)
+				}
+				c.warn(s)
 			}
 		}
+	} else if p, ok := strings.CutSuffix(s, " does not exist, skipping"); ok {
+		// A backup's missing source: plain text, also with --json (restic
+		// 0.18, measured).
+		if len(c.missing) < maxWarnings {
+			c.missing = append(c.missing, p)
+		}
+		c.warn(s)
+	} else if strings.HasPrefix(s, "Ignoring ") || strings.HasPrefix(s, "error: ") {
+		// A file restic could not load and skipped (snapshots), or a
+		// per-item error of a command without --json (restore).
+		c.warn(s)
 	}
 	if f, ok := strings.CutPrefix(s, "Fatal: "); ok && c.fatal == "" {
 		c.fatal = f
@@ -560,6 +651,24 @@ func (c *errCollector) line(s string) {
 		c.size -= len(c.tail[0])
 		c.tail = c.tail[1:]
 	}
+}
+
+// warn records a warning line (bounded).
+func (c *errCollector) warn(s string) {
+	if len(c.warnings) < maxWarnings {
+		c.warnings = append(c.warnings, truncate(s, 500))
+	}
+}
+
+// warningLines returns the warnings, after the last unfinished line.
+func (c *errCollector) warningLines() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.partial) > 0 {
+		c.line(string(c.partial))
+		c.partial = nil
+	}
+	return append([]string(nil), c.warnings...)
 }
 
 // message is the error message to show: the fatal message, else the last
