@@ -1,0 +1,55 @@
+{
+  "schema_version": 2,
+  "private_key": "yDO5oxIaOcr/htM0MRvDquqXX6m2NFQdqsItoDdkk3o=",
+  "display_name": "Bob's Pi",
+  "settings": {
+    "rendezvous": "rv.backupwithfriends.com",
+    "udp_port": 41820,
+    "manual_endpoint": "127.0.0.1:49325",
+    "forwarder_bind": "127.0.0.3",
+    "alerts": {
+      "webhook_url": "",
+      "smtp": {
+        "host": "",
+        "port": 587,
+        "username": "",
+        "password": "",
+        "from": "",
+        "to": "",
+        "insecure": false
+      },
+      "unreachable_after_s": 259200,
+      "snapshot_max_age_s": 604800,
+      "quota_percent": 90
+    }
+  },
+  "pairings": [
+    {
+      "id": "b9496f8d11bc0687188ffd57bc13d4ad",
+      "kind": "pair",
+      "slot": "a",
+      "rendezvous": "http://127.0.0.1:36139",
+      "partner_public_key": "7+uJB8ntjGtwwcKt31vHzknVItDF2wusQnXydJvIXkw=",
+      "partner_display_name": "Alice's NAS",
+      "partner_software": "bwf/0.0.0-dev",
+      "alias": "",
+      "pair_secret": "Ze9e+uzpeBO7cbUkRddGTT6i69n4s740wiwqg/k7EsM=",
+      "proto_version": 1,
+      "quota_offered_bytes": 50000000,
+      "quota_received_bytes": 50000000,
+      "forwarder_port": 8431,
+      "status": "active",
+      "created_at": "2026-12-04T21:59:38.810527078Z",
+      "first_connected_at": "2026-12-04T21:59:39.062787232Z",
+      "partner_blob_counter": 1796421578810,
+      "our_blob_counter": 1796421578811,
+      "setup": null,
+      "health": {
+        "initialized_seen": [],
+        "active_alerts": []
+      }
+    }
+  ],
+  "pending_invites": [],
+  "alert_outbox": []
+}
