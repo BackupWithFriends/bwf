@@ -121,3 +121,38 @@ func TestPlainErrors(t *testing.T) {
 		t.Error("404 heading")
 	}
 }
+
+// Pages that reload by themselves do so slowly and can be stopped; the
+// verification phrase comes first and stays on the page after reloads.
+func TestRefreshCanBeStopped(t *testing.T) {
+	e := newEnv(t, envOpts{})
+	e.api.mu.Lock()
+	e.api.status.Partners[0].Connection = localapi.Connecting
+	e.api.status.Partners[0].CreatedAt = time.Now().Add(-time.Minute)
+	e.api.restoreState = "running"
+	e.api.mu.Unlock()
+	e.api.editSet(func(s *localapi.Set) { s.Run.State = localapi.RunRunning })
+	b := e.browser()
+	e.login(b)
+	for _, path := range []string{"/friends/" + partnerID, "/invites/" + inviteID, "/sets/" + setID, "/restores/" + jobID} {
+		p := b.Get(path)
+		n, ok := p.MetaRefresh()
+		if !ok || n < 10 {
+			t.Errorf("%s: refresh %d %v, want at least 10 s", path, n, ok)
+		}
+		if p.Attr("refresh-off", "href") != path+"?refresh=0" {
+			t.Errorf("%s: no stop link", path)
+		}
+		off := b.Get(path + "?refresh=0")
+		if _, ok := off.MetaRefresh(); ok || off.Status != 200 {
+			t.Errorf("%s?refresh=0 still reloads: %d", path, off.Status)
+		}
+	}
+	p := b.Get("/friends/" + partnerID)
+	if i, j := strings.Index(p.Body, "verification-phrase"), strings.Index(p.Body, `id="connection"`); i < 0 || i > j {
+		t.Error("the verification phrase is not first")
+	}
+	if !strings.Contains(p.Body, "You paired") {
+		t.Error("a recent pairing does not ask to compare the phrase")
+	}
+}

@@ -1,4 +1,11 @@
-{{define "content"}}{{with .Data}}{{with .P}}
+{{define "content"}}{{with .Data}}{{$recent := .Recent}}{{with .P}}
+<section aria-labelledby="h-verify">
+<h2 id="h-verify">Verification phrase</h2>
+{{if $recent}}<p>You paired {{template "time" .CreatedAt}}. Compare these six words with your friend now, for example by phone.</p>{{end}}
+<p id="verification-phrase" class="phrase">{{.VerificationPhrase}}</p>
+<p>{{if not $recent}}Compare these six words with your friend, for example by phone. {{end}}If they differ, someone else is in the middle: do not use this pairing.</p>
+</section>
+
 <section aria-labelledby="h-conn">
 <h2 id="h-conn">Connection</h2>
 <p id="connection" data-state="{{.Connection}}">{{template "conn" .Connection}}</p>
@@ -11,12 +18,6 @@
 {{with .PartnerSoftware}}<dt>Their software</dt><dd>{{.}}</dd>{{end}}
 <dt>Paired</dt><dd>{{template "time" .CreatedAt}}</dd>
 </dl>
-</section>
-
-<section aria-labelledby="h-verify">
-<h2 id="h-verify">Verification phrase</h2>
-<p id="verification-phrase" class="phrase">{{.VerificationPhrase}}</p>
-<p>Compare these six words with your friend, for example by phone. If they differ, someone else is in the middle: do not use this pairing.</p>
 </section>
 
 <section aria-labelledby="h-space">

@@ -35,8 +35,12 @@ type page struct {
 	Box      string // this box's display name, when known
 	Software string
 	Flash    string
-	Refresh  int  // meta refresh seconds; 0: none
-	Script   bool // include app.js (copy and print buttons)
+	Refresh  int // meta refresh seconds; 0: none (set with autoRefresh)
+	// RefreshOff: the page would reload by itself but the user turned it
+	// off (?refresh=0); Path is the page's path, to turn it on again.
+	RefreshOff bool
+	Path       string
+	Script     bool // include app.js (copy and print buttons)
 	// Banners.
 	SetupUnfinished bool
 	RecoveryWarning string // web wording, not the daemon's CLI hint
@@ -338,6 +342,27 @@ func (s *Server) newPage(c *reqCtx, title, nav string) *page {
 		}
 	}
 	return p
+}
+
+// Reload intervals of pages that follow something in progress. They are
+// long enough to read and select text between reloads, and every such
+// page has a link that turns reloading off (WCAG 2.2.1).
+const (
+	refreshConnecting = 15 // a friend's connection check
+	refreshInvite     = 15 // an invite waiting to be accepted
+	refreshSet        = 15 // a backup or copy running
+	refreshRestore    = 10 // a restore running
+)
+
+// autoRefresh makes the page reload every secs seconds, unless the user
+// turned that off with ?refresh=0.
+func (s *Server) autoRefresh(p *page, r *http.Request, secs int) {
+	p.Path = r.URL.Path
+	if r.URL.Query().Get("refresh") == "0" {
+		p.RefreshOff = true
+		return
+	}
+	p.Refresh = secs
 }
 
 // withStatus fills the header and banners from a status answer.

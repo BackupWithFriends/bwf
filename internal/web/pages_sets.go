@@ -283,7 +283,7 @@ func (s *Server) setPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 	}
 	p := s.newPage(c, set.Label, "sets")
 	if setActive(set) {
-		p.Refresh = 5
+		s.autoRefresh(p, r, refreshSet)
 	}
 	p.Data = setData{Set: set}
 	s.render(w, http.StatusOK, "set.html", p)
@@ -523,7 +523,7 @@ func (s *Server) restoreJobPage(w http.ResponseWriter, r *http.Request, c *reqCt
 	}
 	p := s.newPage(c, "Restore", "sets")
 	if job.State == localapi.RestoreRunning {
-		p.Refresh = 3
+		s.autoRefresh(p, r, refreshRestore)
 	}
 	p.Data = job
 	s.render(w, http.StatusOK, "restore_job.html", p)

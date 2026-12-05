@@ -281,7 +281,7 @@ func TestEmptyAndStatePages(t *testing.T) {
 	f.api.status.Partners[0].LastError = ""
 	f.api.mu.Unlock()
 	p := fb.Get("/friends/" + partnerID)
-	if n, ok := p.MetaRefresh(); !ok || n != 3 || p.Attr("connection", "data-state") != "connecting" {
+	if n, ok := p.MetaRefresh(); !ok || n != refreshConnecting || p.Attr("connection", "data-state") != "connecting" {
 		t.Errorf("connecting friend: refresh %d %v", n, ok)
 	}
 	checkPage(t, p)

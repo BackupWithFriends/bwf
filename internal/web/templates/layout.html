@@ -26,11 +26,13 @@
 {{template "banners" .}}
 {{template "flash" .}}
 <h1>{{.Title}}</h1>
+{{- if .Refresh}}
+<p class="refresh">This page reloads by itself every {{.Refresh}} seconds while this is in progress. <a href="{{.Path}}">Reload now</a> · <a id="refresh-off" href="{{.Path}}?refresh=0">Stop reloading</a></p>
+{{- else if .RefreshOff}}
+<p class="refresh">This page does not reload by itself now. <a href="{{.Path}}?refresh=0">Reload now</a> · <a href="{{.Path}}">Reload by itself again</a></p>
+{{- end}}
 {{template "form-error" .}}
 {{template "content" .}}
-{{- if .Refresh}}
-<p class="refresh">This page reloads by itself every {{.Refresh}} seconds. <a href="">Reload now</a></p>
-{{- end}}
 </main>
 <footer class="wrap"><p>{{.Software}}</p></footer>
 </body>

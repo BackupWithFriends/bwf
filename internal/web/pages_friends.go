@@ -2,6 +2,7 @@ package web
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/bwf/bwf/internal/localapi"
 )
@@ -54,6 +55,10 @@ func (s *Server) friendsPage(w http.ResponseWriter, r *http.Request, c *reqCtx) 
 type friendData struct {
 	P   localapi.Partner
 	BYO BYO
+	// Recent: paired in the last day; the page asks to compare the
+	// verification phrase (the one-time "Paired" message is gone after
+	// the first reload).
+	Recent bool
 }
 
 func (s *Server) friendPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
@@ -71,10 +76,10 @@ func (s *Server) friendPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 	}
 	p := s.newPage(c, pt.Name, "friends")
 	if pt.Connection == localapi.Connecting {
-		p.Refresh = 3
+		s.autoRefresh(p, r, refreshConnecting)
 	}
 	p.Script = true
-	p.Data = friendData{P: pt, BYO: BYOCommands(pt)}
+	p.Data = friendData{P: pt, BYO: BYOCommands(pt), Recent: s.now().Sub(pt.CreatedAt) < 24*time.Hour}
 	s.render(w, http.StatusOK, "friend.html", p)
 }
 
@@ -147,7 +152,7 @@ func (s *Server) invitePage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 	}
 	p := s.newPage(c, "Invite", "friends")
 	if inv.State == localapi.InviteWaiting {
-		p.Refresh = 10
+		s.autoRefresh(p, r, refreshInvite)
 	}
 	inv.Invite = "" // never in a GET (the API leaves it out anyway)
 	p.Data = inv
