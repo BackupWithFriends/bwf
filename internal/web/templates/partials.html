@@ -53,7 +53,7 @@
 {{- if .NewestSnapshotMirrored}}; newest snapshot there: <code>{{short .NewestSnapshotMirrored}}</code>, {{template "time" .NewestSnapshotMirroredAt}}{{end}}
 {{- if .FilesBehind}}; {{.FilesBehind}} files ({{ubytes .BytesBehind}}) still to copy{{end}}
 {{- if .RemoteDamaged}}; {{.RemoteDamaged}} damaged files on their box{{end}}
-{{- with .LastError}}<br><strong>Problem:</strong> {{.}}{{end}}{{end}}
+{{- with .LastError}}<br><strong>Problem:</strong> {{plainError .}}{{end}}{{end}}
 
 {{define "copy-button"}}<button type="button" class="copy" data-copy="{{.}}" hidden>Copy</button>{{end}}
 

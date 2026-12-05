@@ -12,6 +12,7 @@ import (
 	"math"
 	"net/http"
 	"path"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -136,6 +137,7 @@ func (s *Server) funcs() template.FuncMap {
 		"offsite":     offsite,
 		"mirrorWord":  mirrorWord,
 		"restoreWord": restoreWord,
+		"plainError":  plainError,
 		"inviteWord":  inviteWord,
 		"join":        strings.Join,
 		"every":       durationText,
@@ -390,10 +392,50 @@ func (s *Server) renderError(w http.ResponseWriter, r *http.Request, sess *sessi
 }
 
 func (s *Server) renderErrorBack(w http.ResponseWriter, sess *session, status int, msg, back string) {
-	p := s.newPage(&reqCtx{sess: sess}, http.StatusText(status), "")
+	p := s.newPage(&reqCtx{sess: sess}, errorHeading(status), "")
 	p.Data = errorData{Status: status, Message: msg, Back: back}
 	s.render(w, status, "error.html", p)
 }
+
+// errorHeading is an error page's heading in plain words (the status
+// code itself is in the answer, not in the page).
+func errorHeading(status int) string {
+	switch status {
+	case http.StatusBadRequest, http.StatusUnprocessableEntity:
+		return "Please check what you entered"
+	case http.StatusForbidden:
+		return "Not allowed"
+	case http.StatusNotFound:
+		return "Not found"
+	case http.StatusMethodNotAllowed:
+		return "This address cannot be used that way"
+	case http.StatusConflict:
+		return "Could not do that now"
+	case http.StatusRequestEntityTooLarge:
+		return "Too much to send"
+	case http.StatusTooManyRequests:
+		return "Too many attempts"
+	case http.StatusBadGateway:
+		return "bwfd did not answer"
+	case http.StatusServiceUnavailable:
+		return "The box is busy"
+	case http.StatusNotImplemented:
+		return "Not available yet"
+	}
+	return "Something went wrong"
+}
+
+// transportDetail matches the Go transport detail some daemon errors end
+// with, such as (read the config: Get "http://[fd39::1]:8000/...":
+// context canceled).
+var transportDetail = regexp.MustCompile(`\s*\([^()]*"https?://[^"]*"[^()]*\)`)
+
+// fieldPrefix matches the field name a local API 400 starts with, such
+// as "sources: " or "target: ".
+var fieldPrefix = regexp.MustCompile(`^[a-z_]+(\.[a-z_]+)*: `)
+
+// plainError drops transport details from an error shown on a page.
+func plainError(msg string) string { return transportDetail.ReplaceAllString(msg, "") }
 
 // renderHostRefused renders the standalone 421 page (no session, no
 // forms, no layout).
@@ -457,13 +499,21 @@ func apiMessage(err error) (int, string) {
 	var ae *localapi.APIError
 	if errors.As(err, &ae) {
 		status := ae.Status
+		msg := plainError(ae.Message)
+		if status == http.StatusBadRequest {
+			// "sources: ..." -> "...": the form already says which field.
+			msg = fieldPrefix.ReplaceAllString(msg, "")
+			if msg != "" {
+				msg = strings.ToUpper(msg[:1]) + msg[1:]
+			}
+		}
 		switch {
 		case status == http.StatusNotImplemented:
-			return status, ae.Message + " (not available in this version yet)"
+			return status, msg + " (not available in this version yet)"
 		case status < 400 || status > 599:
 			status = http.StatusBadGateway
 		}
-		return status, ae.Message
+		return status, msg
 	}
 	var nr *localapi.NotRunningError
 	if errors.As(err, &nr) {

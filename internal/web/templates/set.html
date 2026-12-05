@@ -4,7 +4,7 @@
 <p id="run-state" data-state="{{.Run.State}}">{{runText .Run}}{{with .Run.Operation}} ({{.}}){{end}}</p>
 <p>Last successful backup: {{if isZero .Run.LastSuccessAt}}never{{else}}<time id="last-success" datetime="{{rfc3339 .Run.LastSuccessAt}}">{{when .Run.LastSuccessAt}} ({{ago .Run.LastSuccessAt}})</time>{{end}}.
 {{if not (isZero .Run.NextRunAt)}}Next: {{template "time" .Run.NextRunAt}}.{{end}}</p>
-{{with .Run.LastError}}<p class="problem-text"><strong>Problem:</strong> {{.}}</p>{{end}}
+{{with .Run.LastError}}<p class="problem-text"><strong>Problem:</strong> {{plainError .}}</p>{{end}}
 {{with .Run.Warning}}<p class="warning-text"><strong>Warning:</strong> {{.}}</p>{{end}}
 <p>{{.Run.Snapshots}} snapshots, {{bytes .Run.SizeBytes}} on this box (<code>{{.LocalRepo}}</code>).</p>
 {{if or (eq .Run.State "running") (eq .Run.State "waiting")}}<p>A backup of this set is running or about to start; this page shows when it ends.</p>

@@ -94,3 +94,30 @@ func TestWebWordingForTheSheet(t *testing.T) {
 		t.Errorf("new words after an expired confirmation: %d", p.Status)
 	}
 }
+
+// Error pages have plain headings, and errors shown on pages carry
+// neither Go transport details nor API field prefixes.
+func TestPlainErrors(t *testing.T) {
+	if got := plainError(`the friend's connection went down during the round (read the config: Get "http://[fd39::1]:8000/sets/ab/config": context canceled)`); got != "the friend's connection went down during the round" {
+		t.Errorf("plainError: %q", got)
+	}
+	e := newEnv(t, envOpts{})
+	e.api.mu.Lock()
+	e.api.errs["POST /v1/sets/"+setID+"/run"] = localapi.ErrorBody{Error: "conflict", Message: "a backup of this set is already running"}
+	e.api.errStatus["POST /v1/sets/"+setID+"/run"] = 409
+	e.api.errs["POST /v1/sets/"+setID+"/restore"] = localapi.ErrorBody{Error: "bad_request", Message: "target: must be an absolute path"}
+	e.api.mu.Unlock()
+	b := e.browser()
+	e.login(b)
+	p := b.Submit(b.Get("/sets/"+setID), "run-form", nil)
+	if p.Status != 409 || strings.Contains(p.Body, "<h1>Conflict") || !strings.Contains(p.Body, "<h1>Could not do that now") {
+		t.Errorf("409 heading: %d", p.Status)
+	}
+	p = b.Submit(b.Get("/sets/"+setID+"/restore"), "restore-form", url.Values{"target": {"x"}})
+	if !strings.Contains(p.Body, "Must be an absolute path") || strings.Contains(p.Body, "target: must") {
+		t.Errorf("400 message keeps the field prefix: %d", p.Status)
+	}
+	if p := b.Get("/no/such/page"); !strings.Contains(p.Body, "<h1>Not found") {
+		t.Error("404 heading")
+	}
+}

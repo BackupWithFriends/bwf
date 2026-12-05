@@ -3,7 +3,7 @@
 <h2 id="h-conn">Connection</h2>
 <p id="connection" data-state="{{.Connection}}">{{template "conn" .Connection}}</p>
 {{if eq .Connection "connecting"}}<p>The connection check is running; this can take a minute or two.</p>{{end}}
-{{with .LastError}}<p id="last-error" class="problem-text"><strong>Problem:</strong> {{.}} <a href="/diagnostics">Diagnostics</a></p>{{end}}
+{{with .LastError}}<p id="last-error" class="problem-text"><strong>Problem:</strong> {{plainError .}} <a href="/diagnostics">Diagnostics</a></p>{{end}}
 <dl>
 <dt>Their name for their box</dt><dd>{{.DisplayName}}</dd>
 <dt>Last answered</dt><dd>{{template "time" .LastLivenessReplyAt}}</dd>
