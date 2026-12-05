@@ -222,3 +222,24 @@ func TestCopyStateAgrees(t *testing.T) {
 		t.Error("the set page does not say the latest backup is not on the friend's box yet")
 	}
 }
+
+// The "copies only grow" note is no warning banner: it is shown once, on
+// the set page.
+func TestMirrorsGrowIsANote(t *testing.T) {
+	e := newEnv(t, envOpts{})
+	grow := localapi.Warning{Code: localapi.WarnMirrorsGrow, Message: "GROW-NOTE"}
+	e.api.mu.Lock()
+	e.api.status.Warnings = append(e.api.status.Warnings, grow)
+	e.api.mu.Unlock()
+	e.api.editSet(func(s *localapi.Set) { s.Warnings = []localapi.Warning{grow} })
+	b := e.browser()
+	e.login(b)
+	for _, path := range []string{"/", "/sets", "/sets/" + setID, "/settings", "/friends"} {
+		if p := b.Get(path); strings.Contains(p.Body, "GROW-NOTE") {
+			t.Errorf("%s: the mirrors-grow note is shown as a warning", path)
+		}
+	}
+	if p := b.Get("/sets/" + setID); !strings.Contains(p.Body, "copies on friends&#39; boxes only grow") && !strings.Contains(p.Body, "copies on friends' boxes only grow") {
+		t.Error("the set page has no note that copies only grow")
+	}
+}

@@ -26,7 +26,7 @@
 {{- if and .SheetReprint (or (eq .Nav "home") (eq .Nav "recovery"))}}
 <div class="banner note"><p>Your printed recovery sheet does not list {{join .SheetReprint ", "}} yet: you paired after printing it. <a href="/recovery">Print it again</a></p></div>
 {{- end}}
-{{- range .BoxWarnings}}
+{{- range actionable .BoxWarnings}}
 <div class="banner warning"><p><strong>Warning:</strong> {{.Message}}</p></div>
 {{- end}}
 {{end}}
@@ -44,7 +44,7 @@
 {{/* time: a <time> with local time and how long ago; "never" for zero. */}}
 {{define "time"}}{{if isZero .}}never{{else}}<time datetime="{{rfc3339 .}}">{{when .}} ({{ago .}})</time>{{end}}{{end}}
 
-{{define "warnings"}}{{if .}}<ul class="warnings">{{range .}}<li><strong>Warning:</strong> {{.Message}}</li>{{end}}</ul>{{end}}{{end}}
+{{define "warnings"}}{{with actionable .}}<ul class="warnings">{{range .}}<li><strong>Warning:</strong> {{.Message}}</li>{{end}}</ul>{{end}}{{end}}
 
 {{define "alerts"}}{{if .}}<ul class="alerts">{{range .}}<li><strong>! Alert:</strong> {{.Message}} <span class="muted">(since {{template "time" .Since}})</span></li>{{end}}</ul>{{end}}{{end}}
 

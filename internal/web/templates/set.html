@@ -17,6 +17,7 @@
 
 <section aria-labelledby="h-dest">
 <h2 id="h-dest">Copies on friends' boxes</h2>
+{{if .Destinations}}<p class="muted">Note: the copies on friends' boxes only grow. Snapshots that this box's retention removes stay on the friends' boxes until deletion is supported, so they need room for that.</p>{{end}}
 {{range .Destinations}}
 <article class="card" data-mirror-partner="{{.PartnerID}}" data-state="{{.Mirror.State}}" data-newest-snapshot="{{.Mirror.NewestSnapshotMirrored}}">
 <h3>{{.Partner}}</h3>

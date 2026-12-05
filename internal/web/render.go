@@ -143,6 +143,7 @@ func (s *Server) funcs() template.FuncMap {
 		"restoreWord": restoreWord,
 		"plainError":  plainError,
 		"noFit":       noFit,
+		"actionable":  actionable,
 		"inviteWord":  inviteWord,
 		"join":        strings.Join,
 		"every":       durationText,
@@ -253,6 +254,19 @@ func runText(run localapi.SetRun) string {
 		}
 	}
 	return runWord(run.State)
+}
+
+// actionable drops the informational "copies only grow" note from a
+// warning list: it is shown once, as a note on the set page, instead of
+// as a warning banner on every page (M6 review).
+func actionable(ws []localapi.Warning) []localapi.Warning {
+	out := make([]localapi.Warning, 0, len(ws))
+	for _, w := range ws {
+		if w.Code != localapi.WarnMirrorsGrow {
+			out = append(out, w)
+		}
+	}
+	return out
 }
 
 // noFit reports whether a friend's alerts say that my data does not fit
