@@ -5280,8 +5280,52 @@ type SetRun struct {
   stale locks (a restic killed mid-run leaves an exclusive lock that
   makes every later command exit 11; plain `unlock` removes only stale
   ones). On shutdown restic gets SIGINT, then SIGKILL after 10 s.
-- The data directory is excluded with restic's pattern metacharacters
-  escaped (`--exclude=<data dir>`); the set's own excludes follow.
+- **The data directory is never in a snapshot** (it holds the household
+  key and every partner's data). `daemon.New` makes `Config.DataDir`
+  absolute. Before each backup bwfd writes `<data>/.bwf-data-directory`
+  (0600, first line `bwf data directory: never backed up`; a failed
+  write fails the run) and passes
+  `--exclude-if-present=.bwf-data-directory:bwf data directory: never backed up`,
+  so restic leaves the directory out however a source reaches it
+  (through a symbolic link, or a source path through a linked parent).
+  `--exclude=<data dir>` (metacharacters escaped), and the same for the
+  path with symbolic links resolved when it differs, follow; then the
+  set's own excludes.
+- **Sources.** A source that is itself a symbolic link is refused when
+  the set is created or edited (`400`, "is a symbolic link; restic would
+  save only the link, not the files. Give the real path: X"); one that
+  becomes a link later fails the backup with that message. A source
+  missing at backup time (an unmounted disk) is not an error: restic
+  skips it (with another source present it exits 0, printing
+  `<path> does not exist, skipping` as plain text even with `--json`;
+  measured with 0.18.0), and bwfd checks the sources itself before the
+  run as well.
+- **Warnings of a successful backup.** `run.warning` (persisted, at most
+  2000 bytes) names the missing sources and the count of files restic
+  could not read with the first one (from the JSON `error` items on
+  stderr); `run.missing_sources` (at most 32, the source limit) lists them. They are
+  replaced by the next successful backup. The event says "done with
+  warnings". `Set.Warnings` adds `source_missing` (and the per-set alert
+  `source_missing`, no partner, on while the last successful backup
+  skipped a source) or, for unreadable files only, `backup_partial`.
+- **Checks.** A failed `check` or read check is kept in
+  `run.check_error` / `run.read_check_error` (its `last_*_at` is not
+  advanced, so it runs again after the next backup), shown as the
+  `check_failed` warning and raised as the per-set `check_failed` alert;
+  a clean check clears it.
+- **Postponed retention.** When retention is due but left to the next
+  backup (an earlier mirror round still holds the set), the first such
+  time is kept in `run.prune_postponed_at` (with an event); a successful
+  retention clears it; after 24 h the set shows `retention_postponed`.
+- **Locks.** One restic per repository (`op`) and one backup per box
+  (the backup slot). A run takes the backup slot, then tries the set's
+  `op`; when the set is busy (a local restore, a listing) it gives the
+  slot back and tries again a second later, so a held set never stops
+  the other sets' backups.
+- **Set labels are visible in argv** (`--tag bwf-label:<label>`) to
+  local users who can list processes: restic 0.18 cannot read tags from
+  a file. The label is the user's own text and no secret; passwords are
+  only ever on stdin (§19.9). **For the owner.**
 - Run status `sets[].run` in state v3 (all optional, a slice 1 file loads
   unchanged): `last_run_at`, `last_success_at`, `last_error` (at most
   2000 bytes), `snapshots`, `size_bytes` (files under the repository),
@@ -5289,12 +5333,16 @@ type SetRun struct {
   `local_corrupt`, `local_corrupt_at`, `mirrors` (§19.10.1),
   `active_alerts` (the set's own alerts, also listed by `GET /v1/alerts`
   with `partner_id` and `partner` ""). `Set.Run` adds to the §19.9
-  fields: `warning` (exit 3), `operation` ("backup", "forget", "check"),
-  `last_prune_at`, `last_check_at`, `last_read_check_at`,
-  `local_corrupt`. `Set.Warnings` (never null) holds
+  fields: `warning` (missing sources, unreadable files), `operation`
+  ("backup", "forget", "check"), `last_prune_at`, `last_check_at`,
+  `last_read_check_at`, `local_corrupt`, `check_error`,
+  `read_check_error`, `prune_postponed_at`. State adds `warning`,
+  `missing_sources`, `check_error`, `read_check_error`,
+  `prune_postponed_at`. `Set.Warnings` (never null) holds
   `restic_unavailable`, `backup_old`, `local_corrupt`,
-  `set_limit_reached` and the informational `mirrors_grow` (every set
-  that goes to a friend).
+  `set_limit_reached`, `source_missing`, `backup_partial`,
+  `check_failed`, `retention_postponed`, `mirror_damaged` and the
+  informational `mirrors_grow` (every set that goes to a friend).
 - Retention runs after the first success of a local day other than the
   set's creation day (`latest(last_prune_at, created_at)` is on an earlier
   day). It needs the set's exclusive lock, so on such a run the mirror
@@ -5417,11 +5465,12 @@ while `tunnelUp`). No password is involved.
 - **Per-destination state:** `Set.Destinations[].mirror` (and
   `my_data.repositories[].mirror` for a set this box sends there):
   `{state ("idle"|"copying"|"waiting"|"error"|"quota_full"|"set_limit"|
-  "unsupported"), last_round_at, last_complete_at,
+  "unsupported"|"damaged"), last_round_at, last_complete_at,
   newest_snapshot_mirrored_at, newest_snapshot_mirrored, files_behind,
-  bytes_behind, repaired_files, remote_used_bytes, last_error,
-  next_round_at}`. `last_complete_at` is a round that ended with nothing
-  missing and nothing damaged; it stays zero while the friend is full.
+  bytes_behind, repaired_files, remote_damaged, remote_used_bytes,
+  last_error, next_round_at}`. `last_complete_at` is a round that ended
+  with nothing missing and nothing damaged, here or on the friend; it
+  stays zero while the friend is full.
   Persisted in `sets[].run.mirrors[]`: `pairing_id`, `last_mirrored_at`,
   `newest_snapshot_mirrored_at`, `newest_snapshot_mirrored` (written when
   the newest snapshot changes, otherwise at most every 10 minutes);
@@ -5439,6 +5488,30 @@ while `tunnelUp`). No password is involved.
 - **Repairs.** Object names confirmed on the friend are remembered in
   memory; one of them missing in a later round and uploaded again counts
   in `repaired_files` and records an event.
+- **Spot-check.** The friend's listing gives names and sizes only, so
+  every round ends by reading back, through the friend's storage, the
+  newest snapshot there and `mirror.DefaultSpotChecks` (2) random small
+  objects (keys, index, snapshots) that were not uploaded in this round,
+  and once a day (`mirrorPackCheckEvery`, 24 h) one random pack, each
+  compared with its SHA-256 name. A mismatch or a `404` for a listed
+  object is **damage on the friend**: `remote_damaged` counts it, the
+  round is not complete, `newest_snapshot_mirrored` skips a damaged
+  snapshot, the state is `damaged` (the error names the count; the copy
+  cannot be repaired until S3, since uploads over an existing object are
+  refused), the set shows the `mirror_damaged` warning for that friend,
+  the pairing's `scrub_corrupt_my_data` alert is on for the set
+  (whatever the friend's own scrub reports), and an event is recorded
+  when the count grows. A clean later round clears it.
+- **Deadlines.** Each request to the friend has one: 2 min for `config`
+  and small answers, 15 min for a listing, and 2 min plus the size at
+  16 KiB/s for an upload or a read (`mirror.Timeouts`). A friend that
+  stops answering fails the request ("the friend did not answer in
+  time") instead of holding the set's shared lock, so retention is not
+  postponed for ever. A round is also cancelled when the friend's
+  tunnel goes down (checked every 2 s).
+- **Listings** are decoded as a stream; only names that are in the local
+  listing are kept (bounded by the local repository, not by what the
+  friend sends), and one entry longer than 4 KiB ends the round.
 - **Rounds** run: when a set going to the friend is created or changed,
   after each successful local backup and retention, when the friend
   connects (tunnel up and a status report with `max_sets` > 0), and every
@@ -5482,7 +5555,13 @@ while `tunnelUp`). No password is involved.
 - A pass covers the repositories of an area whose last pass is older
   than `Timing.ScrubInterval` (30 days); each repository has its own
   `last_pass_at`. `Timing.ScrubRate` (8 MiB/s) is a token bucket shared by
-  every pass of the box (at most one second's worth is saved up).
+  every pass of the box (at most one second's worth is saved up). It is
+  charged with the bytes actually read plus `scrub.FileCost` (4 KiB) per
+  file, so a partner's many tiny files cost what they cost and no more
+  (before, a whole 256 KiB chunk was charged per read). Pairings are
+  scrubbed in the order of their area's oldest `last_pass_at` (never
+  scrubbed first), so a large area does not keep the others waiting
+  pass after pass. A pass interrupted by a stop starts that area again.
   Unreadable files count as corrupt; files that vanish meanwhile are
   skipped.
 - Results are kept in memory (the control status answers from them) and
@@ -5500,7 +5579,7 @@ while `tunnelUp`). No password is involved.
 | Method and path | Request | Response |
 |---|---|---|
 | `GET /v1/sets/{ref}/snapshots?from=local\|<partner ref>` | none | `{"snapshots": [{"id","time","paths","tags_label"}]}` (from `restic snapshots --json`) |
-| `POST /v1/sets/{ref}/restore` | `{"from": "local"\|<partner ref>, "snapshot": "latest"\|<id>, "target": "/abs/dir", "include": ["/path"]}` | `RestoreJob` (async; one at a time per box) |
+| `POST /v1/sets/{ref}/restore` | `{"from": "local"\|<partner ref>, "snapshot": "latest"\|<id>, "target": "/abs/dir", "include": ["/path"]}` | `RestoreJob` (async; as built, one at a time per source: `local` or each friend) |
 | `GET /v1/restores/{id}` | none | `RestoreJob{id, set_id, from, snapshot, target, state ("running"\|"done"\|"failed"), started_at, ended_at, error, files, bytes}` |
 | `POST /v1/recovery/import` | `{"words": [42 words]}` | `RecoveryStatus`; `409` if a key or a set exists; `400` with the `SheetError` positions and rows |
 | `GET /v1/recovery/remote-sets` | none | per pairing: the set ids the partner reports that this box has no definition for, each with the label and time of its newest snapshot (from the `bwf-label:` tag, read with the derived password) or an error ("cannot be opened with this household key") |
@@ -5545,6 +5624,31 @@ while `tunnelUp`). No password is involved.
   the adopted set is resumed without one, the runner initialises a new
   local repository whose config differs from the friend's copy, and the
   mirror then stops with the config error instead of overwriting it.
+- **As built after review (S2):**
+  - Restores and listings from a friend also pass `--no-cache`, so
+    restic reads the friend's copy itself and never answers from a
+    local cache of the set's own repository (both have the same id), and
+    `--key-hint <id>` with the local repository's key id when this box
+    has it (restic tries that key first; a wrong hint falls back to the
+    other keys). `GET .../snapshots` answers `{"from", "snapshots",
+    "warnings"}` (never null): the lines restic printed on stderr while
+    exiting 0 (`Ignoring "<id>": failed to load snapshot ...`) and, from
+    a friend, a warning when the newest snapshot this box copied there
+    is not in the list. A friend restore of `latest` checks the same
+    first and puts it in `RestoreJob.warnings` (omitted when empty):
+    restic then silently restores an older snapshot.
+  - `POST /v1/restores/{id}/cancel` (empty body) stops a running
+    restore (restic gets SIGINT); the job ends `failed` with an error
+    starting "cancelled"; it answers the job, `404` for an unknown id.
+    `bwf restore --cancel JOB`. A restore interrupted by bwfd stopping
+    says so ("interrupted: bwfd stopped").
+  - One restore at a time per source (`local`, or each friend), so a
+    slow friend does not block a restore from home; `409` otherwise.
+    A local restore holds the set's lock while it runs; the set's
+    backups wait, the box's other sets do not (§19.9.1).
+  - Recovery import with only words 41 and 42 wrong tries the key the
+    sheet spells (not a key from state, which the box does not have
+    yet) on a partner's set repository.
 - **Depends on M7 for a new box:** a new box reaches its old area on a
   friend's box only after M7's "replace device" maps its new key to the
   old pairing. Until then S2 proves the flow on a box whose household key
@@ -5584,7 +5688,14 @@ lift append-only. S3 will extend `control.RepoStatus`, the v3 schema
   10 s, `mirror.DefaultUploads` 2, `scrub.DefaultRate` 8 MiB/s,
   `scrub.DefaultInterval` 30 days, check every 7 days, read check (5 %)
   every 30 days, `state.MaxRunError` 2000, `state.MaxSetAlerts` 8,
-  `state.MaxScrubRecords` 16.
+  `state.MaxScrubRecords` 16. After the review: `mirror.DefaultSpotChecks`
+  2, `mirror.Timeouts` defaults (request 2 min, listing 15 min, transfer
+  rate 16 KiB/s), a listing entry at most 4 KiB, `scrub.FileCost` 4 KiB,
+  and in `internal/daemon` (unexported) the data directory marker
+  `.bwf-data-directory`, a pack spot-check every 24 h per copy, the
+  tunnel checked every 2 s during a round, a busy set retried every 1 s,
+  `retention_postponed` after 24 h, at most 20 restic warning lines kept
+  per command.
 
 ### 19.15 Tests [S1]
 
@@ -5783,6 +5894,27 @@ Additions and choices made here:
     instead of drawn at random (§19.9), so the shown next run is stable.
 26. (S2) Retention waits at most 2 minutes for the set's mirror rounds
     and is otherwise left to the next backup (§19.9.1).
+27. (S2 review) The data directory is kept out of every snapshot by a
+    marker file and `--exclude-if-present`, besides its path and its
+    resolved path; the data directory is made absolute (§19.9.1).
+28. (S2 review) A source that is a symbolic link is refused (§19.9.1).
+29. (S2 review) Backup warnings, missing sources, check failures and a
+    postponed retention are persisted and shown; new per-set alerts
+    `source_missing` and `check_failed` (§19.9.1).
+30. (S2 review) The mirror spot-checks the friend's copy; a copy with
+    damaged or unserved objects is `damaged`, not complete, and raises
+    `scrub_corrupt_my_data` for the set (§19.10.1).
+31. (S2 review) Mirror requests have deadlines, rounds stop when the
+    tunnel goes down, listings are streamed and bounded (§19.10.1).
+32. (S2 review) Friend reads pass `--no-cache` and `--key-hint`;
+    restic's exit-0 warnings are shown (§19.12).
+33. (S2 review) Restores can be cancelled and run one at a time per
+    source (§19.12).
+34. (S2 review) A busy set gives the box's backup slot back (§19.9.1).
+35. (S2 review) Scrub charges the bytes read plus 4 KiB per file;
+    pairings are scrubbed oldest first (§19.11.1).
+36. (S2 review) Set labels stay visible in restic's argv; restic 0.18
+    cannot read tags from a file (§19.9.1). **For the owner.**
 
 S1 changes no item of plan §15 and no other "decided" item beyond what
 product-model §11 approved. S2 does not either: mirrors stay add-only

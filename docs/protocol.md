@@ -418,6 +418,9 @@ whole pairing:
 - `repo_initialized` is whether the repository's `config` file exists;
   `last_snapshot_at` is the modification time of the newest file in its
   `snapshots/` directory (no restic parsing), `null` if none.
+- `scrub` is the answering box's last scrub pass over the repository
+  (section 9.5): `{"last_pass_at", "checked_files", "corrupt_files"}`, or
+  `null` before the first pass (and from a box older than scrub).
 - `503 unavailable` while the caller's repository is not served yet (for
   example during the size walk at start). Readers ignore unknown fields.
 - Each box asks every 5 minutes while connected, to show "my data on
@@ -505,6 +508,42 @@ never reused; the id reveals nothing but how many sets there are. The
 contents are restic's, encrypted before they leave the owning box with a
 password derived from the owning box's household key, which never leaves
 it except on its printed recovery sheet.
+
+### 9.5 Mirroring, scrub and restore
+
+The owning box runs restic only on its own disk. It then copies each
+set's repository to every friend the set goes to with plain requests of
+the storage protocol (section 9.2) at `/sets/<set_id>/`, through the
+tunnel:
+
+- `GET config` (and, for a new set, `POST /?create=true` then
+  `POST config`); a friend holding a different config stops the copy and
+  nothing is overwritten.
+- Version 2 listings of `snapshots`, `index`, `data`, `keys` (in that
+  order), then uploads of what the friend lacks in the order config,
+  keys, data, index, snapshots, each file hashed first, so the copy is a
+  valid restic repository at every moment. Nothing is ever deleted on
+  the friend: the copy only grows.
+- At the end of each round, `GET` of a few objects the friend lists (its
+  newest snapshot, two random small objects, once a day one pack, and
+  every object found damaged before), compared with their SHA-256 names.
+  A friend that lists files it does not hold, or holds them damaged, is
+  found this way; the owner is alerted. Such a file cannot be replaced
+  while the storage is append-only.
+- Every request has a deadline (2 minutes, 15 for a listing, plus the
+  size at 16 KiB/s for a transfer), and a round stops when the tunnel
+  goes down, so a friend that stops answering does not hold the owner's
+  repository.
+
+The storing box re-hashes every object file of its partners' areas in
+the background (at most every 30 days per repository, rate-limited) and
+reports the result in the control status (`scrub`, section 9.1). It
+reports damage only: it never moves or deletes a partner's file.
+
+A restore or snapshot list from a friend runs restic against the
+friend's copy through the forwarder (section 9.3) with `--no-lock` and
+`--no-cache`: nothing is written on the friend, and nothing is read from
+the owner's local cache instead of the copy.
 
 ## 10. Rendezvous HTTP API
 

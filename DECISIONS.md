@@ -50,7 +50,7 @@ The owner approved the direction in `docs/design/product-model.md` (§11 there):
 
   The wireguard-go, gVisor and golang.org/x pins did not move. `bwfd` and the other commands still build with `CGO_ENABLED=0` for linux/amd64, linux/arm64, darwin/arm64 and windows/amd64. The modules only rest-server's root package needs are not in `go.sum` or the binary.
 
-- **restic (runtime, from M5b slice 2):** box-run backup sets run the restic binary (minimum 0.18.0, the only version verified: password on stdin over the local and `rest:` backends, `--no-lock` reads, exit codes 3/10/11/12; an older binary could not be obtained to test); it is never imported as a Go module. bwfd finds it by `--restic`, then `BWF_RESTIC`, then `PATH` (contracts §19.9). Storage for friends and bring-your-own restic do not need it.
+- **restic (runtime, from M5b slice 2; BSD-2-Clause):** box-run backup sets run the restic binary (minimum 0.18.0, the only version verified: password on stdin over the local and `rest:` backends, `--no-lock`, `--no-cache` and `--key-hint` reads, `--exclude-if-present`, exit codes 3/10/11/12; an older binary could not be obtained to test); it is never imported as a Go module and not shipped with bwf. bwfd finds it by `--restic`, then `BWF_RESTIC`, then `PATH` (contracts §19.9), checks `restic version` against the minimum, and runs it as a child process with an environment built from scratch. Storage for friends and bring-your-own restic do not need it.
 
 ## Test environment
 
@@ -401,11 +401,11 @@ A review of slice 1 (code, mutation testing, real restic 0.18.0) made 14 finding
 - Provisional values: retention 7/4/12/3, the daily slot 01:00–04:59 with 30 min jitter, restic 0.16.0 as the minimum, the scrub rate and interval.
 - The storing box removes a partner's set directory that holds no file when it starts (item 17), so such a set gives its slot back. This goes beyond the review's fix; it deletes only empty directories bwf made, never a partner's file, and no partner request can delete anything (plan §15.5 unchanged). The e2e `TestSetsCap` now uploads a config to each set, as restic init does, so its 15 sets survive the restart.
 
-### M5b slice 2 — runner, mirror, scrub, restore, recovery
+### M5b slice 2 — box-run restic, mirroring, scrub, restore
 
 Engineering contract: `docs/dev/contracts.md` §19.9 to §19.12 (as built: §19.9.1, §19.10.1, §19.11.1, the "As built" paragraph of §19.12), hooks §19.14. S2 changes no item of plan §15 and no other "decided" item beyond product-model §11: mirrors are add-only (nothing is deleted on a friend; append-only unchanged), scrub only reports, and delayed deletion/hold/freeze (S3) and quarantine are not built.
 
-#### Decisions and departures (contracts §19.17 items 19 to 26)
+#### Decisions and departures (contracts §19.17 items 19 to 26; 27 to 36 from the round-2 review)
 
 19. **Minimum restic 0.18.0** instead of the provisional 0.16.0: only 0.18.0 could be verified. **For the owner.**
 20. The mirror's per-friend lag alert is the existing `snapshot_old` per (friend, set); a friend answering 507 turns that pairing's `quota_my_data` on, naming the set.
@@ -415,6 +415,16 @@ Engineering contract: `docs/dev/contracts.md` §19.9 to §19.12 (as built: §19.
 24. `cmd/bwf` links `internal/household` (offline `bwf recovery password`) and its imports.
 25. **The schedule's jitter is derived from SHA-256 of the set id and the slot** instead of drawn at random, so `next_run_at` is stable across restarts. **For the owner.**
 26. Retention needs the set's exclusive lock: on a run where it is due, mirror rounds start after it; if an earlier round still runs after 2 minutes it is left to the next backup (a first copy can take days); the checks still run. **For the owner.**
+27. **The data directory is kept out of snapshots by a marker file** (`<data>/.bwf-data-directory`, passed to restic as `--exclude-if-present=<name>:<first line>`) besides `--exclude` of its path and its resolved path; `daemon.New` makes the data directory absolute. A source reaching the data directory by any spelling (a link to it, a linked parent of the source) is excluded (review finding 8).
+28. **A source that is a symbolic link is refused** (400 at create or edit, naming the real path); one that becomes a link fails the backup. restic saves only the link (finding 9).
+29. **Warnings of a successful backup are persisted** in the run (`warning`, `missing_sources`), shown as `source_missing` (with a per-set `source_missing` alert) or `backup_partial`; failed checks in `check_error` / `read_check_error` with the `check_failed` warning and alert; a retention postponed for 24 h shows `retention_postponed`. New alert conditions `source_missing` and `check_failed` (per set, no partner).
+30. **Spot-check of the friend's copy** at the end of each mirror round (newest snapshot there, 2 random small objects, a pack once a day, and every object found damaged before), and a copy holding damaged or unserved objects is `damaged`, not complete; its set shows `mirror_damaged` and the pairing's `scrub_corrupt_my_data` alert is on for it (findings 2 and 16). The listing alone is the friend's word.
+31. **Every mirror request has a deadline** (2 min; listing 15 min; transfers 2 min + size at 16 KiB/s) and rounds stop when the tunnel goes down; listings are streamed and only names known locally are kept (findings 6, 10, 11).
+32. **Friend reads use `--no-cache` and `--key-hint`**, and restic's exit-0 warnings (`Ignoring "<id>"`) are passed on in `GET .../snapshots` (`warnings`) and `RestoreJob.warnings`, with bwf's own warning when the newest snapshot copied to the friend is not in its list (findings 13, 14).
+33. **Restores can be cancelled** (`POST /v1/restores/{id}/cancel`, `bwf restore --cancel JOB`) and run one at a time per source instead of per box (finding 15).
+34. **A held set gives the backup slot back**: a run tries the set's lock without waiting while it holds the box's backup slot, and retries a second later (finding 7).
+35. **Scrub charges the bytes it reads plus 4 KiB per file**, and pairings are scrubbed oldest first (finding 17).
+36. **Set labels stay visible in restic's argv** (`--tag bwf-label:<base64url>`): restic 0.18 has no way to read tags from a file or stdin. Accepted and documented (finding 18). **For the owner.**
 
 #### Integration findings (round 1)
 
@@ -422,14 +432,59 @@ Engineering contract: `docs/dev/contracts.md` §19.9 to §19.12 (as built: §19.
 - **Flaky M5 test `TestApplyKeepsWorkingPathAfterLivenessDown` (pre-existing, not S2):** under load it failed 2 runs in 100 with "installs 0 -> 2". The cause: the fetch loop parks for `UpPoll` only after it sees the tunnel up, and a `FetchChecking` timer armed while the tunnel was coming up fires once more. If the test's hand-set liveness mark is in place then, that fetch's `apply` installs the blob's addresses besides the test's own call. The test now waits for the fetch loop to settle (`FetchChecking` + `FirstInstallYield` + 2 s) before setting the mark; 160 runs passed afterwards, 60 of them under full e2e load. The product behaves as specified: with a real liveness mark, installing is what the down-path needs.
 - Contract text: the §19.9 password bullet now says `rest:` was verified, `bwf set run SET` is named next to its endpoint, and §19.15's `TestCLIImports` line includes S2's `household` imports.
 
+#### Review findings (round 2)
+
+A review of slice 2 (code reading, real restic 0.18.0 and mutation testing) made 25 findings. Each was checked against the code and, where it concerns restic, against restic 0.18.0; all 25 were real (two pairs were duplicates: 1/12 and 6/11). None needed an ask-before-change item: nothing is deleted on a friend, scrub still only reports, plan §15 is unchanged. Each fix has a regression test that was checked by applying the bug in a throwaway worktree and watching the test fail.
+
+- **1, 12 (major) Fixed: recovery with only words 41/42 miscopied always failed.** `tryKey` looked up the box's stored key (which import never has) before using the sheet's. It now builds the friend repository with the candidate key (`friendRepoWith`). Tests: `TestS2RealResticReview` (word 42 changed: 200, notice "41 or 42", the same key), e2e `TestRestoreHouseholdRecovery`.
+- **2 (major) Fixed: a friend copy with a damaged object was recorded complete.** `Complete` now needs no remote damage, the newest mirrored snapshot skips a damaged one, and the daemon shows the `damaged` state, the `mirror_damaged` warning, an event, and the `scrub_corrupt_my_data` alert (item 30). Damage found once is checked again in every later round, so a random spot-check that picks other files does not clear it. Tests: `TestRoundRemoteDamagedIsNotComplete`, `TestRoundSpotCheck`, `TestS2RealResticReview`.
+- **3 (minor) Fixed: a partial backup's warning said "0 files" and was lost at restart.** restic's per-file JSON errors on stderr are counted with the first one kept; the warning is persisted (item 29). Tests: `TestBackupWarnings` (restic), `TestBackupWarningsPersist`.
+- **4 (minor) Fixed: a missing source was silent** (restic 0.18.0 exits 0 and prints plain text). bwf checks the sources before the run and reads restic's "does not exist, skipping" lines; `source_missing` warning and alert (item 29). Tests: `TestBackupWarnings`, `TestBackupWarningsPersist`, CLI `TestRunWarningsAndRestoreCancel`.
+- **5 (minor) Fixed: a failed check was only logged.** Item 29. Test: `TestCheckFailureRecorded`.
+- **6, 11 (minor/major) Fixed: mirror requests had no deadline** once headers arrived, holding the set's shared lock and postponing retention for ever. Item 31; a postponed retention is recorded and warns after 24 h. Tests: `TestRoundDeadlines`, `TestRunnerRetentionAndChecks`, `TestRetentionPostponedWarning`.
+- **7 (minor) Fixed: a long local restore stopped every set's backups.** Item 34. Test: `TestBackupNotBlockedByLocalRestore`.
+- **8 (major) Fixed: the data directory (with the household key) could be backed up** under another spelling. Item 27. Test: `TestDataDirNeverBackedUp` (real restic; a linked data directory, and a source through a linked parent; restores the snapshot and finds no `state.json`), `TestNewMakesDataDirAbsolute`.
+- **9 (major) Fixed: a symlink source backed up only the link.** Item 28. Test: `TestSymlinkSources`.
+- **10 (major) Fixed: a friend's listing could take gigabytes of the owner's memory.** Item 31. Test: `TestRoundListingKeepsOnlyLocalNames`.
+- **13 (minor) Fixed: friend reads were answered from the local cache.** Item 32. Tests: `TestS2RealResticReview` (a restore from a friend whose indexes are damaged fails, though the local cache is intact), `TestEveryOperationKeepsThePasswordOffArgv`.
+- **14 (minor) Fixed: restic's exit-0 warnings were dropped.** Item 32. Tests: `TestReadWarnings`, `TestS2RealResticReview`.
+- **15 (minor) Fixed in part: one stuck friend restore held the box's only slot.** Item 33; a restore from a friend now passes `--key-hint` so restic opens the box's own key first. Not built: checking a friend's key file KDF parameters before restic reads it (see Known gaps). Test: `TestRestoreCancel`, CLI `TestRunWarningsAndRestoreCancel`.
+- **16 (minor) Fixed: the friend's listing was trusted.** Item 30. Test: `TestRoundSpotCheck`.
+- **17 (minor) Fixed: scrub charged 256 KiB per read.** Item 35. Tests: `TestPassChargesBytesRead`, `TestScrubOrder`.
+- **18 (minor) Accepted and documented: the label in argv.** Item 36. The password is never in argv or the environment (`TestEveryOperationKeepsThePasswordOffArgv` reads `/proc/<pid>/cmdline` and `environ` of every restic operation bwf runs).
+- **19 (major) Test added: restoring the wrong set.** `TestS2RealResticReview` restores two sets from here and from the friend and compares each with its own source.
+- **20 (major) Test added: the password in argv of `restic snapshots`** (and every other operation). `TestEveryOperationKeepsThePasswordOffArgv`.
+- **21 (major) Test added: the set's retention ignored.** `TestRunnerRetentionAndChecks` uses a non-default retention (daily 3, weekly 0, monthly 2, yearly 0).
+- **22 (major) Test added: hashing before upload only for packs.** `TestRoundHashesEveryType` damages a key, an index and a snapshot.
+- **23 (major) Test added: a friend restore reading the local repository.** `TestS2RealResticReview` forgets and prunes a snapshot locally and restores it from the friend; it also restores from a damaged friend copy and expects failure.
+- **24 (minor) Test added: friend reads without `--no-lock`.** `TestS2RealResticReview` makes the friend copy's `locks/` unwritable during a friend restore.
+- **25 (minor) Test added: the local listing order.** `TestRoundListOrderDuringBackup` adds packs, an index and a snapshot between the listings of two types (a test hook) and checks that nothing is sent whose packs the friend lacks.
+
+#### Test approach
+
+- Unit: the restic wrapper against a recording fake (argv, environment, stdin and `/proc` of every operation; warnings parsed from captured restic 0.18.0 output); the mirror engine against an in-process friend that can damage, withhold, trickle or flood (spot-check, deadlines, listing bounds, every type hashed, list order with a mid-round backup); scrub's charge per byte read.
+- Daemon: a controllable fake restic (behaviour switched by flag files) for warnings, missing sources, check failures, lock order, symlink sources and restore cancel; the real restic 0.18.0 (`BWF_RESTIC`) for the data directory exclusion and a two-box test that restores two sets from home and from the friend, restores a snapshot only the friend still has, damages the friend's copy (index and newest snapshot) and imports a sheet with word 42 changed.
+- CLI: `bwf status` and `bwf set show` warnings and `bwf restore --cancel` against a real `bwfd` with a fake restic.
+- End to end (`test/e2e`, real restic): the round-1 suite plus the word-42 import.
+- Mutation checks: each fix and each surviving mutant of the review was applied in a throwaway worktree (`git worktree`, rsync of the working tree, one replacement) and the named test was run; all were killed (list in the round-2 report).
+- Commits: each commit was built, vetted and unit-tested in a separate worktree; the `-race -count=2`, cross-builds and netsim runs are on the final commit.
+
 #### Known gaps
 
 - Mirrors are add-only until S3: a local prune's repacked data is uploaded while the old packs stay, so a mirror grows beyond the local repository against the friend's quota. Every set that goes to a friend shows the informational `mirrors_grow` warning; the quota alerts are the signal.
+- A friend copy found damaged cannot be repaired until S3 (uploads over an existing object are refused); the owner is alerted. The objects found damaged are remembered in memory only: after a restart they are found again only when a spot-check picks them.
+- The spot-check samples: a friend that keeps only the objects it is asked for is found only over many rounds (2 small objects per round, one pack a day). Scrub on the friend's box is the friend's own word.
 - An adopted set resumed without its local repository gets a new local repository whose config differs from the friend's copy, and the mirror stops with the config error (nothing overwritten).
-- Local damage is found only by mirror rounds (a home-only set relies on the weekly check).
-- Mirror rounds are not cancelled when the tunnel drops; they fail on their own and back off.
+- Local damage is found only by mirror rounds and the weekly and monthly checks.
 - Restore jobs live in memory (the last 20) and are lost when bwfd restarts.
+- A friend can serve a key file with expensive scrypt parameters to a restore or recovery import from it; restic accepts them. `--key-hint` makes restic try the box's own key id first when this box still has the local repository, and a stuck restore can be cancelled, but bwf does not check the parameters itself (it would need to parse restic's key files). Recovery import on a box without local repositories has no hint.
+- A scrub pass interrupted by a stop starts the area again (no per-repository resume point).
+- Set labels are readable in restic's argv by local users while restic runs (item 36).
+- `internal/daemon` tests bind fixed `127.77.x.x` forwarder addresses: two runs of that package on one host at once can collide.
 
 #### Items for the owner to confirm
 
 - restic 0.18.0 as the minimum (item 19), the derived jitter (item 25), retention waiting at most 2 minutes for mirror rounds (item 26).
+- Set labels visible in restic's argv to local users while it runs (item 36), since restic 0.18 cannot read tags from a file.
+- The spot-check sizes (2 small objects per round, one pack a day) and the mirror deadlines (2 min, 15 min, 16 KiB/s), provisional.
+- The data directory marker file `.bwf-data-directory` (item 27): a user who copies the data directory elsewhere keeps the marker, so that copy is left out of backups too.
