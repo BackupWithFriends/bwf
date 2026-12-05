@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -101,7 +102,6 @@ type setLive struct {
 	operation string // what restic does now
 	next      time.Time
 	schedKey  string // the schedule next was computed for
-	warning   string // the last successful backup's partial warning
 	mirrors   map[string]*mirrorLive
 }
 
@@ -495,6 +495,10 @@ func (d *Daemon) handleRunSet(_ http.ResponseWriter, r *http.Request) (any, erro
 	return d.setView(st, *nb), nil
 }
 
+// setBusyRetry is how often a backup waiting for its set (held by a
+// restore) tries again.
+const setBusyRetry = time.Second
+
 // runSet runs one backup of a set and, after a success, its maintenance
 // (retention, checks) and the mirror rounds. The caller has set the live
 // state to waiting.
@@ -515,11 +519,26 @@ func (d *Daemon) runSet(ctx context.Context, id string) {
 	if err != nil {
 		return // the set's view shows "unavailable" and why
 	}
-	// One backup at a time per box.
-	select {
-	case d.runner.backupSem <- struct{}{}:
-	case <-ctx.Done():
-		return
+	// One backup at a time per box, and one restic per repository. The
+	// box's backup slot is never held while waiting for the set: a local
+	// restore holds the set for as long as it runs (hours, maybe), and the
+	// other sets' backups must not wait behind it. So: take the slot, try
+	// the set, else give the slot back and try again a little later.
+	for {
+		select {
+		case d.runner.backupSem <- struct{}{}:
+		case <-ctx.Done():
+			return
+		}
+		if l.op.TryLock() {
+			break
+		}
+		<-d.runner.backupSem
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(setBusyRetry):
+		}
 	}
 	backupDone := false
 	releaseBackup := func() {
@@ -529,7 +548,6 @@ func (d *Daemon) runSet(ctx context.Context, id string) {
 		}
 	}
 	defer releaseBackup()
-	l.op.Lock()
 	defer l.op.Unlock()
 
 	st := d.store.Get()
@@ -556,20 +574,16 @@ func (d *Daemon) runSet(ctx context.Context, id string) {
 	}
 	snaps, size := repoStats(d.setLocalRepo(id))
 	ended := d.now().UTC()
-	d.runner.mu.Lock()
-	l.warning = ""
-	if res.Partial {
-		l.warning = fmt.Sprintf("restic could not read %d source files; they are not in the snapshot (first: %s).", res.Warnings, res.FirstWarning)
-	}
-	d.runner.mu.Unlock()
+	warning := backupWarning(res)
 	d.updateRun(id, func(r *state.SetRun) error {
 		r.LastSuccessAt, r.LastError, r.Snapshots, r.SizeBytes = ended, "", snaps, size
+		r.Warning, r.MissingSources = truncRunError(warning), slices.Clone(res.Missing)
 		return nil
 	})
 	d.log.Info("backup done", "set_id", id, "label", set.Label, "snapshot", shortID(res.SnapshotID),
-		"files_new", res.FilesNew, "bytes_added", res.DataAdded, "partial", res.Partial)
-	if res.Partial {
-		d.event(evBackup, "", "", "Backup of %q done with warnings: %d source files could not be read.", set.Label, res.Warnings)
+		"files_new", res.FilesNew, "bytes_added", res.DataAdded, "partial", res.Partial, "missing_sources", len(res.Missing))
+	if warning != "" {
+		d.event(evBackup, "", "", "Backup of %q done with warnings (snapshot %s): %s", set.Label, shortID(res.SnapshotID), warning)
 	} else {
 		d.event(evBackup, "", "", "Backup of %q done (snapshot %s, %d new files).", set.Label, shortID(res.SnapshotID), res.FilesNew)
 	}
@@ -582,11 +596,93 @@ func (d *Daemon) runSet(ctx context.Context, id string) {
 	d.maintain(ctx, r, l, id)
 }
 
+// backupWarning is the warning a successful backup leaves (contracts
+// §19.9.1): files restic could not read (exit 3), sources that did not
+// exist (restic skips them and exits 0). "" if neither.
+func backupWarning(res restic.BackupResult) string {
+	var parts []string
+	if len(res.Missing) > 0 {
+		parts = append(parts, fmt.Sprintf("these sources did not exist and are not in the snapshot: %s.", strings.Join(res.Missing, ", ")))
+	}
+	if res.Partial || res.Warnings > 0 {
+		w := fmt.Sprintf("restic could not read %d source files; they are not in the snapshot", res.Warnings)
+		if res.FirstWarning != "" {
+			w += " (first: " + res.FirstWarning + ")"
+		}
+		parts = append(parts, w+".")
+	}
+	return strings.Join(parts, " ")
+}
+
+// The data directory marker (contracts §19.9.1). bwfd keeps this file in
+// its data directory and every backup passes --exclude-if-present for it,
+// so restic leaves the directory out however a source reaches it: through
+// a symbolic link, or by another spelling of the path, which the
+// --exclude of the data directory's path would not match. The directory
+// holds the household key and every partner's data, and must never be in
+// a snapshot.
+const (
+	dataMarkerName   = ".bwf-data-directory"
+	dataMarkerHeader = "bwf data directory: never backed up"
+)
+
+// writeDataMarker writes the marker file if it is not there as it should
+// be.
+func (d *Daemon) writeDataMarker() error {
+	p := filepath.Join(d.cfg.DataDir, dataMarkerName)
+	want := dataMarkerHeader + "\nbwfd keeps this file so that backups leave this directory out. Do not remove it.\n"
+	if b, err := os.ReadFile(p); err == nil && string(b) == want {
+		return nil
+	}
+	if err := os.WriteFile(p, []byte(want), 0o600); err != nil {
+		return fmt.Errorf("cannot write %s, which keeps the data directory out of backups: %w", p, err)
+	}
+	return nil
+}
+
+// dataExcludes are the --exclude patterns of the data directory: its path
+// as configured (absolute) and, if different, with symbolic links
+// resolved, each with restic's pattern characters escaped.
+func (d *Daemon) dataExcludes() []string {
+	out := []string{restic.EscapePattern(d.cfg.DataDir)}
+	if real, err := filepath.EvalSymlinks(d.cfg.DataDir); err == nil && real != d.cfg.DataDir {
+		out = append(out, restic.EscapePattern(real))
+	}
+	return out
+}
+
+// checkSourcesNow looks at a set's sources just before a backup: one that
+// does not exist is returned (restic would skip it and say so only on its
+// standard error); one that is now a symbolic link fails the run, since
+// restic would save the link and none of the files behind it.
+func checkSourcesNow(sources []string) (missing []string, err error) {
+	for _, p := range sources {
+		fi, err := os.Lstat(p)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			missing = append(missing, p)
+		case err != nil:
+			// restic will report it.
+		case fi.Mode()&fs.ModeSymlink != 0:
+			real, _ := filepath.EvalSymlinks(p)
+			return nil, fmt.Errorf("the source %s is now a symbolic link (to %s): restic would save only the link, not the files; change the set's sources to the real path", p, real)
+		}
+	}
+	return missing, nil
+}
+
 // backupSet runs restic backup for set b (after creating the repository
 // if needed, and removing stale locks a killed restic left).
 func (d *Daemon) backupSet(ctx context.Context, r *restic.Restic, st *state.State, b state.BackupSet) (restic.BackupResult, error) {
 	repo, err := d.setRepo(st, b.ID)
 	if err != nil {
+		return restic.BackupResult{}, err
+	}
+	missing, err := checkSourcesNow(b.Sources)
+	if err != nil {
+		return restic.BackupResult{}, err
+	}
+	if err := d.writeDataMarker(); err != nil {
 		return restic.BackupResult{}, err
 	}
 	if err := d.ensureRepo(ctx, r, repo); err != nil {
@@ -597,14 +693,30 @@ func (d *Daemon) backupSet(ctx context.Context, r *restic.Restic, st *state.Stat
 	if err := r.Unlock(ctx, repo); err != nil && ctx.Err() == nil {
 		d.log.Debug("restic unlock failed", "set_id", b.ID, "err", err)
 	}
-	excludes := []string{restic.EscapePattern(d.cfg.DataDir)}
-	excludes = append(excludes, b.Excludes...)
-	return r.Backup(ctx, repo, restic.BackupOptions{
-		Host:     snapshotHost,
-		Tags:     []string{tagSet, labelTag(b.Label)},
-		Excludes: excludes,
-		Sources:  b.Sources,
+	excludes := append(d.dataExcludes(), b.Excludes...)
+	res, err := r.Backup(ctx, repo, restic.BackupOptions{
+		Host:             snapshotHost,
+		Tags:             []string{tagSet, labelTag(b.Label)},
+		ExcludeIfPresent: []string{dataMarkerName + ":" + dataMarkerHeader},
+		Excludes:         excludes,
+		Sources:          b.Sources,
 	})
+	// restic's own "does not exist, skipping" lines and the check above
+	// name the same paths; keep each once, in the sources' order.
+	res.Missing = mergeMissing(b.Sources, missing, res.Missing)
+	return res, err
+}
+
+// mergeMissing returns the sources found missing by either list, once
+// each, in the sources' order.
+func mergeMissing(sources, a, b []string) []string {
+	var out []string
+	for _, p := range sources {
+		if slices.Contains(a, p) || slices.Contains(b, p) {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // Maintenance intervals (§19.9, provisional).
@@ -655,8 +767,21 @@ func (d *Daemon) prune(ctx context.Context, r *restic.Restic, l *setLive, set st
 	// rather than holding the set (and, through a pending writer, the
 	// other friends' rounds) behind it.
 	if !tryLockFor(ctx, &l.rw, pruneLockWait) {
-		if ctx.Err() == nil {
-			d.log.Info("retention postponed: a copy to a friend is running", "set_id", id, "label", set.Label)
+		if ctx.Err() != nil {
+			return
+		}
+		d.log.Info("retention postponed: a copy to a friend is running", "set_id", id, "label", set.Label)
+		first := false
+		at := d.now().UTC()
+		d.updateRun(id, func(r *state.SetRun) error {
+			if !r.PrunePostponedAt.IsZero() {
+				return errNoChange
+			}
+			r.PrunePostponedAt, first = at, true
+			return nil
+		})
+		if first {
+			d.event(evBackup, "", "", "The retention of %q was postponed: a copy to a friend is running. It runs after a later backup; until then the local repository keeps its old snapshots.", set.Label)
 		}
 		return
 	}
@@ -676,7 +801,7 @@ func (d *Daemon) prune(ctx context.Context, r *restic.Restic, l *setLive, set st
 	snaps, size := repoStats(d.setLocalRepo(id))
 	at := d.now().UTC()
 	d.updateRun(id, func(r *state.SetRun) error {
-		r.LastPruneAt, r.Snapshots, r.SizeBytes = at, snaps, size
+		r.LastPruneAt, r.Snapshots, r.SizeBytes, r.PrunePostponedAt = at, snaps, size, time.Time{}
 		return nil
 	})
 	d.log.Info("retention applied", "set_id", id, "label", set.Label, "snapshots", snaps)
@@ -723,21 +848,40 @@ func (d *Daemon) maintain(ctx context.Context, r *restic.Restic, l *setLive, id 
 		if c.subset != "" {
 			what += " --read-data-subset=" + c.subset
 		}
+		read := c.subset != ""
 		if err != nil {
+			// Kept in the run record (check_failed: a warning on the set
+			// and an alert) until the same check runs clean; LastCheckAt
+			// does not move, so the check runs again after the next
+			// backup.
+			msg := truncRunError(err.Error())
 			d.log.Warn(what+" failed", "set_id", id, "label", set.Label, "err", err)
 			d.event(evBackup, "", "", "%s of %q found a problem: %s", what, set.Label, err)
+			d.updateRun(id, func(r *state.SetRun) error {
+				if read {
+					r.ReadCheckError = msg
+				} else {
+					r.CheckError = msg
+				}
+				return nil
+			})
+			d.wakeAlertCheck()
 			continue
 		}
 		at := d.now().UTC()
-		read := c.subset != ""
+		cleared := false
 		d.updateRun(id, func(r *state.SetRun) error {
 			if read {
-				r.LastReadCheckAt = at
+				r.LastReadCheckAt, cleared, r.ReadCheckError = at, r.ReadCheckError != "", ""
 			} else {
-				r.LastCheckAt = at
+				r.LastCheckAt, cleared, r.CheckError = at, r.CheckError != "", ""
 			}
 			return nil
 		})
+		if cleared {
+			d.event(evBackup, "", "", "%s of %q found no problem this time.", what, set.Label)
+			d.wakeAlertCheck()
+		}
 	}
 }
 
@@ -748,14 +892,15 @@ func (d *Daemon) runView(b state.BackupSet) localapi.SetRun {
 		LastRunAt: b.Run.LastRunAt, LastSuccessAt: b.Run.LastSuccessAt, LastError: b.Run.LastError,
 		Snapshots: b.Run.Snapshots, SizeBytes: b.Run.SizeBytes,
 		LastPruneAt: b.Run.LastPruneAt, LastCheckAt: b.Run.LastCheckAt, LastReadCheckAt: b.Run.LastReadCheckAt,
-		LocalCorrupt: b.Run.LocalCorrupt,
+		LocalCorrupt: b.Run.LocalCorrupt, Warning: b.Run.Warning,
+		CheckError: b.Run.CheckError, ReadCheckError: b.Run.ReadCheckError, PrunePostponedAt: b.Run.PrunePostponedAt,
 	}
 	if d.runner == nil {
 		return v
 	}
 	d.runner.mu.Lock()
 	if l := d.runner.sets[b.ID]; l != nil {
-		v.State, v.Operation, v.Warning = l.state, l.operation, l.warning
+		v.State, v.Operation = l.state, l.operation
 		if l.state == localapi.RunIdle && !b.Paused {
 			v.NextRunAt = l.next
 		}

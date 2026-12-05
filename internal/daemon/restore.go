@@ -25,8 +25,11 @@ import (
 // (rest:http://<forwarder>/sets/<id>/) with restic's --no-lock: they
 // write nothing on the friend's box, not even a lock file, so they also
 // work on a friend whose quota is full, and the copy stays exactly as it
-// was. Reads from the local repository hold the set's op lock (one restic
-// per repository).
+// was. They also use --no-cache: the copy has the local repository's id
+// (its config is copied byte for byte), so with the shared cache restic
+// would answer from the local cache, and a restore test from a friend
+// would not test the friend's copy. Reads from the local repository hold
+// the set's op lock (one restic per repository).
 
 // maxRestoreJobs bounds the finished restore jobs kept in memory.
 const maxRestoreJobs = 20
@@ -35,12 +38,16 @@ const maxRestoreJobs = 20
 type restoreState struct {
 	mu   sync.Mutex
 	jobs []*localapi.RestoreJob // oldest first
+	// cancel stops a running job, by job id.
+	cancel map[string]context.CancelFunc
 }
 
-// running returns the running job, if any.
-func (r *restoreState) running() *localapi.RestoreJob {
+// running returns the running job reading from the same place (the local
+// repository, or one friend), if any: one restore at a time per source,
+// so that a slow friend never holds up a local restore.
+func (r *restoreState) running(from string) *localapi.RestoreJob {
 	for _, j := range r.jobs {
-		if j.State == localapi.RestoreRunning {
+		if j.State == localapi.RestoreRunning && j.From == from {
 			return j
 		}
 	}
@@ -51,6 +58,18 @@ func (r *restoreState) running() *localapi.RestoreJob {
 // through the forwarder, read-only, with the derived password. It fails
 // when the friend is not connected.
 func (d *Daemon) friendRepo(st *state.State, p *state.Pairing, id string) (restic.Repo, error) {
+	key, err := householdKey(st)
+	if err != nil {
+		return restic.Repo{}, conflict("this box has no household key: " + err.Error())
+	}
+	return d.friendRepoWith(p, id, key)
+}
+
+// friendRepoWith is friendRepo with a given household key (recovery
+// import tries the key the sheet spells before it is stored): read-only
+// (--no-lock), uncached (--no-cache), with the local key's id as a hint
+// when this box has the set's local repository.
+func (d *Daemon) friendRepoWith(p *state.Pairing, id string, key household.Key) (restic.Repo, error) {
 	m := d.managerFor(p.ID)
 	if m == nil || !m.storageReady() {
 		return restic.Repo{}, conflict(fmt.Sprintf("%s is not connected now; try again when it is", partnerName(*p)))
@@ -62,13 +81,54 @@ func (d *Daemon) friendRepo(st *state.State, p *state.Pairing, id string) (resti
 		}
 		return restic.Repo{}, conflict(fmt.Sprintf("cannot reach %s's box: %s", partnerName(*p), ferr))
 	}
-	repo, err := d.setRepo(st, id)
+	pw, err := household.SetPassword(key, id)
 	if err != nil {
-		return restic.Repo{}, conflict("this box has no household key: " + err.Error())
+		return restic.Repo{}, err
 	}
-	repo.URL = setRepoURL(repoURL(ap), id)
-	repo.NoLock = true
-	return repo, nil
+	return restic.Repo{
+		URL: setRepoURL(repoURL(ap), id), Password: pw,
+		NoLock: true, NoCache: true, KeyHint: d.localKeyID(id),
+	}, nil
+}
+
+// localKeyID is the id of the key file of set id's local repository, if
+// it has exactly one (bwf makes one). The mirror copies it to friends, so
+// restic opens the copy with that key first instead of trying whatever
+// key files the friend serves.
+func (d *Daemon) localKeyID(id string) string {
+	ents, err := os.ReadDir(filepath.Join(d.setLocalRepo(id), "keys"))
+	if err != nil {
+		return ""
+	}
+	var keys []string
+	for _, e := range ents {
+		if e.Type().IsRegular() && validObjectName(e.Name()) {
+			keys = append(keys, e.Name())
+		}
+	}
+	if len(keys) != 1 {
+		return ""
+	}
+	return keys[0]
+}
+
+// friendSnapshotWarning compares a friend's snapshot list with the newest
+// snapshot this box last copied there: missing from the list means the
+// friend lost it, withholds it, or serves it damaged (restic ignores a
+// snapshot file it cannot load and still succeeds). "" when all is well
+// or nothing is known.
+func friendSnapshotWarning(b *state.BackupSet, p *state.Pairing, snaps []restic.Snapshot) string {
+	rec, ok := b.Run.FindMirror(p.ID)
+	if !ok || rec.NewestSnapshot == "" {
+		return ""
+	}
+	for _, s := range snaps {
+		if s.ID == rec.NewestSnapshot {
+			return ""
+		}
+	}
+	return fmt.Sprintf("The newest snapshot this box copied to %s (%s, %s) is not in its copy: that copy lost it, or holds it damaged. Older snapshots there may be all it has.",
+		partnerName(*p), shortID(rec.NewestSnapshot), rec.NewestSnapshotAt.UTC().Format("2006-01-02 15:04 MST"))
 }
 
 // fromRef resolves the "from" of a snapshot list or restore: "" or
@@ -106,8 +166,9 @@ func (d *Daemon) handleSnapshots(_ http.ResponseWriter, r *http.Request) (any, e
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), resticTimeout)
 	defer cancel()
-	out := localapi.SnapshotList{From: "local", Snapshots: []localapi.SnapshotInfo{}}
+	out := localapi.SnapshotList{From: "local", Snapshots: []localapi.SnapshotInfo{}, Warnings: []string{}}
 	var snaps []restic.Snapshot
+	var warnings []string
 	if p == nil {
 		repo, err := d.setRepo(st, b.ID)
 		if err != nil {
@@ -121,7 +182,7 @@ func (d *Daemon) handleSnapshots(_ http.ResponseWriter, r *http.Request) (any, e
 		if !l.op.TryLock() {
 			return nil, conflict("the set is busy (a backup, retention or check is running); try again when it has ended")
 		}
-		snaps, err = rr.Snapshots(ctx, repo)
+		snaps, warnings, err = rr.SnapshotsWithWarnings(ctx, repo)
 		l.op.Unlock()
 		if err != nil {
 			return nil, conflict(err.Error())
@@ -132,10 +193,14 @@ func (d *Daemon) handleSnapshots(_ http.ResponseWriter, r *http.Request) (any, e
 		if err != nil {
 			return nil, err
 		}
-		if snaps, err = rr.Snapshots(ctx, repo); err != nil {
+		if snaps, warnings, err = rr.SnapshotsWithWarnings(ctx, repo); err != nil {
 			return nil, conflict(fmt.Sprintf("reading the copy on %s: %v", out.From, err))
 		}
+		if w := friendSnapshotWarning(b, p, snaps); w != "" {
+			warnings = append(warnings, w)
+		}
 	}
+	out.Warnings = append(out.Warnings, warnings...)
 	for _, s := range snaps {
 		out.Snapshots = append(out.Snapshots, localapi.SnapshotInfo{
 			ID: s.ID, Time: s.Time, Paths: nonNilStrings(s.Paths), TagsLabel: labelFromTags(s.Tags),
@@ -276,11 +341,17 @@ func (d *Daemon) handleRestore(_ http.ResponseWriter, r *http.Request) (any, err
 		ID: id, SetID: b.ID, From: from, Snapshot: req.Snapshot, Target: target,
 		State: localapi.RestoreRunning, StartedAt: d.now().UTC(),
 	}
+	ctx, cancel := context.WithCancel(d.runCtx)
 	d.restores.mu.Lock()
-	if j := d.restores.running(); j != nil {
+	if j := d.restores.running(from); j != nil {
 		d.restores.mu.Unlock()
-		return nil, conflict("a restore is already running (" + j.ID + "); one at a time")
+		cancel()
+		return nil, conflict("a restore from " + from + " is already running (" + j.ID + "); one at a time from each source (bwf restore --cancel " + j.ID + " stops it)")
 	}
+	if d.restores.cancel == nil {
+		d.restores.cancel = map[string]context.CancelFunc{}
+	}
+	d.restores.cancel[id] = cancel
 	d.restores.jobs = append(d.restores.jobs, job)
 	if n := len(d.restores.jobs) - maxRestoreJobs; n > 0 {
 		d.restores.jobs = slices.Delete(d.restores.jobs, 0, n)
@@ -293,26 +364,44 @@ func (d *Daemon) handleRestore(_ http.ResponseWriter, r *http.Request) (any, err
 		includes = append(includes, restic.EscapePattern(filepath.Clean(inc)))
 	}
 	label, setID, local := b.Label, b.ID, p == nil
+	bset, pair := *b, p
 	d.log.Info("restore started", "set_id", setID, "label", label, "from", from, "snapshot", req.Snapshot, "target", target)
 	d.event(evRestore, "", "", "Restoring %q (snapshot %s) from %s into %s.", label, req.Snapshot, from, target)
 	started := d.spawn(func() {
-		ctx := d.runCtx
+		defer cancel()
 		var err error
+		var warnings []string
 		if local {
 			l := d.live(setID)
 			l.op.Lock()
-			err = rr.Restore(ctx, repo, req.Snapshot, target, includes)
+			warnings, err = rr.RestoreWithWarnings(ctx, repo, req.Snapshot, target, includes)
 			l.op.Unlock()
 		} else {
-			err = rr.Restore(ctx, repo, req.Snapshot, target, includes)
+			// "latest" on a friend is the newest snapshot it serves: say
+			// so when that is not the newest this box copied there.
+			if req.Snapshot == "latest" {
+				c, cc := context.WithTimeout(ctx, resticTimeout)
+				if snaps, err := rr.Snapshots(c, repo); err == nil {
+					if w := friendSnapshotWarning(&bset, pair, snaps); w != "" {
+						warnings = append(warnings, w)
+					}
+				}
+				cc()
+			}
+			var rw []string
+			rw, err = rr.RestoreWithWarnings(ctx, repo, req.Snapshot, target, includes)
+			warnings = append(warnings, rw...)
 		}
 		files, bytes := treeSize(target)
 		d.restores.mu.Lock()
-		job.EndedAt, job.Files, job.Bytes = d.now().UTC(), files, bytes
+		delete(d.restores.cancel, id)
+		job.EndedAt, job.Files, job.Bytes, job.Warnings = d.now().UTC(), files, bytes, warnings
 		if err != nil {
 			job.State, job.Error = localapi.RestoreFailed, err.Error()
-			if ctx.Err() != nil {
+			if d.runCtx.Err() != nil {
 				job.Error = "interrupted: bwfd stopped"
+			} else if ctx.Err() != nil {
+				job.Error = "cancelled; the files restored so far stay in the target"
 			}
 		} else {
 			job.State = localapi.RestoreDone
@@ -328,9 +417,41 @@ func (d *Daemon) handleRestore(_ http.ResponseWriter, r *http.Request) (any, err
 	})
 	if !started {
 		d.restores.mu.Lock()
+		delete(d.restores.cancel, id)
 		job.State, job.Error, job.EndedAt = localapi.RestoreFailed, "bwfd is stopping", d.now().UTC()
 		d.restores.mu.Unlock()
+		cancel()
 		return nil, conflict("bwfd is stopping")
+	}
+	return out, nil
+}
+
+// handleCancelRestore is POST /v1/restores/{id}/cancel: it stops a running
+// restore (restic gets SIGINT); the files restored so far stay. A job that
+// has ended is returned as it is.
+func (d *Daemon) handleCancelRestore(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var req struct{}
+	if err := decodeStrict(r, &req); err != nil {
+		return nil, err
+	}
+	id := r.PathValue("id")
+	d.restores.mu.Lock()
+	var job *localapi.RestoreJob
+	for _, j := range d.restores.jobs {
+		if j.ID == id {
+			job = j
+		}
+	}
+	if job == nil {
+		d.restores.mu.Unlock()
+		return nil, notFound("no restore job " + id)
+	}
+	cancel := d.restores.cancel[id]
+	out := *job
+	d.restores.mu.Unlock()
+	if cancel != nil {
+		cancel()
+		d.log.Info("restore cancelled", "job", id, "set_id", out.SetID)
 	}
 	return out, nil
 }
@@ -434,16 +555,12 @@ func (d *Daemon) tryKey(ctx context.Context, st *state.State, key household.Key)
 	for i := range st.Pairings {
 		p := &st.Pairings[i]
 		for _, id := range d.reportedSets()[p.ID] {
-			repo, err := d.friendRepo(st, p, id)
+			// The candidate key, not the stored one: the box has none yet.
+			repo, err := d.friendRepoWith(p, id, key)
 			if err != nil {
 				lastErr = err
 				continue
 			}
-			pw, err := household.SetPassword(key, id)
-			if err != nil {
-				continue
-			}
-			repo.Password = pw
 			c, cancel := context.WithTimeout(ctx, resticTimeout)
 			_, err = rr.Snapshots(c, repo)
 			cancel()

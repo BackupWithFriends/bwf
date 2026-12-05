@@ -36,6 +36,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -228,6 +229,14 @@ func New(cfg Config) (*Daemon, error) {
 	if cfg.DataDir == "" {
 		return nil, errors.New("no data directory configured")
 	}
+	// An absolute data directory: a relative one would also become a
+	// relative restic exclude pattern, which matches a directory of that
+	// name anywhere in a backup set's sources (contracts §19.9.1).
+	abs, err := filepath.Abs(cfg.DataDir)
+	if err != nil {
+		return nil, fmt.Errorf("data directory %s: %w", cfg.DataDir, err)
+	}
+	cfg.DataDir = abs
 	d := &Daemon{
 		cfg:             cfg,
 		log:             cfg.Logger,

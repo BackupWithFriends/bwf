@@ -47,6 +47,13 @@ type mirrorLive struct {
 	newest         string
 	newestAt       time.Time
 	remoteUsed     uint64 // the copy's size on the friend, from its last report
+	// remoteDamaged is how many files of the copy the last round that
+	// reached the end found damaged on the friend; damagedNames are they,
+	// checked again by every round (mirror.Config.KnownDamaged).
+	remoteDamaged int
+	damagedNames  []string
+	// lastPackCheck is when a round last spot-checked a data pack.
+	lastPackCheck time.Time
 	// corrupt is the number of damaged local files the last round that
 	// reached the end (or found damage) met, when corruptKnown. Each
 	// destination hashes only what it still lacks, so one that already
@@ -223,7 +230,7 @@ func (m *manager) mirrorLoop(ctx context.Context) {
 func (d *Daemon) setMirrorWaiting(id, pid string) {
 	ml := d.mirrorOf(id, pid)
 	d.runner.mu.Lock()
-	if ml.state != localapi.MirrorQuotaFull && ml.state != localapi.MirrorSetLimit && ml.state != localapi.MirrorError {
+	if ml.state != localapi.MirrorQuotaFull && ml.state != localapi.MirrorSetLimit && ml.state != localapi.MirrorError && ml.state != localapi.MirrorDamaged {
 		ml.state, ml.lastErr = localapi.MirrorWaiting, ""
 	}
 	d.runner.mu.Unlock()
@@ -236,6 +243,16 @@ func (d *Daemon) setMirrorState(id, pid, st, msg string) {
 	ml.state, ml.lastErr = st, msg
 	d.runner.mu.Unlock()
 }
+
+// Mirror round knobs.
+const (
+	// mirrorReadyPoll is how often a running round checks that the
+	// friend is still connected.
+	mirrorReadyPoll = 2 * time.Second
+	// mirrorPackCheckEvery is how often a round also spot-checks a data
+	// pack on the friend.
+	mirrorPackCheckEvery = 24 * time.Hour
+)
 
 // mirrorRound runs one round of set id to the friend and records it.
 func (d *Daemon) mirrorRound(ctx context.Context, m *manager, client *http.Client, id string, ml *mirrorLive) {
@@ -255,16 +272,43 @@ func (d *Daemon) mirrorRound(ctx context.Context, m *manager, client *http.Clien
 	}
 	label, name := b.Label, m.partnerName()
 
+	// The round ends when the friend's connection goes down (each request
+	// also has its own deadline, mirror.Timeouts), so that it never holds
+	// the set's shared lock, which the retention needs, for longer than
+	// the friend answers.
+	rctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		t := time.NewTicker(mirrorReadyPoll)
+		defer t.Stop()
+		for {
+			select {
+			case <-rctx.Done():
+				return
+			case <-t.C:
+				if !m.storageReady() {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+
 	l.rw.RLock()
 	d.runner.mu.Lock()
 	ml.state, ml.lastRoundAt = localapi.MirrorCopying, time.Now().UTC()
-	known := ml.known
+	known, knownDamaged := ml.known, slices.Clone(ml.damagedNames)
+	// A data pack is spot-checked at most once a day per copy (packs are
+	// large); the small objects every round.
+	packCheck := time.Since(ml.lastPackCheck) >= mirrorPackCheckEvery
 	d.runner.mu.Unlock()
-	res, err := mirror.Round(ctx, mirror.Config{
-		LocalDir:  dir,
-		RemoteURL: m.mirrorBase(id),
-		Client:    client,
-		Known:     known,
+	res, err := mirror.Round(rctx, mirror.Config{
+		LocalDir:      dir,
+		RemoteURL:     m.mirrorBase(id),
+		Client:        client,
+		Known:         known,
+		KnownDamaged:  knownDamaged,
+		SpotCheckData: packCheck,
 		Progress: func(files int, bytes int64) {
 			d.runner.mu.Lock()
 			ml.filesBehind, ml.bytesBehind = files, bytes
@@ -288,9 +332,22 @@ func (d *Daemon) mirrorRound(ctx context.Context, m *manager, client *http.Clien
 		ml.known[n] = true
 	}
 
+	if err == nil && rctx.Err() != nil {
+		err = errors.New("the friend's connection went down during the round")
+	} else if err != nil && rctx.Err() != nil {
+		err = fmt.Errorf("the friend's connection went down during the round (%v)", err)
+	}
 	d.runner.mu.Lock()
 	ml.filesBehind, ml.bytesBehind = res.FilesBehind, res.BytesBehind
 	ml.repaired += res.Repaired
+	if packCheck && err == nil {
+		ml.lastPackCheck = now
+	}
+	prevDamaged := ml.remoteDamaged
+	if err == nil || len(res.RemoteDamaged) > 0 {
+		ml.remoteDamaged = len(res.RemoteDamaged)
+		ml.damagedNames = slices.Clone(res.RemoteDamaged)
+	}
 	if res.NewestSnapshot != "" {
 		ml.newest, ml.newestAt = res.NewestSnapshot, res.NewestSnapshotAt.UTC()
 	}
@@ -300,6 +357,11 @@ func (d *Daemon) mirrorRound(ctx context.Context, m *manager, client *http.Clien
 		ml.nextAt = now.Add(d.timing.MirrorInterval)
 		if res.Complete {
 			ml.lastCompleteAt = now
+		}
+		if len(res.RemoteDamaged) > 0 {
+			ml.state = localapi.MirrorDamaged
+			ml.lastErr = fmt.Sprintf("%d files of this set on %s's box are damaged (first: %s): another size than here, or content that does not match its name. That copy cannot be repaired until deletion is supported; %s should check its disk.",
+				len(res.RemoteDamaged), name, res.RemoteDamaged[0], name)
 		}
 	default:
 		ml.state = localapi.MirrorError
@@ -323,8 +385,9 @@ func (d *Daemon) mirrorRound(ctx context.Context, m *manager, client *http.Clien
 	}
 	msg, quotaFull := ml.lastErr, ml.state == localapi.MirrorQuotaFull
 	newest, newestAt := ml.newest, ml.newestAt
+	damaged := ml.remoteDamaged
 	d.runner.mu.Unlock()
-	if quotaFull {
+	if quotaFull || damaged != prevDamaged {
 		d.wakeAlertCheck()
 	}
 
@@ -336,8 +399,10 @@ func (d *Daemon) mirrorRound(ctx context.Context, m *manager, client *http.Clien
 	if res.Repaired > 0 {
 		d.event(evMirror, m.id, name, "%d files of %q that %s's box had lost were sent again.", res.Repaired, label, name)
 	}
-	if len(res.RemoteDamaged) > 0 {
-		d.log.Warn("the friend holds objects with a wrong size", "set_id", id, "partner", name, "files", len(res.RemoteDamaged))
+	if damaged > prevDamaged {
+		d.log.Warn("the friend holds damaged files of a set's copy", "set_id", id, "partner", name, "files", damaged, "first", res.RemoteDamaged[0])
+		d.event(evMirror, m.id, name, "%d files of the copy of %q on %s's box are damaged (first: %s). That copy cannot be repaired until deletion is supported.",
+			damaged, label, name, res.RemoteDamaged[0])
 	}
 
 	// Persist what must survive a restart, and the local damage count:
@@ -437,6 +502,7 @@ func (d *Daemon) mirrorView(b state.BackupSet, pid string) localapi.MirrorState 
 					v.NewestSnapshotMirrored, v.NewestSnapshotMirroredAt = ml.newest, ml.newestAt
 				}
 				v.FilesBehind, v.BytesBehind, v.RepairedFiles = ml.filesBehind, ml.bytesBehind, ml.repaired
+				v.RemoteDamaged = ml.remoteDamaged
 				if ml.state != localapi.MirrorCopying && !ml.nextAt.IsZero() {
 					v.NextRoundAt = ml.nextAt
 				}

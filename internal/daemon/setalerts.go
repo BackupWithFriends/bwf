@@ -56,8 +56,35 @@ func setObservations(cfg state.AlertSettings, b state.BackupSet, now time.Time) 
 		corrupt.Message = fmt.Sprintf("%d files in the local repository of your backup set %q are damaged (their content does not match their name). They are not sent to friends. Run restic check on this set.",
 			b.Run.LocalCorrupt, b.Label)
 	}
-	return []alert.Observation{old, corrupt}
+	missing := alert.Observation{Key: alert.Key{Condition: alert.SourceMissing, Repository: b.ID}, Reading: alert.Off}
+	if len(b.Run.MissingSources) > 0 {
+		missing.Reading = alert.On
+		missing.Message = fmt.Sprintf("The last backup of your backup set %q left out sources that did not exist: %s. Is a disk unmounted or a folder renamed? Until they are back (or removed from the set), new snapshots do not hold them.",
+			b.Label, strings.Join(b.Run.MissingSources, ", "))
+	}
+	check := alert.Observation{Key: alert.Key{Condition: alert.CheckFailed, Repository: b.ID}, Reading: alert.Off}
+	if msg := checkProblem(b.Run); msg != "" {
+		check.Reading = alert.On
+		check.Message = fmt.Sprintf("restic check of the local repository of your backup set %q found a problem: %s", b.Label, msg)
+	}
+	return []alert.Observation{old, corrupt, missing, check}
 }
+
+// checkProblem is a set's last check failure ("" if none).
+func checkProblem(r state.SetRun) string {
+	var parts []string
+	if r.CheckError != "" {
+		parts = append(parts, r.CheckError)
+	}
+	if r.ReadCheckError != "" {
+		parts = append(parts, "reading the data: "+r.ReadCheckError)
+	}
+	return strings.Join(parts, "; ")
+}
+
+// retentionPostponedAfter is how long the retention may stay postponed
+// before the set warns about it.
+const retentionPostponedAfter = 24 * time.Hour
 
 // applySetAlerts applies a set's observations to its active alerts and
 // queues the notices, inside a state update; it returns the edges.
@@ -170,6 +197,37 @@ func (d *Daemon) quotaFullFromMirror(cfg state.AlertSettings, st *state.State, p
 	}
 }
 
+// damageFromMirror turns the pairing's scrub_corrupt_my_data reading on for
+// each set whose last round found the friend's copy damaged (a file with
+// another size, or one the spot-check found altered or missing): the same
+// condition as the friend's own scrub finding damage, seen from this side.
+func (d *Daemon) damageFromMirror(st *state.State, p state.Pairing, obs []alert.Observation) {
+	d.runner.mu.Lock()
+	damaged := map[string]int{}
+	for _, b := range st.Sets {
+		if l := d.runner.sets[b.ID]; l != nil && b.GoesTo(p.ID) {
+			if ml := l.mirrors[p.ID]; ml != nil && ml.remoteDamaged > 0 {
+				damaged[b.ID] = ml.remoteDamaged
+			}
+		}
+	}
+	d.runner.mu.Unlock()
+	for i := range obs {
+		o := &obs[i]
+		n, ok := damaged[o.Key.Repository]
+		if o.Key.Condition != alert.ScrubCorruptMyData || !ok || o.Reading == alert.On {
+			continue
+		}
+		label := o.Key.Repository
+		if b, ok := st.BackupSet(o.Key.Repository); ok {
+			label = b.Label
+		}
+		o.Reading = alert.On
+		o.Message = fmt.Sprintf("%d files of the copy of your backup set %q on %s's box are damaged (another size than here, or content that does not match). That copy cannot be repaired until deletion is supported; %s should check its disk.",
+			n, label, p.PartnerDisplayName, p.PartnerDisplayName)
+	}
+}
+
 // setWarnings are a set's own warnings and notes.
 func (d *Daemon) setWarnings(st *state.State, b state.BackupSet, v localapi.Set) []localapi.Warning {
 	out := []localapi.Warning{}
@@ -183,6 +241,10 @@ func (d *Daemon) setWarnings(st *state.State, b state.BackupSet, v localapi.Set)
 			code = localapi.WarnBackupOld
 		case alert.LocalCorrupt:
 			code = localapi.WarnLocalCorrupt
+		case alert.SourceMissing:
+			code = localapi.WarnSourceMissing
+		case alert.CheckFailed:
+			code = localapi.WarnCheckFailed
 		}
 		if code != "" {
 			out = append(out, localapi.Warning{Code: code, Repository: b.ID, Message: a.Message})
@@ -192,9 +254,31 @@ func (d *Daemon) setWarnings(st *state.State, b state.BackupSet, v localapi.Set)
 		out = append(out, localapi.Warning{Code: localapi.WarnLocalCorrupt, Repository: b.ID,
 			Message: fmt.Sprintf("%d files in the local repository are corrupt and are not sent to friends; run restic check.", b.Run.LocalCorrupt)})
 	}
+	has := func(code string) bool {
+		return slices.ContainsFunc(out, func(w localapi.Warning) bool { return w.Code == code })
+	}
+	// The run record's own readings, also before the alert evaluation has
+	// seen them.
+	if len(b.Run.MissingSources) > 0 && !has(localapi.WarnSourceMissing) {
+		out = append(out, localapi.Warning{Code: localapi.WarnSourceMissing, Repository: b.ID,
+			Message: "These sources did not exist at the last backup and are not in its snapshot: " + strings.Join(b.Run.MissingSources, ", ") + "."})
+	}
+	if b.Run.Warning != "" && len(b.Run.MissingSources) == 0 {
+		out = append(out, localapi.Warning{Code: localapi.WarnBackupPartial, Repository: b.ID, Message: "The last backup: " + b.Run.Warning})
+	}
+	if msg := checkProblem(b.Run); msg != "" && !has(localapi.WarnCheckFailed) {
+		out = append(out, localapi.Warning{Code: localapi.WarnCheckFailed, Repository: b.ID, Message: "restic check found a problem: " + msg})
+	}
+	if t := b.Run.PrunePostponedAt; !t.IsZero() && d.now().Sub(t) >= retentionPostponedAfter {
+		out = append(out, localapi.Warning{Code: localapi.WarnRetentionPostponed, Repository: b.ID,
+			Message: fmt.Sprintf("The retention has been postponed since %s because copies to friends were running; the local repository keeps its old snapshots until it runs.", t.UTC().Format("2006-01-02 15:04 MST"))})
+	}
 	for _, dst := range v.Destinations {
-		if dst.Mirror.State == localapi.MirrorSetLimit {
+		switch dst.Mirror.State {
+		case localapi.MirrorSetLimit:
 			out = append(out, localapi.Warning{Code: localapi.WarnSetLimitReached, Side: localapi.SideMyData, Repository: b.ID, Message: dst.Mirror.LastError})
+		case localapi.MirrorDamaged:
+			out = append(out, localapi.Warning{Code: localapi.WarnMirrorDamaged, Side: localapi.SideMyData, Repository: b.ID, Message: dst.Mirror.LastError})
 		}
 	}
 	if len(v.Destinations) > 0 {

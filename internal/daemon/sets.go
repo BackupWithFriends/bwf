@@ -563,10 +563,11 @@ func checkPerFriendCap(s *state.State, old, b *state.BackupSet, reported map[str
 
 // checkSources checks and cleans the sources of a set request: 1 to
 // MaxSetSources absolute paths, each existing on this box as a directory
-// or a regular file, none the data directory or inside it (after
-// resolving symbolic links in both; a source that contains the data
-// directory is allowed, the runner always excludes it). It returns the
-// cleaned paths.
+// or a regular file, none a symbolic link itself (restic would save the
+// link and none of the files behind it: the message gives the real path),
+// none the data directory or inside it (after resolving symbolic links in
+// both; a source that contains the data directory is allowed, the runner
+// always leaves it out). It returns the cleaned paths.
 func (d *Daemon) checkSources(in []string) ([]string, error) {
 	if len(in) < 1 || len(in) > state.MaxSetSources {
 		return nil, badRequest(fmt.Sprintf("sources: give 1 to %d paths", state.MaxSetSources))
@@ -605,6 +606,9 @@ func (d *Daemon) checkSources(in []string) ([]string, error) {
 		}
 		if real == dataDir || strings.HasPrefix(real, dataDir+string(filepath.Separator)) {
 			return nil, badRequest(fmt.Sprintf("sources: %s is bwf's data directory or inside it, which holds the keys; it is never backed up", p))
+		}
+		if li, err := os.Lstat(p); err == nil && li.Mode()&os.ModeSymlink != 0 {
+			return nil, badRequest(fmt.Sprintf("sources: %s is a symbolic link; restic would save only the link, not the files. Give the real path: %s", p, real))
 		}
 		out = append(out, p)
 	}

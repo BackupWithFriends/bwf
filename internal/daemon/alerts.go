@@ -371,6 +371,7 @@ func (d *Daemon) observe(st *state.State, p state.Pairing, now time.Time) pairin
 		if report, _, _ := m.reportSnapshot(); report != nil {
 			obs, seen := myDataObservations(cfg, st, p, report, now)
 			d.quotaFullFromMirror(cfg, st, p, obs)
+			d.damageFromMirror(st, p, obs)
 			po.obs = append(po.obs, obs...)
 			po.seen = append(po.seen, seen...)
 		}

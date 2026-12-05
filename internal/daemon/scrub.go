@@ -76,7 +76,7 @@ func (d *Daemon) scrubLoop(ctx context.Context) {
 		now := time.Now()
 		wait := d.timing.ScrubInterval
 		st := d.store.Get()
-		for _, p := range st.Pairings {
+		for _, p := range d.scrubOrder(st.Pairings) {
 			if ctx.Err() != nil {
 				return
 			}
@@ -187,4 +187,29 @@ func (d *Daemon) recordScrub(p state.Pairing, repos []scrub.Repo, res []scrub.Re
 	if countsChanged || len(newlyCorrupt) > 0 {
 		d.wakeAlertCheck()
 	}
+}
+
+// scrubOrder returns the pairings with the longest-unscrubbed area first
+// (an area never scrubbed before all others), so that one partner's long
+// pass delays the others at most once in turn.
+func (d *Daemon) scrubOrder(ps []state.Pairing) []state.Pairing {
+	oldest := func(pid string) time.Time {
+		d.scrub.mu.Lock()
+		defer d.scrub.mu.Unlock()
+		var t time.Time
+		first := true
+		for _, r := range d.scrub.recs[pid] {
+			if first || r.LastPassAt.Before(t) {
+				t, first = r.LastPassAt, false
+			}
+		}
+		return t // zero: never scrubbed
+	}
+	out := slices.Clone(ps)
+	at := make(map[string]time.Time, len(out))
+	for _, p := range out {
+		at[p.ID] = oldest(p.ID)
+	}
+	slices.SortStableFunc(out, func(a, b state.Pairing) int { return at[a.ID].Compare(at[b.ID]) })
+	return out
 }

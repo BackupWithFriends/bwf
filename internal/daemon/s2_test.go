@@ -126,6 +126,7 @@ func TestRunnerFakeRestic(t *testing.T) {
 		case "backup":
 			sawBackup = true
 			want := []string{"-r", repo, "backup", "--json", "--host", "bwf", "--tag", "bwf-set", "--tag", labelTag("Docs"),
+				"--exclude-if-present=" + dataMarkerName + ":" + dataMarkerHeader,
 				"--exclude=" + restic.EscapePattern(a.cfg.DataDir), "--exclude=*.tmp", "--", src}
 			if strings.Join(args, " ") != strings.Join(want, " ") {
 				t.Errorf("backup argv\n got %v\nwant %v", args, want)
@@ -477,8 +478,9 @@ func resticCalls(t *testing.T, dir string) (calls [][]string, stdin []string) {
 
 // TestRunnerRetentionAndChecks: after a successful backup on a later day
 // than the set's creation, the runner runs forget --prune with the set's
-// retention, then check and the read check when due; with a mirror round
-// holding the set, retention is postponed but the checks still run.
+// own retention (not the default: zero counts left out), then check and
+// the read check when due; with a mirror round holding the set, retention
+// is postponed (and recorded) but the checks still run.
 func TestRunnerRetentionAndChecks(t *testing.T) {
 	for _, busy := range []bool{false, true} {
 		t.Run(map[bool]string{false: "free", true: "mirror running"}[busy], func(t *testing.T) {
@@ -487,7 +489,8 @@ func TestRunnerRetentionAndChecks(t *testing.T) {
 			w := newTestWorld(t)
 			a := w.newBox("Alice", func(c *Config) { c.ResticPath = bin })
 			ctx := context.Background()
-			set, err := a.api.CreateSet(ctx, localapi.SetRequest{Label: ptr("Docs"), Sources: &[]string{t.TempDir()}})
+			set, err := a.api.CreateSet(ctx, localapi.SetRequest{Label: ptr("Docs"), Sources: &[]string{t.TempDir()},
+				Retention: &localapi.SetRetentionRequest{KeepDaily: ptr(3), KeepWeekly: ptr(0), KeepMonthly: ptr(2), KeepYearly: ptr(0)}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -522,7 +525,7 @@ func TestRunnerRetentionAndChecks(t *testing.T) {
 					t.Errorf("%v got %q on stdin", c, stdin[i])
 				}
 				switch strings.Join(c, " ") {
-				case "forget --prune --group-by  --keep-daily 7 --keep-weekly 4 --keep-monthly 12 --keep-yearly 3":
+				case "forget --prune --group-by  --keep-daily 3 --keep-monthly 2":
 					forget = true
 				case "check":
 					check = true
@@ -535,6 +538,9 @@ func TestRunnerRetentionAndChecks(t *testing.T) {
 			}
 			if s.Run.LastPruneAt.IsZero() != busy || s.Run.LastCheckAt.IsZero() || s.Run.LastReadCheckAt.IsZero() {
 				t.Errorf("run = %+v", s.Run)
+			}
+			if s.Run.PrunePostponedAt.IsZero() != !busy {
+				t.Errorf("prune_postponed_at = %v with the set busy %v", s.Run.PrunePostponedAt, busy)
 			}
 		})
 	}
