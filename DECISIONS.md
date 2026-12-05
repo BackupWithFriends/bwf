@@ -269,7 +269,7 @@ Engineering contract: `docs/dev/contracts.md` §18.
 - **Webhook:** JSON POST (`schema`, `event`, `id`, `box`, `partner`, `partner_id`, `condition`, `repository`, `state` started|cleared, `since`, `time`, `message`, `text`), 15 s timeout, no redirects, proxy from the environment. **SMTP:** STARTTLS required (port 465: TLS from the start); `insecure` is refused unless the host is loopback (tests); AUTH PLAIN when a username is set; 30 s deadline. stdlib `net/http` and `net/smtp` only.
 - **Secrets:** the webhook URL and the SMTP password are `state.SecretString` (print as "(secret)"), write-only in the local API (GET shows the webhook as `scheme://host/…`, with a host name of more than two labels shortened to `*.` and its last two, and `password_set`), never logged; errors use the redacted URL. `bwf settings --alert-smtp-password -` and `--alert-webhook -` read standard input so the secret is not in the shell history or the process list.
 - **Test send:** `bwf settings --test-alert` (`POST /v1/alerts/test`) sends one test notice to every destination now, outside the outbox. `bwf alerts` lists active alerts and delivery state.
-- **State schema v2** (`settings.alerts`, `pairings[].health`, `alert_outbox`), with a v1→v2 migration that keeps the old file as `state.json.v1.bak` (mode 0600). M7 must use v3.
+- **State schema v2** (`settings.alerts`, `pairings[].health`, `alert_outbox`), with a v1→v2 migration that keeps the old file as `state.json.v1.bak` (mode 0600). M7 must use v4 (M5b took v3).
 - **Unknown keys in a local API settings PUT are ignored** (as since M2), so a mistyped key is not an error. The e2e tests read the wire names explicitly to catch renames.
 
 #### Integration findings (round 1)
@@ -325,3 +325,41 @@ No liveness flapping: in the full VM matrix "did not answer the liveness checks"
 - The liveness properties (no flap on one or two misses, any answer counts, pings only while connected, jitter) are proven by unit tests on a fake clock; the e2e liveness test checks the detection time and the reply time.
 - Commits: the daemon's liveness, status aggregation and alerts share `manager.go`, `daemon.go`, `api.go` and `timing.go`, so they are one commit rather than three. Each commit was built, vetted and unit-tested with `-race` in a separate worktree; the e2e, netsim and VM lab runs are on the final tree.
 - The forwarder still splices an already open connection after the tunnel is declared down; restic's own timeouts handle it (as in M4).
+
+### M5b slice 1 — backup sets, household key, multi-set storage
+
+Engineering contract: `docs/dev/contracts.md` §19 (S1 items). Slice 1 defines backup sets and stores them on friends' boxes; it runs no restic (the runner, mirror, scrub and restore are slice 2), so it is not released alone (§19.7).
+
+#### Decisions and departures (contracts §19.17)
+
+Owner-approved reversals (product-model §11.1): plan §2 "No backup engine" and plan §11 "bwf never stores or asks for the restic password". The box holds one household key (32 bytes, `recovery.household_key` in `state.json`, a `state.SecretString`) and derives every set's restic password from it (HKDF-SHA256). Partners still never receive a key; plan §8.1, §15.4 and §15.5 (isolation, append-only) are unchanged. S1 changes no item of plan §15 and no other "decided" item.
+
+1. **Layout `repos/<pairing_id>/sets/<set_id>/`** instead of product-model §6's `repos/<pairing_id>/<set_id>/`: one reserved name instead of a pattern, so "everything under `/sets/` is the set router's" is one prefix test (§19.5.1). **For the owner.**
+2. **Quota alerts and the `quota_high` warning are pairing-wide** (`repository` ""), on the pairing's totals; active M5 quota alerts are rewritten from `"default"` to `""` by the v2→v3 migration (§19.3.3, §19.7).
+3. **`snapshot_old` and the `not_initialized` warning for `default` are off** for a friend that receives sets while `default` was never seen initialised (a household that uses only sets never initialises it). Plan §10 is not marked decided. **For the owner.**
+4. **Sets may exist before the recovery sheet is confirmed** (the owner's choice in the brief). While any set exists and the sheet is unconfirmed, `bwf status`, `bwf set list` and `bwf recovery` show: "Your recovery sheet is not confirmed. Without it, nobody can read your backups if this box is lost. Run: bwf recovery show, then bwf recovery confirm." Wider than "sets with friends": a home-only set's local repository cannot be decrypted without the key either.
+5. **Set password:** HKDF-SHA256 with the fixed salt `bwf/v1/set-password` (instead of §2.1's nil salt: the per-set input is in `info`, so the salt carries the domain separation), the set id's 16 raw bytes as info, 32 bytes, encoded base64url without padding (instead of standard base64: one word that a double click selects and a shell needs no quoting for, since people type it when restoring with plain restic). Never stored; handed to restic on standard input (slice 2).
+6. **Recovery sheet:** 42 words from the pairing word list (`pairing.WordList`): 8 rows of 4 key words and a row check word, then 2 final check words over the whole key. Four letters of a word are enough; errors name positions, never words. Confirmation types 4 random positions (30 min, 5 attempts, in memory only).
+7. **Caps:** 15 sets per friend plus `default` = `control.MaxRepositories` (16); 64 sets per box. A friend's box answers 403 to a 16th set; this box refuses earlier (409), counting the set ids in the friend's last report (deleted sets keep their slots there) together with those it sends there.
+8. **Unknown keys in a set request are refused (400)**, unlike `PUT /v1/settings`: a mistyped `destinations` silently ignored would leave data at home only.
+9. **A known repository missing from a partner's report reads as the worst case** ("not initialised, no snapshot"), so a partner cannot clear an alert by leaving an entry out.
+10. Labels recovered from an encrypted restic snapshot tag, not a separate file (§19.10, slice 2). **For the owner.**
+11. **Control status gains `total` and `max_sets`**; the control version stays 1 (additive; an M5 partner answers without them and `Totals()` falls back to summing its entries, the M5 meaning). A partner without `max_sets` gets the `sets_unsupported` warning.
+12. **State schema v3** (`recovery`, `sets`), growing additively within M5b; M7 uses v4. The v2→v3 migration keeps `state.json.v2.bak` (0600); checked against a state file written by the real M5 `bwfd` (`internal/state/testdata/state-v2-m5.json`).
+13. Provisional values for the owner: default retention 7 daily / 4 weekly / 12 monthly / 3 yearly; a new set's daily slot a random minute 01:00–04:59 local time, jitter 30 min.
+14. **Until S3 a friend holds at most 15 set ids per partner over the pairing's life** (deleted sets keep their slots: delete removes the definition only, never data). **For the owner.**
+15. **Set labels are local.** They appear in this box's answers, logs, events and alert messages (the user's own), never on the wire to a friend: the storing box knows a set only by its id, and names a partner's set by the first 8 hex digits of the id.
+16. **Alerts of repositories that stop being known** (set deleted, destination removed, `all_friends` off, set directory gone) clear once in the same evaluation, with a message that says why, and their `initialized_seen` entries are removed in the same state write, so durable state stays bounded by this box.
+
+#### Test approach
+
+- Unit: the §19.16 vectors (sheet words, check words, set passwords), sheet round trip and single-substitution detection, prefixes, error positions, redaction of `household.Key`; state validation (table), the v2→v3 migration from a real M5 file, the quota-alert rewrite, `RemovePairing`, the caps with `all_friends`; storage routing and set-id validation with traversal attempts (404, disk untouched), creation only by `init` or `POST /config`, the 16th set 403, sets registered from disk, one quota shared by default and sets under concurrent uploads, per-repository accounting, append-only, isolation; control `total`/`max_sets` and `Totals()` for an M5 partner.
+- Daemon: sets CRUD and every validation error through the local API, refs, the per-friend cap with a report holding deleted sets, the recovery flow (sheet, challenge, wrong positions, 5 attempts, expiry, restart, warning), the key in no answer but the sheet; status aggregation with sets both ways (labels, missing, orphan, set URLs, totals not multiplied, no false `quota_mismatch`, `sets_unsupported`); alerts over sets (pairing-wide quota, `snapshot_old` from `added_at`, the `default` suppression, missing reads as worst case, gone ids cleared once with `initialized_seen` pruned, junk report ids ignored); `TestSetLabelPrivacy` with `Config.TunnelConnHook` recording every byte box A writes on tunnel connections, plus B's files, logs and API answers.
+- CLI: set flags to requests, `set create/list/show/edit/delete`, `recovery init/show/confirm` against a real `bwfd` (words from standard input only, never echoed).
+- End to end (`test/e2e/sets_*`, `household_*`, real restic 0.18.0): written separately against the contract.
+
+#### Known gaps
+
+- Nothing is copied to friends yet (slice 2): every set with friends shows as "not there yet" and raises `snapshot_old` after the threshold.
+- `bwf recovery confirm` reads the words from standard input but cannot turn off terminal echo without a new module; typed words are visible on the user's own terminal while typing, and never printed by bwf.
+- The per-friend cap before a friend's first report counts only the sets defined here; the friend's 403 is the final word.

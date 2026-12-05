@@ -12,6 +12,11 @@ Reference documents: `backup-with-friends-plan.md` (cited as "plan §N"),
 The user- and auditor-facing description is `docs/protocol.md`. It is derived
 from this file, and this file wins where the two differ.
 
+**Status (M5b):** §19 adds backup sets, the household key and recovery
+sheet, multi-set storage (state schema v3), and the slice 2 contracts for
+the restic runner, mirroring, scrub and restore. Slice 1 is specified
+precisely; delayed deletion is reserved (§19.13).
+
 **Status (M5):** §18 adds the control status API, the liveness ping,
 health status and alerts (state schema v2).
 
@@ -3558,7 +3563,7 @@ No schema change: schema v1 already has `settings.forwarder_bind` and
 `pairings[].forwarder_port` (§9.2: allocated when the pairing is stored,
 the smallest free port ≥ 8431, never changed). `quota_offered_bytes` is
 the storage quota. The append-only toggle and the used bytes are not
-stored. M7's prune window and grace fields will be schema v3 (M5 took v2, §18.7).
+stored. M7's prune window and grace fields will be schema v4 (M5 took v2, §18.7; M5b takes v3, §19.3).
 
 ### 17.5 Local API and CLI
 
@@ -4099,7 +4104,7 @@ and `bwf diagnose` print it.
 
 ### 18.7 State schema v2
 
-`state.SchemaVersion` becomes 2. M7 (unpair, grace) will be v3. Added:
+`state.SchemaVersion` becomes 2. M7 (unpair, grace) will be v4 (M5b takes v3, §19.3). Added:
 
 ```json
 "settings": {
@@ -4243,3 +4248,1205 @@ offers only the given control versions, in hello as client and server;
   directions, `partner --json`, `alerts [--json]`, every alert flag, the
   password only from standard input (never echoed), `--test-alert`
   success and failure, duration parsing.
+
+---
+
+## 19. M5b: backup sets, household key, multi-set storage, mirroring, scrub, restore
+
+Owner decisions: `docs/design/product-model.md` §11 (they override the
+proposal text there) and `DECISIONS.md` "Product model (owner decisions,
+2026-12-04)". In short: bwf runs restic for the box's own backup sets with
+a household key; bring-your-own restic through the forwarder and
+`repo_url` keeps working unchanged; each backup set has its own list of
+friends (possibly none) or "all friends"; set labels never reach a friend.
+
+M5b is built in slices. This section is the contract for all of them
+**except** delayed deletion, hold and freeze (§19.13), so later slices add
+to it rather than rewrite it.
+
+| Slice | Builds | Sections |
+|---|---|---|
+| **S1** (precise) | household key and recovery sheet; backup set definitions (state, local API, CLI); state schema v3; multi-set storage on the storing box; control status and alerts over every repository; the label privacy harness | §19.1 to §19.8, §19.14 to §19.16 |
+| S2 (API shapes and invariants) | restic runner, mirror engine, scrub, restore and household recovery | §19.9 to §19.12 |
+| S3 (reserved) | delayed deletion, hold, freeze | §19.13 |
+
+**Out of scope for all of M5b:** devices and the bwf app (and the box's
+local store for devices), the web UI (M6), unpair and the other lifecycle
+work (M7).
+
+**Ownership (S1):** the M5b builder owns `internal/household` (new),
+`internal/state`, `internal/storage`, `internal/control`,
+`internal/daemon`, `internal/localapi`, `cmd/bwf`, `cmd/bwfd`, and in
+`internal/pairing` only the new `WordList` accessor (§19.2.3). End-to-end
+tests: `test/e2e/sets_*`.
+
+**Import rules (§0.2) gain one row:**
+
+| Package | May import (internal) |
+|---|---|
+| `internal/household` | `internal/state` (for `SecretString`), `internal/pairing` (for the word list) |
+
+`internal/daemon` may import it. `cmd/bwf` does not import it in S1: the
+CLI only shows the words the daemon returns and sends typed words back.
+(S2's offline `bwf recovery password`, §19.12, adds `internal/household`
+to `cmd/bwf`'s row.)
+
+### 19.1 Names and identifiers
+
+| Name | Meaning |
+|---|---|
+| **set** (backup set) | One restic repository with its definition (§19.3). In S1 only box-run sets exist |
+| **set id** | 16 random bytes as 32 lowercase hex characters (`state.NewID`). Chosen by the box that owns the set, never changed, never reused. It is sent to friends (URL paths, their disk, control status); it reveals nothing but the number of sets |
+| **label** | The set's human name ("Photos"). Local to the owning box: never sent to a friend in any form, never written in plaintext on a friend's disk (§19.8) |
+| **repository id** | What control status and alerts call a repository: `"default"` (the M4 repository at the forwarder's `/`) or a set id. The two namespaces cannot collide (`default` is not hex) |
+| **area** | A partner's directory on the storing box, `<data>/repos/<pairing_id>/`, holding its `default` repository and its set repositories (§19.5). Quota, file allowance and ledger are per area |
+| **household key** | 32 random bytes from which every set's restic password is derived (§19.2) |
+
+### 19.2 Household key and recovery sheet [S1]
+
+#### 19.2.1 The key
+
+- 32 bytes from `crypto/rand`, generated **once**: by the first
+  `POST /v1/sets` (in the same `store.Update` that adds the set), or by an
+  explicit `POST /v1/recovery/init` / `bwf recovery init`. Never
+  regenerated, rotated or deleted by any S1 or S2 path (a new key would
+  orphan every existing repository).
+- Stored in `state.json` (0600) as `recovery.household_key`, a
+  `state.SecretString` holding the **standard base64 with padding** of the
+  32 bytes (the §0 convention). `Validate`: empty, or decodes to exactly
+  32 bytes.
+- It leaves the box only on the recovery sheet. It is never logged, never
+  in an event, error, argv or environment variable, and never in a local
+  API answer except `POST /v1/recovery/sheet`.
+- Anyone with the key and a copy of a set's repository (local, or a
+  friend's mirror) can read that set. `state.json` already held keys of
+  equal weight for the tunnel; it now also holds this one. The runner
+  never backs up `<data>` (§19.9).
+
+```go
+package household
+
+// Key is the household key. It follows the §0.3 pattern: String, Format,
+// LogValue and MarshalText give "(household key)"; no UnmarshalText.
+type Key [32]byte
+
+func NewKey() (Key, error)                       // crypto/rand
+func ParseKey(s state.SecretString) (Key, error) // from state; errors never contain the input
+func (k Key) Secret() state.SecretString         // standard base64, padded. WARNING comment as Base64Secret
+func (k Key) IsZero() bool
+
+// SetPassword derives a set's restic password (§19.2.2). It fails only
+// for a set id that is not 32 lowercase hex characters.
+func SetPassword(k Key, setID string) (state.SecretString, error)
+```
+
+#### 19.2.2 Per-set restic password
+
+```
+okm      = HKDF-SHA256(ikm = household key (32 bytes),
+                       salt = "bwf/v1/set-password" (ASCII, 19 bytes),
+                       info = the set id's 16 raw bytes (hex-decoded, NOT the 32 ASCII characters),
+                       length = 32)
+password = base64url(okm) without padding   (RFC 4648 §5, 43 characters)
+```
+
+One `hkdf.Key` call (`crypto/hkdf`), as in §2.1. Two departures from §2,
+both deliberate: the salt is a fixed string rather than nil, because the
+per-set input travels in `info` and the salt then carries the domain
+separation; and the encoding is base64url without padding rather than
+standard base64, so the password is one word that a terminal selects with
+a double click and that needs no quoting in a shell (people type it when
+restoring with plain restic, §19.12). Known-answer vectors: §19.16.
+
+The password is a `state.SecretString` in memory. It is never stored: it
+is derived when needed and handed to restic on standard input (§19.9).
+
+#### 19.2.3 Recovery sheet encoding
+
+The sheet uses the 256-word list of §2.3 (`internal/pairing/wordlist.txt`,
+whose SHA-256 is pinned by a test, so the mapping cannot drift).
+`internal/pairing` gains one accessor:
+
+```go
+// WordList returns a copy of the 256 words; word i encodes byte value i.
+func WordList() []string
+```
+
+Encoding (format 1), 42 words:
+
+- **Key words:** byte `k[i]` (i = 0..31) is the word `W(k[i])`. They are
+  numbered 1..32 and printed in 8 rows of 4: row r (1..8) holds key words
+  4r-3 .. 4r.
+- **Row check word:** each row ends with
+  `W( SHA-256("bwf/v1/recovery-row" || byte(r-1) || k[4(r-1) .. 4(r-1)+3])[0] )`
+  (the row index byte is **0-based**). It locates a wrong word to its row.
+- **Final check words:** two words after the rows,
+  `W(c[0]) W(c[1])` with `c = SHA-256("bwf/v1/recovery-check" || k)`.
+  A wrong word that slips past its row check (1 in 256) is caught here
+  (1 in 65536 more).
+
+The hashes are integrity checks against transcription errors, not
+cryptography; SHA-256 is used because it is already there.
+
+Parsing (`household.ParseSheet(words []string) (Key, error)`): exactly 42
+words in sheet order. Each word is lowercased and trimmed; it matches the
+list word that equals it or, when it has at least 4 letters, the list word
+with the same first four letters (the §2.3 rules make both unique, so the
+first four letters are always enough). Errors name **positions and rows
+only, never words**: `*household.SheetError{Unknown []int /* word
+positions 1..42 not on the list */; BadRows []int /* rows 1..8 whose check
+word does not match */; FinalMismatch bool}`.
+
+```go
+func Sheet(k Key) (rows [8][5]string, final [2]string)
+func ParseSheet(words []string) (Key, error)
+// CheckKeyWords compares typed key words (numbered 1..32) with k and
+// returns the positions typed wrong; matching as in ParseSheet.
+func CheckKeyWords(k Key, positions []int, typed []string) (wrong []int)
+```
+
+#### 19.2.4 Showing and confirming the sheet
+
+- `POST /v1/recovery/sheet` (§19.4) is the **only** local API answer that
+  contains the key (as words). It is a POST so that no status poll,
+  prefetch or cache can fetch it by accident. Every call records an event
+  of kind `recovery` ("The recovery sheet was shown.") and writes
+  `recovery.sheet_shown_at`.
+- The printable text (`RecoverySheet.Text`, also what `bwf recovery show`
+  prints) contains: the title "bwf household recovery sheet (format 1)";
+  the box's display name and the date; the 8 numbered rows (`1  acorn
+  album alley amber | torch`); the final check words; the rendezvous
+  address and the partners' display names (plan §11 "Recovery sheet");
+  and these instructions: keep the sheet outside the home and **not** with
+  a friend who stores your data; whoever holds it and a copy of your data
+  can read all your backups; to recover, see `bwf recovery import`
+  (§19.12). No restic password or other secret is printed.
+- **Confirmation:** `POST /v1/recovery/challenge` picks 4 distinct key-word
+  positions (1..32) with `crypto/rand` and returns them with a
+  `challenge_id`. `POST /v1/recovery/confirm` takes the id and the 4 typed
+  words. All 4 right: `recovery.sheet_confirmed_at` is set (event
+  `recovery`, "The recovery sheet was confirmed."), and the challenge is
+  used up. Otherwise the answer lists the wrong positions and the
+  challenge stays valid; a failed attempt records a `recovery` event
+  that gives only how many words were wrong (never a word or position). A challenge lives in memory only: one at a time
+  (a new request replaces it), valid 30 min, and void after 5 failed
+  attempts (`409` after that). A restart forgets it.
+- **Sets before confirmation are allowed** (owner's choice in the brief;
+  recorded in `DECISIONS.md` by the builder). While **any set exists** and
+  the sheet is not confirmed, `RecoveryStatus.Warning` is set and shown by
+  `bwf status`, `bwf set list` and `bwf recovery`: "Your recovery sheet is
+  not confirmed. Without it, nobody can read your backups if this box is
+  lost. Run: bwf recovery show, then bwf recovery confirm." This is wider
+  than "sets with friend destinations": a home-only set's local repository
+  also cannot be decrypted without the key once `state.json` is lost.
+- Showing the sheet again does not clear a confirmation.
+
+### 19.3 Backup sets in state, schema v3 [S1]
+
+#### 19.3.1 On disk
+
+`state.SchemaVersion` becomes **3**. Added at the top level:
+
+```json
+"recovery": {
+  "household_key": "<base64 of 32 bytes, or empty>",
+  "created_at": "2026-12-04T10:00:00Z",
+  "sheet_shown_at": "2026-12-04T10:01:00Z",
+  "sheet_confirmed_at": "2026-12-04T10:03:00Z"
+},
+"sets": [
+  {
+    "id": "0d3c5e7a9b1f2d4c6e8a0b2d4f6a8c0e",
+    "label": "Photos",
+    "sources": ["/srv/photos", "/mnt/fileserver/family"],
+    "excludes": ["*.tmp", "/srv/photos/cache"],
+    "destinations": [
+      {"pairing_id": "9f2c4e6a8b0d1f3e5a7c9e1b3d5f7a9c", "added_at": "2026-12-04T10:00:00Z"}
+    ],
+    "all_friends": false,
+    "schedule": {"interval_s": 86400, "at": "03:17", "jitter_s": 1800},
+    "retention": {"keep_daily": 7, "keep_weekly": 4, "keep_monthly": 12, "keep_yearly": 3},
+    "created_at": "2026-12-04T10:00:00Z",
+    "paused": false
+  }
+]
+```
+
+- Times are RFC 3339 UTC as elsewhere; `recovery.created_at`,
+  `sheet_shown_at`, `sheet_confirmed_at` and `all_friends_since` are
+  omitted while zero. Empty lists are `[]`.
+- `all_friends_since` (present only while `all_friends` is true): when the
+  flag was last turned on.
+- **v3 grows additively until M5b is released.** S2 and S3 add fields to
+  v3 (no released binary writes v3 before then), each optional with a
+  default so that a v3 file written by an earlier slice loads. At the M5b
+  release v3 is frozen. **M7 must use schema v4** (this replaces the "M7
+  must use v3" notes in §17.4, §18.7 and `DECISIONS.md`; the S1 builder
+  updates the `DECISIONS.md` line).
+
+#### 19.3.2 Go types (`internal/state`)
+
+```go
+const (
+    SchemaVersion     = 3
+    MaxSets           = 64  // backup sets per box
+    MaxSetsPerPartner = 15  // copied from storage.MaxSetsPerPartner (§19.5)
+    MaxSetLabelRunes  = 64
+    MaxSetSources     = 32
+    MaxSetExcludes    = 64
+    MaxSourceBytes    = 4096
+    MaxExcludeBytes   = 1024
+)
+
+type State struct {
+    ...                       // as v2
+    Recovery Recovery         // schema v3
+    Sets     []BackupSet      // schema v3, in creation order
+}
+
+type Recovery struct {
+    HouseholdKey     SecretString // "" until generated; standard base64 of 32 bytes
+    CreatedAt        time.Time
+    SheetShownAt     time.Time
+    SheetConfirmedAt time.Time
+}
+
+type BackupSet struct {
+    ID              string           // 32 lowercase hex
+    Label           string           // local only, never sent to a friend
+    Sources         []string         // absolute, clean paths on this box
+    Excludes        []string         // restic exclude patterns
+    Destinations    []SetDestination // explicit friends; empty when AllFriends
+    AllFriends      bool             // every pairing, including future ones
+    AllFriendsSince time.Time        // zero unless AllFriends
+    Schedule        Schedule
+    Retention       Retention
+    CreatedAt       time.Time
+    Paused          bool
+}
+type SetDestination struct {
+    PairingID string
+    AddedAt   time.Time
+}
+type Schedule struct {
+    Interval time.Duration // whole hours: 1,2,3,4,6,8,12 or 24 h, or 2..7 whole days
+    At       string        // "HH:MM", local time of the first slot of a day (§19.9)
+    Jitter   time.Duration // whole seconds, 0..1 h, less than Interval
+}
+type Retention struct { // restic forget --keep-*; provisional defaults 7/4/12/3
+    KeepDaily, KeepWeekly, KeepMonthly, KeepYearly int // each 0..1000, at least one > 0
+}
+
+func DefaultRetention() Retention                     // 7, 4, 12, 3
+func (s *State) BackupSet(id string) (*BackupSet, bool)
+// SetsFor returns the ids of the sets that go to pairing id (AllFriends,
+// or listed), sorted. At most MaxSetsPerPartner by Validate.
+func (s *State) SetsFor(pairingID string) []string
+// RemovePairing removes a pairing and strips it from every set's
+// Destinations in the same change. Every path that removes a pairing
+// (removePairing in accept.go, the crossed-invite replacement in
+// invite.go, M7's unpair) MUST use it, or Validate fails and bwfd cannot
+// start.
+func (s *State) RemovePairing(id string) bool
+```
+
+`Clone` deep-copies `Sets` and their slices.
+
+**Validate adds** (errors name the set by index and field, never a
+secret; label text may appear, it is local):
+
+- `recovery.household_key`: empty or 32 bytes of base64. A non-empty
+  `sets` requires a key.
+- At most `MaxSets` sets; ids valid (32 lowercase hex) and unique.
+- Label: the rule of `pairing.ValidDisplayName` (1..64 code points
+  after `strings.TrimSpace`, valid UTF-8, no control characters, no
+  bidirectional controls or line separators), stored trimmed, unique among
+  sets ignoring case (`strings.EqualFold`). `internal/state` may not
+  import `internal/pairing` (§0.2), so it carries its own copy of the
+  rule (`ValidSetLabel`, with a comment naming the source and a test that
+  both agree on the same table of inputs); the local API uses it too.
+- Sources: 1..`MaxSetSources`; each absolute (`filepath.IsAbs`), equal to
+  `filepath.Clean` of itself, at most `MaxSourceBytes`, valid UTF-8, no
+  control characters, unique. (Existence on disk is checked by the local
+  API, not by `Validate`: a box must start with a disk unmounted.)
+- Excludes: at most `MaxSetExcludes`; each 1..`MaxExcludeBytes`, valid
+  UTF-8, no control characters (S2 may write them to a file, one per
+  line).
+- Destinations: pairing ids that exist, unique; empty when `all_friends`;
+  `added_at` set. `all_friends_since` set exactly when `all_friends`.
+- **Per-partner cap:** for every pairing, `len(SetsFor(id)) ≤
+  MaxSetsPerPartner`, and the number of `all_friends` sets is
+  ≤ `MaxSetsPerPartner` on its own (so a new pairing never breaks the
+  cap).
+- Schedule and retention ranges as in the types above; `created_at` set.
+- Bounds on M5's health record, now that more repositories exist:
+  `initialized_seen` at most 32 entries per pairing, `active_alerts` at
+  most 64.
+
+#### 19.3.3 Migration v2 to v3 (`migrations[1]`)
+
+- Adds `"recovery": {"household_key": ""}` and `"sets": []`.
+- In every pairing's `health.active_alerts`, an entry whose condition is
+  `quota_my_data` or `quota_their_data` and whose repository is
+  `"default"` gets repository `""` (quota alerts become pairing-wide,
+  §19.7). Nothing else changes; the outbox is left as it is (a pending
+  "cleared" for such an alert will carry `""` where its "started" carried
+  `"default"`; receivers de-duplicate by `id`).
+- The v2 file is kept as `state.json.v2.bak` (0600, §9.4). A v1 file
+  migrates through both steps and keeps only `state.json.v1.bak`.
+
+**Fixture from a real M5 bwfd** (the builder makes it once, by hand): build
+`bwfd`, `bwf` and `bwf-rendezvous` from the M5 commit (`1a94230`) in a
+temporary `git worktree` outside the repository, run a loopback rendezvous
+and two daemons (own `--data`, `--udp-port 0`, `BWF_TEST_FAST_TIMERS=1`),
+pair them with `bwf invite`/`bwf accept`, let them connect, set an alert
+webhook and an SMTP password on box A (so that v2 secrets are in the
+file), stop both, copy A's `state.json` to
+`internal/state/testdata/state-v2-m5.json`, and remove the worktree and
+every process started. The keys in it are throwaway test keys. Test
+`TestV2StateFileMigrates`: it loads as v3; `state.json.v2.bak` exists,
+mode 0600, byte-identical to the fixture; keys, pairings, ports, binds,
+quotas, counters, `health` and the alert settings (both secrets, compared
+with `Reveal`) are unchanged; `recovery` is empty and `sets` is `[]`; the
+file is written back as v3; opening it again makes no new backup.
+`TestV1StateFileMigrates` (M4 fixture) now expects v3. A synthetic test
+covers the quota-alert rewrite.
+
+### 19.4 Local API and CLI for sets and recovery [S1]
+
+#### 19.4.1 Endpoints
+
+| Method and path | Request | Response |
+|---|---|---|
+| `GET /v1/sets` | none | `SetList` |
+| `POST /v1/sets` | `SetRequest` | `Set`. Generates the household key if there is none (same state write; event `recovery`) |
+| `GET /v1/sets/{ref}` | none | `Set` |
+| `PUT /v1/sets/{ref}` | `SetRequest` (partial: absent fields unchanged) | `Set` |
+| `DELETE /v1/sets/{ref}` | none | `Set` (the definition just removed) |
+| `GET /v1/recovery` | none | `RecoveryStatus` |
+| `POST /v1/recovery/init` | `{}` | `RecoveryStatus`; `409 conflict` if a key exists |
+| `POST /v1/recovery/sheet` | `{}` | `RecoverySheet` (the only answer with key material); `409` without a key |
+| `POST /v1/recovery/challenge` | `{}` | `RecoveryChallenge`; `409` without a key |
+| `POST /v1/recovery/confirm` | `RecoveryConfirmRequest` | `RecoveryConfirmResult`; `409` when there is no valid challenge; `400` unless exactly 4 words |
+
+`{ref}` for a set: its id, a unique id prefix of at least 4 hex
+characters, or its label (case-insensitive, exact); ambiguous → `409`
+listing the matches (as partner refs, §11.3). In `destinations`, each
+entry is a **partner** ref (§11.3), resolved to a pairing id; a ref that
+matches no partner is `400` ("destinations: ..."), an ambiguous one `409`,
+the same partner twice `400`. Labels are unique among the box's sets,
+case-insensitively (`409`), and stored trimmed.
+
+**Delete removes the definition only** (in every slice before S3): no
+file is deleted, not `<data>/sets/<id>/`, not the copies on friends'
+boxes, which keep counting against those friends' quotas. The deleted
+set's repositories stay readable with the household key (the password
+depends only on the key and the id), and S2's adopt (§19.12) can bring a
+definition back. The answer and `bwf set delete` say so.
+
+Errors use the §11.3 codes: `400 bad_request` (validation; the message
+names the field and why, e.g. "sources: /srv/foto does not exist on this
+box"), `404 not_found` (unknown set), `409 conflict` (duplicate label;
+`MaxSets` reached; "Bob already holds 15 of your backup sets (the most a
+box stores per friend; deleted sets still count until deletion is
+supported)" (§19.5.3); ambiguous ref; the recovery cases above). **Unknown
+keys in a set request are refused (`400`)**, unlike `PUT /v1/settings`:
+a mistyped `destinations` silently ignored would leave data home only.
+
+Checks done by the API (not by `Validate`) on create and on any change to
+`sources`: each source is absolute (a relative one is `400`) and is
+stored as `filepath.Clean` of itself (`/srv/a/../b` becomes `/srv/b`);
+each source exists (`os.Stat`: a directory or a regular file);
+no source is the data directory or inside it, after
+`filepath.EvalSymlinks` of both (a source that *contains* the data
+directory is allowed; the runner always excludes `<data>`, §19.9).
+
+Create defaults: `excludes` `[]`; no destinations and `all_friends`
+false (home only); schedule `interval_s` 86400, `at` a random minute in
+01:00..04:59 local time chosen at creation (spreads load), `jitter_s`
+1800; retention `DefaultRetention()`; `paused` false. `label` and
+`sources` are required.
+
+PUT rules: `destinations` replaces the list (entries kept keep their
+`added_at`, new ones get now) and turns `all_friends` off unless the same
+request sets `all_friends: true`, which with a non-empty `destinations`
+is `400`. `all_friends: true` clears `destinations` and sets
+`all_friends_since`. `schedule` and `retention` fields are each optional
+inside their objects. A change records an event of kind `sets`.
+
+```go
+package localapi
+
+type SetList struct {
+    Sets     []Set          `json:"sets"`     // never null
+    Recovery RecoveryStatus `json:"recovery"`
+}
+type Set struct {
+    ID           string           `json:"id"`
+    Label        string           `json:"label"`
+    Sources      []string         `json:"sources"`
+    Excludes     []string         `json:"excludes"`      // never null
+    AllFriends   bool             `json:"all_friends"`
+    Destinations []SetDestination `json:"destinations"`  // effective list: with all_friends, every pairing; never null
+    Schedule     SetSchedule      `json:"schedule"`
+    Retention    SetRetention     `json:"retention"`
+    CreatedAt    time.Time        `json:"created_at"`
+    Paused       bool             `json:"paused"`
+    LocalRepo    string           `json:"local_repo"`    // <data>/sets/<id>/repo; created by S2's runner
+    // S2 adds: Run *SetRun `json:"run,omitempty"` and per-destination mirror state (§19.9, §19.10).
+}
+type SetDestination struct {
+    PartnerID string    `json:"partner_id"`
+    Partner   string    `json:"partner"`  // name (alias or display name)
+    AddedAt   time.Time `json:"added_at"` // with all_friends: the later of all_friends_since and the pairing's created_at
+}
+type SetSchedule struct {
+    IntervalS int64  `json:"interval_s"`
+    At        string `json:"at"`
+    JitterS   int64  `json:"jitter_s"`
+}
+type SetRetention struct {
+    KeepDaily   int `json:"keep_daily"`
+    KeepWeekly  int `json:"keep_weekly"`
+    KeepMonthly int `json:"keep_monthly"`
+    KeepYearly  int `json:"keep_yearly"`
+}
+type SetRequest struct { // POST: absent = default; PUT: absent = unchanged
+    Label        *string               `json:"label,omitempty"`
+    Sources      *[]string             `json:"sources,omitempty"`
+    Excludes     *[]string             `json:"excludes,omitempty"`
+    Destinations *[]string             `json:"destinations,omitempty"` // partner refs
+    AllFriends   *bool                 `json:"all_friends,omitempty"`
+    Schedule     *SetScheduleRequest   `json:"schedule,omitempty"`
+    Retention    *SetRetentionRequest  `json:"retention,omitempty"`
+    Paused       *bool                 `json:"paused,omitempty"`
+}
+type SetScheduleRequest struct {
+    IntervalS *int64  `json:"interval_s,omitempty"`
+    At        *string `json:"at,omitempty"`
+    JitterS   *int64  `json:"jitter_s,omitempty"`
+}
+type SetRetentionRequest struct {
+    KeepDaily, KeepWeekly, KeepMonthly, KeepYearly *int // json: keep_daily, keep_weekly, keep_monthly, keep_yearly (omitempty)
+}
+
+type RecoveryStatus struct {
+    Initialized  bool      `json:"initialized"`  // a household key exists
+    CreatedAt    time.Time `json:"created_at,omitzero"`
+    SheetShownAt time.Time `json:"sheet_shown_at,omitzero"`
+    Confirmed    bool      `json:"confirmed"`
+    ConfirmedAt  time.Time `json:"confirmed_at,omitzero"`
+    Warning      string    `json:"warning,omitempty"` // §19.2.4
+}
+type RecoverySheet struct {
+    Format     int         `json:"format"` // 1
+    Rows       [][]string  `json:"rows"`   // 8 rows: 4 key words, then the row's check word
+    Final      []string    `json:"final"`  // 2 final check words
+    Box        string      `json:"box"`
+    Rendezvous string      `json:"rendezvous"`
+    Partners   []string    `json:"partners"`
+    CreatedAt  time.Time   `json:"created_at"` // when the key was generated
+    Text       string      `json:"text"`       // the printable sheet
+}
+type RecoveryChallenge struct {
+    ID        string    `json:"challenge_id"` // 32 hex, random
+    Positions []int     `json:"positions"`    // 4 distinct key-word numbers, 1..32
+    ExpiresAt time.Time `json:"expires_at"`
+}
+type RecoveryConfirmRequest struct {
+    ChallengeID string   `json:"challenge_id"`
+    Words       []string `json:"words"` // in the order of Positions
+}
+type RecoveryConfirmResult struct {
+    Confirmed bool           `json:"confirmed"`
+    Wrong     []int          `json:"wrong"` // positions typed wrong; never null
+    Recovery  RecoveryStatus `json:"recovery"`
+}
+```
+
+`Status` (§11.3) gains `Sets []Set \`json:"sets"\`` (never null) and
+`Recovery RecoveryStatus \`json:"recovery"\``. These are local: labels may
+appear in local answers, logs and events (they are the user's own).
+`Client` gains `Sets`, `CreateSet`, `Set`, `UpdateSet`, `DeleteSet`,
+`Recovery`, `RecoveryInit`, `RecoverySheet`, `RecoveryChallenge`,
+`RecoveryConfirm`. Event kinds gain `sets` and `recovery`.
+
+#### 19.4.2 CLI
+
+| Command | Behaviour |
+|---|---|
+| `bwf set create --label L --source P [--source P]... [--exclude PAT]... [--to FRIEND]... [--all-friends] [--every D] [--at HH:MM] [--jitter D] [--keep-daily N] [--keep-weekly N] [--keep-monthly N] [--keep-yearly N] [--paused] [--json]` | creates a set. Without `--to`/`--all-friends` it prints that the set is home only. The first set also prints that a household key was created and that the sheet must be saved (`bwf recovery show`) |
+| `bwf set list [--json]` | columns `ID` (first 8 hex), `LABEL`, `SOURCES`, `GOES TO` (names, "all friends" or "home only"), `SCHEDULE`, `PAUSED`; then the recovery warning if set |
+| `bwf set show REF [--json]` | every field, the local repository path, each destination with its `added_at` |
+| `bwf set edit REF [flags of create] [--no-excludes] [--home-only] [--all-friends=false] [--pause] [--resume] [--json]` | repeated `--source`, `--exclude` and `--to` **replace** their lists; the CLI GETs the set first only to print what changed |
+| `bwf set delete REF [--json]` | removes the definition and prints what is kept (§19.4.1) |
+| `bwf recovery [status] [--json]` | `RecoveryStatus` |
+| `bwf recovery init` | creates the key, then prints the sheet (as `show`) |
+| `bwf recovery show [--json]` | prints `Text` (or the `RecoverySheet` JSON) |
+| `bwf recovery confirm [--json]` | asks for a challenge, prompts on stderr ("Word 7 (row 2, word 3):") and reads one word per line from **standard input**; words are never taken from argv. Prints "Confirmed." or the wrong positions (exit 1) |
+
+Aliases: `bwf sets` for `bwf set`, `set ls` for `set list`, `set rm`
+for `set delete`. Relative `--source` paths are made absolute against the
+current directory by the CLI (the API takes only absolute paths).
+
+`D` is a Go duration or `<n>d` (as the alert flags). `bwf status` adds one
+line "Backup sets: N (M with friends)" and the recovery warning.
+`bwf partner REF` (§18.4) shows, per repository, the set's label for my
+sets, "not there yet" for `missing`, "no longer sent there" for `orphan`
+(§19.7).
+
+### 19.5 Multi-set storage on the storing box [S1]
+
+#### 19.5.1 Layout
+
+```
+<data>/repos/<pairing_id>/                  the area; also the "default" repository (M4, unchanged)
+<data>/repos/<pairing_id>/config, data/, index/, keys/, locks/, snapshots/   default's files
+<data>/repos/<pairing_id>/sets/<set_id>/    one set repository (config, data/, ...)
+```
+
+Served at `[tunnel]:8000/sets/<set_id>/`; the default repository stays at
+`/`, so the forwarder, `repo_url` and bring-your-own restic are unchanged
+(`rest:http://127.0.0.1:8431/sets/<set_id>/` also works through the
+forwarder).
+
+**Why `sets/<set_id>/` rather than product-model §6's
+`<pairing_id>/<set_id>/`.** Both are collision-free today: restic's
+repository root holds only `config` and the five type directories, and
+rest-server's router accepts only `/`, `/config` and
+`^/(data|index|keys|locks|snapshots)/([0-9a-f]{64})?$`, so neither
+`sets` nor a 32-hex name can be a restic path. `sets/` is chosen because
+it reserves **one** fixed name instead of a pattern: the rule "everything
+under `/sets/` belongs to the set router, nothing else does" is a single
+prefix test, and it stays true if a future restic adds a root entry that
+happens to be hex. This departs from the text of product-model §6 and the
+`DECISIONS.md` summary (which say `repos/<pairing_id>/<set_id>/`); the
+layout was not an owner decision, but it is flagged for the owner.
+
+**Isolation (plan §4, §15.4) is unchanged:** the area is still chosen by
+the TCP source address only; the URL can choose only a set id inside the
+caller's own area, and a set id is exactly 32 characters of `[0-9a-f]`,
+so it cannot contain `/`, `.` or anything else that leaves `sets/`.
+
+#### 19.5.2 Routing (`storage.Repo.ServeHTTP`)
+
+`Repo` keeps its M4 meaning of "one partner's area" (`Service.Add`,
+`Service.Repo(id)` and `Repo.Dir()` are unchanged). For a request whose
+`URL.Path` is `/sets` or starts with `/sets/`:
+
+1. Split `/sets/<sid>[/<inner>]`. `<sid>` not exactly 32 lowercase hex →
+   `404`, nothing touched. The inner path is `/` + `<inner>` (`/` when
+   empty).
+2. The set is served (its directory exists and is registered): the
+   request, with its path replaced by the inner path, goes through the
+   same wrapper as M4 (config handled by bwf, quota reservation before
+   rest-server, body stall timeout, `411`/`413`/`507`) and then to that
+   set's own rest-server handler (`repo.New(<area>/sets/<sid>, ...)`).
+3. The set does not exist: **only** `POST` of inner `/` with
+   `create=true` (restic init) or `POST` of inner `/config` (a mirror's
+   first upload) creates it. Under the area's set mutex: if the area
+   already has `MaxSetsPerPartner` sets → `403`, `text/plain`, "bwf: this
+   box already stores 15 backup sets for you, the most it allows";
+   otherwise create `<area>/sets/` and `<area>/sets/<sid>/` (0700),
+   register a handler, and serve the request as in step 2. Every other
+   request for a missing set → `404` without touching the disk. (This
+   check must come before rest-server: its `saveBlob` creates missing
+   parent directories, so an unknown set reaching a handler would be
+   created by any upload.)
+
+Every other path goes to the default handler as in M4; it never sees a
+`/sets` path. The policy (append-only, quota) is per area: `SetAppendOnly`
+switches every repository of the area. Locks stay deletable everywhere.
+The 32-connection limit stays per partner.
+
+#### 19.5.3 Cap
+
+```go
+package storage
+const DefaultRepoID     = "default"
+const SetsDir           = "sets"
+const MaxSetsPerPartner = 15 // control.MaxRepositories (16) minus "default"
+func ValidSetID(id string) bool
+```
+
+The cap **includes** `default`: a status report lists `default` plus at
+most 15 sets, which is `control.MaxRepositories`, the most an M5 or later
+client accepts. `state.MaxSetsPerPartner` (the owning box's limit per
+friend, §19.3.2) is the same 15. Sets are counted by their directories:
+at `Add`, the valid set directories under `sets/` are registered (sorted;
+any beyond 15, which only a hand edit can make, are logged at Warn and
+not served); entries with invalid names are ignored and logged once. A
+set never stops counting while its directory exists, also after its
+owner deleted the definition or removed that friend as a destination
+(storage is append-only until S3).
+
+**Consequence: until S3, a friend stores at most 15 set ids for a
+partner over the pairing's whole life**, not 15 at a time: a deleted
+set keeps its slot (and its bytes) on every friend it reached. The owning
+box therefore counts, for its per-friend check on set create and edit
+(§19.4.1), `SetsFor(P)` **plus** the `orphan` ids in P's last report
+(§19.7) when a report is in memory. Without a report it counts only
+`SetsFor(P)`, and the storing box's `403` is the final word: S2's mirror
+shows it on that destination as `set_limit` ("Bob's box already holds 15
+of your backup sets, including deleted ones; no more can go there until
+deletion is supported") and raises the `set_limit_reached` warning
+(my_data). Re-adopting a deleted set (§19.12) reuses its slot. **For the
+owner.**
+
+#### 19.5.4 Accounting
+
+One ledger per area, as in M4 (quota, `MaxFiles(quota)`, reservations,
+generation), **plus a sub-count (charge and files) per repository**.
+Every handler's `BlobMetricFunc` and the config writes commit to the area
+total and to their repository's sub-count; reservations are area-wide.
+The walk (`scan`, at `Add` and on `Rescan`) still walks the whole area
+once and attributes each file: under `sets/<valid id>/` to that set,
+under `sets/` otherwise to the total only, anywhere else to `default`.
+`setIfUnchanged` replaces the total and every sub-count together.
+Therefore quota and file allowance are enforced **per pairing, summed
+over all of that partner's repositories**, and two sets cannot together
+exceed the quota (`TestSetsShareQuota`, §19.15).
+
+```go
+// Status of one repository. UsedBytes and Files are this repository's
+// own; QuotaBytes and MaxFiles are the area's (the same in every entry).
+type Status struct {
+    ID             string
+    UsedBytes      uint64
+    Files          int64
+    QuotaBytes     uint64
+    MaxFiles       int64
+    Initialized    bool
+    LastSnapshotAt time.Time // per repository, with its own snapshot cache
+    AppendOnly     bool
+}
+type AreaStatus struct {
+    UsedBytes    uint64   // everything the partner stores here: what the quota limits
+    Files        int64
+    QuotaBytes   uint64
+    MaxFiles     int64
+    Repositories []Status // "default" first, then the sets by id
+}
+func (r *Repo) Status() AreaStatus // replaces M5's Status() Status
+func (r *Repo) UsedBytes() uint64  // unchanged: the area total
+func (r *Repo) SetIDs() []string   // served set repositories, sorted
+```
+
+### 19.6 Control status additions (control version 1) [S1]
+
+`GET /v1/status` lists every repository the caller has on the answering
+box: `default` first, then its sets, **ids only** (the storing box never
+knows a label). Two top-level fields are added; readers ignore unknown
+fields, so the control version stays 1.
+
+```json
+{
+  "total": {"used_bytes": 2097152, "quota_bytes": 500000000000, "files": 411, "max_files": 7629394},
+  "max_sets": 15,
+  "repositories": [
+    {"id": "default", "used_bytes": 0, "files": 0, "quota_bytes": 500000000000, "max_files": 7629394,
+     "repo_initialized": false, "last_snapshot_at": null, "append_only": true,
+     "prune_window_until": null, "grace_until": null},
+    {"id": "0d3c5e7a9b1f2d4c6e8a0b2d4f6a8c0e", "used_bytes": 2097152, "files": 411, "...": "as above"}
+  ]
+}
+```
+
+```go
+type StatusTotal struct {
+    UsedBytes  uint64 `json:"used_bytes"`
+    QuotaBytes uint64 `json:"quota_bytes"`
+    Files      int64  `json:"files"`
+    MaxFiles   int64  `json:"max_files"`
+}
+type StatusResponse struct {
+    Total        *StatusTotal `json:"total,omitempty"`    // nil from a partner older than M5b
+    MaxSets      int          `json:"max_sets,omitempty"` // set repositories the partner stores per friend; 0: an older partner that stores none
+    Repositories []RepoStatus `json:"repositories"`
+}
+// Totals returns Total, or for an older partner: the sum of the entries'
+// used_bytes and files, and the first entry's quota_bytes and max_files.
+func (r StatusResponse) Totals() StatusTotal
+```
+
+- In each entry `used_bytes` and `files` are that repository's own;
+  `quota_bytes` and `max_files` are the pairing's (unchanged meaning:
+  "the space the answering box offers the caller"), repeated in every
+  entry. **Never add up the entries' quotas.** (M5's `healthInfo` does,
+  which would show N times the quota and a false `quota_mismatch`; S1
+  fixes it.)
+- `total.used_bytes` can exceed the sum of the entries (files under
+  `sets/` outside any valid set, only possible by hand).
+- An M5 client talking to an M5b box sees one entry unless it created
+  sets itself through its forwarder; M5 clients accept 32-hex ids.
+- Client checks are unchanged (at most 16 entries, ids
+  `[a-z0-9_-]{1,64}`, no duplicates).
+
+### 19.7 Daemon: status aggregation and alerts over every repository [S1]
+
+**Known repositories** (all durable state is keyed only by these, so it is
+bounded by this box, never by what a partner reports):
+
+- `my_data` for pairing P: `default` plus `state.SetsFor(P)` (at most 16).
+- `their_data` for P: `default` plus the set ids served in P's area on
+  this box (at most 16, by the storage cap).
+
+**Local view** (`Partner`, §18.4; no new top-level keys, so the §18.4
+key-name invariants hold):
+
+- `DataView` gains `Files int64 \`json:"files"\``, `MaxFiles int64
+  \`json:"max_files"\`` and `MaxSets int \`json:"max_sets,omitempty"\``
+  (my_data: from the report). `quota_bytes`, `used_bytes`, `files` and
+  `max_files` are the pairing's totals (`Totals()` for my_data;
+  `AreaStatus` for their_data).
+- `RepoStatus` gains `Label string \`json:"label,omitempty"\`` (my_data
+  entries that are my sets), `Missing bool \`json:"missing,omitempty"\``
+  (my_data: a set this box sends there that the report does not list yet;
+  added by this box with zero usage, the pairing's quota and allowance,
+  `repo_initialized` false) and
+  `Orphan bool \`json:"orphan,omitempty"\`` (my_data: a reported set id
+  that is not one of `SetsFor(P)`: a deleted set or a removed
+  destination, whose data stays there until S3). Set entries get
+  `repo_url` `rest:http://<forwarder>/sets/<id>/`. Each entry still has
+  exactly one key containing `initialized`.
+
+**Warnings** (§18.4) change:
+
+- `quota_high` becomes pairing-wide (`repository` ""), on the totals.
+- `not_initialized` for `default` is not shown on a side that has a set
+  repository (my_data: `SetsFor(P)` is not empty; their_data: the
+  partner has a set here): a household that uses only sets never
+  initialises `default`. No `not_initialized` warning for a `missing`
+  set (S2 adds the mirror's own state) nor for an `orphan` one (it is no
+  longer sent there). A set's `not_initialized` warning names my set by
+  its label, a partner's by the first 8 hex digits of its id.
+- New `sets_unsupported` (my_data, `repository` ""): this box sends sets
+  to P and P's report has `max_sets` 0: "<name>'s bwf does not store
+  backup sets yet (it runs an older version): your sets are not copied
+  there."
+
+**Alerts** (§18.5) change:
+
+| `condition` | repository | Change in M5b |
+|---|---|---|
+| `quota_my_data`, `quota_their_data` | `""` (was `"default"`) | evaluated on the pairing totals; my_data uses the smaller of `Totals().QuotaBytes` and `quota_received_bytes` as before. Hysteresis unchanged |
+| `snapshot_old` | each known my_data id | for a set, with no snapshot it counts from the later of the destination's `added_at` (with `all_friends`: `all_friends_since` or the pairing's `created_at`) and `first_connected_at`. For `default`: as M5, but **off** while `SetsFor(P)` is not empty and `my_data/default` was never seen initialised |
+| `not_initialized_my_data`, `not_initialized_their_data` | each known id of that side | as M5 (only after it was seen initialised) |
+
+- A known repository **missing from a report** reads as "not
+  initialised, no snapshot" (the worst case), so a partner still cannot
+  clear an alert by leaving an entry out, and a set the partner never
+  created raises `snapshot_old` after the threshold. (Every bwf since M5
+  lists `default` whenever it answers, so for `default` this is M5's
+  behaviour.) With no report at all, the readings are unknown, as in M5.
+- **S1 on its own** sends nothing to friends (the mirror is S2): every
+  set with friends shows as `missing` in my_data and raises
+  `snapshot_old` once the threshold has passed since `added_at`. That is
+  correct (there is no off-site copy) and is why S1 is not released
+  alone.
+- **Ids that stop being known** (the set was deleted, the destination
+  removed, `all_friends` turned off, a set directory vanished from this
+  box): in the same evaluation, every active alert for that pairing, side
+  and repository reads **off** (one "cleared" notice each, whose message
+  says why, e.g. "Resolved: Photos is no longer sent to Bob."), and its
+  `initialized_seen` entry is removed in the same state write. The
+  messages: a set still defined, "Resolved: <label> is no longer sent to
+  <name>."; a deleted set (its label is gone with the definition),
+  "Resolved: your backup set <8 hex> was deleted on this box; it is no
+  longer sent to <name>."; their_data, "Resolved: <name>'s backup set
+  <8 hex> is no longer on this box.". `initialized_seen` entries that are
+  not `my_data/<known>` or `their_data/<known>` are removed too. While
+  P's area is not served (storage not running) the their_data side is
+  not known and is left alone.
+- Messages for my sets name the label ("Your backup set "Photos" has no
+  snapshot on Bob's box for 7 days."); the label goes to the user's own
+  alert destinations, never to a friend. their_data messages name a set
+  by the first 8 hex digits of its id. The webhook body is unchanged
+  (`repository` carries the id).
+
+### 19.8 Privacy: labels never reach a friend [S1 harness, S2 extends]
+
+Requirement: a set label appears nowhere on the wire to a friend (control
+calls, storage requests, the forwarder) and never in plaintext on a
+friend's disk. By construction in S1 nothing about a set except its id is
+sent; S2's mirror sends only ids, restic object names and ciphertext (the
+label travels inside restic's encrypted snapshot, §19.10).
+
+Test hook (no flag or variable sets it):
+
+```go
+// daemon.Config gains:
+//   TunnelConnHook wraps every TCP connection inside the tunnel, both
+//   those this daemon dials (control client, liveness, status polls,
+//   forwarder splices, S2's mirror) and those it accepts (control server
+//   on 8001, storage service on 8000, through a wrapped listener), so a
+//   test can record every plaintext byte the box sends to its partners,
+//   requests and answers alike.
+TunnelConnHook func(partner netip.AddrPort, c net.Conn, dialed bool) net.Conn
+```
+
+`TestSetLabelPrivacy` (e2e): box A creates sets labelled with a random
+marker (`bwf-canary-<16 hex>`), one to B and one `all_friends`, writes to
+`/sets/<id>/` on B with real restic through A's forwarder, and lets status
+polls run both ways. The marker, and its standard base64, base64url,
+hex and lowercase forms, must not appear in: every byte A wrote on any
+tunnel connection, dialed or accepted (hook on A), any file under B's data directory (recursive, including
+`state.json` and the repositories), B's log output, and B's local API
+answers (`status`, `partner`, `events`, `alerts`). S2 repeats it with the
+mirror running and with the `bwf-label:` tag in the snapshots.
+
+### 19.9 restic runner [S2: contract only]
+
+- **Finding restic** (runtime dependency, recorded in `DECISIONS.md` by
+  S2; the M8 image bundles it): `bwfd --restic PATH`, else `BWF_RESTIC`,
+  else `restic` on `PATH`. At start bwfd runs `restic version`; a missing
+  binary, or one older than **0.16.0** (provisional minimum, S2 to verify against
+  that version; only 0.18.0 is tested so far), is not fatal: box-run sets show the reason in `run.error`, a
+  box-level warning appears in status, an event of kind `restic` is
+  recorded and the log says so at Warn. Mirroring, scrub and storage need
+  no restic.
+- **Password:** written to the child's **standard input** (the password
+  and `\n`, then stdin is closed). restic reads it there when stdin is not
+  a terminal (measured with 0.18.0 for `init`, `backup`, `snapshots`,
+  `check`, `forget --prune` and `restore` on a local repository; over
+  `rest:` and with older versions: S2 to verify). Never in argv, the environment or a file. The child's
+  environment is built from scratch (`PATH`, `HOME`, `TMPDIR`,
+  `RESTIC_CACHE_DIR=<data>/cache/restic`); no `RESTIC_*` variable of
+  bwfd's own environment is passed on. No command that reads anything
+  else from stdin is ever used. A test checks that the password is not in
+  the child's `/proc/<pid>/cmdline` or `environ` (Linux) nor in any log.
+- **Repository:** `<data>/sets/<id>/repo` (restic local backend), created
+  with `restic init` (repository format 2) before the first backup.
+  `<data>/sets/` is 0700.
+- **Backup:** `restic -r <repo> backup --json --host bwf --tag bwf-set
+  --tag bwf-label:<base64url(label), no padding> --exclude=<data dir>
+  [--exclude=<pattern>]... -- <sources...>`. `--host` is fixed so a
+  replaced box continues the same history. restic exit 3 (some files
+  unreadable, snapshot written) is success with a warning; any other
+  non-zero exit is a failed run.
+- **Schedule:** slots at `at` local time plus whole multiples of the
+  interval within a day (intervals that divide 24 h), or every
+  `interval/24h`-th day counted from `created_at`'s date (2..7 days); each
+  run starts at its slot plus a uniform random delay in `[0, jitter)`. A
+  box that was off runs once at start if the last success is older than
+  the interval (no burst of missed slots). Paused sets do not run. At most
+  one restic process per set, and one backup at a time per box.
+- **Retention:** after the first successful backup of each day, `restic
+  forget --prune --group-by '' --keep-daily N --keep-weekly N
+  --keep-monthly N --keep-yearly N` (one repository per set, so all its
+  snapshots form one group; measured with 0.18.0: `--group-by ''` groups
+  snapshots of different hosts and tags together). Prune runs under the set's **exclusive**
+  lock (§19.10). `restic check` weekly, and with `--read-data-subset=5%`
+  monthly (provisional).
+- **Per-set run status** (S2 adds `sets[].run` to v3 and `Set.Run`):
+
+```go
+type SetRun struct {
+    State         string    `json:"state"`          // "idle" | "waiting" | "running" | "paused" | "unavailable"
+    NextRunAt     time.Time `json:"next_run_at,omitzero"`
+    LastRunAt     time.Time `json:"last_run_at,omitzero"`
+    LastSuccessAt time.Time `json:"last_success_at,omitzero"`
+    LastError     string    `json:"last_error,omitempty"`  // restic's own message, never the password
+    Snapshots     int       `json:"snapshots"`
+    SizeBytes     uint64    `json:"size_bytes"`            // the local repository on disk
+}
+```
+
+  Endpoints: `POST /v1/sets/{ref}/run` (start a backup now; `409` while
+  one runs). New alert `backup_old` per set (no partner): no local
+  success for `snapshot_max_age_s`; S2 adds a per-set health record to v3
+  for it, bounded by `MaxSets`.
+
+### 19.10 Mirror engine [S2: contract only]
+
+Copies each box-run set's local repository to each of its destinations
+over the tunnel's storage API (rest-server protocol, prefix
+`/sets/<id>/`, §19.5), dialled like the forwarder (`dialStorage`, only
+while `tunnelUp`). No password is involved.
+
+- **Capability:** only to a partner whose status report has `max_sets` >
+  0; otherwise the destination shows "…runs an older bwf that cannot
+  store backup sets" and the `sets_unsupported` warning (§19.7).
+- **Rounds:** after each successful local backup or prune, on connect,
+  and hourly; one worker per destination, sets in turn, at most 2
+  uploads at once (the friend allows 32 connections per partner, shared
+  with bring-your-own restic).
+- **Under the set's shared lock;** the local prune takes it exclusively,
+  so a prune never deletes a file a round has listed.
+- **Listing order** (local directory reads): `snapshots/` → `index/` →
+  `data/` → `keys/` → `config`. Because restic writes packs, then
+  indexes, then the snapshot, everything a listed snapshot needs is
+  already on disk when the later listings run, even while a backup is
+  adding files.
+- **Remote listing:** `GET /sets/<id>/<type>/` with `Accept:
+  application/vnd.x.restic.rest.v2` (names and sizes). `404`: the set is
+  not there yet → `POST /sets/<id>/?create=true`.
+- **Config:** if the remote has one, it must be byte-identical to the
+  local one, else the round stops with an error (never overwritten).
+- **Copy order:** `config` → `keys/` → `data/` → `index/` →
+  `snapshots/`, only files missing remotely, so the mirror is a valid
+  repository at every step. `locks/` is never copied.
+- **Hash first:** each file is read and its SHA-256 compared with its name
+  before it is sent (re-read for sending; the file is immutable). A
+  mismatch is local corruption: skipped, counted, an event and an alert
+  (`local_corrupt`, per set), and `restic check` is suggested. The
+  friend's rest-server checks the hash again on receipt.
+- **Answers:** `200` done; `403` on an object upload: already there
+  (confirmed by `HEAD` and size); `507`: the round stops for that
+  destination with `quota_full` (the my_data quota alert reports it);
+  other errors back off (30 s doubling to 1 h).
+- **No deletes are propagated** until S3: mirrors only grow. A local
+  prune repacks data into new packs, which are uploaded while the old ones
+  stay, so a mirror can grow well beyond the local repository and needs
+  quota for that; the quota alerts are the signal. A mirror stays a
+  valid repository throughout: old indexes still point at packs that are
+  still there.
+- **Per-destination lag** (S2 adds `last_mirrored_at` per destination to
+  v3; the rest is in memory): `last_round_at`, `last_complete_at` (a
+  round that found nothing missing), `newest_snapshot_mirrored_at`,
+  `files_behind`, `bytes_behind`, `repaired_files` (files the friend had
+  lost and the round uploaded again), `last_error`. Shown in
+  `Set.Destinations[]` and in `my_data` entries.
+- **Labels for recovery** travel **inside restic's own format**: the
+  `bwf-label:<base64url(label)>` tag of every snapshot (§19.9), encrypted
+  by restic with the set's password, which is derived from the household
+  key. So a recovery with the sheet reads the label from the newest
+  snapshot, and no bwf-specific file is ever written into a mirror (none
+  for the storing box to accept, count, scrub or route, and nothing that
+  could confuse restic). A rename shows from the next snapshot on. A
+  separate encrypted label file was considered and rejected for those
+  reasons. (A file in the repository root is ignored by restic `check`,
+  measured with 0.18.0, but is not reachable through the REST protocol.)
+
+### 19.11 Scrub on the storing box [S2: contract only]
+
+- Per area, a background pass re-hashes every file whose name is a
+  64-hex object id (`data/`, `index/`, `keys/`, `snapshots/`, in every
+  repository of the area; not `locks/`, not `config`) and compares the
+  SHA-256 with the name. Rate-limited box-wide (token bucket, default
+  8 MiB/s, provisional); a full pass at most every 30 days per area
+  (provisional); a pass interrupted by a stop starts again.
+- A corrupt or unreadable file is **reported, not touched**: it stays
+  in place, so scrub adds no deletion path and plan §15.5 holds. Because
+  the storage is append-only, the owner's mirror cannot replace it (an
+  upload over an existing object is `403`); the alert tells the owner to
+  run `restic check` and, for a set, that the copy on that friend is
+  damaged until S3.
+- **Proposed for the owner, not built without approval:** self-healing
+  quarantine. The storing box moves a corrupt file to
+  `<data>/quarantine/<pairing_id>/<repo_id>/<type>/<name>` (not served,
+  not charged, deleted after 30 days); the owner's next mirror round
+  finds it missing and uploads it again. This removes a partner's file
+  outside a prune window, which changes plan §15.5.
+- The storing box reports no "missing" count: it cannot know what should
+  be there. Missing files are found by the owner's mirror, which compares
+  its local listing with the friend's at every round and uploads what is
+  absent; files it had uploaded before and finds absent again are counted
+  as `repaired_files` (§19.10) and recorded as an event.
+- Control status entries gain `"scrub": {"last_pass_at": "...",
+  "checked_files": N, "corrupt_files": N}` (`null` before the first pass).
+- Alerts: `scrub_corrupt_their_data` (storing side) and
+  `scrub_corrupt_my_data` (owner side, from the report), per repository;
+  on when the last pass found corrupt files, off after a clean pass.
+
+### 19.12 Restore and household recovery [S2: contract only]
+
+| Method and path | Request | Response |
+|---|---|---|
+| `GET /v1/sets/{ref}/snapshots?from=local\|<partner ref>` | none | `{"snapshots": [{"id","time","paths","tags_label"}]}` (from `restic snapshots --json`) |
+| `POST /v1/sets/{ref}/restore` | `{"from": "local"\|<partner ref>, "snapshot": "latest"\|<id>, "target": "/abs/dir", "include": ["/path"]}` | `RestoreJob` (async; one at a time per box) |
+| `GET /v1/restores/{id}` | none | `RestoreJob{id, set_id, from, snapshot, target, state ("running"\|"done"\|"failed"), started_at, ended_at, error, files, bytes}` |
+| `POST /v1/recovery/import` | `{"words": [42 words]}` | `RecoveryStatus`; `409` if a key or a set exists; `400` with the `SheetError` positions and rows |
+| `GET /v1/recovery/remote-sets` | none | per pairing: the set ids the partner reports that this box has no definition for, each with the label and time of its newest snapshot (from the `bwf-label:` tag, read with the derived password) or an error ("cannot be opened with this household key") |
+| `POST /v1/recovery/adopt` | `{"partner": <ref>, "set_id": "<32 hex>"}` | `Set`: a definition with that id, the label and sources from the newest snapshot, `destinations` [partner], `paused` true; `409` if the id exists |
+
+- The target must be absolute, not exist or be an empty directory, and
+  not be inside the data directory. From a friend, restic uses
+  `rest:http://<forwarder>/sets/<id>/` (wildcard binds as loopback, §17.5)
+  and the derived password on stdin.
+- `import` sets `sheet_confirmed_at` (typing the whole sheet proves it).
+- CLI: `bwf snapshots SET [--from local|FRIEND] [--json]`, `bwf restore
+  SET [--from local|FRIEND] [--snapshot ID] --target DIR [--include
+  PATH]... [--wait]`, `bwf recovery import` (42 words from stdin),
+  `bwf recovery remote-sets`, `bwf recovery adopt FRIEND SET_ID`, and the
+  offline `bwf recovery password SET_ID` (reads the sheet from stdin,
+  prints that set's restic password; needs no bwfd; for restoring with
+  plain restic from a copy of a mirror directory).
+- **Depends on M7 for a new box:** a new box reaches its old area on a
+  friend's box only after M7's "replace device" maps its new key to the
+  old pairing. Until then S2 proves the flow on a box whose household key
+  and sets were removed from state with its pairing kept, and the offline
+  path works from a copied directory.
+
+### 19.13 Delayed deletion, hold and freeze [S3: reserved]
+
+Not built and not specified until the owner confirms the shape in
+product-model §11.2. Until then every repository on a storing box, sets
+included, stays **append-only** exactly as M4 (plan §8.1, §15.5;
+`locks/` deletable), the mirror propagates no deletes, and set
+definitions are deleted without deleting data. Nothing in S1 or S2 may
+lift append-only. S3 will extend `control.RepoStatus`, the v3 schema
+(per-pairing hold settings) and the mirror (delete propagation).
+
+### 19.14 Configuration, constants and test hooks [S1]
+
+- No new `bwfd` flag or variable in S1 (S2 adds `--restic` /
+  `BWF_RESTIC`). `BWF_TEST_FAST_TIMERS` is unchanged.
+- Constants: `storage.MaxSetsPerPartner` 15, `storage.DefaultRepoID`
+  `"default"`, `storage.SetsDir` `"sets"`, `state.MaxSets` 64,
+  `state.MaxSetsPerPartner` 15 (copied), the limits of §19.3.2,
+  recovery challenge 4 words, 30 min, 5 attempts (unexported, daemon),
+  sheet format 1 (42 words).
+- `daemon.Config.TunnelConnHook` (§19.8). Tests set label, sources (a
+  `t.TempDir()`) and destinations through the local API.
+
+### 19.15 Tests [S1]
+
+- `internal/household`: the §19.16 vectors (sheet words, check words,
+  passwords); `ParseSheet` round trip for random keys; each single-word
+  substitution is caught by its row or the final check; four-letter
+  prefixes accepted, unknown words and bad rows reported by position;
+  errors and every print of `Key` never contain a key word or byte;
+  `SetPassword` refuses a bad id.
+- `internal/pairing`: `WordList` returns a copy; the pinned SHA-256 is
+  unchanged.
+- `internal/state`: `TestV2StateFileMigrates` (§19.3.3), the §9.4
+  framework test now pretending schema 4,
+  `TestV1StateFileMigrates` to v3, the quota-alert rewrite, round trip
+  with the household key on disk but not in a printed `State`, every
+  `Validate` rule (table), `RemovePairing` strips destinations, the cap
+  with `all_friends`.
+- `internal/storage`: routing (`/sets/<id>/...` served from its
+  directory; invalid ids, `/sets`, `/sets/` and path tricks → 404 with
+  the disk untouched); creation only by `?create=true` or `POST /config`
+  (a data upload, `HEAD`/`GET /config` to a missing set create nothing);
+  the 16th set → 403 and nothing created; sets registered from disk at
+  `Add`; **`TestSetsShareQuota`**: two sets and `default` filling one
+  quota, concurrent uploads near it get only 200 or 507, the total never
+  exceeds the quota; per-repository and total counts after uploads,
+  deletes of locks, rescans and rescans racing uploads; append-only in
+  sets (403 on deletes, locks allowed); the 32-connection limit shared;
+  `Status()` lists default first and quotas equal in every entry; two
+  partners' sets isolated (same set id in two areas are two
+  repositories).
+- `internal/control`: `total` and `max_sets` on the wire; `Totals()` for
+  an M5-style answer; 16 entries accepted, 17 refused (unchanged).
+- `internal/daemon`: sets CRUD and validation through the local API (each
+  error case and code, unknown keys refused, refs, destinations by alias
+  and name, the per-friend cap, `all_friends` rules, source checks
+  including the data directory and symlinks into it); first set creates
+  the key (one event, key never in any answer but the sheet); sheet,
+  challenge and confirm (wrong positions, 5 attempts, expiry, restart);
+  the recovery warning; status aggregation with sets both ways (labels on
+  my_data, `missing`, `orphan`, set `repo_url`, totals not multiplied,
+  no false `quota_mismatch`); alerts: pairing-wide quota on the sum of two
+  sets, `snapshot_old` for a set from `added_at`, the `default`
+  suppression, a set missing from a report reads as not there, deleting a
+  set or removing a destination clears its alerts once and prunes
+  `initialized_seen`, durable state stays bounded when a partner reports
+  junk ids; `sets_unsupported` against a partner whose report lacks
+  `max_sets`.
+- `cmd/bwf`: `set create/list/show/edit/delete` output and `--json`;
+  `recovery init/show/confirm` (words only from stdin, never echoed back
+  on failure).
+- End-to-end (`test/e2e/sets_*`, real restic 0.18.0): restic `init`,
+  `backup` and `restore` to `/sets/<id>/` through the forwarder with two
+  sets and `default` side by side; the storing box's status lists all
+  three with the right sizes; quota shared across them; isolation probes
+  aimed at another partner's `sets/` (as §17.6); `TestSetLabelPrivacy`
+  (§19.8); an M5 state file upgraded in place keeps the pairing working.
+
+### 19.16 Test vectors
+
+Computed with a stand-alone program from the definitions above (stdlib
+`crypto/hkdf`, `crypto/sha256`, the pinned word list). If an
+implementation disagrees, stop and report rather than change the vectors.
+
+Key A: bytes 0x00..0x1f
+(`AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=`).
+
+```
+row 1: acorn album alley amber | torch
+row 2: anchor angel ankle apple | letter
+row 3: apron arrow atlas attic | angel
+row 4: autumn bacon badge bagel | basket
+row 5: bamboo banana barrel basket | apron
+row 6: beach beaver belt bench | potato
+row 7: bicycle blanket boat book | skate
+row 8: bottle bowl bread brick | thunder
+final: bench hawk
+```
+
+Key B: bytes 0xff, 0xfe, ..., 0xe0
+(`//79/Pv6+fj39vX08/Lx8O/u7ezr6uno5+bl5OPi4eA=`).
+
+```
+row 1: zipper zebra yacht worm | sponge
+row 2: wolf winter window walnut | silver
+row 3: wallet wagon volcano violin | harp
+row 4: valley unicorn turtle turkey | letter
+row 5: tunnel tractor towel torch | fridge
+row 6: tooth tomato toast tiger | wagon
+row 7: ticket thunder tent tennis | angel
+row 8: temple teapot taco table | fruit
+final: pocket brick
+```
+
+Set passwords (`SetPassword`):
+
+| Key | Set id | HKDF output (hex) | Password |
+|---|---|---|---|
+| A | `000102030405060708090a0b0c0d0e0f` | `cfb2fc1533d5a21c6d6cc396a6aca9d6450943a3448797d0194b9b3a39aca19c` | `z7L8FTPVohxtbMOWpqyp1kUJQ6NEh5fQGUubOjmsoZw` |
+| A | `fedcba98765432100123456789abcdef` | `0b45f30d265baf9566c2d882df7cc7a46a78aa3a558a16b156ad16576eb5fc4c` | `C0XzDSZbr5VmwtiC33zHpGp4qjpVihaxVq0WV261_Ew` |
+| B | `000102030405060708090a0b0c0d0e0f` | `56429b6d666d8f7c2917f3d43906c581b5ba8e28294b64921f089c17d7a9a3b7` | `VkKbbWZtj3wpF_PUOQbFgbW6jigpS2SSHwicF9epo7c` |
+| B | `fedcba98765432100123456789abcdef` | `632f3aa68791df000de04ce5e0685b8e918d4bd9b796d8d2c7539bacad6ec888` | `Yy86poeR3wAN4Ezl4GhbjpGNS9m3ltjSx1ObrK1uyIg` |
+
+### 19.17 Departures and additions (for `DECISIONS.md`)
+
+Owner-approved reversals (product-model §11.1): plan §2 "No backup
+engine" and plan §11 "bwf never stores or asks for the restic password"
+(the box holds the household key and derives every set's password).
+Partners still never receive a key; plan §8.1/§15.4/§15.5 (isolation,
+append-only) are unchanged.
+
+Additions and choices made here:
+
+1. Layout `repos/<pairing_id>/sets/<set_id>/` instead of product-model
+   §6's `repos/<pairing_id>/<set_id>/` (§19.5.1). **For the owner.**
+2. Quota alerts and the `quota_high` warning become pairing-wide
+   (`repository` ""), with a migration of active ones (§19.3.3, §19.7).
+3. `snapshot_old` and the `not_initialized` warning for `default` are off
+   for a friend that receives sets while `default` was never used
+   (§19.7). Plan §10 is not marked decided. **For the owner.**
+4. Sets may exist before the sheet is confirmed; the warning shows while
+   any set exists (§19.2.4).
+5. Set password: fixed HKDF salt and base64url without padding
+   (departures from §2.1 and the §0 base64 convention, §19.2.2).
+6. Recovery sheet: 42 words (row check words and two final check words)
+   from the pairing word list (§19.2.3).
+7. Cap 15 sets per friend plus `default` = `control.MaxRepositories`
+   (§19.5.3); 64 sets per box.
+8. Unknown keys in set requests are refused (§19.4.1).
+9. A known repository missing from a report reads as the worst case
+   (§19.7).
+10. Labels recovered from an encrypted restic snapshot tag, not a
+    separate file (§19.10). **For the owner** (the brief suggested a
+    file).
+11. Control status gains `total` and `max_sets`; control version stays 1.
+12. Schema v3 grows additively within M5b; M7 uses v4 (§19.3.1).
+13. Provisional values for the owner: default retention 7/4/12/3, the
+    daily schedule between 01:00 and 05:00, minimum restic 0.16.0, scrub
+    rate and interval, the 30-day quarantine (if approved).
+14. Until S3 a friend holds at most 15 set ids per partner over the
+    pairing's life (deleted sets keep their slots, §19.5.3). **For the
+    owner.**
+15. Scrub reports corruption but does not move files; self-healing
+    quarantine is proposed and needs approval because it changes plan
+    §15.5 (§19.11). The storing box reports no "missing" count; the
+    owner's mirror finds and re-uploads missing files instead.
+16. Recovery onto a new box needs M7's replace device (§19.12). **For the
+    owner.**
+
+S1 changes no item of plan §15 and no other "decided" item beyond what
+product-model §11 approved. S2 as written here does not either; the one
+proposal that would (scrub quarantine, item 15) waits for the owner.
