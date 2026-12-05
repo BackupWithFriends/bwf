@@ -318,8 +318,16 @@ func TestCheckKeyWords(t *testing.T) {
 func TestKeyRedacted(t *testing.T) {
 	k := keyB()
 	var logs bytes.Buffer
-	slog.New(slog.NewTextHandler(&logs, nil)).Info("x", "key", k)
-	slog.New(slog.NewJSONHandler(&logs, nil)).Info("x", "key", k)
+	// Without the time: a timestamp can hold "255", which the check
+	// below looks for (key bytes printed as decimals).
+	noTime := &slog.HandlerOptions{ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+		if a.Key == slog.TimeKey {
+			return slog.Attr{}
+		}
+		return a
+	}}
+	slog.New(slog.NewTextHandler(&logs, noTime)).Info("x", "key", k)
+	slog.New(slog.NewJSONHandler(&logs, noTime)).Info("x", "key", k)
 	js, _ := json.Marshal(struct{ K Key }{k})
 	outs := []string{
 		fmt.Sprint(k), fmt.Sprintf("%v %+v %#v %s %x %X %d %q", k, k, k, k, k, k, k, k), k.String(),
