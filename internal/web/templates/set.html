@@ -11,7 +11,7 @@
 {{template "csrf" $}}
 <p><button type="submit">Resume backups</button></p>
 </form>{{end}}
-<p>{{if isZero .Run.LastSuccessAt}}Snapshots on this box are counted at the next backup ({{else}}At the last backup: {{.Run.Snapshots}} snapshots, {{bytes .Run.SizeBytes}} on this box ({{end}}<code>{{.LocalRepo}}</code>).</p>
+<p>{{if isZero .Run.LastSuccessAt}}Snapshots on this box are counted at the next backup ({{else}}At the last backup: {{.Run.Snapshots}} snapshot{{if ne .Run.Snapshots 1}}s{{end}}, {{bytes .Run.SizeBytes}} on this box ({{end}}<code>{{.LocalRepo}}</code>).</p>
 {{if or (eq .Run.State "running") (eq .Run.State "waiting")}}<p>A backup of this set is running or about to start; this page shows when it ends.</p>
 {{else}}<form id="run-form" method="post" action="/sets/{{.ID}}/run">
 {{template "csrf" $}}
@@ -28,7 +28,8 @@
 <h3>{{.Partner}}</h3>
 <p>{{template "mirror" .Mirror}}{{if eq .Mirror.State "quota_full"}} <a href="/sets/{{$.Data.Set.ID}}/edit">Edit the set</a>{{end}}</p>
 {{- $last := $.Data.Set.Run.LastSuccessAt}}
-{{- if and (not (isZero $last)) (or (not .Mirror.NewestSnapshotMirrored) (.Mirror.NewestSnapshotMirroredAt.Before $last))}}
+{{- /* The latest backup is there once a round completed after it (a snapshot's own time is when its backup started, so it is always before LastSuccessAt). */}}
+{{- if and (not (isZero $last)) (or (not .Mirror.NewestSnapshotMirrored) (.Mirror.LastCompleteAt.Before $last))}}
 <p class="warning-text"><strong>Not there yet:</strong> your latest backup ({{template "time" $last}}) is not on {{.Partner}}'s box yet.</p>
 {{- end}}
 <p>Last checked: {{template "time" .Mirror.LastCompleteAt}}. Uses {{bytes .Mirror.RemoteUsedBytes}} on their box.</p>

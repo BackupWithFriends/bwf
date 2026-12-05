@@ -279,10 +279,18 @@ func (d *Daemon) myDataView(st *state.State, p state.Pairing, report *control.St
 		if reported[id] {
 			continue
 		}
-		v.Repositories = append(v.Repositories, localapi.RepoStatus{
+		rs := localapi.RepoStatus{
 			ID: id, Label: labels[id], Missing: true, RepoURL: setRepoURL(info.RepoURL, id),
 			QuotaBytes: tot.QuotaBytes, MaxFiles: tot.MaxFiles,
-		})
+		}
+		// The copy state too: a round may have copied the set after the
+		// report was made (M6 review: the friend page said "not there
+		// yet" next to a set page that said "up to date").
+		if b, ok := st.BackupSet(id); ok {
+			mv := d.mirrorView(*b, p.ID)
+			rs.Mirror = &mv
+		}
+		v.Repositories = append(v.Repositories, rs)
 	}
 	name := p.PartnerDisplayName
 	// The quota is fixed when pairing; a partner reporting another one is

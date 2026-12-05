@@ -50,7 +50,7 @@
 
 {{/* mirror: one destination's copy state. */}}
 {{define "mirror"}}<span class="mirror">{{mirrorWord .State}}</span>
-{{- if .NewestSnapshotMirrored}}; newest snapshot there: <code>{{short .NewestSnapshotMirrored}}</code>, copied {{template "time" .NewestSnapshotMirroredAt}}{{end}}
+{{- if .NewestSnapshotMirrored}}; newest snapshot there: <code>{{short .NewestSnapshotMirrored}}</code>, taken {{template "time" .NewestSnapshotMirroredAt}}{{end}}
 {{- if .FilesBehind}}; {{.FilesBehind}} files ({{ubytes .BytesBehind}}) still to copy{{end}}
 {{- if .RemoteDamaged}}; {{.RemoteDamaged}} damaged files on their box{{end}}
 {{- with .LastError}}<br><strong>Problem:</strong> {{plainError .}}{{end}}{{end}}

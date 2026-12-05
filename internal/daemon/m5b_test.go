@@ -845,6 +845,10 @@ func TestSetStatusAggregation(t *testing.T) {
 		mine[s1.ID].RepoURL != "rest:http://127.77.19.1:8431/sets/"+s1.ID+"/" || pa.MyData.MaxSets != 15 {
 		t.Fatalf("my data before the sets exist there: %+v", pa.MyData)
 	}
+	// A set not in the report yet still carries its copy state (M6 review).
+	if mine[s1.ID].Mirror == nil || mine[s2.ID].Mirror == nil {
+		t.Errorf("a set missing from the report has no copy state: %+v", pa.MyData)
+	}
 	for _, wn := range pa.Warnings {
 		if wn.Code == localapi.WarnNotInitialized && wn.Side == localapi.SideMyData {
 			t.Errorf("not_initialized with only sets going there: %+v", wn)

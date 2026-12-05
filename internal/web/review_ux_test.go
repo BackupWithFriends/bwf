@@ -199,6 +199,7 @@ func TestCopyStateAgrees(t *testing.T) {
 	e.api.editSet(func(s *localapi.Set) {
 		s.Run.LastSuccessAt = now.Add(-time.Minute)
 		s.Destinations[0].Mirror.NewestSnapshotMirroredAt = now.Add(-10 * time.Minute)
+		s.Destinations[0].Mirror.LastCompleteAt = now.Add(-5 * time.Minute)
 	})
 	b := e.browser()
 	e.login(b)
@@ -220,6 +221,19 @@ func TestCopyStateAgrees(t *testing.T) {
 	p = b.Get("/sets/" + setID)
 	if !strings.Contains(p.Body, "is not on") || strings.Contains(p.Body, "Last complete copy") {
 		t.Error("the set page does not say the latest backup is not on the friend's box yet")
+	}
+	// A round that completed after the backup: the latest backup is
+	// there, although its snapshot was taken before the backup ended.
+	e.api.editSet(func(s *localapi.Set) {
+		s.Run.LastSuccessAt = now.Add(-time.Minute)
+		s.Destinations[0].Mirror.NewestSnapshotMirroredAt = now.Add(-2 * time.Minute)
+		s.Destinations[0].Mirror.LastCompleteAt = now.Add(-30 * time.Second)
+	})
+	if p = b.Get("/sets/" + setID); strings.Contains(p.Body, "is not on") {
+		t.Error("the set page says a copied backup is not there yet")
+	}
+	if !strings.Contains(p.Body, ", taken ") {
+		t.Error("the snapshot's time is not labelled as when it was taken")
 	}
 }
 
