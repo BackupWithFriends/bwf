@@ -276,7 +276,7 @@ var postRoutes = []string{
 	"/logout", "/welcome/name", "/welcome/folders", "/welcome/folders/skip", "/welcome/finish",
 	"/invite", "/invites/" + inviteID + "/cancel", "/accept",
 	"/sets/new", "/sets/" + setID + "/edit", "/sets/" + setID + "/delete", "/sets/" + setID + "/run",
-	"/sets/" + setID + "/restore", "/restores/" + jobID + "/cancel",
+	"/sets/" + setID + "/resume", "/sets/" + setID + "/restore", "/restores/" + jobID + "/cancel",
 	"/recovery/sheet", "/recovery/challenge", "/recovery/confirm", "/recovery/import", "/recovery/adopt",
 	"/settings/box", "/settings/network", "/settings/forwarder", "/settings/alerts", "/settings/alerts/test",
 	"/settings/web", "/settings/password",

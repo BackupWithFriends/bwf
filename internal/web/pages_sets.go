@@ -435,6 +435,25 @@ func (s *Server) setRunPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 	s.redirect(w, r, "/sets/"+id)
 }
 
+// setResumePost turns a paused set's schedule on again (the same change as
+// unticking Paused on the edit form).
+func (s *Server) setResumePost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
+	id := r.PathValue("id")
+	if !validID(id) {
+		s.notFound(w, r)
+		return
+	}
+	ctx, cancel := apiCtx(r, apiDefault)
+	defer cancel()
+	paused := false
+	if _, err := s.api.UpdateSet(ctx, id, localapi.SetRequest{Paused: &paused}); err != nil {
+		s.apiError(w, r, c, err, "/sets/"+id)
+		return
+	}
+	s.flash(c, "Backups of this set run on their schedule again.")
+	s.redirect(w, r, "/sets/"+id)
+}
+
 type snapshotsData struct {
 	Set      localapi.Set
 	From     string // "local" or a pairing id

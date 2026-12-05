@@ -78,6 +78,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	h("GET /sets/{id}/delete", accessAdmin, s.setDeletePage)
 	h("POST /sets/{id}/delete", accessAdmin, s.setDeletePost)
 	h("POST /sets/{id}/run", accessAdmin, s.setRunPost)
+	h("POST /sets/{id}/resume", accessAdmin, s.setResumePost)
 	h("GET /sets/{id}/snapshots", accessAdmin, s.snapshotsPage)
 	h("GET /sets/{id}/restore", accessAdmin, s.restoreFormPage)
 	h("POST /sets/{id}/restore", accessAdmin, s.restorePost)

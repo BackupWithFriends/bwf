@@ -288,3 +288,30 @@ func TestAlertTestFeedback(t *testing.T) {
 		t.Errorf("no destination: %q", msg)
 	}
 }
+
+// A paused set (one brought back from a friend, say) says so on Home and
+// on its page, which offers to resume it with one button.
+func TestPausedSetResume(t *testing.T) {
+	e := newEnv(t, envOpts{})
+	e.api.editSet(func(s *localapi.Set) { s.Paused = true; s.Run.State = localapi.RunPaused })
+	b := e.browser()
+	e.login(b)
+	if p := b.Get("/"); !strings.Contains(p.Body, "this set is paused") {
+		t.Error("Home does not warn about a paused set")
+	}
+	p := b.Submit(b.Get("/recovery/remote-sets"), "adopt-form-"+setID, nil)
+	if msg, _ := p.ByID("flash"); !strings.Contains(msg, "Resume backups") {
+		t.Errorf("adopt flash %q", msg)
+	}
+	e.api.Calls()
+	p = b.Submit(p, "resume-form", nil)
+	var body string
+	for _, c := range e.api.Calls() {
+		if c.Method == "PUT" && c.Path == "/v1/sets/"+setID {
+			body = c.Body
+		}
+	}
+	if strings.TrimSpace(body) != `{"paused":false}` {
+		t.Errorf("resume sent %q", body)
+	}
+}

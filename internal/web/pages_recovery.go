@@ -407,6 +407,6 @@ func (s *Server) recoveryAdoptPost(w http.ResponseWriter, r *http.Request, c *re
 		s.apiError(w, r, c, err, "/recovery/remote-sets")
 		return
 	}
-	s.flash(c, "The set's definition was brought back. Check its folders before the next backup.")
+	s.flash(c, "The set's definition was brought back. It is paused so that you can check its folders first: check them below (Edit to change them), then press Resume backups.")
 	s.redirect(w, r, "/sets/"+set.ID)
 }

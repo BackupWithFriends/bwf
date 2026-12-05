@@ -6,7 +6,12 @@
 {{if not (isZero .Run.NextRunAt)}}Next: {{template "time" .Run.NextRunAt}}.{{end}}</p>
 {{with .Run.LastError}}<p class="problem-text"><strong>Problem:</strong> {{plainError .}}</p>{{end}}
 {{with .Run.Warning}}<p class="warning-text"><strong>Warning:</strong> {{.}}</p>{{end}}
-<p>{{.Run.Snapshots}} snapshots, {{bytes .Run.SizeBytes}} on this box (<code>{{.LocalRepo}}</code>).</p>
+{{if .Paused}}<p class="warning-text"><strong>Warning:</strong> this set is paused: no backups run until you resume it.</p>
+<form id="resume-form" method="post" action="/sets/{{.ID}}/resume">
+{{template "csrf" $}}
+<p><button type="submit">Resume backups</button></p>
+</form>{{end}}
+<p>{{if isZero .Run.LastSuccessAt}}Snapshots on this box are counted at the next backup ({{else}}At the last backup: {{.Run.Snapshots}} snapshots, {{bytes .Run.SizeBytes}} on this box ({{end}}<code>{{.LocalRepo}}</code>).</p>
 {{if or (eq .Run.State "running") (eq .Run.State "waiting")}}<p>A backup of this set is running or about to start; this page shows when it ends.</p>
 {{else}}<form id="run-form" method="post" action="/sets/{{.ID}}/run">
 {{template "csrf" $}}

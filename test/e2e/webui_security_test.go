@@ -39,6 +39,7 @@ func postRoutes() []struct {
 		{"/sets/" + fakeID + "/edit", url.Values{"label": {"Hacked"}}},
 		{"/sets/" + fakeID + "/delete", nil},
 		{"/sets/" + fakeID + "/run", nil},
+		{"/sets/" + fakeID + "/resume", nil},
 		{"/sets/" + fakeID + "/restore", url.Values{"from": {"local"}, "snapshot": {"latest"}, "target": {"/tmp/hacked"}}},
 		{"/restores/" + fakeID + "/cancel", nil},
 		{"/recovery/sheet", url.Values{"password": {webTestPassword}}},
