@@ -26,7 +26,24 @@
 //     snapshots/, at most Uploads at a time. Each file is hashed before
 //     it is sent: a file whose SHA-256 does not match its name is local
 //     corruption and is skipped (reported, never sent); a file that has
-//     vanished since the listing is skipped silently.
+//     vanished since the listing is skipped silently;
+//  5. spot-checks the friend's copy: it downloads the newest snapshot
+//     there and a few other small objects (and, when asked, one data
+//     pack) chosen at random among those the friend claims to hold, and
+//     checks each one's SHA-256 against its name. The listing is the
+//     friend's word; this is how the owner notices a friend that lists
+//     files it does not hold, or holds damaged. Objects found damaged by
+//     an earlier round (Config.KnownDamaged) are checked again every
+//     round, so damage found once by a random pick stays reported.
+//
+// A friend whose copy holds a file with another size than here, or one
+// that fails the spot-check, is reported in Result.RemoteDamaged; such a
+// round is not complete. Such a file cannot be replaced (an upload over an
+// existing object is refused) until deletion exists.
+//
+// Every request has a deadline (Config.Timeouts): a friend that stops
+// answering, or answers a byte at a time, ends the round with an error
+// instead of holding it (and the set's shared lock) for ever.
 //
 // Stage barrier: a stage starts only when every file of the earlier
 // stages is on the friend, or was skipped as local damage or as vanished.
@@ -51,6 +68,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math/rand/v2"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -75,8 +93,57 @@ const DefaultUploads = 2
 const maxConfigSize = 64 << 10
 
 // maxListing bounds one remote listing's body: about 100 bytes per
-// object, so this allows millions of objects.
+// object, so this allows millions of objects. The listing is read as a
+// stream and only names that exist locally are kept, so memory does not
+// grow with it; Timeouts.List bounds the time.
 const maxListing = 512 << 20
+
+// maxListingEntry bounds one entry of a listing ({"name":..., "size":...}
+// is about 100 bytes): a longer one ends the listing with an error, so a
+// friend cannot make the JSON decoder buffer one huge value.
+const maxListingEntry = 4 << 10
+
+// Timeouts bound each request of a round (contracts §19.10.1).
+type Timeouts struct {
+	// Request bounds a small request: the config, creating the set, HEAD,
+	// and the answer to an upload. Default 2 minutes.
+	Request time.Duration
+	// List bounds one listing, body included. Default 15 minutes.
+	List time.Duration
+	// MinRate is the slowest transfer accepted for an upload or a
+	// spot-check download, in bytes per second: such a request may take
+	// Request plus size/MinRate. Default 16 KiB/s.
+	MinRate int64
+}
+
+// Default timeouts.
+const (
+	DefaultRequestTimeout = 2 * time.Minute
+	DefaultListTimeout    = 15 * time.Minute
+	DefaultMinRate        = 16 << 10
+)
+
+func (t Timeouts) withDefaults() Timeouts {
+	if t.Request <= 0 {
+		t.Request = DefaultRequestTimeout
+	}
+	if t.List <= 0 {
+		t.List = DefaultListTimeout
+	}
+	if t.MinRate <= 0 {
+		t.MinRate = DefaultMinRate
+	}
+	return t
+}
+
+// transfer is the deadline of a request that moves size bytes.
+func (t Timeouts) transfer(size int64) time.Duration {
+	return t.Request + time.Duration(float64(size)/float64(t.MinRate)*float64(time.Second))
+}
+
+// DefaultSpotChecks is how many small objects (index, keys, snapshots)
+// besides the newest snapshot a round downloads and checks.
+const DefaultSpotChecks = 2
 
 // mimeV2 is the REST protocol's version 2 listing (names and sizes).
 const mimeV2 = "application/vnd.x.restic.rest.v2"
@@ -140,6 +207,25 @@ type Config struct {
 	// Progress, if set, is called with the objects still to upload after
 	// the listings and after each upload.
 	Progress func(filesBehind int, bytesBehind int64)
+	// Timeouts bound each request; zero fields take the defaults.
+	Timeouts Timeouts
+	// KnownDamaged are objects ("index/ab12...") that earlier rounds
+	// found damaged on the friend (Result.RemoteDamaged). Each is checked
+	// again in this round, besides the random picks, so damage found once
+	// stays reported until the friend serves the object intact (or it is
+	// uploaded again because the friend no longer lists it).
+	KnownDamaged []string
+	// SpotChecks is how many small objects the friend claims to hold are
+	// downloaded and checked besides the newest snapshot; 0 means
+	// DefaultSpotChecks, a negative number none (the newest snapshot is
+	// always checked).
+	SpotChecks int
+	// SpotCheckData adds one data pack, chosen at random, to the
+	// spot-check (packs are large: the caller asks for it now and then).
+	SpotCheckData bool
+	// afterList, if set (tests), is called after each local directory
+	// type is listed, with its name.
+	afterList func(typ string)
 	// beforeRead, if set (tests), is called before a listed file is read.
 	beforeRead func(rel string)
 	// afterUpload, if set (tests), is called after each successful upload.
@@ -164,10 +250,15 @@ type Result struct {
 	Corrupt []string
 	// Vanished counts listed files gone when they were read.
 	Vanished int
-	// RemoteDamaged lists objects the friend holds with a size other than
-	// the local one: its copy is damaged and cannot be replaced (an upload
-	// over an existing object is refused) until deletion exists.
+	// RemoteDamaged lists objects the friend holds damaged: with a size
+	// other than the local one, or (spot-check) with content that does
+	// not match the name, or not at all although it lists them. Its copy
+	// cannot be replaced (an upload over an existing object is refused)
+	// until deletion exists.
 	RemoteDamaged []string
+	// SpotChecked lists the objects the spot-check downloaded and found
+	// intact.
+	SpotChecked []string
 	// FilesBehind and BytesBehind are the local objects still not on the
 	// friend at the end (corrupt ones excluded: they are never sent).
 	FilesBehind int
@@ -178,7 +269,8 @@ type Result struct {
 	NewestSnapshot   string
 	NewestSnapshotAt time.Time
 	// Complete: the round ended without an error and the friend holds
-	// every local object (nothing behind, nothing corrupt).
+	// every local object intact (nothing behind, nothing corrupt here,
+	// nothing damaged there).
 	Complete bool
 	// Present are the object names confirmed on the friend: pass them as
 	// Config.Known to the next round.
@@ -202,6 +294,10 @@ func Round(ctx context.Context, cfg Config) (Result, error) {
 	if m.cfg.Uploads <= 0 {
 		m.cfg.Uploads = DefaultUploads
 	}
+	m.cfg.Timeouts = m.cfg.Timeouts.withDefaults()
+	if m.cfg.SpotChecks == 0 {
+		m.cfg.SpotChecks = DefaultSpotChecks
+	}
 	err := m.run(ctx)
 	m.finish(err)
 	return m.res, err
@@ -214,8 +310,9 @@ type round struct {
 	config []byte
 	remote map[string]map[string]int64 // type -> name -> size
 
-	mu      sync.Mutex
-	pending map[string]object // still to upload, by name
+	mu       sync.Mutex
+	pending  map[string]object // still to upload, by name
+	uploaded map[string]bool   // uploaded in this round
 }
 
 func (m *round) run(ctx context.Context) error {
@@ -234,7 +331,7 @@ func (m *round) run(ctx context.Context) error {
 		m.remote[typ] = l
 	}
 	// What the friend lacks, and what it holds with the wrong size.
-	m.pending = map[string]object{}
+	m.pending, m.uploaded = map[string]object{}, map[string]bool{}
 	for _, typ := range copyOrder {
 		for _, o := range m.local[typ] {
 			size, ok := m.remote[typ][o.name]
@@ -255,7 +352,7 @@ func (m *round) run(ctx context.Context) error {
 			return err
 		}
 	}
-	return nil
+	return m.spotCheck(ctx)
 }
 
 // listLocal lists the local repository in the contract's order.
@@ -296,6 +393,9 @@ func (m *round) listLocal() error {
 		for _, o := range objs {
 			m.res.Listed++
 			m.res.ListedBytes += o.size
+		}
+		if m.cfg.afterList != nil {
+			m.cfg.afterList(typ)
 		}
 	}
 	cfg, err := os.ReadFile(filepath.Join(m.cfg.LocalDir, "config"))
@@ -407,6 +507,8 @@ func (m *round) ensureRemote(ctx context.Context) error {
 
 // getConfig reads the friend's config: its bytes and the HTTP status.
 func (m *round) getConfig(ctx context.Context) ([]byte, int, error) {
+	ctx, cancel := context.WithTimeout(ctx, m.cfg.Timeouts.Request)
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.cfg.RemoteURL+"/config", nil)
 	if err != nil {
 		return nil, 0, err
@@ -428,9 +530,18 @@ func (m *round) getConfig(ctx context.Context) ([]byte, int, error) {
 }
 
 // listRemote lists one object type on the friend: names and sizes of the
-// restic objects (anything else, such as rest-server's temporary files,
-// is ignored). A missing directory is an empty list.
+// restic objects it holds that also exist locally (only those matter: a
+// round uploads what the friend lacks and checks what it holds). The
+// listing is decoded as a stream, so memory does not grow with what the
+// friend sends; the add-only copy can hold many more objects than the
+// pruned local repository. A missing directory is an empty list.
 func (m *round) listRemote(ctx context.Context, typ string) (map[string]int64, error) {
+	ctx, cancel := context.WithTimeout(ctx, m.cfg.Timeouts.List)
+	defer cancel()
+	local := make(map[string]bool, len(m.local[typ]))
+	for _, o := range m.local[typ] {
+		local[o.name] = true
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.cfg.RemoteURL+"/"+typ+"/", nil)
 	if err != nil {
 		return nil, err
@@ -450,21 +561,75 @@ func (m *round) listRemote(ctx context.Context, typ string) (map[string]int64, e
 		io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		return nil, &HTTPError{Op: "list " + typ, Status: resp.StatusCode}
 	}
-	var entries []struct {
-		Name string `json:"name"`
-		Size int64  `json:"size"`
+	bad := func(err error) error {
+		if ctx.Err() != nil {
+			err = fmt.Errorf("the friend did not send it within %s", m.cfg.Timeouts.List)
+		}
+		return fmt.Errorf("list %s: unexpected answer from the friend: %w", typ, err)
 	}
-	dec := json.NewDecoder(io.LimitReader(resp.Body, maxListing))
-	if err := dec.Decode(&entries); err != nil {
-		return nil, fmt.Errorf("list %s: unexpected answer from the friend: %w", typ, err)
+	dec := json.NewDecoder(&entryGuard{r: io.LimitReader(resp.Body, maxListing)})
+	if tok, err := dec.Token(); err != nil {
+		return nil, bad(err)
+	} else if d, ok := tok.(json.Delim); !ok || d != '[' {
+		return nil, bad(errors.New("not a list"))
 	}
-	out := make(map[string]int64, len(entries))
-	for _, e := range entries {
-		if ValidObjectName(e.Name) {
+	out := map[string]int64{}
+	for dec.More() {
+		var e struct {
+			Name string `json:"name"`
+			Size int64  `json:"size"`
+		}
+		if err := dec.Decode(&e); err != nil {
+			return nil, bad(err)
+		}
+		if local[e.Name] {
 			out[e.Name] = e.Size
 		}
 	}
+	if _, err := dec.Token(); err != nil {
+		return nil, bad(err)
+	}
 	return out, nil
+}
+
+// errListingEntry: an entry of a listing is longer than maxListingEntry.
+var errListingEntry = errors.New("a listing entry is too long")
+
+// entryGuard passes a listing through and fails once more than
+// maxListingEntry bytes follow the last '{', '}' or '[' outside a JSON
+// string: a real entry is about 100 bytes, and the guard keeps the JSON
+// decoder from buffering a huge value (a string of gigabytes).
+type entryGuard struct {
+	r        io.Reader
+	since    int
+	inString bool
+	escaped  bool
+	err      error // sticky: once tripped, every later read fails
+}
+
+func (g *entryGuard) Read(p []byte) (int, error) {
+	if g.err != nil {
+		return 0, g.err
+	}
+	n, err := g.r.Read(p)
+	for i, c := range p[:n] {
+		g.since++
+		switch {
+		case g.escaped:
+			g.escaped = false
+		case g.inString && c == '\\':
+			g.escaped = true
+		case c == '"':
+			g.inString = !g.inString
+		case !g.inString && (c == '{' || c == '}' || c == '['):
+			g.since = 0
+		}
+		if g.since > maxListingEntry {
+			g.err = errListingEntry
+			return i, g.err
+		}
+	}
+	return n, err
 }
 
 // copyStage uploads the missing objects of one type, at most Uploads at
@@ -551,6 +716,7 @@ func (m *round) copyOne(ctx context.Context, o object) error {
 	switch status {
 	case http.StatusOK:
 		m.done(o, func(r *Result) {
+			m.uploaded[o.name] = true
 			r.Uploaded++
 			r.UploadedBytes += size
 			if m.cfg.Known[o.name] {
@@ -643,18 +809,116 @@ func (m *round) finish(err error) {
 			r.BytesBehind += o.size
 		}
 	}
+	r.NewestSnapshot, r.NewestSnapshotAt = "", time.Time{}
+	if o, ok := m.newestThere(); ok {
+		r.NewestSnapshot, r.NewestSnapshotAt = o.name, o.mtime
+	}
+	r.Complete = err == nil && r.FilesBehind == 0 && len(r.Corrupt) == 0 && len(r.RemoteDamaged) == 0
+}
+
+// newestThere is the newest local snapshot (by file time) that the friend
+// holds and that was not found damaged there (in this round or, until a
+// check in this round finds it intact, an earlier one).
+func (m *round) newestThere() (object, bool) {
+	var best object
+	found := false
 	for _, o := range m.local["snapshots"] {
-		if r.Present[o.name] && o.mtime.After(r.NewestSnapshotAt) {
-			r.NewestSnapshot, r.NewestSnapshotAt = o.name, o.mtime
+		damaged := slices.Contains(m.res.RemoteDamaged, o.rel) ||
+			(slices.Contains(m.cfg.KnownDamaged, o.rel) && !slices.Contains(m.res.SpotChecked, o.rel))
+		if m.res.Present[o.name] && !damaged && (!found || o.mtime.After(best.mtime)) {
+			best, found = o, true
 		}
 	}
-	r.Complete = err == nil && r.FilesBehind == 0 && len(r.Corrupt) == 0
+	return best, found
+}
+
+// spotCheck downloads the newest snapshot on the friend and a few other
+// objects it claims to hold, chosen at random among those not uploaded in
+// this round, and checks their content against their names (see the
+// package comment). A mismatch, or a listed object the friend does not
+// serve (404), is damage there; any other failure ends the round.
+func (m *round) spotCheck(ctx context.Context) error {
+	var picks []object
+	newest, ok := m.newestThere()
+	if ok {
+		picks = append(picks, newest)
+	}
+	var small, packs []object
+	for _, typ := range copyOrder {
+		for _, o := range m.local[typ] {
+			if !m.res.Present[o.name] || m.uploaded[o.name] || slices.Contains(m.res.RemoteDamaged, o.rel) || (ok && o.name == newest.name) {
+				continue
+			}
+			if slices.Contains(m.cfg.KnownDamaged, o.rel) {
+				picks = append(picks, o) // found damaged before: check again
+				continue
+			}
+			if typ == "data" {
+				packs = append(packs, o)
+			} else {
+				small = append(small, o)
+			}
+		}
+	}
+	rand.Shuffle(len(small), func(i, j int) { small[i], small[j] = small[j], small[i] })
+	picks = append(picks, small[:max(0, min(m.cfg.SpotChecks, len(small)))]...)
+	if m.cfg.SpotCheckData && len(packs) > 0 {
+		picks = append(picks, packs[rand.IntN(len(packs))])
+	}
+	for _, o := range picks {
+		intact, err := m.fetchMatches(ctx, o)
+		if err != nil {
+			return err
+		}
+		m.mu.Lock()
+		if intact {
+			m.res.SpotChecked = append(m.res.SpotChecked, o.rel)
+		} else {
+			m.res.RemoteDamaged = append(m.res.RemoteDamaged, o.rel)
+		}
+		m.mu.Unlock()
+	}
+	return nil
+}
+
+// fetchMatches downloads object o from the friend and reports whether its
+// SHA-256 is its name; a 404 (listed, but not served) is false.
+func (m *round) fetchMatches(ctx context.Context, o object) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, m.cfg.Timeouts.transfer(o.size))
+	defer cancel()
+	op := "spot-check " + o.rel
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.cfg.RemoteURL+"/"+o.typ+"/"+o.name, nil)
+	if err != nil {
+		return false, err
+	}
+	resp, err := m.cfg.Client.Do(req)
+	if err != nil {
+		return false, transportError(op, err)
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotFound:
+		io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		return false, nil
+	default:
+		io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		return false, &HTTPError{Op: op, Status: resp.StatusCode}
+	}
+	h := sha256.New()
+	// One byte more than the local size: a longer body is damage too.
+	if _, err := io.Copy(h, io.LimitReader(resp.Body, o.size+1)); err != nil {
+		return false, transportError(op, err)
+	}
+	return hex.EncodeToString(h.Sum(nil)) == o.name, nil
 }
 
 // do sends one request with an optional body of the given length, reads
 // and discards the answer, and returns its status. For HEAD, length (if
 // not nil) receives the Content-Length.
 func (m *round) do(ctx context.Context, method, url string, body io.Reader, size int64, length *int64) (int, error) {
+	ctx, cancel := context.WithTimeout(ctx, m.cfg.Timeouts.transfer(size))
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, method, url, body)
 	if err != nil {
 		return 0, err
@@ -666,12 +930,15 @@ func (m *round) do(ctx context.Context, method, url string, body io.Reader, size
 			req.Body = http.NoBody
 		}
 	}
+	op := strings.ToLower(method) + " " + strings.TrimPrefix(url, m.cfg.RemoteURL)
 	resp, err := m.cfg.Client.Do(req)
 	if err != nil {
-		return 0, transportError(strings.ToLower(method)+" "+strings.TrimPrefix(url, m.cfg.RemoteURL), err)
+		return 0, transportError(op, err)
 	}
 	defer resp.Body.Close()
-	io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	if _, err := io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10)); err != nil {
+		return 0, transportError(op, err)
+	}
 	if length != nil {
 		*length = resp.ContentLength
 	}
@@ -680,6 +947,9 @@ func (m *round) do(ctx context.Context, method, url string, body io.Reader, size
 
 // transportError wraps a failed request (no answer from the friend).
 func transportError(op string, err error) error {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("%s: the friend did not answer in time: %w", op, err)
+	}
 	return fmt.Errorf("%s: %w", op, err)
 }
 

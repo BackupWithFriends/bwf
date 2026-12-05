@@ -42,6 +42,8 @@ type friend struct {
 	// hook, if set, sees every request before it is served; returning
 	// false answers it with status (no serve).
 	hook func(r *http.Request) (serve bool, status int)
+	// raw, if set, may answer a request itself (returning true).
+	raw func(w http.ResponseWriter, r *http.Request) bool
 }
 
 func newFriend(t *testing.T, quota uint64) *friend {
@@ -58,8 +60,11 @@ func newFriend(t *testing.T, quota uint64) *friend {
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.reqs = append(f.reqs, r.Method+" "+r.URL.Path)
-		hook := f.hook
+		hook, raw := f.hook, f.raw
 		f.mu.Unlock()
+		if raw != nil && raw(w, r) {
+			return
+		}
 		if hook != nil {
 			if serve, status := hook(r); !serve {
 				w.WriteHeader(status)
