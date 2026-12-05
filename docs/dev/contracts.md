@@ -5205,7 +5205,10 @@ mirror running and with the `bwf-label:` tag in the snapshots.
   a terminal (measured with 0.18.0 for `init`, `backup`, `snapshots`,
   `check`, `forget --prune` and `restore` on a local repository and over
   `rest:`; no older version could be tested, §19.9.1). Never in argv, the
-  environment or a file. The child's
+  environment or a file. (`--key-hint <id>`, passed for reads from a
+  friend since the S2 review, names a key file: its 64-hex name under
+  `keys/`, which the friend stores and sees anyway; it is not a secret.)
+  The child's
   environment is built from scratch (`PATH`, `HOME`, `TMPDIR`,
   `RESTIC_CACHE_DIR=<data>/cache/restic`); no `RESTIC_*` variable of
   bwfd's own environment is passed on. No command that reads anything

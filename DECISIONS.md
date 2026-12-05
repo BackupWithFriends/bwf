@@ -461,6 +461,7 @@ A review of slice 2 (code reading, real restic 0.18.0 and mutation testing) made
 - **23 (major) Test added: a friend restore reading the local repository.** `TestS2RealResticReview` forgets and prunes a snapshot locally and restores it from the friend; it also restores from a damaged friend copy and expects failure.
 - **24 (minor) Test added: friend reads without `--no-lock`.** `TestS2RealResticReview` makes the friend copy's `locks/` unwritable during a friend restore.
 - **25 (minor) Test added: the local listing order.** `TestRoundListOrderDuringBackup` adds packs, an index and a snapshot between the listings of two types (a test hook) and checks that nothing is sent whose packs the friend lacks.
+- **E2E test adjusted:** `TestBackupSecrets` refused any `--key-hint` as if it carried a password. It names a key file (the 64-hex name under `keys/`, which the friend stores anyway); the test now requires a key id after it and still fails on `--password*`, `-p`, `--key-hint=` and any secret in argv or the environment. §19.9 says so.
 
 #### Test approach
 

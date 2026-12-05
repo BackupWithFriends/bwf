@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -66,9 +67,15 @@ func (s *procSampler) look(p procInfo, secrets map[string]string) {
 			s.problems = append(s.problems, "restic "+itoa(p.PID)+" has "+strings.SplitN(e, "=", 2)[0]+" in its environment (§19.9: built from scratch)")
 		}
 	}
-	for _, a := range p.Argv {
-		if strings.HasPrefix(a, "--password") || a == "-p" || a == "--key-hint" {
+	for i, a := range p.Argv {
+		if strings.HasPrefix(a, "--password") || a == "-p" || strings.HasPrefix(a, "--key-hint=") {
 			s.problems = append(s.problems, "restic is given "+a+": the password must come on stdin (§19.9)")
+		}
+		// --key-hint names a key file of the repository (its 64-hex
+		// name under keys/, which the storing friend sees anyway), never
+		// a password (§19.12 as built).
+		if a == "--key-hint" && (i+1 >= len(p.Argv) || !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(p.Argv[i+1])) {
+			s.problems = append(s.problems, "restic is given --key-hint without a key id: the password must come on stdin (§19.9)")
 		}
 	}
 	// Standard input must be a pipe (or /dev/null once consumed), never a
