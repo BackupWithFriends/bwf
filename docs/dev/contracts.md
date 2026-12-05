@@ -4912,9 +4912,14 @@ so it cannot contain `/`, `.` or anything else that leaves `sets/`.
    area is added (bwfd start, before anything is served), and `sets/`
    too when nothing is left in it. It comes from a restic init whose
    config upload then failed (say `507`), or from a creation cut off by a
-   crash; deleting it loses nothing and gives its slot back. While bwfd
-   runs such a set keeps its slot. `Service.RemoveDirIfEmpty` likewise
-   deletes an area that holds no file, only empty directories.
+   crash (the temporary files of interrupted uploads under `sets/` are
+   deleted first, so a set whose only file was one is empty); deleting
+   it loses nothing and gives its slot back. While bwfd runs such a set
+   keeps its slot. `Service.RemoveDirIfEmpty` likewise deletes an area
+   that holds no file, only empty directories. This is the storing box
+   tidying directories bwf itself made; no partner request deletes
+   anything, so append-only (plan §15.5) is untouched. **For the owner**
+   (an addition beyond the review's fix).
 
 Every other path goes to the default handler as in M4; it never sees a
 `/sets` path. The policy (append-only, quota) is per area: `SetAppendOnly`
@@ -4935,10 +4940,11 @@ The cap **includes** `default`: a status report lists `default` plus at
 most 15 sets, which is `control.MaxRepositories`, the most an M5 or later
 client accepts. `state.MaxSetsPerPartner` (the owning box's limit per
 friend, §19.3.2) is the same 15. Sets are counted by their directories:
-at `Add`, the valid set directories under `sets/` are registered (sorted;
+at `Add`, the valid set directories under `sets/` that hold at least one
+file are registered (sorted; empty ones are removed, §19.5.2 step 4;
 any beyond 15, which only a hand edit can make, are logged at Warn and
 not served); entries with invalid names are ignored and logged once. A
-set never stops counting while its directory exists, also after its
+set that holds a file never stops counting while its directory exists, also after its
 owner deleted the definition or removed that friend as a destination
 (storage is append-only until S3).
 

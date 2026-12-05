@@ -151,6 +151,15 @@ func newRepo(ctx context.Context, id, dir string, partner netip.Addr, p Policy, 
 		return nil, fmt.Errorf("storage: create the repository directory: %w", err)
 	}
 	log := logger.With("partner_id", id)
+	// Temporary files of uploads cut off by an earlier stop go first, so
+	// that a set whose only file was such a temporary file (a creation
+	// cut off by a crash) counts as empty in findSets. (The walk below
+	// removes the rest of the area's.)
+	if _, err := os.Stat(filepath.Join(dir, SetsDir)); err == nil {
+		if _, _, err := scan(ctx, filepath.Join(dir, SetsDir), true); err != nil {
+			return nil, fmt.Errorf("storage: remove interrupted uploads: %w", err)
+		}
+	}
 	setIDs, err := findSets(dir, log)
 	if err != nil {
 		return nil, fmt.Errorf("storage: list the backup sets: %w", err)

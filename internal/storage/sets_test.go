@@ -570,10 +570,20 @@ func TestEmptySetRemovedAtStart(t *testing.T) {
 	if w := do(t, s, addrA, "POST", "/sets/"+sid(2)+"/config", []byte("cfg"), 0); w.Code != 200 {
 		t.Fatalf("config: %d", w.Code)
 	}
+	// A creation cut off by a crash: only the config's temporary file.
+	if err := os.MkdirAll(filepath.Join(area, SetsDir, sid(5)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(area, SetsDir, sid(5), "config"+uploadTempMarker+"123"), []byte("cf"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	s.Remove(idA)
 	r := mustAdd(t, s, idA, addrA, Policy{AppendOnly: true, QuotaBytes: 1 << 24})
 	if ids := r.SetIDs(); !slices.Equal(ids, []string{sid(2)}) {
 		t.Fatalf("sets after a restart %v, want only the one with a config", ids)
+	}
+	if _, err := os.Stat(filepath.Join(area, SetsDir, sid(5))); err == nil {
+		t.Fatal("a set holding only an interrupted upload was kept")
 	}
 	if _, err := os.Stat(filepath.Join(area, SetsDir, sid(1))); err == nil {
 		t.Fatal("the empty set directory was kept")

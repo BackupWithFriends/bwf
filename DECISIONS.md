@@ -388,6 +388,7 @@ A review of slice 1 (code, mutation testing, real restic 0.18.0) made 14 finding
 - A set whose init succeeded but whose config upload then failed keeps its slot until the storing box restarts (empty set directories are removed at start only).
 - A wrong key word that matches the final check words (1 in 65536) is accepted by `ParseSheet`; restic then refuses the derived password. Slice 2's import must report that clearly.
 - The atomicity of the migration backup under a crash is argued, not tested (no crash injection in the state tests).
+- `internal/daemon` tests bind fixed `127.77.0.x:8431` forwarders, so two runs of that package on one host at the same moment can still collide (the e2e fix of finding 14 does not cover them). `test/e2e/pairing_test.go` still compares a URL string with `127.0.0.1:8431`; it sends no traffic there.
 
 #### Items for the owner to confirm
 
@@ -398,3 +399,4 @@ A review of slice 1 (code, mutation testing, real restic 0.18.0) made 14 finding
 - Scrub reports corruption only; self-healing quarantine needs approval because it changes plan §15.5 (contracts §19.17 item 15).
 - Recovery onto a new box depends on M7's "replace device" (contracts §19.12).
 - Provisional values: retention 7/4/12/3, the daily slot 01:00–04:59 with 30 min jitter, restic 0.16.0 as the minimum, the scrub rate and interval.
+- The storing box removes a partner's set directory that holds no file when it starts (item 17), so such a set gives its slot back. This goes beyond the review's fix; it deletes only empty directories bwf made, never a partner's file, and no partner request can delete anything (plan §15.5 unchanged). The e2e `TestSetsCap` now uploads a config to each set, as restic init does, so its 15 sets survive the restart.
