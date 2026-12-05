@@ -4274,7 +4274,7 @@ to it rather than rewrite it.
 | Slice | Builds | Sections |
 |---|---|---|
 | **S1** (precise) | household key and recovery sheet; backup set definitions (state, local API, CLI); state schema v3; multi-set storage on the storing box; control status and alerts over every repository; the label privacy harness | §19.1 to §19.8, §19.14 to §19.16 |
-| S2 (API shapes and invariants) | restic runner, mirror engine, scrub, restore and household recovery | §19.9 to §19.12 |
+| **S2** (precise, built) | restic runner, mirror engine, scrub, restore and household recovery | §19.9 to §19.12, §19.14 |
 | S3 (reserved) | delayed deletion, hold, freeze | §19.13 |
 
 **Out of scope for all of M5b:** devices and the bwf app (and the box's
@@ -4296,7 +4296,20 @@ tests: `test/e2e/sets_*`.
 `internal/daemon` may import it. `cmd/bwf` does not import it in S1: the
 CLI only shows the words the daemon returns and sends typed words back.
 (S2's offline `bwf recovery password`, §19.12, adds `internal/household`
-to `cmd/bwf`'s row.)
+to `cmd/bwf`'s row, with what it imports: `internal/state`, and through it
+`internal/pairing`, `internal/tunnel` and `internal/echo`; `TestCLIImports`
+lists exactly these.)
+
+**Import rules, S2:**
+
+| Package | May import (internal) |
+|---|---|
+| `internal/restic` (new: runs the restic binary) | `internal/state` (for `SecretString`) |
+| `internal/mirror` (new: one mirror round) | none |
+| `internal/scrub` (new: one scrub pass, the rate limiter) | none |
+
+`internal/daemon` imports all three. Nothing imports restic's Go code:
+restic is an external program.
 
 ### 19.1 Names and identifiers
 
@@ -5177,21 +5190,22 @@ tunnel connection, dialed or accepted (hook on A), any file under B's data direc
 answers (`status`, `partner`, `events`, `alerts`). S2 repeats it with the
 mirror running and with the `bwf-label:` tag in the snapshots.
 
-### 19.9 restic runner [S2: contract only]
+### 19.9 restic runner [S2]
 
 - **Finding restic** (runtime dependency, recorded in `DECISIONS.md` by
   S2; the M8 image bundles it): `bwfd --restic PATH`, else `BWF_RESTIC`,
   else `restic` on `PATH`. At start bwfd runs `restic version`; a missing
-  binary, or one older than **0.16.0** (provisional minimum, S2 to verify against
-  that version; only 0.18.0 is tested so far), is not fatal: box-run sets show the reason in `run.error`, a
+  binary, or one older than **0.18.0** (the minimum; S2 could verify no
+  older version, §19.9.1), is not fatal: box-run sets show the reason in `run.last_error`, a
   box-level warning appears in status, an event of kind `restic` is
   recorded and the log says so at Warn. Mirroring, scrub and storage need
   no restic.
 - **Password:** written to the child's **standard input** (the password
   and `\n`, then stdin is closed). restic reads it there when stdin is not
   a terminal (measured with 0.18.0 for `init`, `backup`, `snapshots`,
-  `check`, `forget --prune` and `restore` on a local repository; over
-  `rest:` and with older versions: S2 to verify). Never in argv, the environment or a file. The child's
+  `check`, `forget --prune` and `restore` on a local repository and over
+  `rest:`; no older version could be tested, §19.9.1). Never in argv, the
+  environment or a file. The child's
   environment is built from scratch (`PATH`, `HOME`, `TMPDIR`,
   `RESTIC_CACHE_DIR=<data>/cache/restic`); no `RESTIC_*` variable of
   bwfd's own environment is passed on. No command that reads anything
@@ -5209,7 +5223,9 @@ mirror running and with the `bwf-label:` tag in the snapshots.
 - **Schedule:** slots at `at` local time plus whole multiples of the
   interval within a day (intervals that divide 24 h), or every
   `interval/24h`-th day counted from `created_at`'s date (2..7 days); each
-  run starts at its slot plus a uniform random delay in `[0, jitter)`. A
+  run starts at its slot plus a delay in `[0, jitter)` (S2: derived from
+  SHA-256 of the set id and the slot, so it is spread like a random one
+  but `run.next_run_at` does not move when bwfd restarts). A
   box that was off runs once at start if the last success is older than
   the interval (no burst of missed slots). Paused sets do not run. At most
   one restic process per set, and one backup at a time per box.
@@ -5235,11 +5251,72 @@ type SetRun struct {
 ```
 
   Endpoints: `POST /v1/sets/{ref}/run` (start a backup now; `409` while
-  one runs). New alert `backup_old` per set (no partner): no local
+  one runs); CLI `bwf set run SET`. New alert `backup_old` per set (no partner): no local
   success for `snapshot_max_age_s`; S2 adds a per-set health record to v3
   for it, bounded by `MaxSets`.
 
-### 19.10 Mirror engine [S2: contract only]
+#### 19.9.1 As built (S2)
+
+- **Minimum restic is 0.18.0**, not 0.16.0: 0.18.0 is the only version
+  verified (password on stdin for `init`, `backup`, `snapshots`, `check`,
+  `forget --prune`, `restore`, over the local backend **and over `rest:`**
+  through bwf's own storage service; `--no-lock` reads; exit codes 3, 10,
+  11, 12). An older version could not be obtained to test here, and the
+  runner relies on `--json` exit_error messages and the exit codes of
+  0.17+. `restic.MinVersion` holds it; lowering it needs those tests
+  re-run against the older binary. **For the owner** (§19.17 item 19).
+- Finding restic: `daemon.Config.ResticPath` (`bwfd --restic`), else
+  `BWF_RESTIC`, else `restic` on `PATH`, read by the daemon at start and
+  again (at most every 10 s) when a run is asked for while it is
+  unavailable. `Status.Restic` = `{available, path, version, source
+  ("flag"|"env"|"path"), error}`; with backup sets and no usable restic,
+  `Status.Warnings` (new, box-wide, never null) holds
+  `restic_unavailable`. Each set then shows `run.state` "unavailable"
+  with the reason in `run.last_error`, `POST .../run` answers `409` with
+  the reason, the log has a Warn and an event of kind `restic` is
+  recorded (again when it changes).
+- Before every backup: `<data>/sets` is created 0700, the repository is
+  initialised if it has no `config`, and a plain `restic unlock` removes
+  stale locks (a restic killed mid-run leaves an exclusive lock that
+  makes every later command exit 11; plain `unlock` removes only stale
+  ones). On shutdown restic gets SIGINT, then SIGKILL after 10 s.
+- The data directory is excluded with restic's pattern metacharacters
+  escaped (`--exclude=<data dir>`); the set's own excludes follow.
+- Run status `sets[].run` in state v3 (all optional, a slice 1 file loads
+  unchanged): `last_run_at`, `last_success_at`, `last_error` (at most
+  2000 bytes), `snapshots`, `size_bytes` (files under the repository),
+  `last_prune_at`, `last_check_at`, `last_read_check_at`,
+  `local_corrupt`, `local_corrupt_at`, `mirrors` (§19.10.1),
+  `active_alerts` (the set's own alerts, also listed by `GET /v1/alerts`
+  with `partner_id` and `partner` ""). `Set.Run` adds to the §19.9
+  fields: `warning` (exit 3), `operation` ("backup", "forget", "check"),
+  `last_prune_at`, `last_check_at`, `last_read_check_at`,
+  `local_corrupt`. `Set.Warnings` (never null) holds
+  `restic_unavailable`, `backup_old`, `local_corrupt`,
+  `set_limit_reached` and the informational `mirrors_grow` (every set
+  that goes to a friend).
+- Retention runs after the first success of a local day other than the
+  set's creation day (`latest(last_prune_at, created_at)` is on an earlier
+  day). It needs the set's exclusive lock, so on such a run the mirror
+  rounds start after the retention, not after the backup; when an
+  earlier round of the set still runs after 2 minutes the retention is
+  left to the next backup (a first copy can take days) and the checks
+  still run. `check` runs when `latest(last_check_at, created_at)` is 7 days
+  old, `check --read-data-subset=5%` when `latest(last_read_check_at,
+  created_at)` is 30 days old, both after a backup, under the set's lock.
+- A paused set has no scheduled runs but `POST .../run` runs it (the
+  user asked). An interrupted backup is recorded as failed ("the backup
+  was interrupted: bwfd stopped while it ran").
+- `backup_old`: on when `now - (last_success_at, or created_at without
+  one) >= snapshot_max_age_s` and the set is not paused; the message
+  names the label and the last error. `repository` is the set id, no
+  partner (`partner_id` ""). Deleting a set queues the "cleared" notices
+  of its active alerts in the same state write.
+- Creating a household key (first set, `POST /v1/recovery/init`) is
+  refused with `409` while `<data>/sets/<id>/repo/config` exists for any
+  id: the message points to `bwf recovery import`.
+
+### 19.10 Mirror engine [S2]
 
 Copies each box-run set's local repository to each of its destinations
 over the tunnel's storage API (rest-server protocol, prefix
@@ -5311,7 +5388,65 @@ while `tunnelUp`). No password is involved.
   reasons. (A file in the repository root is ignored by restic `check`,
   measured with 0.18.0, but is not reachable through the REST protocol.)
 
-### 19.11 Scrub on the storing box [S2: contract only]
+#### 19.10.1 As built (S2)
+
+- **Stage barrier.** A stage of the copy order starts only when every
+  file of the earlier stages is on the friend, or was skipped as locally
+  damaged or vanished. Any failed upload (an error answer or no answer)
+  ends the round before the next stage. So an index is never sent before
+  the packs it names, nor a snapshot before its indexes. Extra packs that
+  no index names yet (a round stopped inside `data/`) are harmless to
+  restic (`check` reports them as additional, exit 0; measured). A pack
+  skipped as damaged does not hold back the later stages: the copy is
+  then exactly as damaged as the local repository, which restic check
+  reports on both, and the rest of the round still protects everything
+  else.
+- **Config.** `GET config` first: equal bytes go on; other bytes stop the
+  round ("the friend holds a different repository config for this set",
+  nothing overwritten); `404` → `POST ?create=true` (`403` there:
+  `set_limit`; `507`: `quota_full`) then `POST config` (`403` there: the
+  config is read again and compared, or `set_limit` if still absent).
+- **Object answers.** `200` done; `403` → `HEAD`: there with the same
+  size counts as done, with another size is reported (the friend's copy
+  is damaged and cannot be replaced until S3); `507` stops the round
+  (`quota_full`); anything else backs off. The remote listing is filtered
+  to 64-hex names and compared by name and size.
+- At most 2 uploads at once per destination; Content-Length is always
+  set. Rounds hold the set's shared lock; forget --prune the exclusive
+  one.
+- **Per-destination state:** `Set.Destinations[].mirror` (and
+  `my_data.repositories[].mirror` for a set this box sends there):
+  `{state ("idle"|"copying"|"waiting"|"error"|"quota_full"|"set_limit"|
+  "unsupported"), last_round_at, last_complete_at,
+  newest_snapshot_mirrored_at, newest_snapshot_mirrored, files_behind,
+  bytes_behind, repaired_files, remote_used_bytes, last_error,
+  next_round_at}`. `last_complete_at` is a round that ended with nothing
+  missing and nothing damaged; it stays zero while the friend is full.
+  Persisted in `sets[].run.mirrors[]`: `pairing_id`, `last_mirrored_at`,
+  `newest_snapshot_mirrored_at`, `newest_snapshot_mirrored` (written when
+  the newest snapshot changes, otherwise at most every 10 minutes);
+  `RemovePairing` strips them.
+- **Quota.** While a set's copy on a friend is in `quota_full`, that
+  pairing's `quota_my_data` alert is on (when quota alerts are on) with a
+  message naming the set: one pack that does not fit can leave the usage
+  far below the percentage, so the usage alone would not say it.
+- **Local damage.** Damaged local files are counted per set
+  (`run.local_corrupt`: the largest count among the set's destinations'
+  last rounds that reached the end or found damage; a friend that already
+  holds a file does not hash it again), with an event (once, when the count grows) and the
+  `local_corrupt` alert per set (no partner). Files restic is writing
+  (`<64 hex>-tmp-<n>`) and other names are never read.
+- **Repairs.** Object names confirmed on the friend are remembered in
+  memory; one of them missing in a later round and uploaded again counts
+  in `repaired_files` and records an event.
+- **Rounds** run: when a set going to the friend is created or changed,
+  after each successful local backup and retention, when the friend
+  connects (tunnel up and a status report with `max_sets` > 0), and every
+  `Timing.MirrorInterval` (1 h); a failed round is retried after
+  `Timing.MirrorRetry` (30 s) doubling to `Timing.MirrorRetryMax` (1 h),
+  with jitter.
+
+### 19.11 Scrub on the storing box [S2]
 
 - Per area, a background pass re-hashes every file whose name is a
   64-hex object id (`data/`, `index/`, `keys/`, `snapshots/`, in every
@@ -5342,7 +5477,25 @@ while `tunnelUp`). No password is involved.
   `scrub_corrupt_my_data` (owner side, from the report), per repository;
   on when the last pass found corrupt files, off after a clean pass.
 
-### 19.12 Restore and household recovery [S2: contract only]
+#### 19.11.1 As built (S2)
+
+- A pass covers the repositories of an area whose last pass is older
+  than `Timing.ScrubInterval` (30 days); each repository has its own
+  `last_pass_at`. `Timing.ScrubRate` (8 MiB/s) is a token bucket shared by
+  every pass of the box (at most one second's worth is saved up).
+  Unreadable files count as corrupt; files that vanish meanwhile are
+  skipped.
+- Results are kept in memory (the control status answers from them) and
+  in `pairings[].health.scrub[]` (`repository`, `last_pass_at`,
+  `checked_files`, `corrupt_files`; at most 16), written when a count
+  changes or at least hourly, and loaded at start. A partner's
+  `their_data.repositories[].scrub` shows this box's result,
+  `my_data.repositories[].scrub` the partner's report.
+- `scrub_corrupt_my_data` is unknown (no change) while the report has no
+  `scrub` (before a pass, or an older partner). The storing side's
+  message names the set by its id only.
+
+### 19.12 Restore and household recovery [S2]
 
 | Method and path | Request | Response |
 |---|---|---|
@@ -5373,6 +5526,25 @@ while `tunnelUp`). No password is involved.
   offline `bwf recovery password SET_ID` (reads the sheet from stdin,
   prints that set's restic password; needs no bwfd; for restoring with
   plain restic from a copy of a mirror directory).
+- **As built (S2):** `GET .../snapshots` answers `{"from", "snapshots"}`.
+  Restores and snapshot lists from a friend use `--no-lock` (nothing is
+  written on the friend, not even a lock, so they also work when its
+  quota is full; measured with 0.18.0) and need the friend connected
+  (`409` otherwise). A local restore waits for the set's lock; a local listing answers `409` while a backup, retention or check runs.
+  Restore jobs live in memory (the last 20); `files` and `bytes` count
+  what is in the target afterwards; `--include` paths are absolute and
+  matched literally. `POST /v1/recovery/import` also answers
+  `miscopied` (positions) and `notice` in `RecoveryStatus` and sets
+  `sheet_confirmed_at`; it is refused (`409`) when the box has a key or a
+  set. `remote-sets` needs the key (`409` without) and lists, per pairing,
+  the ids in the partner's last report that have no definition here.
+  `adopt` makes a paused set with the newest snapshot's paths as sources
+  and its label (`"Recovered <8 hex>"` without a tag; a clashing label
+  gets " (2)"), the friend as its only destination, the default schedule
+  and retention. Adopting does not bring the local repository back: if
+  the adopted set is resumed without one, the runner initialises a new
+  local repository whose config differs from the friend's copy, and the
+  mirror then stops with the config error instead of overwriting it.
 - **Depends on M7 for a new box:** a new box reaches its old area on a
   friend's box only after M7's "replace device" maps its new key to the
   old pairing. Until then S2 proves the flow on a box whose household key
@@ -5400,6 +5572,19 @@ lift append-only. S3 will extend `control.RepoStatus`, the v3 schema
   sheet format 1 (42 words).
 - `daemon.Config.TunnelConnHook` (§19.8). Tests set label, sources (a
   `t.TempDir()`) and destinations through the local API.
+- **S2:** `bwfd --restic PATH` / `BWF_RESTIC` (read by the daemon) and
+  `daemon.Config.ResticPath`. Test hooks: `daemon.Timing` fields
+  `MirrorInterval`, `MirrorRetry`, `MirrorRetryMax`, `ScrubInterval`
+  (durations) and `ScrubRate` (bytes per second, int64); zero takes the
+  default; `FastTiming` sets 1 min, 3 s, 1 min, 1 min. For bwfd (no
+  flags, like `BWF_TEST_FAST_TIMERS`): `BWF_TEST_MIRROR_INTERVAL` and
+  `BWF_TEST_SCRUB_INTERVAL` (Go durations; the first also sets the retry)
+  and `BWF_TEST_SCRUB_RATE` (bytes per second); bwfd logs a warning when
+  any is set. Constants: `restic.MinVersion` 0.18.0, `restic.StopGrace`
+  10 s, `mirror.DefaultUploads` 2, `scrub.DefaultRate` 8 MiB/s,
+  `scrub.DefaultInterval` 30 days, check every 7 days, read check (5 %)
+  every 30 days, `state.MaxRunError` 2000, `state.MaxSetAlerts` 8,
+  `state.MaxScrubRecords` 16.
 
 ### 19.15 Tests [S1]
 
@@ -5466,7 +5651,8 @@ lift append-only. S3 will extend `control.RepoStatus`, the v3 schema
 - `cmd/bwf`: `set create/list/show/edit/delete` output and `--json`;
   `recovery init/show/confirm` (words only from stdin, never echoed back
   on failure, compared as whole words); `TestCLIImports` (the binary
-  links no internal package but `localapi` and `version`).
+  links no internal package but `localapi` and `version`; from S2 also
+  `household` and its imports `state`, `pairing`, `tunnel`, `echo`).
 - End-to-end (`test/e2e/sets_*`, real restic 0.18.0): restic `init`,
   `backup` and `restore` to `/sets/<id>/` through the forwarder with two
   sets and `default` side by side; the storing box's status lists all
@@ -5562,7 +5748,7 @@ Additions and choices made here:
 11. Control status gains `total` and `max_sets`; control version stays 1.
 12. Schema v3 grows additively within M5b; M7 uses v4 (§19.3.1).
 13. Provisional values for the owner: default retention 7/4/12/3, the
-    daily schedule between 01:00 and 05:00, minimum restic 0.16.0, scrub
+    daily schedule between 01:00 and 05:00, minimum restic 0.18.0 (S2; was 0.16.0), scrub
     rate and interval, the 30-day quarantine (if approved).
 14. Until S3 a friend holds at most 15 set ids per partner over the
     pairing's life (deleted sets keep their slots, §19.5.3). **For the
@@ -5579,6 +5765,27 @@ Additions and choices made here:
 18. The state migration backup is written atomically and never replaced;
     rolling back to M5 loses the household key and sets (§9.4, §19.3.3).
 
+19. (S2) Minimum restic 0.18.0 instead of the provisional 0.16.0: only
+    0.18.0 could be verified (§19.9.1). **For the owner.**
+20. (S2) The mirror's per-friend lag alert is the existing `snapshot_old`
+    per (friend, set) of §19.7; no new condition. A friend answering 507
+    turns that pairing's `quota_my_data` on (§19.10.1).
+21. (S2) Stage barrier with damaged local files skipped, not blocking
+    (§19.10.1).
+22. (S2) New alert conditions `backup_old`, `local_corrupt` (per set, no
+    partner), `scrub_corrupt_my_data`, `scrub_corrupt_their_data`; new
+    event kinds `restic`, `backup`, `mirror`, `scrub`, `restore`.
+23. (S2) Retention skips the set's creation day; checks count from the
+    set's creation (no check right after the first backup) (§19.9.1).
+24. (S2) `cmd/bwf` links `internal/household` and its imports (§19
+    import rules).
+25. (S2) The schedule's jitter is derived from the set id and the slot
+    instead of drawn at random (§19.9), so the shown next run is stable.
+26. (S2) Retention waits at most 2 minutes for the set's mirror rounds
+    and is otherwise left to the next backup (§19.9.1).
+
 S1 changes no item of plan §15 and no other "decided" item beyond what
-product-model §11 approved. S2 as written here does not either; the one
-proposal that would (scrub quarantine, item 15) waits for the owner.
+product-model §11 approved. S2 does not either: mirrors stay add-only
+(nothing deleted on a friend, append-only unchanged), scrub only reports,
+and the one proposal that would change §15.5 (scrub quarantine, item 15)
+waits for the owner.

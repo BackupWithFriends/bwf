@@ -50,7 +50,7 @@ The owner approved the direction in `docs/design/product-model.md` (§11 there):
 
   The wireguard-go, gVisor and golang.org/x pins did not move. `bwfd` and the other commands still build with `CGO_ENABLED=0` for linux/amd64, linux/arm64, darwin/arm64 and windows/amd64. The modules only rest-server's root package needs are not in `go.sum` or the binary.
 
-- **restic (runtime, from M5b slice 2):** box-run backup sets run the restic binary (provisional minimum 0.16.0, tested with 0.18.0); it is never imported as a Go module. bwfd finds it by `--restic`, then `BWF_RESTIC`, then `PATH` (contracts §19.9). Storage for friends and bring-your-own restic do not need it.
+- **restic (runtime, from M5b slice 2):** box-run backup sets run the restic binary (minimum 0.18.0, the only version verified: password on stdin over the local and `rest:` backends, `--no-lock` reads, exit codes 3/10/11/12; an older binary could not be obtained to test); it is never imported as a Go module. bwfd finds it by `--restic`, then `BWF_RESTIC`, then `PATH` (contracts §19.9). Storage for friends and bring-your-own restic do not need it.
 
 ## Test environment
 
@@ -400,3 +400,36 @@ A review of slice 1 (code, mutation testing, real restic 0.18.0) made 14 finding
 - Recovery onto a new box depends on M7's "replace device" (contracts §19.12).
 - Provisional values: retention 7/4/12/3, the daily slot 01:00–04:59 with 30 min jitter, restic 0.16.0 as the minimum, the scrub rate and interval.
 - The storing box removes a partner's set directory that holds no file when it starts (item 17), so such a set gives its slot back. This goes beyond the review's fix; it deletes only empty directories bwf made, never a partner's file, and no partner request can delete anything (plan §15.5 unchanged). The e2e `TestSetsCap` now uploads a config to each set, as restic init does, so its 15 sets survive the restart.
+
+### M5b slice 2 — runner, mirror, scrub, restore, recovery
+
+Engineering contract: `docs/dev/contracts.md` §19.9 to §19.12 (as built: §19.9.1, §19.10.1, §19.11.1, the "As built" paragraph of §19.12), hooks §19.14. S2 changes no item of plan §15 and no other "decided" item beyond product-model §11: mirrors are add-only (nothing is deleted on a friend; append-only unchanged), scrub only reports, and delayed deletion/hold/freeze (S3) and quarantine are not built.
+
+#### Decisions and departures (contracts §19.17 items 19 to 26)
+
+19. **Minimum restic 0.18.0** instead of the provisional 0.16.0: only 0.18.0 could be verified. **For the owner.**
+20. The mirror's per-friend lag alert is the existing `snapshot_old` per (friend, set); a friend answering 507 turns that pairing's `quota_my_data` on, naming the set.
+21. **Stage barrier:** a stage of the copy order (keys, data, index, snapshots) starts only when every file of the earlier stages is on the friend or was skipped as locally damaged or vanished; any failed upload ends the round. A damaged pack does not hold back later stages (the copy is then as damaged as the original, which restic check reports on both).
+22. New alert conditions `backup_old`, `local_corrupt` (per set, no partner, also in `GET /v1/alerts` with `partner_id` ""), `scrub_corrupt_my_data`, `scrub_corrupt_their_data`; new event kinds `restic`, `backup`, `mirror`, `scrub`, `restore`.
+23. Retention skips the set's creation day; `check` (7 days) and `check --read-data-subset=5%` (30 days) count from the set's creation.
+24. `cmd/bwf` links `internal/household` (offline `bwf recovery password`) and its imports.
+25. **The schedule's jitter is derived from SHA-256 of the set id and the slot** instead of drawn at random, so `next_run_at` is stable across restarts. **For the owner.**
+26. Retention needs the set's exclusive lock: on a run where it is due, mirror rounds start after it; if an earlier round still runs after 2 minutes it is left to the next backup (a first copy can take days); the checks still run. **For the owner.**
+
+#### Integration findings (round 1)
+
+- **The S2 e2e tests used guessed names**, written before the code: reflection over `daemon.Timing`/`daemon.Config` and a recursive search for mirror fields. They now use the names of contracts §19.14 (`Config.ResticPath`, `Timing.MirrorInterval`/`MirrorRetry`/`MirrorRetryMax`/`ScrubInterval`/`ScrubRate`) and the exact JSON paths (`destinations[].mirror.*`, `warnings[].code`). Assertions were tightened, never weakened: `mirror.state` `quota_full` and the `quota_my_data` message naming the set, `run.local_corrupt` and the `local_corrupt` warning, `Status.restic.available` false with `restic_unavailable`, the too-old message naming 0.15.2 and the 0.18.0 minimum, and the `mirrors_grow` warning. A new `TestMirrorLagAlert` shows that the per-friend lag alert (`snapshot_old`, item 20) starts as the copy ages and clears only when a new snapshot has been mirrored.
+- **Flaky M5 test `TestApplyKeepsWorkingPathAfterLivenessDown` (pre-existing, not S2):** under load it failed 2 runs in 100 with "installs 0 -> 2". The cause: the fetch loop parks for `UpPoll` only after it sees the tunnel up, and a `FetchChecking` timer armed while the tunnel was coming up fires once more. If the test's hand-set liveness mark is in place then, that fetch's `apply` installs the blob's addresses besides the test's own call. The test now waits for the fetch loop to settle (`FetchChecking` + `FirstInstallYield` + 2 s) before setting the mark; 160 runs passed afterwards, 60 of them under full e2e load. The product behaves as specified: with a real liveness mark, installing is what the down-path needs.
+- Contract text: the §19.9 password bullet now says `rest:` was verified, `bwf set run SET` is named next to its endpoint, and §19.15's `TestCLIImports` line includes S2's `household` imports.
+
+#### Known gaps
+
+- Mirrors are add-only until S3: a local prune's repacked data is uploaded while the old packs stay, so a mirror grows beyond the local repository against the friend's quota. Every set that goes to a friend shows the informational `mirrors_grow` warning; the quota alerts are the signal.
+- An adopted set resumed without its local repository gets a new local repository whose config differs from the friend's copy, and the mirror stops with the config error (nothing overwritten).
+- Local damage is found only by mirror rounds (a home-only set relies on the weekly check).
+- Mirror rounds are not cancelled when the tunnel drops; they fail on their own and back off.
+- Restore jobs live in memory (the last 20) and are lost when bwfd restarts.
+
+#### Items for the owner to confirm
+
+- restic 0.18.0 as the minimum (item 19), the derived jitter (item 25), retention waiting at most 2 minutes for mirror rounds (item 26).
