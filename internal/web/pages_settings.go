@@ -42,6 +42,7 @@ type settingsData struct {
 	QuotaPercent    string
 	Destinations    []localapi.AlertDestination
 	TestResults     []localapi.AlertTestDelivery
+	TestOK          bool // every destination got the test alert
 
 	WebListen       string
 	WebListenSource string
@@ -298,14 +299,19 @@ func (s *Server) settingsAlertsPost(w http.ResponseWriter, r *http.Request, c *r
 	s.putSettings(w, r, c, localapi.Settings{Alerts: a}, "The alert settings were saved.", overlay)
 }
 
-// settingsAlertTestPost sends a test alert and shows each destination's
-// result on the settings page.
+// settingsAlertTestPost sends a test alert and shows the outcome at the
+// top of the settings page (where the user looks after pressing the
+// button) and each destination's result in the Alerts section.
 func (s *Server) settingsAlertTestPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 	ctx, cancel := apiCtx(r, apiDefault)
 	defer cancel()
 	res, err := s.api.TestAlert(ctx)
 	if err != nil {
 		status, msg := apiMessage(err)
+		if status == http.StatusBadRequest {
+			// The daemon's text names CLI flags.
+			msg = "No alert destination is saved yet. Fill in a webhook address or an email server above, save, then send a test alert."
+		}
 		s.renderSettings(w, r, c, status, msg, nil)
 		return
 	}
@@ -313,7 +319,20 @@ func (s *Server) settingsAlertTestPost(w http.ResponseWriter, r *http.Request, c
 	if results == nil {
 		results = []localapi.AlertTestDelivery{}
 	}
-	s.renderSettings(w, r, c, http.StatusOK, "", func(d *settingsData) { d.TestResults = results })
+	var failed []string
+	for _, d := range results {
+		if !d.OK {
+			failed = append(failed, d.Kind+" to "+d.Target+": "+plainError(d.Error))
+		}
+	}
+	msg := ""
+	if len(failed) > 0 {
+		msg = "The test alert was not delivered by " + strings.Join(failed, "; ") + ". The results are under Alerts below."
+	}
+	s.renderSettings(w, r, c, http.StatusOK, msg, func(d *settingsData) {
+		d.TestResults = results
+		d.TestOK = len(failed) == 0 && len(results) > 0
+	})
 }
 
 func (s *Server) settingsWebPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {

@@ -1,4 +1,5 @@
 {{define "content"}}{{with .Data}}
+{{if .TestOK}}<p id="alert-test-ok" class="flash" role="status">✓ The test alert was sent; the results are under Alerts below.</p>{{end}}
 <section aria-labelledby="h-box">
 <h2 id="h-box">Box</h2>
 <form id="box-form" method="post" action="/settings/box">

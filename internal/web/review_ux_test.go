@@ -269,3 +269,22 @@ func TestRestorePagesExplain(t *testing.T) {
 		t.Error("the set page does not link to the restore started from it")
 	}
 }
+
+// "Send a test alert" answers at the top of the page, and without a
+// destination it says what to do in the UI, not on the command line.
+func TestAlertTestFeedback(t *testing.T) {
+	e := newEnv(t, envOpts{})
+	b := e.browser()
+	e.login(b)
+	p := b.Submit(b.Get("/settings"), "alert-test-form", nil)
+	if msg, ok := p.ByID("form-error"); !ok || !strings.Contains(msg, "not delivered") {
+		t.Errorf("a failed test alert is not reported at the top: %q", msg)
+	}
+	e.api.mu.Lock()
+	e.api.errs["POST /v1/alerts/test"] = localapi.ErrorBody{Error: "bad_request", Message: "no alert destination is configured; set one with bwf settings --alert-webhook URL"}
+	e.api.mu.Unlock()
+	p = b.Submit(b.Get("/settings"), "alert-test-form", nil)
+	if msg, _ := p.ByID("form-error"); strings.Contains(msg, "bwf settings") || !strings.Contains(msg, "save") {
+		t.Errorf("no destination: %q", msg)
+	}
+}
