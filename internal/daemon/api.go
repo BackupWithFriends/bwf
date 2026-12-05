@@ -108,6 +108,10 @@ func (d *Daemon) apiHandler() http.Handler {
 	handle("POST /v1/recovery/import", d.handleRecoveryImport)
 	handle("GET /v1/recovery/remote-sets", d.handleRemoteSets)
 	handle("POST /v1/recovery/adopt", d.handleAdopt)
+	handle("GET /v1/web", d.handleWeb)
+	handle("POST /v1/web/setup-token", d.handleWebSetupToken)
+	handle("POST /v1/web/password", d.handleWebPassword)
+	handle("POST /v1/web/logout-all", d.handleWebLogoutAll)
 	// Everything else: an unknown path, or a CLI of another version.
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, localapi.ErrorBody{
@@ -178,6 +182,7 @@ func (d *Daemon) handleStatus(_ http.ResponseWriter, r *http.Request) (any, erro
 		Rendezvous:       rv.String(),
 		RendezvousSource: source,
 		Software:         d.software,
+		DataDir:          d.cfg.DataDir,
 	}
 	s.Partners = make([]localapi.Partner, 0, len(st.Pairings))
 	for _, p := range st.Pairings {
@@ -254,6 +259,7 @@ func (d *Daemon) handleGetSettings(_ http.ResponseWriter, _ *http.Request) (any,
 func settingsOf(st *state.State) localapi.Settings {
 	s := st.Settings
 	name := st.DisplayName
+	hosts := append([]string{}, s.Web.AllowedHosts...)
 	return localapi.Settings{
 		DisplayName:    &name,
 		Rendezvous:     &s.Rendezvous,
@@ -261,6 +267,7 @@ func settingsOf(st *state.State) localapi.Settings {
 		ManualEndpoint: &s.ManualEndpoint,
 		ForwarderBind:  &s.ForwarderBind,
 		Alerts:         alertSettingsOf(s.Alerts),
+		Web:            &localapi.WebSettings{Listen: &s.Web.Listen, AllowedHosts: &hosts},
 	}
 }
 
@@ -314,6 +321,14 @@ func (d *Daemon) handlePutSettings(_ http.ResponseWriter, r *http.Request) (any,
 		}
 		bind = ip.String()
 	}
+	var webListen *string
+	var webHosts *[]string
+	if req.Web != nil {
+		var err error
+		if webListen, webHosts, err = checkWebSettings(req.Web); err != nil {
+			return nil, err
+		}
+	}
 	if req.Alerts != nil {
 		// Checked here against the current settings so that a bad request
 		// changes nothing; applied again below, inside the update.
@@ -322,8 +337,15 @@ func (d *Daemon) handlePutSettings(_ http.ResponseWriter, r *http.Request) (any,
 		}
 	}
 
-	var manualChanged, rvChanged, bindChanged, alertsChanged bool
+	var manualChanged, rvChanged, bindChanged, alertsChanged, listenChanged bool
 	err := d.store.Update(func(s *state.State) error {
+		if webListen != nil && s.Settings.Web.Listen != *webListen {
+			s.Settings.Web.Listen = *webListen
+			listenChanged = true
+		}
+		if webHosts != nil {
+			s.Settings.Web.AllowedHosts = *webHosts
+		}
 		if req.DisplayName != nil {
 			s.DisplayName = name
 		}
@@ -372,6 +394,17 @@ func (d *Daemon) handlePutSettings(_ http.ResponseWriter, r *http.Request) (any,
 		d.alerts.settingsGen.Add(1)
 		d.wakeDelivery()
 		d.wakeAlertCheck()
+	}
+	if listenChanged {
+		to := *webListen
+		switch to {
+		case "":
+			to = "the default (:" + strconv.Itoa(state.DefaultWebPort) + ")"
+		case state.WebListenOff:
+			to = "off"
+		}
+		d.log.Info("web UI listen setting changed; it takes effect when bwfd restarts", "listen", *webListen)
+		d.event(evWeb, "", "", "The web UI address changes to %s when bwfd restarts.", to)
 	}
 	if rvChanged {
 		// Address discovery uses the new rendezvous from its next round

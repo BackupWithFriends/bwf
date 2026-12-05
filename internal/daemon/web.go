@@ -1,0 +1,300 @@
+package daemon
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"net/http"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/bwf/bwf/internal/localapi"
+	"github.com/bwf/bwf/internal/state"
+	"github.com/bwf/bwf/internal/web"
+)
+
+// The web UI (contracts §20): the daemon resolves its listen address,
+// starts internal/web with the local API client over its own socket (the
+// CLI's transport), stores the UI's admin record in state, and serves
+// /v1/web for "bwf web".
+
+// evWeb: the web UI's password, sessions, certificate or listener.
+const evWeb = "web"
+
+// webState is the daemon's handle on the web UI.
+type webState struct {
+	mu     sync.Mutex
+	srv    *web.Server // nil while the UI is not served
+	err    string      // why web.New failed
+	listen string      // resolved listen address
+	source string      // "flag", "env", "config", "state" or "default"
+}
+
+// webListen resolves the listen address (contracts §20.3): Config.WebAddr
+// (flag or environment variable), then settings.web.listen, then ":8420".
+func (d *Daemon) webListen(st *state.State) (addr, source string) {
+	if d.cfg.WebAddr != "" {
+		source = d.cfg.WebAddrSource
+		if source == "" {
+			source = "config"
+		}
+		return d.cfg.WebAddr, source
+	}
+	if l := st.Settings.Web.Listen; l != "" {
+		return l, "state"
+	}
+	return ":" + strconv.Itoa(state.DefaultWebPort), "default"
+}
+
+// checkWebAddr checks Config.WebAddr: "", "off" or host:port with an IP
+// literal or empty host; port 0 is allowed here (tests).
+func checkWebAddr(a string) error {
+	if a == "" || a == state.WebListenOff {
+		return nil
+	}
+	host, port, err := net.SplitHostPort(a)
+	if err == nil && port == "0" {
+		a = net.JoinHostPort(host, "1")
+	}
+	if err := state.CheckWebListen(a); err != nil {
+		return fmt.Errorf("web UI address %q: %w", strings.TrimSpace(a), err)
+	}
+	return nil
+}
+
+// webAdmin adapts state.Store to web.AdminStore.
+type webAdmin struct{ store *state.Store }
+
+func (a webAdmin) Admin() web.AdminRecord {
+	return adminRecord(a.store.Get().WebAdmin)
+}
+
+func adminRecord(w state.WebAdmin) web.AdminRecord {
+	return web.AdminRecord{
+		PasswordHash:  web.PasswordHash(w.PasswordHash.Reveal()),
+		PasswordSetAt: w.PasswordSetAt,
+		WizardNamedAt: w.WizardNamedAt,
+		WizardDoneAt:  w.WizardDoneAt,
+	}
+}
+
+func (a webAdmin) UpdateAdmin(fn func(*web.AdminRecord) error) error {
+	return a.store.Update(func(s *state.State) error {
+		rec := adminRecord(s.WebAdmin)
+		if err := fn(&rec); err != nil {
+			return err
+		}
+		s.WebAdmin = state.WebAdmin{
+			PasswordHash:  state.SecretString(rec.PasswordHash.Reveal()),
+			PasswordSetAt: rec.PasswordSetAt,
+			WizardNamedAt: rec.WizardNamedAt,
+			WizardDoneAt:  rec.WizardDoneAt,
+		}
+		return nil
+	})
+}
+
+// startWeb creates and runs the web UI when the configuration asks for
+// it (Config.WebUI and a listen address that is not "off"). It never
+// fails bwfd: an error is logged, recorded as an event and reported by
+// GET /v1/web. The returned function stops it and waits.
+func (d *Daemon) startWeb(ctx context.Context) (stop func()) {
+	addr, source := d.webListen(d.store.Get())
+	d.web.mu.Lock()
+	d.web.listen, d.web.source = addr, source
+	d.web.mu.Unlock()
+	if !d.cfg.WebUI || addr == state.WebListenOff {
+		return func() {}
+	}
+	srv, err := web.New(web.Config{
+		Listen:       addr,
+		ListenSource: source,
+		CertDir:      filepath.Join(d.cfg.DataDir, "web"),
+		API:          localapi.NewClient(d.socketPath),
+		Admin:        webAdmin{store: d.store},
+		AllowedHosts: func() []string { return d.store.Get().Settings.Web.AllowedHosts },
+		Event:        func(msg string) { d.event(evWeb, "", "", "%s", msg) },
+		Logger:       d.log,
+		Software:     d.software,
+		Now:          d.cfg.Now,
+		Hostname:     d.cfg.WebHostname,
+		KDF:          d.cfg.WebKDF,
+	})
+	if err != nil {
+		d.log.Error("web UI: cannot start", "err", err)
+		d.event(evWeb, "", "", "The web UI cannot start: %s", err.Error())
+		d.web.mu.Lock()
+		d.web.err = err.Error()
+		d.web.mu.Unlock()
+		return func() {}
+	}
+	d.web.mu.Lock()
+	d.web.srv = srv
+	d.web.mu.Unlock()
+	webCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = srv.Run(webCtx)
+	}()
+	return func() {
+		cancel()
+		<-done
+		d.web.mu.Lock()
+		d.web.srv = nil
+		d.web.mu.Unlock()
+	}
+}
+
+// webServer returns the running web UI, or nil.
+func (d *Daemon) webServer() *web.Server {
+	d.web.mu.Lock()
+	defer d.web.mu.Unlock()
+	return d.web.srv
+}
+
+// webStatus builds GET /v1/web. The daemon fills listen, source, enabled,
+// password_set and setup_complete from its own state; the server supplies
+// only what it knows (no local API call from inside a handler).
+func (d *Daemon) webStatus() localapi.WebStatus {
+	st := d.store.Get()
+	d.web.mu.Lock()
+	srv, startErr, listen, source := d.web.srv, d.web.err, d.web.listen, d.web.source
+	d.web.mu.Unlock()
+	if listen == "" { // before Run
+		listen, source = d.webListen(st)
+	}
+	ws := localapi.WebStatus{
+		Enabled:      d.cfg.WebUI && listen != state.WebListenOff,
+		Listen:       listen,
+		ListenSource: source,
+		Addresses:    []string{},
+		URLs:         []string{},
+		Error:        startErr,
+		PasswordSet:  !st.WebAdmin.PasswordHash.IsZero(),
+		SetupComplete: web.SetupComplete(st.WebAdmin.WizardDoneAt,
+			len(st.Sets) > 0 || !st.Recovery.HouseholdKey.IsZero(),
+			!st.Recovery.SheetConfirmedAt.IsZero(), len(st.Pairings)),
+		AllowedHosts: []string{},
+	}
+	if srv != nil {
+		in := srv.Info()
+		ws.Addresses, ws.URLs, ws.Error = in.Addresses, in.URLs, in.Error
+		ws.CertSHA256, ws.CertNotAfter, ws.CertSelfSigned = in.CertSHA256, in.CertNotAfter, in.CertSelfSigned
+		ws.Sessions, ws.AllowedHosts = in.Sessions, in.AllowedHosts
+	}
+	if !d.cfg.WebUI && ws.Error == "" {
+		ws.Error = "this bwfd does not serve the web UI"
+	}
+	return ws
+}
+
+// webOff is the 409 of the socket-only calls while the UI is not served.
+func (d *Daemon) webOff() error {
+	return conflict("the web UI is off (bwfd --web off, BWF_WEB=off or the setting); turn it on with: bwf settings --web-listen \"\", then restart bwfd")
+}
+
+func (d *Daemon) handleWeb(_ http.ResponseWriter, _ *http.Request) (any, error) {
+	return d.webStatus(), nil
+}
+
+// handleWebSetupToken is POST /v1/web/setup-token: the token while no
+// password is set (bwf web token).
+func (d *Daemon) handleWebSetupToken(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var req struct{}
+	if err := decodeBody(r, &req); err != nil {
+		return nil, err
+	}
+	srv := d.webServer()
+	if srv == nil {
+		return nil, d.webOff()
+	}
+	tok, ok := srv.SetupToken()
+	if !ok {
+		return nil, conflict("an admin password is set; replace it with: bwf web password")
+	}
+	return localapi.WebSetupTokenAnswer{Token: tok}, nil
+}
+
+// handleWebPassword is POST /v1/web/password: set or replace the admin
+// password from the socket. It works with the UI off too (it only stores
+// the hash).
+func (d *Daemon) handleWebPassword(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var req localapi.WebPasswordRequest
+	if err := decodeBody(r, &req); err != nil {
+		return nil, err
+	}
+	if srv := d.webServer(); srv != nil {
+		if err := srv.SetPassword(req.Password); err != nil {
+			return nil, badRequest(err.Error())
+		}
+	} else {
+		h, err := web.HashPassword(req.Password, d.cfg.WebKDF)
+		if err != nil {
+			return nil, badRequest(err.Error())
+		}
+		now := d.now()
+		if err := (webAdmin{store: d.store}).UpdateAdmin(func(a *web.AdminRecord) error {
+			a.PasswordHash, a.PasswordSetAt = h, now
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+	}
+	d.log.Info("web UI: the admin password was set from the command line")
+	d.event(evWeb, "", "", "The web UI admin password was set from the command line; every web session was signed out.")
+	return d.webStatus(), nil
+}
+
+// handleWebLogoutAll is POST /v1/web/logout-all.
+func (d *Daemon) handleWebLogoutAll(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var req struct{}
+	if err := decodeBody(r, &req); err != nil {
+		return nil, err
+	}
+	srv := d.webServer()
+	if srv == nil {
+		return nil, d.webOff()
+	}
+	n := srv.LogoutAll()
+	d.event(evWeb, "", "", "Every web UI session was signed out (%d).", n)
+	return localapi.WebLogoutAllAnswer{SignedOut: n}, nil
+}
+
+// checkWebSettings validates and normalises the web part of PUT
+// /v1/settings before anything changes.
+func checkWebSettings(w *localapi.WebSettings) (listen *string, hosts *[]string, err error) {
+	if w.Listen != nil {
+		l := *w.Listen
+		if err := state.CheckWebListen(l); err != nil {
+			return nil, nil, badRequest(err.Error())
+		}
+		if l != "" && l != state.WebListenOff {
+			// Normalise "[::]:8420" and friends.
+			host, port, _ := net.SplitHostPort(l)
+			l = net.JoinHostPort(host, port)
+		}
+		listen = &l
+	}
+	if w.AllowedHosts != nil {
+		if len(*w.AllowedHosts) > state.MaxWebAllowedHosts {
+			return nil, nil, badRequest("at most " + strconv.Itoa(state.MaxWebAllowedHosts) + " allowed host names")
+		}
+		out := []string{}
+		seen := map[string]bool{}
+		for _, h := range *w.AllowedHosts {
+			n, err := state.NormalizeWebHost(h)
+			if err != nil {
+				return nil, nil, badRequest(err.Error())
+			}
+			if !seen[n] {
+				seen[n] = true
+				out = append(out, n)
+			}
+		}
+		hosts = &out
+	}
+	return listen, hosts, nil
+}

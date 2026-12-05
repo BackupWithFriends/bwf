@@ -51,6 +51,7 @@ import (
 	"github.com/bwf/bwf/internal/storage"
 	"github.com/bwf/bwf/internal/tunnel"
 	"github.com/bwf/bwf/internal/version"
+	"github.com/bwf/bwf/internal/web"
 )
 
 // Timing constants from contracts §1.
@@ -94,8 +95,23 @@ type Config struct {
 	// output: "flag" or "env". "" with a non-empty Rendezvous means
 	// "config" (the program embedding the daemon set it).
 	RendezvousSource string
-	// WebAddr is the web UI listen address; unused until M6.
+	// WebUI makes Run serve the web UI (contracts §20). cmd/bwfd sets it.
+	// Programs that embed the daemon, such as tests, leave it false unless
+	// they test the UI, so several daemons on one host never compete for
+	// port 8420 and no existing test changes. (A departure from "zero
+	// values mean production", contracts §20.3.)
+	WebUI bool
+	// WebAddr overrides settings.web.listen for this run: "host:port" or
+	// "off"; "" means the setting. Port 0 picks a free port (tests).
 	WebAddr string
+	// WebAddrSource is "flag" or "env" (cmd/bwfd); "" with a non-empty
+	// WebAddr reports "config".
+	WebAddrSource string
+	// WebHostname and WebKDF are web.Config's test hooks (the host name
+	// for the Host allow-list, cheap Argon2id parameters); zero values
+	// mean production.
+	WebHostname string
+	WebKDF      *web.KDFParams
 	// Logger receives the daemon's logs; nil discards them.
 	Logger *slog.Logger
 	// Software is sent to partners and the rendezvous; "" means
@@ -188,6 +204,7 @@ type Daemon struct {
 	runner          *runner           // backup sets' live state and restic (runner.go, mirror.go)
 	scrub           scrubState        // scrub results (scrub.go)
 	restores        restoreState      // restore jobs (restore.go)
+	web             webState          // the web UI (web.go)
 	// upWindowNow, if positive, replaces the up window while the daemon
 	// runs; set only by tests in this package (see testHooks.upWindow).
 	upWindowNow atomic.Int64
@@ -283,6 +300,9 @@ func New(cfg Config) (*Daemon, error) {
 		if _, err := rendezvous.ParseAddress(cfg.Rendezvous); err != nil {
 			return nil, err
 		}
+	}
+	if err := checkWebAddr(cfg.WebAddr); err != nil {
+		return nil, err
 	}
 	if err := checkSocket(d.socketPath); err != nil {
 		return nil, err
@@ -443,6 +463,11 @@ func (d *Daemon) Run(ctx context.Context) (err error) {
 		ReadHeaderTimeout: 10 * time.Second,
 		ErrorLog:          discardLog,
 	}
+	// The web UI, once the local API's socket listens (contracts §20.3)
+	// and before it answers, so that the first /v1/web call already sees
+	// the server (bwf web token right after start). It is stopped before
+	// the local API.
+	stopWeb := d.startWeb(runCtx)
 	fatal := make(chan error, 1)
 	go func() {
 		if err := apiSrv.Serve(apiLn); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -488,6 +513,7 @@ func (d *Daemon) Run(ctx context.Context) (err error) {
 	// starts, then every worker and manager, then (deferred above) the
 	// control server, the tunnel and the socket file.
 	d.log.Info("bwfd stopping")
+	stopWeb()
 	shutCtx, cancelShut := context.WithTimeout(context.Background(), apiShutdownTimeout)
 	_ = apiSrv.Shutdown(shutCtx)
 	cancelShut()
