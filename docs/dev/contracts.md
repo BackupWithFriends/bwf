@@ -5501,7 +5501,10 @@ while `tunnelUp`). No password is involved.
   refused), the set shows the `mirror_damaged` warning for that friend,
   the pairing's `scrub_corrupt_my_data` alert is on for the set
   (whatever the friend's own scrub reports), and an event is recorded
-  when the count grows. A clean later round clears it.
+  when the count grows. The objects found damaged are kept in memory and
+  checked again by every later round while they are in the local
+  repository; a later round that finds them intact (or that no longer
+  has them locally, after a prune) clears it.
 - **Deadlines.** Each request to the friend has one: 2 min for `config`
   and small answers, 15 min for a listing, and 2 min plus the size at
   16 KiB/s for an upload or a read (`mirror.Timeouts`). A friend that
