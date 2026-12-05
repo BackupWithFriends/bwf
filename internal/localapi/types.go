@@ -1,5 +1,5 @@
 // Package localapi holds the local API between bwfd and its clients (the
-// bwf CLI, tests, and later the web UI): the request and response types,
+// bwf CLI, tests, and the web UI): the request and response types,
 // a Client that talks to bwfd over its unix socket, quota parsing, and the
 // default data directory and socket paths (contracts §11.3).
 //
@@ -40,6 +40,9 @@ type BoxStatus struct {
 	// "config" (set by the program embedding the daemon) or "state".
 	RendezvousSource string `json:"rendezvous_source"`
 	Software         string `json:"software"`
+	// DataDir is the data directory (absolute); it is set when bwfd
+	// starts (--data, BWF_DATA) and cannot change while it runs.
+	DataDir string `json:"data_dir"`
 }
 
 // Invite states.
@@ -281,6 +284,8 @@ type Settings struct {
 	ForwarderBind  *string `json:"forwarder_bind,omitempty"`
 	// Alerts are the alert destinations and thresholds (contracts §18.4).
 	Alerts *AlertSettings `json:"alerts,omitempty"`
+	// Web are the web UI's settings (contracts §20.11); no secret.
+	Web *WebSettings `json:"web,omitempty"`
 }
 
 // AlertSettings is the alert part of Settings. In a PUT, fields present
