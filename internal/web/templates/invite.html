@@ -1,0 +1,12 @@
+{{define "content"}}{{with .Data}}
+<p id="invite-state" data-state="{{.State}}">{{inviteWord .State}}</p>
+<p>Offering {{bytes .QuotaBytes}}. Valid until {{template "time" .ExpiresAt}}.</p>
+{{with .Error}}<p class="problem-text"><strong>Problem:</strong> {{.}}</p>{{end}}
+{{if eq .State "paired"}}{{with .PartnerID}}<p><a href="/friends/{{.}}">See your new friend</a></p>{{end}}{{end}}
+{{if eq .State "waiting"}}
+<form id="invite-cancel-form" method="post" action="/invites/{{.ID}}/cancel">
+{{template "csrf" $}}
+<p><button type="submit" class="secondary">Cancel this invite</button></p>
+</form>
+{{end}}
+{{end}}{{end}}

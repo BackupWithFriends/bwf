@@ -1,0 +1,22 @@
+{{define "content"}}{{with .Data}}
+{{template "step" .Step}}
+<p>Choose the folders on this box to back up. They are kept here and copied, encrypted, to your friends' boxes.</p>
+{{if .ImportLink}}<p>If this box ran bwf before, bring its household key back first: <a href="/recovery/import">I have a recovery sheet</a>.</p>{{end}}
+<form id="folders-form" method="post" action="/welcome/folders"{{if $.Error}} aria-describedby="form-error"{{end}}>
+{{template "csrf" $}}
+<p><label for="label">Name of this backup</label><br>
+<input id="label" name="label" type="text" required value="{{.Label}}"></p>
+<p><label for="sources">Folders to back up (one full path per line, such as /srv/photos)</label><br>
+<textarea id="sources" name="sources" rows="4" required autocapitalize="none" spellcheck="false">{{.Sources}}</textarea></p>
+<p><input id="all_friends" name="all_friends" type="checkbox" value="1"{{if .AllFriends}} checked{{end}}>
+<label for="all_friends">Copy to every friend, including friends you add later</label></p>
+<p class="muted">The backup runs once a day and keeps 7 daily, 4 weekly, 12 monthly and 3 yearly snapshots. You can change this later under Backup sets.</p>
+<p><button type="submit">Next</button></p>
+</form>
+<h2>Other choices</h2>
+<form id="folders-skip-form" method="post" action="/welcome/folders/skip">
+{{template "csrf" $}}
+<p><button type="submit" class="secondary">I only want to store a friend's backups</button></p>
+</form>
+{{if .ImportOffered}}<p><a href="/recovery/import">I have a recovery sheet from an earlier box</a></p>{{end}}
+{{end}}{{end}}

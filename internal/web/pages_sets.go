@@ -1,0 +1,556 @@
+package web
+
+import (
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/bwf/bwf/internal/localapi"
+)
+
+// Backup sets: list, create, edit, delete, run now, snapshots, restore
+// (contracts §19.4, §19.9, §19.12).
+
+// everyChoices are the schedule intervals the set form offers.
+var everyChoices = []string{"1h", "2h", "3h", "4h", "6h", "8h", "12h", "24h", "2d", "3d", "4d", "5d", "6d", "7d"}
+
+// parseEvery turns "6h", "2d" or "5400s" into seconds.
+func parseEvery(v string) (int64, bool) {
+	if len(v) < 2 {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(v[:len(v)-1], 10, 64)
+	if err != nil || n <= 0 {
+		return 0, false
+	}
+	switch v[len(v)-1] {
+	case 's':
+		return n, true
+	case 'h':
+		return n * 3600, true
+	case 'd':
+		return n * 86400, true
+	}
+	return 0, false
+}
+
+// everyOf is the form value of an interval in seconds.
+func everyOf(sec int64) string {
+	switch {
+	case sec%86400 == 0 && sec/86400 > 1:
+		return fmt.Sprintf("%dd", sec/86400)
+	case sec%3600 == 0:
+		return fmt.Sprintf("%dh", sec/3600)
+	}
+	return fmt.Sprintf("%ds", sec)
+}
+
+type setsData struct {
+	Sets     []localapi.Set
+	Recovery localapi.RecoveryStatus
+}
+
+func (s *Server) setsPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
+	ctx, cancel := apiCtx(r, apiDefault)
+	defer cancel()
+	l, err := s.api.Sets(ctx)
+	if err != nil {
+		s.apiError(w, r, c, err, "/")
+		return
+	}
+	p := s.newPage(c, "Backup sets", "sets")
+	p.RecoveryWarning = l.Recovery.Warning
+	p.Data = setsData{Sets: l.Sets, Recovery: l.Recovery}
+	s.render(w, http.StatusOK, "sets.html", p)
+}
+
+// setForm is the set form's values (create and edit).
+type setForm struct {
+	Edit       bool
+	ID         string
+	Label      string
+	Sources    string
+	Excludes   string
+	AllFriends bool
+	Friends    []friendChoice
+	Every      string
+	Choices    []string
+	At         string
+	JitterMin  string
+	KeepDaily  string
+	KeepWeekly string
+	KeepMonth  string
+	KeepYear   string
+	Paused     bool
+}
+
+type friendChoice struct {
+	ID, Name string
+	Checked  bool
+}
+
+// choicesWith returns everyChoices plus v when it is not one of them.
+func choicesWith(v string) []string {
+	for _, c := range everyChoices {
+		if c == v {
+			return everyChoices
+		}
+	}
+	return append(append([]string{}, everyChoices...), v)
+}
+
+// friendChoices lists the partners, checking those in dest.
+func friendChoices(partners []localapi.Partner, dest map[string]bool) []friendChoice {
+	out := make([]friendChoice, 0, len(partners))
+	for _, p := range partners {
+		out = append(out, friendChoice{ID: p.ID, Name: p.Name, Checked: dest[p.ID]})
+	}
+	return out
+}
+
+func (s *Server) setNewPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
+	ctx, cancel := apiCtx(r, apiDefault)
+	defer cancel()
+	st, err := s.api.Status(ctx)
+	if err != nil {
+		s.apiError(w, r, c, err, "/sets")
+		return
+	}
+	f := setForm{
+		AllFriends: true, Every: "24h", Choices: everyChoices,
+		KeepDaily: "7", KeepWeekly: "4", KeepMonth: "12", KeepYear: "3",
+		Friends: friendChoices(st.Partners, nil),
+	}
+	p := s.newPage(c, "New backup set", "sets")
+	s.withStatus(p, st)
+	p.Data = f
+	s.render(w, http.StatusOK, "set_form.html", p)
+}
+
+// formSet reads the set form into a full SetRequest (every pointer set)
+// and the form values to show again on an error. create leaves the
+// schedule time and jitter to the API's defaults when they are empty.
+func (s *Server) formSet(r *http.Request, create bool) (localapi.SetRequest, setForm, error) {
+	f := setForm{
+		Label:      r.PostFormValue("label"),
+		Sources:    r.PostFormValue("sources"),
+		Excludes:   r.PostFormValue("excludes"),
+		AllFriends: r.PostFormValue("all_friends") != "",
+		Every:      r.PostFormValue("every"),
+		At:         strings.TrimSpace(r.PostFormValue("at")),
+		JitterMin:  strings.TrimSpace(r.PostFormValue("jitter_min")),
+		KeepDaily:  r.PostFormValue("keep_daily"),
+		KeepWeekly: r.PostFormValue("keep_weekly"),
+		KeepMonth:  r.PostFormValue("keep_monthly"),
+		KeepYear:   r.PostFormValue("keep_yearly"),
+		Paused:     r.PostFormValue("paused") != "",
+	}
+	f.Choices = choicesWith(f.Every)
+	dest := []string{}
+	if !f.AllFriends {
+		for _, d := range r.PostForm["dest"] {
+			if validID(d) {
+				dest = append(dest, d)
+			}
+		}
+	}
+	sources, excludes := splitLines(f.Sources), splitLines(f.Excludes)
+	req := localapi.SetRequest{
+		Label: &f.Label, Sources: &sources, Excludes: &excludes,
+		AllFriends: &f.AllFriends, Paused: &f.Paused,
+		Schedule:  &localapi.SetScheduleRequest{},
+		Retention: &localapi.SetRetentionRequest{},
+	}
+	// all_friends drops dest, so that the API never gets both.
+	if !f.AllFriends {
+		req.Destinations = &dest
+	}
+	every, ok := parseEvery(f.Every)
+	if !ok {
+		return req, f, fmt.Errorf("choose how often the set is backed up")
+	}
+	req.Schedule.IntervalS = &every
+	if f.At != "" || !create {
+		at := f.At
+		req.Schedule.At = &at
+	}
+	if f.JitterMin != "" || !create {
+		n, ok := atoi(f.JitterMin)
+		if !ok || n > 60 {
+			return req, f, fmt.Errorf("random delay: use a number of minutes from 0 to 60")
+		}
+		j := int64(n) * 60
+		req.Schedule.JitterS = &j
+	}
+	keeps := []struct {
+		v   string
+		dst **int
+	}{
+		{f.KeepDaily, &req.Retention.KeepDaily}, {f.KeepWeekly, &req.Retention.KeepWeekly},
+		{f.KeepMonth, &req.Retention.KeepMonthly}, {f.KeepYear, &req.Retention.KeepYearly},
+	}
+	for _, k := range keeps {
+		n, ok := atoi(strings.TrimSpace(k.v))
+		if !ok {
+			return req, f, fmt.Errorf("snapshots to keep: use whole numbers (0 or more)")
+		}
+		*k.dst = &n
+	}
+	return req, f, nil
+}
+
+// renderSetForm shows the set form again with an error.
+func (s *Server) renderSetForm(w http.ResponseWriter, r *http.Request, c *reqCtx, f setForm, status int, msg string) {
+	ctx, cancel := apiCtx(r, apiDefault)
+	defer cancel()
+	checked := map[string]bool{}
+	for _, d := range r.PostForm["dest"] {
+		checked[d] = true
+	}
+	if st, err := s.api.Status(ctx); err == nil {
+		f.Friends = friendChoices(st.Partners, checked)
+	}
+	title := "New backup set"
+	if f.Edit {
+		title = "Edit backup set"
+	}
+	p := s.newPage(c, title, "sets")
+	p.Error = msg
+	p.Data = f
+	s.render(w, status, "set_form.html", p)
+}
+
+func (s *Server) setNewPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
+	req, f, err := s.formSet(r, true)
+	if err != nil {
+		s.renderSetForm(w, r, c, f, http.StatusBadRequest, err.Error())
+		return
+	}
+	ctx, cancel := apiCtx(r, apiDefault)
+	defer cancel()
+	set, err := s.api.CreateSet(ctx, req)
+	if err != nil {
+		status, msg := apiMessage(err)
+		s.renderSetForm(w, r, c, f, status, msg)
+		return
+	}
+	s.flash(c, "Backup set created.")
+	s.redirect(w, r, "/sets/"+set.ID)
+}
+
+type setData struct {
+	Set localapi.Set
+}
+
+// setActive: the set page refreshes while something is moving.
+func setActive(set localapi.Set) bool {
+	if set.Run.State == localapi.RunRunning || set.Run.State == localapi.RunWaiting {
+		return true
+	}
+	for _, d := range set.Destinations {
+		if d.Mirror.State == localapi.MirrorCopying {
+			return true
+		}
+	}
+	return false
+}
+
+// getSet loads the set of the {id} path value; on failure it answered.
+func (s *Server) getSet(w http.ResponseWriter, r *http.Request, c *reqCtx) (localapi.Set, bool) {
+	id := r.PathValue("id")
+	if !validID(id) {
+		s.notFound(w, r)
+		return localapi.Set{}, false
+	}
+	ctx, cancel := apiCtx(r, apiDefault)
+	defer cancel()
+	set, err := s.api.Set(ctx, id)
+	if err != nil {
+		s.apiError(w, r, c, err, "/sets")
+		return localapi.Set{}, false
+	}
+	return set, true
+}
+
+func (s *Server) setPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
+	set, ok := s.getSet(w, r, c)
+	if !ok {
+		return
+	}
+	p := s.newPage(c, set.Label, "sets")
+	if setActive(set) {
+		p.Refresh = 5
+	}
+	p.Data = setData{Set: set}
+	s.render(w, http.StatusOK, "set.html", p)
+}
+
+func (s *Server) setEditPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
+	set, ok := s.getSet(w, r, c)
+	if !ok {
+		return
+	}
+	ctx, cancel := apiCtx(r, apiDefault)
+	defer cancel()
+	st, err := s.api.Status(ctx)
+	if err != nil {
+		s.apiError(w, r, c, err, "/sets/"+set.ID)
+		return
+	}
+	dest := map[string]bool{}
+	if !set.AllFriends {
+		for _, d := range set.Destinations {
+			dest[d.PartnerID] = true
+		}
+	}
+	every := everyOf(set.Schedule.IntervalS)
+	f := setForm{
+		Edit: true, ID: set.ID, Label: set.Label,
+		Sources: strings.Join(set.Sources, "\n"), Excludes: strings.Join(set.Excludes, "\n"),
+		AllFriends: set.AllFriends, Friends: friendChoices(st.Partners, dest),
+		Every: every, Choices: choicesWith(every), At: set.Schedule.At,
+		JitterMin:  strconv.FormatInt(set.Schedule.JitterS/60, 10),
+		KeepDaily:  strconv.Itoa(set.Retention.KeepDaily),
+		KeepWeekly: strconv.Itoa(set.Retention.KeepWeekly),
+		KeepMonth:  strconv.Itoa(set.Retention.KeepMonthly),
+		KeepYear:   strconv.Itoa(set.Retention.KeepYearly),
+		Paused:     set.Paused,
+	}
+	p := s.newPage(c, "Edit "+set.Label, "sets")
+	s.withStatus(p, st)
+	p.Data = f
+	s.render(w, http.StatusOK, "set_form.html", p)
+}
+
+// setEditPost sends every field, so that the result is exactly what the
+// form shows.
+func (s *Server) setEditPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
+	id := r.PathValue("id")
+	if !validID(id) {
+		s.notFound(w, r)
+		return
+	}
+	req, f, err := s.formSet(r, false)
+	f.Edit, f.ID = true, id
+	if err != nil {
+		s.renderSetForm(w, r, c, f, http.StatusBadRequest, err.Error())
+		return
+	}
+	ctx, cancel := apiCtx(r, apiDefault)
+	defer cancel()
+	if _, err := s.api.UpdateSet(ctx, id, req); err != nil {
+		status, msg := apiMessage(err)
+		s.renderSetForm(w, r, c, f, status, msg)
+		return
+	}
+	s.flash(c, "Backup set saved.")
+	s.redirect(w, r, "/sets/"+id)
+}
+
+func (s *Server) setDeletePage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
+	set, ok := s.getSet(w, r, c)
+	if !ok {
+		return
+	}
+	p := s.newPage(c, "Delete "+set.Label, "sets")
+	p.Data = setData{Set: set}
+	s.render(w, http.StatusOK, "set_delete.html", p)
+}
+
+func (s *Server) setDeletePost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
+	id := r.PathValue("id")
+	if !validID(id) {
+		s.notFound(w, r)
+		return
+	}
+	ctx, cancel := apiCtx(r, apiDefault)
+	defer cancel()
+	if _, err := s.api.DeleteSet(ctx, id); err != nil {
+		s.apiError(w, r, c, err, "/sets/"+id)
+		return
+	}
+	s.flash(c, "Set deleted; its data is kept, here and on your friends' boxes.")
+	s.redirect(w, r, "/sets")
+}
+
+func (s *Server) setRunPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
+	id := r.PathValue("id")
+	if !validID(id) {
+		s.notFound(w, r)
+		return
+	}
+	ctx, cancel := apiCtx(r, apiDefault)
+	defer cancel()
+	if _, err := s.api.RunSet(ctx, id); err != nil {
+		s.apiError(w, r, c, err, "/sets/"+id)
+		return
+	}
+	s.flash(c, "Backup started.")
+	s.redirect(w, r, "/sets/"+id)
+}
+
+type snapshotsData struct {
+	Set      localapi.Set
+	From     string // "local" or a pairing id
+	FromName string
+	List     localapi.SnapshotList
+}
+
+func (s *Server) snapshotsPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
+	from := r.URL.Query().Get("from")
+	if from == "" {
+		from = "local"
+	}
+	if !validFrom(from) {
+		s.notFound(w, r)
+		return
+	}
+	set, ok := s.getSet(w, r, c)
+	if !ok {
+		return
+	}
+	ctx, cancel := apiCtx(r, apiSlow)
+	defer cancel()
+	l, err := s.api.Snapshots(ctx, set.ID, from)
+	if err != nil {
+		s.apiError(w, r, c, err, "/sets/"+set.ID)
+		return
+	}
+	p := s.newPage(c, "Snapshots of "+set.Label, "sets")
+	p.Data = snapshotsData{Set: set, From: from, FromName: fromName(set, from), List: l}
+	s.render(w, http.StatusOK, "snapshots.html", p)
+}
+
+// fromName is "this box" or the friend's name.
+func fromName(set localapi.Set, from string) string {
+	if from == "local" {
+		return "this box"
+	}
+	for _, d := range set.Destinations {
+		if d.PartnerID == from {
+			return d.Partner
+		}
+	}
+	return from
+}
+
+type restoreFormData struct {
+	Set      localapi.Set
+	From     string
+	Snapshot string
+	Target   string
+	Include  string
+}
+
+func (s *Server) restoreFormPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
+	q := r.URL.Query()
+	from, snap := q.Get("from"), q.Get("snapshot")
+	if from == "" || !validFrom(from) {
+		from = "local"
+	}
+	if snap == "" || !validSnapshot(snap) {
+		snap = "latest"
+	}
+	set, ok := s.getSet(w, r, c)
+	if !ok {
+		return
+	}
+	p := s.newPage(c, "Restore "+set.Label, "sets")
+	p.Data = restoreFormData{Set: set, From: from, Snapshot: snap}
+	s.render(w, http.StatusOK, "restore_form.html", p)
+}
+
+func (s *Server) restorePost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
+	id := r.PathValue("id")
+	if !validID(id) {
+		s.notFound(w, r)
+		return
+	}
+	d := restoreFormData{
+		From: r.PostFormValue("from"), Snapshot: strings.TrimSpace(r.PostFormValue("snapshot")),
+		Target: strings.TrimSpace(r.PostFormValue("target")), Include: r.PostFormValue("include"),
+	}
+	if d.Snapshot == "" {
+		d.Snapshot = "latest"
+	}
+	ctx, cancel := apiCtx(r, apiDefault)
+	defer cancel()
+	fail := func(status int, msg string) {
+		set, err := s.api.Set(ctx, id)
+		if err != nil {
+			s.apiError(w, r, c, err, "/sets")
+			return
+		}
+		d.Set = set
+		p := s.newPage(c, "Restore "+set.Label, "sets")
+		p.Error = msg
+		p.Data = d
+		s.render(w, status, "restore_form.html", p)
+	}
+	if !validFrom(d.From) || !validSnapshot(d.Snapshot) {
+		fail(http.StatusBadRequest, "Choose where to restore from and which snapshot.")
+		return
+	}
+	include := splitLines(d.Include)
+	req := localapi.RestoreRequest{From: d.From, Snapshot: d.Snapshot, Target: d.Target}
+	if len(include) > 0 {
+		req.Include = include
+	}
+	job, err := s.api.Restore(ctx, id, req)
+	if err != nil {
+		fail(apiMessage(err))
+		return
+	}
+	s.redirect(w, r, "/restores/"+job.ID)
+}
+
+func (s *Server) restoreJobPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
+	id := r.PathValue("id")
+	if !validID(id) {
+		s.notFound(w, r)
+		return
+	}
+	ctx, cancel := apiCtx(r, apiDefault)
+	defer cancel()
+	job, err := s.api.RestoreStatus(ctx, id)
+	if err != nil {
+		s.apiError(w, r, c, err, "/sets")
+		return
+	}
+	p := s.newPage(c, "Restore", "sets")
+	if job.State == localapi.RestoreRunning {
+		p.Refresh = 3
+	}
+	p.Data = job
+	s.render(w, http.StatusOK, "restore_job.html", p)
+}
+
+func (s *Server) restoreCancelPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
+	id := r.PathValue("id")
+	if !validID(id) {
+		s.notFound(w, r)
+		return
+	}
+	ctx, cancel := apiCtx(r, apiDefault)
+	defer cancel()
+	if _, err := s.api.CancelRestore(ctx, id); err != nil {
+		s.apiError(w, r, c, err, "/restores/"+id)
+		return
+	}
+	s.flash(c, "The restore was stopped; the files restored so far stay in the target folder.")
+	s.redirect(w, r, "/restores/"+id)
+}
+
+// durationText prints an interval in seconds for the sets list.
+func durationText(sec int64) string {
+	d := time.Duration(sec) * time.Second
+	switch {
+	case sec%86400 == 0:
+		return plural(int(d/(24*time.Hour)), "day")
+	case sec%3600 == 0:
+		return plural(int(d/time.Hour), "hour")
+	}
+	return plural(int(d/time.Minute), "minute")
+}

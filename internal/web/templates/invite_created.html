@@ -1,0 +1,8 @@
+{{define "content"}}{{with .Data.Invite}}
+<p><label for="invite-string">Your invite</label></p>
+<textarea id="invite-string" rows="4" readonly autocomplete="off" autocapitalize="none" spellcheck="false">{{.Invite}}</textarea>
+{{template "copy-button" "invite-string"}}
+<p>Valid until <time id="invite-expires" datetime="{{rfc3339 .ExpiresAt}}">{{when .ExpiresAt}}</time> (24 hours), for one friend only.</p>
+<p>Send it to your friend over any chat app; anyone who has it can pair with this box until it is used or expires. This page shows it only once.</p>
+<p><a href="/invites/{{.ID}}">Watch whether your friend has accepted it</a></p>
+{{end}}{{end}}

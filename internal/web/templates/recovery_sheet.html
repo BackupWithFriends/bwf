@@ -1,0 +1,30 @@
+{{define "content"}}{{with .Data}}
+<div id="sheet" class="sheet">
+<h2>bwf household recovery sheet (format {{.Sheet.Format}})</h2>
+<dl>
+<dt>Box</dt><dd>{{.Sheet.Box}}</dd>
+<dt>Printed</dt><dd>{{when .Printed}}</dd>
+{{if not (isZero .Sheet.CreatedAt)}}<dt>Key made</dt><dd>{{when .Sheet.CreatedAt}}</dd>{{end}}
+<dt>Rendezvous</dt><dd>{{.Sheet.Rendezvous}}</dd>
+<dt>Partners</dt><dd>{{if .Sheet.Partners}}{{join .Sheet.Partners ", "}}{{else}}(none yet){{end}}</dd>
+</dl>
+<table class="words">
+<thead><tr><th scope="col">Row</th><th scope="col" colspan="4">Key words</th><th scope="col">Check</th></tr></thead>
+<tbody>
+{{range .Rows}}<tr><th scope="row">{{.N}}</th>{{range .Key}}<td><span class="num">{{.KeyPos}}</span> <span class="word" data-sheet-pos="{{.SheetPos}}" data-key-pos="{{.KeyPos}}">{{.Word}}</span></td>{{end}}<td><span class="word" data-sheet-pos="{{.Check.SheetPos}}">{{.Check.Word}}</span></td></tr>
+{{end}}
+<tr><th scope="row">Check</th><td colspan="5">{{range .Final}}<span class="word" data-sheet-pos="{{.SheetPos}}">{{.Word}}</span> {{end}}</td></tr>
+</tbody>
+</table>
+<p>Each row is four words of your household key and a check word.
+Keep this sheet outside your home, and NOT with a friend who stores
+your data: whoever holds it and a copy of your data can read all
+your backups. To recover on a new box, see: bwf recovery import.</p>
+</div>
+<p class="noprint">{{template "print-button" ""}} This page is shown only now and is not stored by your browser.</p>
+<form id="challenge-form" class="noprint" method="post" action="/recovery/challenge">
+{{template "csrf" $}}
+<input type="hidden" name="from" value="{{.From}}">
+<p><button type="submit">I have printed or written it down: confirm it</button></p>
+</form>
+{{end}}{{end}}

@@ -1,0 +1,9 @@
+{{define "content"}}{{with .Data}}
+<form id="invite-form" method="post" action="/invite"{{if $.Error}} aria-describedby="form-error"{{end}}>
+{{template "csrf" $}}
+<p><label for="quota">Space you offer (such as 500G or 1.5T)</label><br>
+<input id="quota" name="quota" type="text" required value="{{.Quota}}" autocapitalize="none" spellcheck="false" aria-describedby="quota-help"></p>
+<p id="quota-help" class="muted">This is the space you offer your friend on this box.</p>
+<p><button type="submit">Make an invite</button></p>
+</form>
+{{end}}{{end}}

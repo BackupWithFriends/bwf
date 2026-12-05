@@ -1,0 +1,125 @@
+{{define "content"}}{{with .Data}}
+<section aria-labelledby="h-box">
+<h2 id="h-box">Box</h2>
+<form id="box-form" method="post" action="/settings/box">
+{{template "csrf" $}}
+<p><label for="display_name">Name of this box (your friends see it)</label><br>
+<input id="display_name" name="display_name" type="text" required maxlength="64" value="{{.DisplayName}}"></p>
+<p><button type="submit">Save</button></p>
+</form>
+<h3>Storage directory</h3>
+<p><code>{{.DataDir}}</code></p>
+<p class="muted">Set with --data or BWF_DATA when bwfd starts; it cannot change while bwfd runs.</p>
+</section>
+
+<section aria-labelledby="h-net">
+<h2 id="h-net">Network</h2>
+<form id="network-form" method="post" action="/settings/network">
+{{template "csrf" $}}
+{{if .RendezvousOverridden}}
+<p>Rendezvous: <code>{{.Rendezvous}}</code><br><span class="muted">Set by --rendezvous / BWF_RENDEZVOUS for this run.</span></p>
+{{else}}
+<p><label for="rendezvous">Rendezvous address</label><br>
+<input id="rendezvous" name="rendezvous" type="text" required value="{{.Rendezvous}}" autocapitalize="none" spellcheck="false"></p>
+{{end}}
+<p><label for="udp_port">UDP port</label><br>
+<input id="udp_port" name="udp_port" type="number" min="0" max="65535" value="{{.UDPPort}}" aria-describedby="udp-help"></p>
+<p id="udp-help" class="muted">Takes effect when bwfd restarts.{{if .UDPDiffers}} This run uses port {{.UDPInUse}} (set by --udp-port / BWF_UDP_PORT, or changed since bwfd started).{{end}}</p>
+<p><label for="manual_endpoint">Manual public address (HOST:PORT, for a port forward; empty: none)</label><br>
+<input id="manual_endpoint" name="manual_endpoint" type="text" value="{{.ManualEndpoint}}" autocapitalize="none" spellcheck="false"></p>
+<p><button type="submit">Save</button></p>
+</form>
+</section>
+
+<section aria-labelledby="h-fwd">
+<h2 id="h-fwd">Forwarder address</h2>
+<p>Where the restic forwarders for your own restic listen (see each friend's page).</p>
+{{if not .ForwarderLoopback}}<p class="warning-text"><strong>Warning:</strong> Anyone on your network who can reach this address can write encrypted data into your friends' space on their boxes.</p>{{end}}
+<form id="forwarder-form" method="post" action="/settings/forwarder">
+{{template "csrf" $}}
+<p><label for="forwarder_bind">IP address</label><br>
+<input id="forwarder_bind" name="forwarder_bind" type="text" required value="{{.ForwarderBind}}" autocapitalize="none" spellcheck="false"></p>
+<p><button type="submit">Save</button></p>
+</form>
+</section>
+
+<section aria-labelledby="h-alerts">
+<h2 id="h-alerts">Alerts</h2>
+{{range .Destinations}}<p>{{.Kind}} to {{.Target}}: {{if .LastError}}! last delivery failed: {{.LastError}}{{else if not (isZero .LastOK)}}✓ last delivered {{template "time" .LastOK}}{{else}}nothing sent yet{{end}}</p>{{end}}
+<form id="alerts-form" method="post" action="/settings/alerts">
+{{template "csrf" $}}
+<fieldset>
+<legend>Webhook</legend>
+<p>Now: {{if .Webhook}}<code>{{.Webhook}}</code>{{else}}none{{end}}</p>
+<p><label for="webhook_url">New webhook URL (leave empty to keep)</label><br>
+<input id="webhook_url" name="webhook_url" type="url" value="" autocomplete="off" autocapitalize="none" spellcheck="false"></p>
+<p><input id="webhook_off" name="webhook_off" type="checkbox" value="1"> <label for="webhook_off">Turn the webhook off</label></p>
+</fieldset>
+<fieldset>
+<legend>Email</legend>
+<p><label for="smtp_host">SMTP server (empty: no email)</label><br>
+<input id="smtp_host" name="smtp_host" type="text" value="{{.SMTPHost}}" autocapitalize="none" spellcheck="false"></p>
+<p><label for="smtp_port">Port (587, or 465 for TLS from the start)</label><br>
+<input id="smtp_port" name="smtp_port" type="number" min="1" max="65535" value="{{.SMTPPort}}"></p>
+<p><label for="smtp_username">User name</label><br>
+<input id="smtp_username" name="smtp_username" type="text" value="{{.SMTPUser}}" autocomplete="off" autocapitalize="none" spellcheck="false"></p>
+<p><label for="smtp_password">Password (leave empty to keep{{if .SMTPPasswordSet}}; a password is stored{{end}})</label><br>
+<input id="smtp_password" name="smtp_password" type="password" value="" autocomplete="new-password"></p>
+<p><input id="smtp_password_clear" name="smtp_password_clear" type="checkbox" value="1"> <label for="smtp_password_clear">Remove the stored password</label></p>
+<p><label for="smtp_from">From address</label><br>
+<input id="smtp_from" name="smtp_from" type="text" value="{{.SMTPFrom}}" autocapitalize="none" spellcheck="false"></p>
+<p><label for="smtp_to">To (one or more addresses, separated by commas)</label><br>
+<input id="smtp_to" name="smtp_to" type="text" value="{{.SMTPTo}}" autocapitalize="none" spellcheck="false"></p>
+</fieldset>
+<fieldset>
+<legend>When to alert (0 turns an alert off)</legend>
+<p><label for="unreachable_days">A friend unreachable for more than (days)</label><br>
+<input id="unreachable_days" name="unreachable_days" type="text" inputmode="decimal" value="{{.UnreachableDays}}"></p>
+<p><label for="snapshot_age_days">Your last backup on a friend older than (days)</label><br>
+<input id="snapshot_age_days" name="snapshot_age_days" type="text" inputmode="decimal" value="{{.SnapshotDays}}"></p>
+<p><label for="quota_percent">Space used above (percent)</label><br>
+<input id="quota_percent" name="quota_percent" type="number" min="0" max="100" value="{{.QuotaPercent}}"></p>
+</fieldset>
+<p><button type="submit">Save the alert settings</button></p>
+</form>
+<form id="alert-test-form" method="post" action="/settings/alerts/test">
+{{template "csrf" $}}
+<p><button type="submit" class="secondary">Send a test alert</button></p>
+</form>
+{{if .TestResults}}<ul id="alert-test-results">{{range .TestResults}}<li>{{.Kind}} to {{.Target}}: {{if .OK}}✓ sent{{else}}! failed: {{.Error}}{{end}}</li>{{end}}</ul>{{end}}
+</section>
+
+<section aria-labelledby="h-web">
+<h2 id="h-web">Web UI</h2>
+<p>Certificate fingerprint (SHA-256): <code id="cert-fingerprint">{{.Info.CertSHA256}}</code>. Check that your browser shows the same fingerprint.</p>
+<p>Valid until {{template "time" .Info.CertNotAfter}}; {{if .Info.CertSelfSigned}}made by bwf and renewed by itself 30 days before it ends{{else}}your own certificate{{end}}.</p>
+<p class="muted">To use your own certificate, replace tls-cert.pem and tls-key.pem in the web folder of the storage directory and restart bwfd.</p>
+<form id="web-form" method="post" action="/settings/web">
+{{template "csrf" $}}
+{{if .WebListenFixed}}
+<p>Listen address: set by --web / BWF_WEB for this run.{{with .WebListen}} The stored setting is <code>{{.}}</code>.{{end}}</p>
+{{else}}
+<p><label for="listen">Listen address (host:port with an IP address, empty for :8420 on every address, or off)</label><br>
+<input id="listen" name="listen" type="text" value="{{.WebListen}}" autocapitalize="none" spellcheck="false" aria-describedby="listen-help"></p>
+<p id="listen-help" class="muted">Takes effect when bwfd restarts.</p>
+{{end}}
+<p><label for="allowed_hosts">Other names this box answers to (one per line)</label><br>
+<textarea id="allowed_hosts" name="allowed_hosts" rows="3" autocapitalize="none" spellcheck="false">{{.AllowedHosts}}</textarea></p>
+<p><button type="submit">Save</button></p>
+</form>
+</section>
+
+<section aria-labelledby="h-pw">
+<h2 id="h-pw">Admin password</h2>
+<form id="password-form" method="post" action="/settings/password">
+{{template "csrf" $}}
+<p><label for="current">Current password</label><br>
+<input id="current" name="current" type="password" required autocomplete="current-password"></p>
+<p><label for="new-password">New password (at least 12 characters)</label><br>
+<input id="new-password" name="password" type="password" required minlength="12" autocomplete="new-password"></p>
+<p><label for="new-password2">New password again</label><br>
+<input id="new-password2" name="password2" type="password" required minlength="12" autocomplete="new-password"></p>
+<p><button type="submit">Change the password</button></p>
+</form>
+</section>
+{{end}}{{end}}

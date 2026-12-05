@@ -1,0 +1,38 @@
+{{/* layout.html: the frame of every page (contracts §20.9). The CSP allows no inline script or style: everything comes from /static. */}}
+{{define "layout"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+{{- if .Refresh}}
+<meta http-equiv="refresh" content="{{.Refresh}}">
+{{- end}}
+<title>{{.Title}}{{if .Box}} · {{.Box}}{{end}} · bwf</title>
+<link rel="stylesheet" href="/static/style.css">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+{{- if .Script}}
+<script src="/static/app.js" defer></script>
+{{- end}}
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top">
+<div class="wrap">
+<p class="brand"><span class="mark" aria-hidden="true"></span><span class="name">bwf</span>{{if .Box}} <span class="box">{{.Box}}</span>{{end}}</p>
+{{- if .SignedIn}}{{template "nav" .}}{{end}}
+</div>
+</header>
+<main id="main" class="wrap">
+{{template "banners" .}}
+{{template "flash" .}}
+<h1>{{.Title}}</h1>
+{{template "form-error" .}}
+{{template "content" .}}
+{{- if .Refresh}}
+<p class="refresh">This page reloads by itself every {{.Refresh}} seconds. <a href="">Reload now</a></p>
+{{- end}}
+</main>
+<footer class="wrap"><p>{{.Software}}</p></footer>
+</body>
+</html>
+{{end}}

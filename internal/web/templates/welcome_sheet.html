@@ -1,0 +1,12 @@
+{{define "content"}}{{with .Data}}
+{{template "step" .Step}}
+<p>Your backups are encrypted with a household key. The recovery sheet holds it as 42 words. <strong>Without it nobody can read your backups if this box is lost.</strong></p>
+<p>Print it or write it down, and keep it outside your home, and not with a friend who stores your data. Then confirm it by typing four of its words.</p>
+<form id="sheet-form" method="post" action="/recovery/sheet"{{if $.Error}} aria-describedby="form-error"{{end}}>
+{{template "csrf" $}}
+<input type="hidden" name="from" value="welcome">
+{{if .AskPassword}}<p><label for="password">Admin password</label><br>
+<input id="password" name="password" type="password" required autocomplete="current-password"></p>{{end}}
+<p><button type="submit">Show the recovery sheet</button></p>
+</form>
+{{end}}{{end}}

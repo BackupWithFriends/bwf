@@ -1,0 +1,219 @@
+package web
+
+import (
+	"net/http"
+
+	"github.com/bwf/bwf/internal/localapi"
+)
+
+// The dashboard, friends, invites and accepting an invite (product-model
+// §3 C, plan §10, §12.1).
+
+type dashboardData struct {
+	Status      localapi.Status
+	Alerts      localapi.AlertList
+	AlertsError string
+}
+
+func (s *Server) dashboardPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
+	ctx, cancel := apiCtx(r, apiDefault)
+	defer cancel()
+	st, err := s.api.Status(ctx)
+	if err != nil {
+		s.apiError(w, r, c, err, "")
+		return
+	}
+	if !s.wizard(st).Complete {
+		s.redirect(w, r, "/welcome")
+		return
+	}
+	d := dashboardData{Status: st}
+	if d.Alerts, err = s.api.Alerts(ctx); err != nil {
+		_, d.AlertsError = apiMessage(err)
+	}
+	p := s.newPage(c, "Home", "home")
+	s.withStatus(p, st)
+	p.Data = d
+	s.render(w, http.StatusOK, "dashboard.html", p)
+}
+
+func (s *Server) friendsPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
+	ctx, cancel := apiCtx(r, apiDefault)
+	defer cancel()
+	st, err := s.api.Status(ctx)
+	if err != nil {
+		s.apiError(w, r, c, err, "/")
+		return
+	}
+	p := s.newPage(c, "Friends", "friends")
+	s.withStatus(p, st)
+	p.Data = dashboardData{Status: st}
+	s.render(w, http.StatusOK, "friends.html", p)
+}
+
+type friendData struct {
+	P   localapi.Partner
+	BYO BYO
+}
+
+func (s *Server) friendPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
+	id := r.PathValue("id")
+	if !validID(id) {
+		s.notFound(w, r)
+		return
+	}
+	ctx, cancel := apiCtx(r, apiDefault)
+	defer cancel()
+	pt, err := s.api.Partner(ctx, id)
+	if err != nil {
+		s.apiError(w, r, c, err, "/friends")
+		return
+	}
+	p := s.newPage(c, pt.Name, "friends")
+	if pt.Connection == localapi.Connecting {
+		p.Refresh = 3
+	}
+	p.Script = true
+	p.Data = friendData{P: pt, BYO: BYOCommands(pt)}
+	s.render(w, http.StatusOK, "friend.html", p)
+}
+
+type inviteFormData struct {
+	Quota  string
+	Wizard bool
+}
+
+func (s *Server) inviteNewPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
+	p := s.newPage(c, "Invite a friend", "friends")
+	p.Data = inviteFormData{Quota: "500G"}
+	s.render(w, http.StatusOK, "invite_new.html", p)
+}
+
+type inviteCreatedData struct {
+	Invite localapi.InviteInfo
+}
+
+// invitePost creates an invite and shows its string once, in this
+// answer (no-store; never in a URL or a later GET).
+func (s *Server) invitePost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
+	quotaText := r.PostFormValue("quota")
+	wizard := r.PostFormValue("wizard") == "1"
+	fail := func(status int, msg string) {
+		if wizard {
+			p := s.newPage(c, "Invite a friend", "")
+			p.Error = msg
+			p.Data = welcomeFriendData{Step: 4, Quota: quotaText}
+			s.render(w, status, "welcome_friend.html", p)
+			return
+		}
+		p := s.newPage(c, "Invite a friend", "friends")
+		p.Error = msg
+		p.Data = inviteFormData{Quota: quotaText}
+		s.render(w, status, "invite_new.html", p)
+	}
+	quota, err := localapi.ParseQuota(quotaText)
+	if err != nil {
+		fail(http.StatusBadRequest, err.Error())
+		return
+	}
+	ctx, cancel := apiCtx(r, apiInvite)
+	defer cancel()
+	inv, err := s.api.CreateInvite(ctx, quota)
+	if err != nil {
+		fail(apiMessage(err))
+		return
+	}
+	if wizard {
+		_ = s.markWizard(true)
+	}
+	p := s.newPage(c, "Invite created", "friends")
+	p.Script = true
+	p.Data = inviteCreatedData{Invite: inv}
+	s.render(w, http.StatusOK, "invite_created.html", p)
+}
+
+func (s *Server) invitePage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
+	id := r.PathValue("id")
+	if !validID(id) {
+		s.notFound(w, r)
+		return
+	}
+	ctx, cancel := apiCtx(r, apiDefault)
+	defer cancel()
+	inv, err := s.api.Invite(ctx, id)
+	if err != nil {
+		s.apiError(w, r, c, err, "/friends")
+		return
+	}
+	p := s.newPage(c, "Invite", "friends")
+	if inv.State == localapi.InviteWaiting {
+		p.Refresh = 10
+	}
+	inv.Invite = "" // never in a GET (the API leaves it out anyway)
+	p.Data = inv
+	s.render(w, http.StatusOK, "invite.html", p)
+}
+
+func (s *Server) inviteCancelPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
+	id := r.PathValue("id")
+	if !validID(id) {
+		s.notFound(w, r)
+		return
+	}
+	ctx, cancel := apiCtx(r, apiDefault)
+	defer cancel()
+	if err := s.api.CancelInvite(ctx, id); err != nil {
+		s.apiError(w, r, c, err, "/invites/"+id)
+		return
+	}
+	s.flash(c, "The invite was cancelled.")
+	s.redirect(w, r, "/friends")
+}
+
+type acceptData struct {
+	Quota  string
+	Wizard bool
+}
+
+func (s *Server) acceptPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
+	p := s.newPage(c, "Accept an invite", "friends")
+	p.Data = acceptData{Quota: "500G"}
+	s.render(w, http.StatusOK, "accept.html", p)
+}
+
+// acceptPost pairs with a friend's invite. The invite string is never
+// re-filled into the form after an error.
+func (s *Server) acceptPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
+	quotaText := r.PostFormValue("quota")
+	wizard := r.PostFormValue("wizard") == "1"
+	fail := func(status int, msg string) {
+		if wizard {
+			p := s.newPage(c, "Invite a friend", "")
+			p.Error = msg
+			p.Data = welcomeFriendData{Step: 4, Quota: quotaText}
+			s.render(w, status, "welcome_friend.html", p)
+			return
+		}
+		p := s.newPage(c, "Accept an invite", "friends")
+		p.Error = msg
+		p.Data = acceptData{Quota: quotaText}
+		s.render(w, status, "accept.html", p)
+	}
+	quota, err := localapi.ParseQuota(quotaText)
+	if err != nil {
+		fail(http.StatusBadRequest, err.Error())
+		return
+	}
+	ctx, cancel := apiCtx(r, apiAccept)
+	defer cancel()
+	pt, err := s.api.Accept(ctx, r.PostFormValue("invite"), quota)
+	if err != nil {
+		fail(apiMessage(err))
+		return
+	}
+	if wizard {
+		_ = s.markWizard(true)
+	}
+	s.flash(c, "Paired with "+pt.Name+". Compare the verification phrase with your friend.")
+	s.redirect(w, r, "/friends/"+pt.ID)
+}

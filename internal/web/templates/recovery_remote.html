@@ -1,0 +1,23 @@
+{{define "content"}}{{with .Data}}
+<p>Backup sets of this box that a friend holds and this box has no definition for (for example after recovering from the sheet).</p>
+{{range $p := .Partners}}
+<section>
+<h2>{{.Partner}}</h2>
+{{with .Error}}<p class="problem-text"><strong>Problem:</strong> {{.}}</p>{{end}}
+{{range .Sets}}
+<article class="card">
+<h3>{{if .Label}}{{.Label}}{{else}}Backup set {{short .ID}}{{end}}</h3>
+{{with .Error}}<p class="problem-text"><strong>Problem:</strong> {{.}}</p>{{else}}<p>{{.Snapshots}} snapshots, newest {{template "time" .NewestSnapshotAt}}.</p>{{end}}
+<form id="adopt-form-{{.ID}}" method="post" action="/recovery/adopt">
+{{template "csrf" $}}
+<input type="hidden" name="partner" value="{{$p.PartnerID}}">
+<input type="hidden" name="set_id" value="{{.ID}}">
+<p><button type="submit">Bring this set back</button></p>
+</form>
+</article>
+{{else}}<p>Nothing to bring back.</p>{{end}}
+</section>
+{{else}}
+<p>No friends to ask.</p>
+{{end}}
+{{end}}{{end}}

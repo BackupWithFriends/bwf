@@ -1,0 +1,5 @@
+{{define "content"}}{{with .Data}}
+<div class="problem"><p><strong>Problem:</strong> {{.Message}}</p></div>
+{{if .Login}}<p><a href="/login">Sign in again</a></p>{{end}}
+{{if .Back}}<p><a href="{{.Back}}">Go back</a></p>{{else if not .Login}}<p><a href="/">Go to the home page</a></p>{{end}}
+{{end}}{{end}}

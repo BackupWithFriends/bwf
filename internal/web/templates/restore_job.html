@@ -1,0 +1,20 @@
+{{define "content"}}{{with .Data}}
+<p id="restore-state" data-state="{{.State}}">{{restoreWord .State}}</p>
+{{with .Error}}<p id="restore-error" class="problem-text"><strong>Problem:</strong> {{.}}</p>{{end}}
+<dl>
+<dt>From</dt><dd>{{.From}}</dd>
+<dt>Snapshot</dt><dd><code>{{.Snapshot}}</code></dd>
+<dt>Into</dt><dd><code>{{.Target}}</code></dd>
+<dt>Started</dt><dd>{{template "time" .StartedAt}}</dd>
+{{if not (isZero .EndedAt)}}<dt>Ended</dt><dd>{{template "time" .EndedAt}}</dd>{{end}}
+{{if eq .State "done"}}<dt>Restored</dt><dd>{{.Files}} files, {{ubytes .Bytes}}</dd>{{end}}
+</dl>
+{{range .Warnings}}<p class="warning-text"><strong>Warning:</strong> {{.}}</p>{{end}}
+{{if eq .State "running"}}
+<form id="restore-cancel-form" method="post" action="/restores/{{.ID}}/cancel">
+{{template "csrf" $}}
+<p><button type="submit" class="secondary">Stop the restore</button></p>
+</form>
+{{end}}
+<p><a href="/sets/{{.SetID}}">Back to the set</a></p>
+{{end}}{{end}}

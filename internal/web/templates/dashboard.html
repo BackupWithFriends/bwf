@@ -1,0 +1,29 @@
+{{define "content"}}{{with .Data}}
+<section aria-labelledby="h-friends">
+<h2 id="h-friends">Friends</h2>
+{{if .Status.Partners}}{{template "friend-cards" .Status.Partners}}{{else}}<p>No friends yet. <a href="/invite">Invite a friend</a> or <a href="/accept">accept an invite</a>.</p>{{end}}
+{{template "pending-invites" .Status.PendingInvites}}
+</section>
+
+<section aria-labelledby="h-sets">
+<h2 id="h-sets">Backup sets</h2>
+{{range .Status.Sets}}
+<article class="card">
+<h3><a href="/sets/{{.ID}}">{{.Label}}</a></h3>
+<p>{{runWord .Run.State}}. Last successful backup: {{template "time" .Run.LastSuccessAt}}.{{if not (isZero .Run.NextRunAt)}} Next: {{template "time" .Run.NextRunAt}}.{{end}}</p>
+{{if .Destinations}}<ul>{{range .Destinations}}<li>{{.Partner}}: {{template "mirror" .Mirror}}</li>{{end}}</ul>{{else}}<p class="muted">Kept on this box only.</p>{{end}}
+{{template "warnings" .Warnings}}
+</article>
+{{else}}
+<p>No backup sets yet. <a href="/sets/new">Choose folders to back up</a>.</p>
+{{end}}
+</section>
+
+<section aria-labelledby="h-alerts">
+<h2 id="h-alerts">Alerts</h2>
+{{with .AlertsError}}<div class="problem"><p><strong>Problem:</strong> {{.}}</p></div>{{end}}
+{{if .Alerts.Active}}{{template "alerts" .Alerts.Active}}{{else}}<p>✓ No active alerts.</p>{{end}}
+{{range .Alerts.Destinations}}{{if .LastError}}<p class="warning-text"><strong>Warning:</strong> alerts by {{.Kind}} to {{.Target}} could not be delivered: {{.LastError}}</p>{{end}}{{end}}
+{{if .Alerts.Dropped}}<p class="warning-text"><strong>Warning:</strong> {{.Alerts.Dropped}} alert notifications were dropped undelivered since bwfd started.</p>{{end}}
+</section>
+{{end}}{{end}}

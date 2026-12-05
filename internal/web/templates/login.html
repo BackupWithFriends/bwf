@@ -1,0 +1,9 @@
+{{define "content"}}
+<form id="login-form" method="post" action="/login"{{if .Error}} aria-describedby="form-error"{{end}}>
+{{template "csrf" .}}
+<p><label for="password">Admin password</label><br>
+<input id="password" name="password" type="password" required autocomplete="current-password"></p>
+<p><button type="submit">Sign in</button></p>
+</form>
+<p class="muted">Forgot the password? Set a new one on the box with <code>bwf web password</code>.</p>
+{{end}}

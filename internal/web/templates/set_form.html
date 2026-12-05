@@ -1,0 +1,39 @@
+{{define "content"}}{{with .Data}}
+<form id="set-form" method="post" action="{{if .Edit}}/sets/{{.ID}}/edit{{else}}/sets/new{{end}}"{{if $.Error}} aria-describedby="form-error"{{end}}>
+{{template "csrf" $}}
+<p><label for="label">Name</label><br>
+<input id="label" name="label" type="text" required value="{{.Label}}"></p>
+<p><label for="sources">Folders to back up (one full path per line on this box)</label><br>
+<textarea id="sources" name="sources" rows="4" required autocapitalize="none" spellcheck="false">{{.Sources}}</textarea></p>
+<p><label for="excludes">Leave out (restic patterns, one per line; optional)</label><br>
+<textarea id="excludes" name="excludes" rows="3" autocapitalize="none" spellcheck="false">{{.Excludes}}</textarea></p>
+<fieldset>
+<legend>Copy to</legend>
+<p><input id="all_friends" name="all_friends" type="checkbox" value="1"{{if .AllFriends}} checked{{end}}>
+<label for="all_friends">Every friend, including friends you add later</label></p>
+{{range .Friends}}<p><input id="dest-{{.ID}}" name="dest" type="checkbox" value="{{.ID}}"{{if .Checked}} checked{{end}}>
+<label for="dest-{{.ID}}">{{.Name}}</label></p>{{end}}
+<p class="muted">The friends you tick count only when "every friend" is not ticked. With none, the set stays on this box.</p>
+</fieldset>
+<fieldset>
+<legend>Schedule</legend>
+<p><label for="every">Back up every</label><br>
+<select id="every" name="every">{{$e := .Every}}{{range .Choices}}<option value="{{.}}"{{if eq . $e}} selected{{end}}>{{.}}</option>{{end}}</select></p>
+<p><label for="at">Starting at (HH:MM, this box's time{{if not .Edit}}; empty: a time chosen for you{{end}})</label><br>
+<input id="at" name="at" type="text" inputmode="numeric" pattern="[0-2][0-9]:[0-5][0-9]" value="{{.At}}"></p>
+<p><label for="jitter_min">Random delay, in minutes (0 to 60{{if not .Edit}}; empty: the default{{end}})</label><br>
+<input id="jitter_min" name="jitter_min" type="number" min="0" max="60" value="{{.JitterMin}}"></p>
+<p><input id="paused" name="paused" type="checkbox" value="1"{{if .Paused}} checked{{end}}>
+<label for="paused">Paused (no scheduled backups)</label></p>
+</fieldset>
+<fieldset>
+<legend>Snapshots to keep</legend>
+<p><label for="keep_daily">Daily</label> <input id="keep_daily" name="keep_daily" type="number" min="0" max="1000" value="{{.KeepDaily}}"></p>
+<p><label for="keep_weekly">Weekly</label> <input id="keep_weekly" name="keep_weekly" type="number" min="0" max="1000" value="{{.KeepWeekly}}"></p>
+<p><label for="keep_monthly">Monthly</label> <input id="keep_monthly" name="keep_monthly" type="number" min="0" max="1000" value="{{.KeepMonth}}"></p>
+<p><label for="keep_yearly">Yearly</label> <input id="keep_yearly" name="keep_yearly" type="number" min="0" max="1000" value="{{.KeepYear}}"></p>
+</fieldset>
+<p class="muted">Paths are typed: this version has no folder browser.</p>
+<p><button type="submit">Save</button></p>
+</form>
+{{end}}{{end}}

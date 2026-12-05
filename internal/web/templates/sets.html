@@ -1,0 +1,15 @@
+{{define "content"}}{{with .Data}}
+<p><a href="/sets/new">New backup set</a></p>
+{{range .Sets}}
+<article class="card">
+<h3><a href="/sets/{{.ID}}">{{.Label}}</a></h3>
+<p>Folders: {{range $i, $s := .Sources}}{{if $i}}, {{end}}<code>{{$s}}</code>{{end}}</p>
+<p>Goes to: {{if .AllFriends}}all friends{{else if .Destinations}}{{range $i, $d := .Destinations}}{{if $i}}, {{end}}{{$d.Partner}}{{end}}{{else}}this box only{{end}}</p>
+<p>Every {{every .Schedule.IntervalS}}, from {{.Schedule.At}}{{if .Paused}} (paused){{end}}. Last backup: {{template "time" .Run.LastSuccessAt}}.</p>
+<p>{{runWord .Run.State}}</p>
+{{template "warnings" .Warnings}}
+</article>
+{{else}}
+<p>No backup sets yet. A set is a group of folders, backed up on a schedule, kept here and copied to friends.</p>
+{{end}}
+{{end}}{{end}}

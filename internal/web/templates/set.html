@@ -1,0 +1,44 @@
+{{define "content"}}{{with .Data.Set}}
+<section aria-labelledby="h-state">
+<h2 id="h-state">State</h2>
+<p id="run-state" data-state="{{.Run.State}}">{{runWord .Run.State}}{{with .Run.Operation}} ({{.}}){{end}}</p>
+<p>Last successful backup: {{if isZero .Run.LastSuccessAt}}never{{else}}<time id="last-success" datetime="{{rfc3339 .Run.LastSuccessAt}}">{{when .Run.LastSuccessAt}} ({{ago .Run.LastSuccessAt}})</time>{{end}}.
+{{if not (isZero .Run.NextRunAt)}}Next: {{template "time" .Run.NextRunAt}}.{{end}}</p>
+{{with .Run.LastError}}<p class="problem-text"><strong>Problem:</strong> {{.}}</p>{{end}}
+{{with .Run.Warning}}<p class="warning-text"><strong>Warning:</strong> {{.}}</p>{{end}}
+<p>{{.Run.Snapshots}} snapshots, {{bytes .Run.SizeBytes}} on this box (<code>{{.LocalRepo}}</code>).</p>
+<form id="run-form" method="post" action="/sets/{{.ID}}/run">
+{{template "csrf" $}}
+<p><button type="submit">Back up now</button></p>
+</form>
+{{template "warnings" .Warnings}}
+</section>
+
+<section aria-labelledby="h-dest">
+<h2 id="h-dest">Copies on friends' boxes</h2>
+{{range .Destinations}}
+<article class="card" data-mirror-partner="{{.PartnerID}}" data-state="{{.Mirror.State}}" data-newest-snapshot="{{.Mirror.NewestSnapshotMirrored}}">
+<h3>{{.Partner}}</h3>
+<p>{{template "mirror" .Mirror}}</p>
+<p>Last complete copy: {{template "time" .Mirror.LastCompleteAt}}. Uses {{bytes .Mirror.RemoteUsedBytes}} on their box.</p>
+<p><a href="/sets/{{$.Data.Set.ID}}/snapshots?from={{.PartnerID}}">Snapshots there</a> · <a href="/sets/{{$.Data.Set.ID}}/restore?from={{.PartnerID}}">Restore from there</a></p>
+</article>
+{{else}}
+<p>This set is kept on this box only.{{if .AllFriends}} It goes to every friend you add.{{end}}</p>
+{{end}}
+</section>
+
+<section aria-labelledby="h-def">
+<h2 id="h-def">Definition</h2>
+<dl>
+<dt>Folders</dt><dd>{{range .Sources}}<code>{{.}}</code><br>{{end}}</dd>
+{{if .Excludes}}<dt>Left out</dt><dd>{{range .Excludes}}<code>{{.}}</code><br>{{end}}</dd>{{end}}
+<dt>Goes to</dt><dd>{{if .AllFriends}}all friends, including friends added later{{else if .Destinations}}the friends listed above{{else}}this box only{{end}}</dd>
+<dt>Schedule</dt><dd>every {{every .Schedule.IntervalS}}, from {{.Schedule.At}}, with up to {{days .Schedule.JitterS}} random delay{{if .Paused}}; paused{{end}}</dd>
+<dt>Keeps</dt><dd>{{.Retention.KeepDaily}} daily, {{.Retention.KeepWeekly}} weekly, {{.Retention.KeepMonthly}} monthly, {{.Retention.KeepYearly}} yearly snapshots</dd>
+<dt>Created</dt><dd>{{template "time" .CreatedAt}}</dd>
+<dt>ID</dt><dd><code>{{.ID}}</code></dd>
+</dl>
+<p><a href="/sets/{{.ID}}/snapshots?from=local">Snapshots on this box</a> · <a href="/sets/{{.ID}}/restore">Restore</a> · <a href="/sets/{{.ID}}/edit">Edit</a> · <a href="/sets/{{.ID}}/delete">Delete</a></p>
+</section>
+{{end}}{{end}}

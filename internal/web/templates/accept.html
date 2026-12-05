@@ -1,0 +1,11 @@
+{{define "content"}}{{with .Data}}
+<form id="accept-form" method="post" action="/accept"{{if $.Error}} aria-describedby="form-error"{{end}}>
+{{template "csrf" $}}
+<p><label for="invite">Invite from your friend</label><br>
+<textarea id="invite" name="invite" rows="4" required autocomplete="off" autocapitalize="none" spellcheck="false"></textarea></p>
+<p><label for="quota">Space you offer your friend on this box (such as 500G)</label><br>
+<input id="quota" name="quota" type="text" required value="{{.Quota}}" autocapitalize="none" spellcheck="false"></p>
+<p><button type="submit">Accept and pair</button></p>
+</form>
+<p class="muted">After pairing, the friend page shows the connection check and the verification phrase to compare.</p>
+{{end}}{{end}}

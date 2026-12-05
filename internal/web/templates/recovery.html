@@ -1,0 +1,28 @@
+{{define "content"}}{{with .Data}}
+<p>Your backups are encrypted with a household key. The recovery sheet holds it as 42 words: with it and a friend's copy you can get your data back if this box is lost.</p>
+{{with .Recovery}}
+<dl>
+<dt>Household key</dt><dd>{{if .Initialized}}made {{template "time" .CreatedAt}}{{else}}none yet (it is made with your first backup set){{end}}</dd>
+{{if .Initialized}}<dt>Sheet last shown</dt><dd>{{template "time" .SheetShownAt}}</dd>
+<dt>Sheet confirmed</dt><dd>{{if .Confirmed}}✓ {{template "time" .ConfirmedAt}}{{else}}! not yet{{end}}</dd>{{end}}
+</dl>
+{{end}}
+{{if .Recovery.Initialized}}
+<h2>Show the recovery sheet</h2>
+<form id="sheet-form" method="post" action="/recovery/sheet"{{if $.Error}} aria-describedby="form-error"{{end}}>
+{{template "csrf" $}}
+<p><label for="password">Admin password</label><br>
+<input id="password" name="password" type="password" required autocomplete="current-password"></p>
+<p><button type="submit">Show the recovery sheet</button></p>
+</form>
+<h2>Confirm the sheet</h2>
+<p>Type four words from your printed or written sheet to prove it is complete.</p>
+<form id="challenge-form" method="post" action="/recovery/challenge">
+{{template "csrf" $}}
+<p><button type="submit">Confirm the sheet</button></p>
+</form>
+{{end}}
+<h2>Recover</h2>
+{{if .ImportOffered}}<p><a href="/recovery/import">Bring the household key back from a recovery sheet</a> (for a new box that replaces a lost one).</p>{{end}}
+<p><a href="/recovery/remote-sets">Sets your friends hold for you</a> that this box no longer knows.</p>
+{{end}}{{end}}

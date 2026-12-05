@@ -1,0 +1,27 @@
+{{define "content"}}{{with .Data}}
+{{template "step" .Step}}
+<p>Pair with a friend: one of you makes an invite, the other accepts it.</p>
+<h2>Invite a friend</h2>
+<form id="invite-form" method="post" action="/invite">
+{{template "csrf" $}}
+<input type="hidden" name="wizard" value="1">
+<p><label for="invite-quota">Space you offer your friend on this box (such as 500G)</label><br>
+<input id="invite-quota" name="quota" type="text" required value="{{.Quota}}" autocapitalize="none" spellcheck="false"></p>
+<p><button type="submit">Make an invite</button></p>
+</form>
+<h2>Accept a friend's invite</h2>
+<form id="accept-form" method="post" action="/accept">
+{{template "csrf" $}}
+<input type="hidden" name="wizard" value="1">
+<p><label for="accept-invite">Invite from your friend</label><br>
+<textarea id="accept-invite" name="invite" rows="3" required autocomplete="off" autocapitalize="none" spellcheck="false"></textarea></p>
+<p><label for="accept-quota">Space you offer your friend on this box (such as 500G)</label><br>
+<input id="accept-quota" name="quota" type="text" required value="{{.Quota}}" autocapitalize="none" spellcheck="false"></p>
+<p><button type="submit">Accept and pair</button></p>
+</form>
+<h2>Later</h2>
+<form id="finish-form" method="post" action="/welcome/finish">
+{{template "csrf" $}}
+<p><button type="submit" class="secondary">Finish setup without a friend for now</button></p>
+</form>
+{{end}}{{end}}

@@ -1,0 +1,13 @@
+{{define "content"}}{{with .Data}}
+<p>Type these four words from your sheet. Words are numbered 1 to 32 across the rows of key words. After 5 wrong tries, ask for a new set of words.</p>
+<form id="confirm-form" method="post" action="/recovery/confirm"{{if $.Error}} aria-describedby="form-error"{{end}}>
+{{template "csrf" $}}
+<input type="hidden" name="challenge_id" value="{{.ChallengeID}}">
+<input type="hidden" name="positions" value="{{.Positions}}">
+<input type="hidden" name="from" value="{{.From}}">
+{{range .Inputs}}<p><label for="{{.Field}}">{{.Label}}</label>{{if .Wrong}} <strong>! not right</strong>{{end}}<br>
+<input id="{{.Field}}" name="{{.Field}}" type="text" required autocomplete="off" autocapitalize="none" spellcheck="false"></p>
+{{end}}
+<p><button type="submit">Confirm</button></p>
+</form>
+{{end}}{{end}}

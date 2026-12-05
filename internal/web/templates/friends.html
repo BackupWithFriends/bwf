@@ -1,0 +1,5 @@
+{{define "content"}}{{with .Data}}
+<p><a href="/invite">Invite a friend</a> · <a href="/accept">Accept an invite</a></p>
+{{if .Status.Partners}}{{template "friend-cards" .Status.Partners}}{{else}}<p>No friends yet. Invite a friend, or accept the invite a friend sent you.</p>{{end}}
+{{template "pending-invites" .Status.PendingInvites}}
+{{end}}{{end}}

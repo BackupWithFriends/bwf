@@ -1,0 +1,14 @@
+{{define "content"}}
+<p>Welcome. This box has no admin password yet. To prove that you are its owner, enter the one-time setup token that bwfd printed in its log when it started (or run <code>bwf web token</code> on the box), then choose the password for this page.</p>
+<form id="setup-form" method="post" action="/setup"{{if .Error}} aria-describedby="form-error"{{end}}>
+{{template "csrf" .}}
+<p><label for="token">Setup token</label><br>
+<input id="token" name="token" type="text" required autocomplete="off" autocapitalize="none" spellcheck="false"></p>
+<p><label for="password">New admin password (at least 12 characters)</label><br>
+<input id="password" name="password" type="password" required minlength="12" autocomplete="new-password"></p>
+<p><label for="password2">The same password again</label><br>
+<input id="password2" name="password2" type="password" required minlength="12" autocomplete="new-password"></p>
+<p><button type="submit">Set the password</button></p>
+</form>
+<p class="muted">Forgot it later? Set a new one on the box with <code>bwf web password</code>.</p>
+{{end}}

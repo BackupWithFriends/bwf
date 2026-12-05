@@ -1,0 +1,397 @@
+package web
+
+import (
+	"net/http"
+	"net/netip"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/bwf/bwf/internal/localapi"
+)
+
+// Settings, the admin password, and diagnostics (plan §12.1, contracts
+// §20.9). Alert secrets are write-only: the page never shows them, an
+// empty field leaves them unchanged, and only the explicit checkbox
+// clears them.
+
+type settingsData struct {
+	DisplayName string
+	DataDir     string
+
+	Rendezvous           string
+	RendezvousOverridden bool
+	RendezvousSource     string
+	UDPPort              string
+	UDPInUse             uint16
+	UDPDiffers           bool
+	ManualEndpoint       string
+
+	ForwarderBind     string
+	ForwarderLoopback bool
+
+	Webhook         string // redacted form
+	SMTPHost        string
+	SMTPPort        string
+	SMTPUser        string
+	SMTPFrom        string
+	SMTPTo          string
+	SMTPPasswordSet bool
+	UnreachableDays string
+	SnapshotDays    string
+	QuotaPercent    string
+	Destinations    []localapi.AlertDestination
+	TestResults     []localapi.AlertTestDelivery
+
+	WebListen       string
+	WebListenSource string
+	WebListenFixed  bool // set by --web or BWF_WEB for this run
+	AllowedHosts    string
+	Info            Info
+}
+
+// daysText prints seconds as days with at most two decimals.
+func daysText(sec *int64) string {
+	if sec == nil {
+		return ""
+	}
+	v := strconv.FormatFloat(float64(*sec)/86400, 'f', 2, 64)
+	v = strings.TrimRight(strings.TrimRight(v, "0"), ".")
+	if v == "" {
+		v = "0"
+	}
+	return v
+}
+
+// parseDays reads a number of days (decimals allowed) as seconds.
+func parseDays(v string) (int64, bool) {
+	f, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+	if err != nil || f < 0 || f > 3650 {
+		return 0, false
+	}
+	return int64(f*86400 + 0.5), true
+}
+
+// loadSettings fills the settings page from the API and the server.
+func (s *Server) loadSettings(r *http.Request, p *page) (*settingsData, error) {
+	ctx, cancel := apiCtx(r, apiDefault)
+	defer cancel()
+	set, err := s.api.Settings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	st, err := s.api.Status(ctx)
+	if err != nil {
+		return nil, err
+	}
+	s.withStatus(p, st)
+	d := &settingsData{
+		DisplayName:      deref(set.DisplayName),
+		DataDir:          st.Box.DataDir,
+		Rendezvous:       deref(set.Rendezvous),
+		RendezvousSource: st.Box.RendezvousSource,
+		ManualEndpoint:   deref(set.ManualEndpoint),
+		ForwarderBind:    deref(set.ForwarderBind),
+		UDPInUse:         st.Box.UDPPort,
+		Info:             s.Info(),
+		WebListenSource:  s.cfg.ListenSource,
+	}
+	d.RendezvousOverridden = d.RendezvousSource == "flag" || d.RendezvousSource == "env"
+	if d.RendezvousOverridden {
+		d.Rendezvous = st.Box.Rendezvous
+	}
+	if set.UDPPort != nil {
+		d.UDPPort = strconv.Itoa(int(*set.UDPPort))
+		d.UDPDiffers = *set.UDPPort != st.Box.UDPPort
+	}
+	if ip, err := netip.ParseAddr(d.ForwarderBind); err == nil && ip.IsLoopback() {
+		d.ForwarderLoopback = true
+	}
+	if a := set.Alerts; a != nil {
+		d.Webhook = a.Webhook
+		if sm := a.SMTP; sm != nil {
+			d.SMTPHost, d.SMTPUser, d.SMTPFrom, d.SMTPTo = deref(sm.Host), deref(sm.Username), deref(sm.From), deref(sm.To)
+			if sm.Port != nil {
+				d.SMTPPort = strconv.Itoa(*sm.Port)
+			}
+			d.SMTPPasswordSet = sm.PasswordSet
+		}
+		d.UnreachableDays = daysText(a.UnreachableAfterS)
+		d.SnapshotDays = daysText(a.SnapshotMaxAgeS)
+		if a.QuotaPercent != nil {
+			d.QuotaPercent = strconv.Itoa(*a.QuotaPercent)
+		}
+	}
+	if set.Web != nil {
+		d.WebListen = deref(set.Web.Listen)
+		if set.Web.AllowedHosts != nil {
+			d.AllowedHosts = strings.Join(*set.Web.AllowedHosts, "\n")
+		}
+	}
+	d.WebListenFixed = d.WebListenSource == "flag" || d.WebListenSource == "env"
+	if al, err := s.api.Alerts(ctx); err == nil {
+		d.Destinations = al.Destinations
+	}
+	return d, nil
+}
+
+// renderSettings shows the settings page; overlay puts the user's input
+// back after an error (never a secret field).
+func (s *Server) renderSettings(w http.ResponseWriter, r *http.Request, c *reqCtx, status int, msg string, overlay func(*settingsData)) {
+	p := s.newPage(c, "Settings", "settings")
+	d, err := s.loadSettings(r, p)
+	if err != nil {
+		s.apiError(w, r, c, err, "/")
+		return
+	}
+	if overlay != nil {
+		overlay(d)
+	}
+	p.Error = msg
+	p.Data = d
+	s.render(w, status, "settings.html", p)
+}
+
+func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
+	s.renderSettings(w, r, c, http.StatusOK, "", nil)
+}
+
+// putSettings sends a settings change and redirects, or shows the error.
+func (s *Server) putSettings(w http.ResponseWriter, r *http.Request, c *reqCtx, req localapi.Settings, done string, overlay func(*settingsData)) {
+	ctx, cancel := apiCtx(r, apiDefault)
+	defer cancel()
+	if _, err := s.api.UpdateSettings(ctx, req); err != nil {
+		status, msg := apiMessage(err)
+		s.renderSettings(w, r, c, status, msg, overlay)
+		return
+	}
+	if req.DisplayName != nil {
+		s.box.set(strings.TrimSpace(*req.DisplayName))
+	}
+	s.flash(c, done)
+	s.redirect(w, r, "/settings")
+}
+
+func (s *Server) settingsBoxPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
+	name := r.PostFormValue("display_name")
+	s.putSettings(w, r, c, localapi.Settings{DisplayName: &name}, "The box name was saved.",
+		func(d *settingsData) { d.DisplayName = name })
+}
+
+// settingsNetworkPost sends only the fields the form had: a value set by a
+// flag or variable for this run is shown read-only and not sent.
+func (s *Server) settingsNetworkPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
+	var req localapi.Settings
+	form := r.PostForm
+	if form.Has("rendezvous") {
+		v := form.Get("rendezvous")
+		req.Rendezvous = &v
+	}
+	if form.Has("manual_endpoint") {
+		v := form.Get("manual_endpoint")
+		req.ManualEndpoint = &v
+	}
+	overlay := func(d *settingsData) {
+		if req.Rendezvous != nil {
+			d.Rendezvous = *req.Rendezvous
+		}
+		if req.ManualEndpoint != nil {
+			d.ManualEndpoint = *req.ManualEndpoint
+		}
+		if form.Has("udp_port") {
+			d.UDPPort = form.Get("udp_port")
+		}
+	}
+	if form.Has("udp_port") {
+		n, err := strconv.ParseUint(strings.TrimSpace(form.Get("udp_port")), 10, 16)
+		if err != nil {
+			s.renderSettings(w, r, c, http.StatusBadRequest, "UDP port: use a number from 0 to 65535.", overlay)
+			return
+		}
+		p := uint16(n)
+		req.UDPPort = &p
+	}
+	s.putSettings(w, r, c, req, "The network settings were saved. A new UDP port takes effect when bwfd restarts.", overlay)
+}
+
+func (s *Server) settingsForwarderPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
+	bind := r.PostFormValue("forwarder_bind")
+	s.putSettings(w, r, c, localapi.Settings{ForwarderBind: &bind}, "The forwarder address was saved.",
+		func(d *settingsData) { d.ForwarderBind = bind })
+}
+
+// settingsAlertsPost applies the alert form. Empty secret fields send
+// nothing (the API leaves them unchanged); only the checkboxes send "".
+// Thresholds are sent only when changed, so that a value that is not a
+// whole number of days survives an unrelated change.
+func (s *Server) settingsAlertsPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
+	f := r.PostForm
+	a := &localapi.AlertSettings{SMTP: &localapi.SMTPSettings{}}
+	if f.Get("webhook_off") != "" {
+		empty := ""
+		a.WebhookURL = &empty
+	} else if v := strings.TrimSpace(f.Get("webhook_url")); v != "" {
+		a.WebhookURL = &v
+	}
+	host, user, from, to := f.Get("smtp_host"), f.Get("smtp_username"), f.Get("smtp_from"), f.Get("smtp_to")
+	a.SMTP.Host, a.SMTP.Username, a.SMTP.From, a.SMTP.To = &host, &user, &from, &to
+	if f.Get("smtp_password_clear") != "" {
+		empty := ""
+		a.SMTP.Password = &empty
+	} else if v := f.Get("smtp_password"); v != "" {
+		a.SMTP.Password = &v
+	}
+	// The user's non-secret input, for a page shown again after an error.
+	overlay := func(d *settingsData) {
+		d.SMTPHost, d.SMTPUser, d.SMTPFrom, d.SMTPTo = host, user, from, to
+		d.SMTPPort = f.Get("smtp_port")
+		d.UnreachableDays, d.SnapshotDays, d.QuotaPercent = f.Get("unreachable_days"), f.Get("snapshot_age_days"), f.Get("quota_percent")
+	}
+	bad := func(msg string) { s.renderSettings(w, r, c, http.StatusBadRequest, msg, overlay) }
+	if v := strings.TrimSpace(f.Get("smtp_port")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			bad("SMTP port: use a number such as 587 or 465.")
+			return
+		}
+		a.SMTP.Port = &n
+	}
+	ctx, cancel := apiCtx(r, apiDefault)
+	defer cancel()
+	cur, err := s.api.Settings(ctx)
+	if err != nil {
+		s.apiError(w, r, c, err, "/settings")
+		return
+	}
+	var curA localapi.AlertSettings
+	if cur.Alerts != nil {
+		curA = *cur.Alerts
+	}
+	for _, t := range []struct {
+		field string
+		cur   *int64
+		dst   **int64
+		name  string
+	}{
+		{"unreachable_days", curA.UnreachableAfterS, &a.UnreachableAfterS, "Friend unreachable"},
+		{"snapshot_age_days", curA.SnapshotMaxAgeS, &a.SnapshotMaxAgeS, "Last backup older than"},
+	} {
+		v := strings.TrimSpace(f.Get(t.field))
+		if !f.Has(t.field) || v == daysText(t.cur) {
+			continue
+		}
+		sec, ok := parseDays(v)
+		if !ok {
+			bad(t.name + ": use a number of days, such as 3 or 1.5 (0 turns the alert off).")
+			return
+		}
+		*t.dst = &sec
+	}
+	if v := strings.TrimSpace(f.Get("quota_percent")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			bad("Quota: use a percentage from 0 to 100.")
+			return
+		}
+		a.QuotaPercent = &n
+	}
+	s.putSettings(w, r, c, localapi.Settings{Alerts: a}, "The alert settings were saved.", overlay)
+}
+
+// settingsAlertTestPost sends a test alert and shows each destination's
+// result on the settings page.
+func (s *Server) settingsAlertTestPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
+	ctx, cancel := apiCtx(r, apiDefault)
+	defer cancel()
+	res, err := s.api.TestAlert(ctx)
+	if err != nil {
+		status, msg := apiMessage(err)
+		s.renderSettings(w, r, c, status, msg, nil)
+		return
+	}
+	results := res.Results
+	if results == nil {
+		results = []localapi.AlertTestDelivery{}
+	}
+	s.renderSettings(w, r, c, http.StatusOK, "", func(d *settingsData) { d.TestResults = results })
+}
+
+func (s *Server) settingsWebPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
+	f := r.PostForm
+	web := &localapi.WebSettings{}
+	if f.Has("listen") {
+		v := strings.TrimSpace(f.Get("listen"))
+		web.Listen = &v
+	}
+	hosts := splitLines(f.Get("allowed_hosts"))
+	web.AllowedHosts = &hosts
+	overlay := func(d *settingsData) {
+		if web.Listen != nil {
+			d.WebListen = *web.Listen
+		}
+		d.AllowedHosts = f.Get("allowed_hosts")
+	}
+	s.putSettings(w, r, c, localapi.Settings{Web: web}, "The web UI settings were saved. A new listen address takes effect when bwfd restarts.", overlay)
+}
+
+// settingsPasswordPost changes the admin password: the current one always,
+// the new one twice. Every other session is signed out and this one gets
+// a new cookie and token.
+func (s *Server) settingsPasswordPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
+	fail := func(status int, msg string) { s.renderSettings(w, r, c, status, msg, nil) }
+	if !s.reauth(w, r, c, "current", fail) {
+		return
+	}
+	pw := r.PostFormValue("password")
+	if err := checkPolicy(pw, r.PostFormValue("password2")); err != nil {
+		fail(http.StatusBadRequest, err.Error()+".")
+		return
+	}
+	h, err := s.hash(r.Context(), pw)
+	if err != nil {
+		s.renderError(w, r, c.sess, http.StatusServiceUnavailable, "The box is busy; try again in a moment.")
+		return
+	}
+	now := s.now()
+	if err := s.admin.UpdateAdmin(func(a *AdminRecord) error {
+		a.PasswordHash, a.PasswordSetAt = h, now
+		return nil
+	}); err != nil {
+		fail(http.StatusInternalServerError, "The password could not be stored: "+err.Error())
+		return
+	}
+	s.sessions.revokeOthers(c.sess)
+	nc := s.signIn(w, c)
+	s.event("The web UI admin password was changed.")
+	s.flash(nc, "The admin password was changed. Every other browser was signed out.")
+	s.redirect(w, r, "/settings")
+}
+
+type diagnosticsData struct {
+	Diagnosis     localapi.Diagnosis
+	DiagnoseError string
+	Events        []localapi.Event // newest first
+	Restic        localapi.ResticStatus
+	ResticKnown   bool
+}
+
+func (s *Server) diagnosticsPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
+	ctx, cancel := apiCtx(r, apiDiagnose)
+	defer cancel()
+	d := diagnosticsData{}
+	p := s.newPage(c, "Diagnostics", "diagnostics")
+	if st, err := s.api.Status(ctx); err == nil {
+		s.withStatus(p, st)
+		d.Restic, d.ResticKnown = st.Restic, true
+	}
+	var err error
+	if d.Diagnosis, err = s.api.Diagnose(ctx); err != nil {
+		_, d.DiagnoseError = apiMessage(err)
+	}
+	if ev, err := s.api.Events(ctx); err == nil {
+		d.Events = slices.Clone(ev.Events)
+		slices.Reverse(d.Events)
+	}
+	p.Data = d
+	s.render(w, http.StatusOK, "diagnostics.html", p)
+}

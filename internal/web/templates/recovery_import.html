@@ -1,0 +1,16 @@
+{{define "content"}}{{with .Data}}
+{{if .Offered}}
+<p>Type the 42 words of your recovery sheet: the 8 rows of 5 words, then the 2 check words, in order. Spaces and new lines between the words do not matter.</p>
+<form id="import-form" method="post" action="/recovery/import"{{if $.Error}} aria-describedby="form-error"{{end}}>
+{{template "csrf" $}}
+<p><label for="words">The 42 words</label><br>
+<textarea id="words" name="words" rows="10" required autocomplete="off" autocapitalize="none" spellcheck="false">{{.Words}}</textarea></p>
+<p><button type="submit">Bring the key back</button></p>
+</form>
+<p>Your friends' boxes still know your old box. Connecting this box to them again ("replace device") comes in a later version; until then a friend's copy can be read with plain restic from a copy of the files and <code>bwf recovery password</code>.</p>
+{{else if .Recovery.Initialized}}
+<p>This box already has a household key, so a key cannot be imported: it is never replaced.</p>
+{{else if .HasSets}}
+<p>This box already has backup sets; a household key can only be imported before any set exists.</p>
+{{end}}
+{{end}}{{end}}

@@ -1,0 +1,47 @@
+{{define "content"}}{{with .Data}}
+<p class="muted">Checking the network can take up to 15 seconds.</p>
+{{with .DiagnoseError}}<div class="problem"><p><strong>Problem:</strong> {{.}}</p></div>{{end}}
+{{with .Diagnosis}}
+<section aria-labelledby="h-sum">
+<h2 id="h-sum">Summary</h2>
+<p>{{.Summary}}</p>
+<p>Network: {{.Network}}</p>
+</section>
+<section aria-labelledby="h-fam">
+<h2 id="h-fam">Address families</h2>
+<table>
+<thead><tr><th scope="col">Family</th><th scope="col">Available</th><th scope="col">Seen as</th><th scope="col">Mapping</th><th scope="col">Direct</th></tr></thead>
+<tbody>
+<tr><th scope="row">IPv4</th><td data-label="Available">{{if .IPv4.Available}}✓ yes{{else}}○ no{{end}}</td><td data-label="Seen as">{{join .IPv4.Observed ", "}}</td><td data-label="Mapping">{{.IPv4.Mapping}}</td><td data-label="Direct">{{if .IPv4.Direct}}yes{{else}}no{{end}}</td></tr>
+<tr><th scope="row">IPv6</th><td data-label="Available">{{if .IPv6.Available}}✓ yes{{else}}○ no{{end}}</td><td data-label="Seen as">{{join .IPv6.Observed ", "}}</td><td data-label="Mapping">{{.IPv6.Mapping}}</td><td data-label="Direct">{{if .IPv6.Direct}}yes{{else}}no{{end}}</td></tr>
+</tbody>
+</table>
+<p>UDP port {{.UDPPort}}{{with .ManualEndpoint}}; manual public address <code>{{.}}</code>{{end}}.</p>
+</section>
+<section aria-labelledby="h-rv">
+<h2 id="h-rv">Rendezvous</h2>
+<p><code>{{.Rendezvous.Address}}</code>: {{if .Rendezvous.Reachable}}✓ reachable{{else}}! not reachable{{end}}{{with .Rendezvous.Error}}: {{.}}{{end}}</p>
+</section>
+<section aria-labelledby="h-fr">
+<h2 id="h-fr">Friends</h2>
+{{range .Partners}}<p><a href="/friends/{{.ID}}">{{.Name}}</a>: {{template "conn" .Connection}}{{with .Message}}. {{.}}{{end}}</p>{{else}}<p>No friends yet.</p>{{end}}
+</section>
+{{end}}
+{{if .ResticKnown}}
+<section aria-labelledby="h-restic">
+<h2 id="h-restic">restic</h2>
+{{with .Restic}}<p>{{if .Available}}✓ restic {{.Version}} at <code>{{.Path}}</code>{{else}}! restic is not available: {{.Error}}{{end}}</p>{{end}}
+</section>
+{{end}}
+<section aria-labelledby="h-ev">
+<h2 id="h-ev">Recent events</h2>
+{{if .Events}}
+<table>
+<thead><tr><th scope="col">When</th><th scope="col">Kind</th><th scope="col">What happened</th></tr></thead>
+<tbody>
+{{range .Events}}<tr><td data-label="When">{{template "time" .At}}</td><td data-label="Kind">{{.Kind}}</td><td data-label="What">{{.Message}}</td></tr>{{end}}
+</tbody>
+</table>
+{{else}}<p>No events yet.</p>{{end}}
+</section>
+{{end}}{{end}}

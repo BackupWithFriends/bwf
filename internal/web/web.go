@@ -1,0 +1,478 @@
+// Package web is bwfd's web UI (plan §12.1, contracts §20): server-rendered
+// HTML pages over HTTPS on a LAN port, for people who do not use the
+// command line.
+//
+// The UI is a thin client. Every box operation goes through the local API
+// with localapi.Client over bwfd's unix socket, the same calls the bwf
+// command makes; this package holds no backup, pairing or set logic. What
+// it owns is what only a browser front end needs: TLS (a self-signed
+// certificate, tls.go), the request guards (guard.go), the admin password
+// (auth.go, ratelimit.go), sessions and CSRF tokens (session.go), the
+// setup token and first-run wizard (setup.go), the templates (render.go,
+// templates/) and the bring-your-own restic command text (commands.go).
+// Its only persistent record, the password hash and the wizard markers,
+// goes through the AdminStore interface, which the daemon implements.
+//
+// Secrets (the admin password and its hash, session cookies, CSRF tokens,
+// the certificate key, invite strings, sheet words, alert secrets) are
+// never logged, never put in a URL and never re-filled into a form. The
+// one exception is the setup token's single log line, which plan §12.1
+// requires (contracts §20.7, §20.14).
+package web
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"fmt"
+	"html/template"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/bwf/bwf/internal/localapi"
+)
+
+// DefaultPort is the web UI's default port (a copy of
+// state.DefaultWebPort; this package imports no state package).
+const DefaultPort = 8420
+
+// Timing of the listener and the certificate (contracts §20.2, §20.3).
+var (
+	listenRetry     = 30 * time.Second
+	renewalInterval = 24 * time.Hour
+	shutdownTimeout = 2 * time.Second
+)
+
+// Config configures a Server.
+type Config struct {
+	// Listen is the resolved address, e.g. ":8420" or "127.0.0.1:0";
+	// never "" or "off".
+	Listen string
+	// CertDir holds the certificate files: <data>/web.
+	CertDir string
+	// API is the local API over the unix socket, as bwf uses it.
+	API *localapi.Client
+	// Admin stores the password hash and the wizard markers.
+	Admin AdminStore
+	// AllowedHosts returns settings.web.allowed_hosts; read per request.
+	// nil: none.
+	AllowedHosts func() []string
+	// Event records an event of kind "web"; nil: none.
+	Event func(msg string)
+	// Logger receives the UI's logs; nil discards them.
+	Logger *slog.Logger
+	// Software is shown in the footer, e.g. "bwf/0.6.0".
+	Software string
+	// ListenSource is where Listen came from ("flag", "env", "config",
+	// "state" or "default"), shown on the Settings page.
+	ListenSource string
+
+	// Test hooks; zero values mean production.
+
+	// Listener, if set, is served instead of listening on Listen.
+	Listener net.Listener
+	// Now is the clock for sessions, expiry and "ago"; default time.Now.
+	Now func() time.Time
+	// Hostname is used for the Host allow-list, the certificate's names
+	// and the URLs; "" means os.Hostname().
+	Hostname string
+	// KDF are the Argon2id parameters; nil means the production ones.
+	KDF *KDFParams
+}
+
+// AdminRecord is the web UI's persistent record (state's web_admin).
+type AdminRecord struct {
+	PasswordHash  PasswordHash // "" = first run (contracts §20.7)
+	PasswordSetAt time.Time
+	WizardNamedAt time.Time
+	WizardDoneAt  time.Time
+}
+
+// AdminStore persists the AdminRecord. The daemon implements it over
+// state.Store.
+type AdminStore interface {
+	Admin() AdminRecord
+	// UpdateAdmin applies fn to a copy and persists it in one
+	// state.Store.Update; on error nothing changes.
+	UpdateAdmin(fn func(*AdminRecord) error) error
+}
+
+// Info is what the daemon's GET /v1/web reports from the server (no local
+// API call is made to build it).
+type Info struct {
+	Addresses      []string
+	URLs           []string
+	Error          string
+	CertSHA256     string
+	CertNotAfter   time.Time
+	CertSelfSigned bool
+	Sessions       int
+	AllowedHosts   []string
+}
+
+// Server is the web UI. Make it with New and serve it with Run.
+type Server struct {
+	cfg      Config
+	log      *slog.Logger
+	api      *localapi.Client
+	admin    AdminStore
+	now      func() time.Time
+	kdf      KDFParams
+	hostname string // lowercase
+
+	cert       atomic.Pointer[certificate] // the served certificate (tls.go)
+	certMu     sync.Mutex                  // serialises renewals
+	tlsConfig  *tls.Config
+	pages      map[string]*template.Template // by template file name (render.go)
+	standalone *template.Template            // host_refused.html
+	handler    http.Handler
+
+	box      nameCache     // this box's name, for page headers (render.go)
+	sessions *sessionStore // session.go
+	limits   *limiter      // ratelimit.go
+	hashSem  chan struct{} // one password hash at a time (auth.go)
+	// hashCount counts Argon2id computations (a test hook: the rate
+	// limit is checked before hashing).
+	hashCount atomic.Int64
+	// damagedLogged makes "the stored admin password hash is damaged" an
+	// Error log line once.
+	damagedLogged atomic.Bool
+
+	setupMu    sync.Mutex
+	setupToken string // "" once a password exists (setup.go)
+	tokenShown bool   // the token's one log line was written
+
+	failMu   sync.Mutex
+	failLogs map[string]failLog // failed sign-in log throttle, by source
+
+	listenMu  sync.Mutex
+	addresses []string
+	listenErr string
+}
+
+// New loads or creates the certificate, parses the templates and makes
+// the setup token when no admin password is set. It listens on nothing;
+// Run does.
+func New(cfg Config) (*Server, error) {
+	if cfg.API == nil || cfg.Admin == nil {
+		return nil, errors.New("web: Config.API and Config.Admin are required")
+	}
+	if cfg.CertDir == "" {
+		return nil, errors.New("web: Config.CertDir is required")
+	}
+	s := &Server{
+		cfg:      cfg,
+		log:      cfg.Logger,
+		api:      cfg.API,
+		admin:    cfg.Admin,
+		now:      cfg.Now,
+		kdf:      DefaultKDF,
+		hashSem:  make(chan struct{}, 1),
+		failLogs: map[string]failLog{},
+	}
+	if s.log == nil {
+		s.log = slog.New(slog.DiscardHandler)
+	}
+	if s.now == nil {
+		s.now = time.Now
+	}
+	if cfg.KDF != nil {
+		s.kdf = *cfg.KDF
+	}
+	s.hostname = strings.ToLower(cfg.Hostname)
+	if s.hostname == "" {
+		if h, err := os.Hostname(); err == nil {
+			s.hostname = strings.ToLower(h)
+		}
+	}
+	s.sessions = newSessionStore(s.now)
+	s.limits = newLimiter(s.now)
+	if err := s.parseTemplates(); err != nil {
+		return nil, err
+	}
+	if err := s.loadCertificate(); err != nil {
+		return nil, err
+	}
+	s.tlsConfig = &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+			return &s.cert.Load().pair, nil
+		},
+	}
+	if s.admin.Admin().PasswordHash == "" {
+		tok, err := newSetupToken()
+		if err != nil {
+			return nil, err
+		}
+		s.setupToken = tok
+	}
+	s.handler = s.buildHandler()
+	return s, nil
+}
+
+// Handler returns the whole request chain of contracts §20.4, for
+// in-process tests (httptest.NewUnstartedServer with TLSConfig).
+func (s *Server) Handler() http.Handler { return s.handler }
+
+// TLSConfig returns the server's TLS configuration.
+func (s *Server) TLSConfig() *tls.Config { return s.tlsConfig.Clone() }
+
+// Certificate returns the certificate served now.
+func (s *Server) Certificate() *x509.Certificate { return s.cert.Load().leaf }
+
+// Run listens (retrying every 30 s while that fails), serves, and renews
+// the certificate daily, until ctx ends. It returns nil when ctx ends.
+func (s *Server) Run(ctx context.Context) error {
+	srv := &http.Server{
+		Handler:           s.handler,
+		TLSConfig:         s.tlsConfig,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      6 * time.Minute,
+		IdleTimeout:       2 * time.Minute,
+		MaxHeaderBytes:    16 << 10,
+		ErrorLog:          discardLog,
+	}
+	stopJanitor := s.sessions.startJanitor()
+	defer stopJanitor()
+
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		s.renewLoop(ctx)
+	}()
+	defer wg.Wait()
+
+	ln := s.cfg.Listener
+	for ln == nil {
+		var err error
+		ln, err = net.Listen("tcp", s.cfg.Listen)
+		if err == nil {
+			break
+		}
+		msg := "cannot listen on " + s.cfg.Listen + ": " + err.Error()
+		if s.setListenError(msg) {
+			s.log.Error("web UI: cannot listen; retrying every 30 s", "addr", s.cfg.Listen, "err", err)
+			s.event("The web UI cannot listen on " + s.cfg.Listen + ": " + err.Error() + ". bwfd retries every 30 seconds.")
+		}
+		ln = nil
+		if !sleepCtx(ctx, listenRetry) {
+			return nil
+		}
+	}
+	s.setListening(ln.Addr().String())
+	s.logListening(ln.Addr())
+
+	pl := newProtoListener(ln, s)
+	errc := make(chan error, 1)
+	go func() { errc <- srv.ServeTLS(pl, "", "") }()
+
+	select {
+	case <-ctx.Done():
+	case err := <-errc:
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			s.setListenError("the web UI stopped: " + err.Error())
+			s.log.Error("web UI: server stopped", "err", err)
+		}
+	}
+	shutCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	_ = srv.Shutdown(shutCtx)
+	cancel()
+	srv.Close()
+	pl.Close()
+	s.setListening("")
+	return nil
+}
+
+// logListening writes the start line and, while no password is set, the
+// setup token's one log line (contracts §20.7, §20.14).
+func (s *Server) logListening(addr net.Addr) {
+	urls := s.urls(addr.String())
+	first := ""
+	if len(urls) > 0 {
+		first = urls[0]
+	}
+	s.log.Info("web UI listening", "addr", addr.String(), "url", first, "cert_sha256", s.cert.Load().fingerprint)
+	s.setupMu.Lock()
+	defer s.setupMu.Unlock()
+	if s.setupToken != "" && !s.tokenShown {
+		s.tokenShown = true
+		setupURL := strings.TrimSuffix(first, "/") + "/setup"
+		// The one log line that carries a secret: plan §12.1 asks for the
+		// setup token in the log. It is void once a password is set.
+		s.log.Info("web UI: no admin password yet; open the web UI and enter this one-time setup token",
+			"setup_token", s.setupToken, "url", setupURL)
+	}
+}
+
+// setListenError records why the UI does not listen. It reports whether
+// the message changed (so that it is logged once per change).
+func (s *Server) setListenError(msg string) bool {
+	s.listenMu.Lock()
+	defer s.listenMu.Unlock()
+	changed := s.listenErr != msg
+	s.listenErr = msg
+	s.addresses = nil
+	return changed
+}
+
+// setListening records the address listened on ("" when stopped).
+func (s *Server) setListening(addr string) {
+	s.listenMu.Lock()
+	defer s.listenMu.Unlock()
+	s.listenErr = ""
+	s.addresses = nil
+	if addr != "" {
+		s.addresses = []string{addr}
+	}
+}
+
+// Info reports the listener, the certificate, the sessions and the
+// allow-list (no local API call).
+func (s *Server) Info() Info {
+	s.listenMu.Lock()
+	addrs := slices.Clone(s.addresses)
+	lerr := s.listenErr
+	s.listenMu.Unlock()
+	c := s.cert.Load()
+	in := Info{
+		Addresses:      nonNilStrings(addrs),
+		URLs:           []string{},
+		Error:          lerr,
+		CertSHA256:     c.fingerprint,
+		CertNotAfter:   c.leaf.NotAfter,
+		CertSelfSigned: c.selfSigned,
+		Sessions:       s.sessions.signedIn(),
+		AllowedHosts:   s.allowList(),
+	}
+	if len(addrs) > 0 {
+		in.URLs = s.urls(addrs[0])
+	}
+	return in
+}
+
+// urls suggests where to open the UI: https://<address>:<port>/ for every
+// non-loopback unicast interface address (when listening on every address,
+// else the bound one), then https://<host name>:<port>/.
+func (s *Server) urls(listenAddr string) []string {
+	host, port, err := net.SplitHostPort(listenAddr)
+	if err != nil {
+		return []string{}
+	}
+	out := []string{}
+	ip := net.ParseIP(host)
+	if ip == nil || ip.IsUnspecified() {
+		for _, a := range interfaceAddrs() {
+			if a.IsLoopback() || a.IsLinkLocalUnicast() {
+				continue
+			}
+			out = append(out, "https://"+net.JoinHostPort(a.String(), port)+"/")
+		}
+		if s.hostname != "" {
+			out = append(out, "https://"+net.JoinHostPort(s.hostname, port)+"/")
+		}
+		if len(out) == 0 {
+			out = append(out, "https://"+net.JoinHostPort("127.0.0.1", port)+"/")
+		}
+		return out
+	}
+	return append(out, "https://"+net.JoinHostPort(ip.String(), port)+"/")
+}
+
+// SetupToken returns the setup token while no admin password is set.
+func (s *Server) SetupToken() (string, bool) {
+	s.setupMu.Lock()
+	defer s.setupMu.Unlock()
+	return s.setupToken, s.setupToken != ""
+}
+
+// SetPassword sets or replaces the admin password from the socket (bwf
+// web password, contracts §20.11): policy, hash, store, void the setup
+// token, sign every session out, refill the rate-limit buckets.
+func (s *Server) SetPassword(pw string) error {
+	if err := checkPolicy(pw, pw); err != nil {
+		return err
+	}
+	h, err := s.hash(context.Background(), pw)
+	if err != nil {
+		return err
+	}
+	now := s.now()
+	if err := s.admin.UpdateAdmin(func(a *AdminRecord) error {
+		a.PasswordHash = h
+		a.PasswordSetAt = now
+		return nil
+	}); err != nil {
+		return err
+	}
+	s.voidSetupToken()
+	s.sessions.revokeAll()
+	s.limits.refillAll()
+	return nil
+}
+
+// LogoutAll signs every session out and returns how many were signed in.
+func (s *Server) LogoutAll() int { return s.sessions.revokeAll() }
+
+// event records an event of kind "web", if configured.
+func (s *Server) event(msg string) {
+	if s.cfg.Event != nil {
+		s.cfg.Event(msg)
+	}
+}
+
+// sleepCtx waits for d or until ctx ends; it reports whether d passed.
+func sleepCtx(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
+}
+
+func nonNilStrings(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}
+
+// interfaceAddrs returns the unicast addresses of the interfaces that are
+// up.
+func interfaceAddrs() []net.IP {
+	var out []net.IP
+	ifs, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	for _, ifc := range ifs {
+		if ifc.Flags&net.FlagUp == 0 {
+			continue
+		}
+		addrs, err := ifc.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			if n, ok := a.(*net.IPNet); ok && !n.IP.IsMulticast() && !n.IP.IsUnspecified() {
+				out = append(out, n.IP)
+			}
+		}
+	}
+	return out
+}
+
+// errBusy is returned when the password hash slot stays taken too long.
+var errBusy = fmt.Errorf("the box is busy; try again in a moment")

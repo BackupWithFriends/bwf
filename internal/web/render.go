@@ -1,0 +1,430 @@
+package web
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"embed"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"html/template"
+	"io/fs"
+	"math"
+	"net/http"
+	"path"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/bwf/bwf/internal/localapi"
+)
+
+// Templates and static files are embedded; nothing is read from disk at
+// run time except the certificate (contracts §20.1).
+//
+//go:embed templates static
+var assets embed.FS
+
+// page is what every template gets. Data is the page's own part.
+type page struct {
+	Title    string
+	Nav      string // the active nav entry
+	CSRF     string // the session's token, for the "csrf" partial
+	SignedIn bool
+	Box      string // this box's display name, when known
+	Software string
+	Flash    string
+	Refresh  int  // meta refresh seconds; 0: none
+	Script   bool // include app.js (copy and print buttons)
+	// Banners.
+	SetupUnfinished bool
+	RecoveryWarning string
+	BoxWarnings     []localapi.Warning
+	// Error is the form error shown at the top (#form-error).
+	Error string
+	Data  any
+}
+
+// usageArg is the "usage" partial's argument.
+type usageArg struct {
+	Used, Quota uint64
+	Pct         int
+}
+
+// hostRefusedData is the 421 page's data.
+type hostRefusedData struct{ Host string }
+
+// errorData is error.html's Data.
+type errorData struct {
+	Status  int
+	Message string
+	Back    string // a link back, or ""
+	Login   bool   // offer a sign-in link
+}
+
+// pageTemplates are the page files, each parsed with layout.html and
+// partials.html into its own template.
+var pageTemplates = []string{
+	"error.html", "setup.html", "login.html",
+	"welcome_name.html", "welcome_folders.html", "welcome_sheet.html", "welcome_friend.html",
+	"dashboard.html", "friends.html", "friend.html",
+	"invite_new.html", "invite_created.html", "invite.html", "accept.html",
+	"sets.html", "set.html", "set_form.html", "set_delete.html", "snapshots.html", "restore_form.html", "restore_job.html",
+	"recovery.html", "recovery_sheet.html", "recovery_confirm.html", "recovery_import.html", "recovery_remote.html",
+	"settings.html", "diagnostics.html",
+}
+
+// parseTemplates parses every page; a parse error fails New.
+func (s *Server) parseTemplates() error {
+	funcs := s.funcs()
+	s.pages = map[string]*template.Template{}
+	for _, name := range pageTemplates {
+		t, err := template.New(name).Funcs(funcs).ParseFS(assets,
+			"templates/layout.html", "templates/partials.html", "templates/"+name)
+		if err != nil {
+			return fmt.Errorf("web: template %s: %w", name, err)
+		}
+		s.pages[name] = t
+	}
+	t, err := template.New("host_refused.html").Funcs(funcs).ParseFS(assets, "templates/host_refused.html")
+	if err != nil {
+		return fmt.Errorf("web: template host_refused.html: %w", err)
+	}
+	s.standalone = t
+	return nil
+}
+
+// funcs are the template functions (contracts §20.9).
+func (s *Server) funcs() template.FuncMap {
+	return template.FuncMap{
+		"bytes": localapi.FormatQuota,
+		"ubytes": func(n int64) string {
+			if n < 0 {
+				n = 0
+			}
+			return localapi.FormatQuota(uint64(n))
+		},
+		"pct": func(used, total uint64) int {
+			if total == 0 {
+				return 0
+			}
+			return int(math.Round(float64(used) * 100 / float64(total)))
+		},
+		"when": func(t time.Time) string {
+			if t.IsZero() {
+				return "never"
+			}
+			return t.Local().Format("2006-01-02 15:04 MST")
+		},
+		"rfc3339": func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
+		"ago":     func(t time.Time) string { return relTime(s.now().Sub(t), "ago") },
+		"until":   func(t time.Time) string { return relTime(t.Sub(s.now()), "from now") },
+		"short": func(id string) string {
+			if len(id) > 8 {
+				return id[:8]
+			}
+			return id
+		},
+		"days":        func(sec int64) string { return relTime(time.Duration(sec)*time.Second, "") },
+		"connWord":    connWord,
+		"connShape":   connShape,
+		"runWord":     runWord,
+		"mirrorWord":  mirrorWord,
+		"restoreWord": restoreWord,
+		"inviteWord":  inviteWord,
+		"join":        strings.Join,
+		"every":       durationText,
+		"usage": func(used, quota uint64) usageArg {
+			pct := 0
+			if quota > 0 {
+				pct = int(math.Round(float64(used) * 100 / float64(quota)))
+			}
+			return usageArg{Used: used, Quota: quota, Pct: pct}
+		},
+		"lines":  func(l []string) string { return strings.Join(l, "\n") },
+		"add":    func(a, b int) int { return a + b },
+		"isZero": func(t time.Time) bool { return t.IsZero() },
+		"ptrTime": func(t *time.Time) time.Time {
+			if t == nil {
+				return time.Time{}
+			}
+			return *t
+		},
+	}
+}
+
+// relTime prints a duration in plain words: "3 hours ago", "in 2 days".
+func relTime(d time.Duration, suffix string) string {
+	neg := d < 0
+	if neg {
+		d = -d
+	}
+	var s string
+	switch {
+	case d < time.Minute:
+		s = "less than a minute"
+	case d < time.Hour:
+		s = plural(int(d/time.Minute), "minute")
+	case d < 48*time.Hour:
+		s = plural(int(d/time.Hour), "hour")
+	default:
+		s = plural(int(d/(24*time.Hour)), "day")
+	}
+	switch {
+	case suffix == "":
+		return s
+	case neg && suffix == "ago":
+		return "in " + s
+	case neg:
+		return s + " ago"
+	}
+	return s + " " + suffix
+}
+
+func plural(n int, unit string) string {
+	if n == 1 {
+		return "1 " + unit
+	}
+	return fmt.Sprintf("%d %ss", n, unit)
+}
+
+// Word maps: each documented state becomes a plain phrase with a shape
+// (status is never colour alone); unknown values print as themselves.
+
+func connWord(c string) string {
+	switch c {
+	case localapi.Connected:
+		return "Connected"
+	case localapi.Connecting:
+		return "Connecting…"
+	case localapi.Disconnected:
+		return "Not connected"
+	}
+	return c
+}
+
+func connShape(c string) string {
+	switch c {
+	case localapi.Connected:
+		return "●"
+	case localapi.Connecting:
+		return "◐"
+	}
+	return "○"
+}
+
+func runWord(st string) string {
+	switch st {
+	case localapi.RunIdle:
+		return "✓ Idle, waiting for the next backup"
+	case localapi.RunWaiting:
+		return "◐ Waiting for another backup to finish"
+	case localapi.RunRunning:
+		return "◐ Backing up now"
+	case localapi.RunPaused:
+		return "○ Paused"
+	case localapi.RunUnavailable:
+		return "! Cannot run: restic is not available"
+	}
+	return st
+}
+
+func mirrorWord(st string) string {
+	switch st {
+	case localapi.MirrorIdle:
+		return "✓ Copy up to date"
+	case localapi.MirrorCopying:
+		return "◐ Copying now"
+	case localapi.MirrorWaiting:
+		return "○ Waiting (friend not connected, or no backup yet)"
+	case localapi.MirrorError:
+		return "! The last copy failed; retrying"
+	case localapi.MirrorQuotaFull:
+		return "! Your space on their box is full"
+	case localapi.MirrorSetLimit:
+		return "! Their box stores no more sets from you"
+	case localapi.MirrorUnsupported:
+		return "! Their bwf is too old to store backup sets"
+	case localapi.MirrorDamaged:
+		return "! Some copied files are damaged on their box"
+	}
+	return st
+}
+
+func restoreWord(st string) string {
+	switch st {
+	case localapi.RestoreRunning:
+		return "◐ Restoring"
+	case localapi.RestoreDone:
+		return "✓ Done"
+	case localapi.RestoreFailed:
+		return "! Failed"
+	}
+	return st
+}
+
+func inviteWord(st string) string {
+	switch st {
+	case localapi.InviteWaiting:
+		return "◐ Waiting for your friend to accept"
+	case localapi.InvitePaired:
+		return "✓ Paired"
+	case localapi.InviteFailed:
+		return "! Pairing failed"
+	case localapi.InviteExpired:
+		return "○ Expired"
+	case localapi.InviteCancelled:
+		return "○ Cancelled"
+	}
+	return st
+}
+
+// boxName caches this box's display name from the last Status or
+// Settings answer, for the header of pages that make neither call.
+type nameCache struct{ v atomic.Pointer[string] }
+
+func (c *nameCache) set(n string) {
+	if n != "" {
+		c.v.Store(&n)
+	}
+}
+
+func (c *nameCache) get() string {
+	if p := c.v.Load(); p != nil {
+		return *p
+	}
+	return ""
+}
+
+// newPage starts a page for a request.
+func (s *Server) newPage(c *reqCtx, title, nav string) *page {
+	p := &page{Title: title, Nav: nav, Software: s.cfg.Software, Box: s.box.get()}
+	if c != nil && c.sess != nil {
+		p.CSRF = c.sess.csrf
+		p.SignedIn = c.sess.authenticated
+		if p.SignedIn {
+			p.Flash = s.sessions.takeFlash(c.sess)
+		}
+	}
+	return p
+}
+
+// withStatus fills the header and banners from a status answer.
+func (s *Server) withStatus(p *page, st localapi.Status) {
+	s.box.set(st.Box.DisplayName)
+	p.Box = st.Box.DisplayName
+	p.RecoveryWarning = st.Recovery.Warning
+	p.BoxWarnings = st.Warnings
+	p.SetupUnfinished = p.SignedIn && !s.wizard(st).Complete
+}
+
+// render executes a page template into a buffer, then writes it with the
+// HTML headers. A template error is a 500 without details.
+func (s *Server) render(w http.ResponseWriter, status int, name string, p *page) {
+	t, ok := s.pages[name]
+	if !ok {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	var buf bytes.Buffer
+	if err := t.ExecuteTemplate(&buf, "layout", p); err != nil {
+		s.log.Error("web UI: template failed", "template", name, "err", err)
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusInternalServerError)
+		w.Write([]byte("internal error\n"))
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	w.Write(buf.Bytes())
+}
+
+// renderError renders error.html.
+func (s *Server) renderError(w http.ResponseWriter, r *http.Request, sess *session, status int, msg string) {
+	s.renderErrorBack(w, sess, status, msg, "")
+}
+
+func (s *Server) renderErrorBack(w http.ResponseWriter, sess *session, status int, msg, back string) {
+	p := s.newPage(&reqCtx{sess: sess}, http.StatusText(status), "")
+	p.Data = errorData{Status: status, Message: msg, Back: back}
+	s.render(w, status, "error.html", p)
+}
+
+// renderHostRefused renders the standalone 421 page (no session, no
+// forms, no layout).
+func (s *Server) renderHostRefused(w http.ResponseWriter, host string) {
+	var buf bytes.Buffer
+	if err := s.standalone.ExecuteTemplate(&buf, "host_refused.html", hostRefusedData{Host: host}); err != nil {
+		http.Error(w, "misdirected request", http.StatusMisdirectedRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusMisdirectedRequest)
+	w.Write(buf.Bytes())
+}
+
+// redirect answers 303 See Other (POST/redirect/GET) with no-store.
+func (s *Server) redirect(w http.ResponseWriter, r *http.Request, to string) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Location", to)
+	w.WriteHeader(http.StatusSeeOther)
+}
+
+// staticFiles are served from static/ with an ETag.
+var staticTypes = map[string]string{
+	"style.css": "text/css; charset=utf-8",
+	"app.js":    "text/javascript; charset=utf-8",
+	"icon.svg":  "image/svg+xml",
+}
+
+// serveStatic serves /static/{file}.
+func (s *Server) serveStatic(w http.ResponseWriter, r *http.Request, _ *reqCtx) {
+	name := r.PathValue("file")
+	ctype, ok := staticTypes[name]
+	var b []byte
+	var err error
+	if ok {
+		b, err = fs.ReadFile(assets, path.Join("static", name))
+	}
+	if !ok || err != nil {
+		// Public like the files: a 404 in every state, never a redirect.
+		s.renderError(w, r, s.sessionOf(r), http.StatusNotFound, "There is no file at this address.")
+		return
+	}
+	sum := sha256.Sum256(b)
+	etag := `"` + hex.EncodeToString(sum[:8]) + `"`
+	w.Header().Set("Content-Type", ctype)
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("ETag", etag)
+	if r.Header.Get("If-None-Match") == etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+	if r.Method != http.MethodHead {
+		w.Write(b)
+	}
+}
+
+// apiMessage is the text of a local API error for a page.
+func apiMessage(err error) (int, string) {
+	var ae *localapi.APIError
+	if errors.As(err, &ae) {
+		status := ae.Status
+		switch {
+		case status == http.StatusNotImplemented:
+			return status, ae.Message + " (not available in this version yet)"
+		case status < 400 || status > 599:
+			status = http.StatusBadGateway
+		}
+		return status, ae.Message
+	}
+	var nr *localapi.NotRunningError
+	if errors.As(err, &nr) {
+		return http.StatusBadGateway, "bwfd did not answer: it is not running"
+	}
+	return http.StatusBadGateway, "bwfd did not answer: " + err.Error()
+}

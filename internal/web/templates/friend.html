@@ -1,0 +1,96 @@
+{{define "content"}}{{with .Data}}{{with .P}}
+<section aria-labelledby="h-conn">
+<h2 id="h-conn">Connection</h2>
+<p id="connection" data-state="{{.Connection}}">{{template "conn" .Connection}}</p>
+{{if eq .Connection "connecting"}}<p>The connection check is running; this can take a minute or two.</p>{{end}}
+{{with .LastError}}<p id="last-error" class="problem-text"><strong>Problem:</strong> {{.}} <a href="/diagnostics">Diagnostics</a></p>{{end}}
+<dl>
+<dt>Their name for their box</dt><dd>{{.DisplayName}}</dd>
+<dt>Last answered</dt><dd>{{template "time" .LastLivenessReplyAt}}</dd>
+{{with .Endpoint}}<dt>Address</dt><dd><code>{{.}}</code></dd>{{end}}
+{{with .PartnerSoftware}}<dt>Their software</dt><dd>{{.}}</dd>{{end}}
+<dt>Paired</dt><dd>{{template "time" .CreatedAt}}</dd>
+</dl>
+</section>
+
+<section aria-labelledby="h-verify">
+<h2 id="h-verify">Verification phrase</h2>
+<p id="verification-phrase" class="phrase">{{.VerificationPhrase}}</p>
+<p>Compare these six words with your friend, for example by phone. If they differ, someone else is in the middle: do not use this pairing.</p>
+</section>
+
+<section aria-labelledby="h-space">
+<h2 id="h-space">Space</h2>
+<p>You offer them {{bytes .QuotaOfferedBytes}}; they use {{bytes .TheirData.UsedBytes}}.</p>
+<p>They offer you {{bytes .MyData.QuotaBytes}}; you use {{bytes .MyData.UsedBytes}}.</p>
+</section>
+
+<section aria-labelledby="h-mine">
+<h2 id="h-mine">What they store for you</h2>
+{{with .MyData.Error}}<p class="problem-text"><strong>Problem:</strong> their report could not be fetched: {{.}}</p>{{end}}
+{{if .MyData.Stale}}<p class="warning-text"><strong>Warning:</strong> their report is from {{ago .MyData.FetchedAt}} and out of date.</p>{{end}}
+{{range .MyData.Repositories}}
+<article class="card">
+<h3>{{if eq .ID "default"}}Your own restic repository{{else if .Label}}{{.Label}}{{else}}Backup set {{short .ID}}{{end}}</h3>
+<p>{{bytes .UsedBytes}}, {{.Files}} files. Last snapshot there: {{template "time" (ptrTime .LastSnapshotAt)}}.</p>
+{{if .Missing}}<p>○ Not there yet.</p>{{end}}
+{{if .Orphan}}<p>○ No longer sent there; the data stays until deletion is supported.</p>{{end}}
+{{with .Mirror}}<p>{{template "mirror" .}}</p>{{end}}
+{{with .Scrub}}<p>Checked by their box {{template "time" .LastPassAt}}: {{.CheckedFiles}} files{{if .CorruptFiles}}, <strong>! {{.CorruptFiles}} damaged</strong>{{end}}.</p>{{end}}
+</article>
+{{else}}<p>Nothing yet{{if isZero .MyData.FetchedAt}} (no report from their box yet){{end}}.</p>{{end}}
+</section>
+
+<section aria-labelledby="h-theirs">
+<h2 id="h-theirs">What you store for them</h2>
+{{with .TheirData.Error}}<p class="problem-text"><strong>Problem:</strong> {{.}}</p>{{end}}
+{{range .TheirData.Repositories}}
+<article class="card">
+<h3>{{if eq .ID "default"}}Their own restic repository{{else}}Backup set {{short .ID}}{{end}}</h3>
+<p>{{bytes .UsedBytes}}, {{.Files}} files{{if not .Initialized}}, not initialised yet{{end}}. Last snapshot: {{template "time" (ptrTime .LastSnapshotAt)}}.</p>
+{{with .Scrub}}<p>Checked {{template "time" .LastPassAt}}: {{.CheckedFiles}} files{{if .CorruptFiles}}, <strong>! {{.CorruptFiles}} damaged</strong>{{end}}.</p>{{end}}
+</article>
+{{else}}<p>Nothing yet.</p>{{end}}
+</section>
+
+{{if or .Warnings .Alerts}}
+<section aria-labelledby="h-warn">
+<h2 id="h-warn">Warnings and alerts</h2>
+{{template "warnings" .Warnings}}
+{{template "alerts" .Alerts}}
+</section>
+{{end}}
+{{end}}
+
+{{with .BYO}}
+<section aria-labelledby="h-byo">
+<h2 id="h-byo">Back up with your own restic</h2>
+{{with .ForwarderError}}<p class="problem-text"><strong>Problem:</strong> {{.}}</p>{{end}}
+<p>Repository: <code id="repo-url">{{.RepoURL}}</code></p>
+<p>This repository uses <strong>your own password</strong>, made by the first block and kept in that file. bwf never sees it and it is <strong>not</strong> on your recovery sheet: keep a copy somewhere safe, or nobody can restore this data. (Backup sets use the household key instead; restore them under Backup sets.)</p>
+{{if .Loopback}}<p>Run these on this box. The forwarder listens on <code>{{.Forwarder}}</code>; to back up another computer through this box, change the forwarder address in <a href="/settings">Settings</a>.</p>
+{{else}}<p>From another computer on your network, use this box's address instead of 127.0.0.1/0.0.0.0.</p>{{end}}
+<p>Replace /path/to/data with the folder to back up and /path/to/restore with an empty folder. If cron cannot find restic, use its full path.</p>
+<h3>Settings for your shell</h3>
+<pre id="byo-env" data-run="">{{.Env}}</pre>{{template "copy-button" "byo-env"}}
+<h3>Once: make a password and the repository</h3>
+<pre id="byo-init" data-run="">{{.Init}}</pre>{{template "copy-button" "byo-init"}}
+{{if .RestoreFirst}}
+<p>This box replaced an earlier one: restore first.</p>
+<h3>Restore</h3>
+<pre id="byo-restore" data-run="">{{.Restore}}</pre>{{template "copy-button" "byo-restore"}}
+<h3>Back up</h3>
+<pre id="byo-backup" data-run="">{{.Backup}}</pre>{{template "copy-button" "byo-backup"}}
+{{else}}
+<h3>Back up</h3>
+<pre id="byo-backup" data-run="">{{.Backup}}</pre>{{template "copy-button" "byo-backup"}}
+<h3>Restore</h3>
+<pre id="byo-restore" data-run="">{{.Restore}}</pre>{{template "copy-button" "byo-restore"}}
+{{end}}
+<h3>Every night at 02:30 (a crontab line)</h3>
+<pre id="byo-cron">{{.Cron}}</pre>{{template "copy-button" "byo-cron"}}
+<p>Deleting old snapshots (restic forget --prune) is refused: your friend's box keeps everything (append-only).</p>
+</section>
+{{end}}
+<p class="muted">Allow pruning, replace device and unpair are not available in this version yet.</p>
+{{end}}{{end}}

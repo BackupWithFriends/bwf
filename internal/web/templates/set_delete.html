@@ -1,0 +1,7 @@
+{{define "content"}}{{with .Data.Set}}
+<p>This removes only the definition of <strong>{{.Label}}</strong>: its snapshots on this box (<code>{{.LocalRepo}}</code>) and its copies on your friends' boxes are kept. Deleting that data is not available in this version yet.</p>
+<form id="delete-form" method="post" action="/sets/{{.ID}}/delete">
+{{template "csrf" $}}
+<p><button type="submit" class="danger">Delete the definition</button> <a href="/sets/{{.ID}}">Keep it</a></p>
+</form>
+{{end}}{{end}}
