@@ -38,8 +38,11 @@ type page struct {
 	Script   bool // include app.js (copy and print buttons)
 	// Banners.
 	SetupUnfinished bool
-	RecoveryWarning string
-	BoxWarnings     []localapi.Warning
+	RecoveryWarning string // web wording, not the daemon's CLI hint
+	// SheetReprint names the friends paired after the sheet was last
+	// shown: the printed sheet does not list them (Home and Recovery).
+	SheetReprint []string
+	BoxWarnings  []localapi.Warning
 	// Error is the form error shown at the top (#form-error).
 	Error string
 	Data  any
@@ -339,10 +342,24 @@ func (s *Server) newPage(c *reqCtx, title, nav string) *page {
 func (s *Server) withStatus(p *page, st localapi.Status) {
 	s.box.set(st.Box.DisplayName)
 	p.Box = st.Box.DisplayName
-	p.RecoveryWarning = st.Recovery.Warning
+	// The daemon's warning ends with CLI commands; the UI says it in its
+	// own words, keyed on the warning being set.
+	if st.Recovery.Warning != "" {
+		p.RecoveryWarning = sheetNotConfirmed
+	}
+	if rec := st.Recovery; rec.Initialized && !rec.SheetShownAt.IsZero() {
+		for _, pt := range st.Partners {
+			if pt.CreatedAt.After(rec.SheetShownAt) {
+				p.SheetReprint = append(p.SheetReprint, pt.Name)
+			}
+		}
+	}
 	p.BoxWarnings = st.Warnings
 	p.SetupUnfinished = p.SignedIn && !s.wizard(st).Complete
 }
+
+// sheetNotConfirmed is the banner while the sheet is not confirmed.
+const sheetNotConfirmed = "Your recovery sheet is not confirmed. Without it, nobody can read your backups if this box is lost."
 
 // render executes a page template into a buffer, then writes it with the
 // HTML headers. A template error is a 500 without details.

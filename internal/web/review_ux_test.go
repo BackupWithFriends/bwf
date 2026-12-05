@@ -55,3 +55,42 @@ func TestFirstBackupAndNeverBackedUp(t *testing.T) {
 		t.Error("the set page offers Back up now while running, or does not say it is the first backup")
 	}
 }
+
+// Pages speak web, not CLI: the sheet banner, the expired confirmation,
+// and the printed sheet; and a note says when the sheet predates a
+// friend.
+func TestWebWordingForTheSheet(t *testing.T) {
+	e := newEnv(t, envOpts{})
+	e.api.mu.Lock()
+	e.api.status.Recovery.Confirmed = false
+	e.api.status.Recovery.Warning = "Your recovery sheet is not confirmed. Run: bwf recovery show, then bwf recovery confirm."
+	e.api.status.Recovery.SheetShownAt = e.api.status.Partners[0].CreatedAt.Add(-time.Hour)
+	e.api.errs["POST /v1/recovery/confirm"] = localapi.ErrorBody{Error: "conflict", Message: "there is no valid confirmation challenge; ask for a new one: bwf recovery confirm"}
+	e.api.errStatus["POST /v1/recovery/confirm"] = 409
+	e.api.mu.Unlock()
+	b := e.browser()
+	e.login(b)
+	for _, path := range []string{"/", "/sets", "/recovery"} {
+		p := b.Get(path)
+		if strings.Contains(p.Body, "bwf recovery") || !strings.Contains(p.Body, "Show and confirm your recovery sheet") {
+			t.Errorf("%s: the sheet banner is not in web words", path)
+		}
+		if path != "/sets" && !strings.Contains(p.Body, "does not list") {
+			t.Errorf("%s: no note that the printed sheet predates a friend", path)
+		}
+	}
+	p := b.Submit(b.Get("/recovery"), "sheet-form", url.Values{"password": {testPassword}})
+	if !strings.Contains(p.Body, "Bring the household key back from a recovery") {
+		t.Error("the printed sheet does not name the web path for recovery")
+	}
+	p = b.Submit(p, "challenge-form", nil)
+	p = b.Submit(p, "confirm-form", url.Values{"word1": {"a"}, "word2": {"b"}, "word3": {"c"}, "word4": {"d"}})
+	if p.Status != 409 || strings.Contains(p.Body, "bwf recovery") || strings.Contains(p.Body, "<h1>Conflict") ||
+		p.Forms()["new-words-form"].Fields == nil {
+		t.Errorf("expired confirmation: %d, without web words or a new-words form", p.Status)
+	}
+	// The new-words button works from there (the grant still has 2).
+	if p = b.Submit(p, "new-words-form", nil); p.Status != 200 || p.Forms()["confirm-form"].Fields == nil {
+		t.Errorf("new words after an expired confirmation: %d", p.Status)
+	}
+}

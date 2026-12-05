@@ -61,7 +61,9 @@ func (s *Server) setsPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 		return
 	}
 	p := s.newPage(c, "Backup sets", "sets")
-	p.RecoveryWarning = l.Recovery.Warning
+	if l.Recovery.Warning != "" {
+		p.RecoveryWarning = sheetNotConfirmed
+	}
 	p.Data = setsData{Sets: l.Sets, Recovery: l.Recovery}
 	s.render(w, http.StatusOK, "sets.html", p)
 }

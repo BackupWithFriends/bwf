@@ -21,7 +21,10 @@
 <div class="banner note"><p>Setup is not finished. <a href="/welcome">Continue setup</a></p></div>
 {{- end}}
 {{- with .RecoveryWarning}}
-<div class="banner warning"><p><strong>Warning:</strong> {{.}} <a href="/recovery">Recovery sheet</a></p></div>
+<div class="banner warning"><p><strong>Warning:</strong> {{.}} <a href="{{if $.SetupUnfinished}}/welcome{{else}}/recovery{{end}}">Show and confirm your recovery sheet</a></p></div>
+{{- end}}
+{{- if and .SheetReprint (or (eq .Nav "home") (eq .Nav "recovery"))}}
+<div class="banner note"><p>Your printed recovery sheet does not list {{join .SheetReprint ", "}} yet: you paired after printing it. <a href="/recovery">Print it again</a></p></div>
 {{- end}}
 {{- range .BoxWarnings}}
 <div class="banner warning"><p><strong>Warning:</strong> {{.Message}}</p></div>
