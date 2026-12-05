@@ -22,7 +22,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -179,9 +178,11 @@ func (s *Service) Remove(id string) {
 	}
 }
 
-// RemoveDirIfEmpty deletes <dir>/<id> if it is empty: the directory Add
+// RemoveDirIfEmpty deletes <dir>/<id> if it holds no file: the area Add
 // created for a pairing that was dropped before its partner stored
-// anything. A directory with contents is kept.
+// anything. Empty directories in it (the layout of a restic init whose
+// config never arrived, an empty sets/) do not count as contents. An area
+// with any file in it is kept as it is.
 func (s *Service) RemoveDirIfEmpty(id string) error {
 	if !validID(id) {
 		return errors.New("storage: invalid pairing ID")
@@ -192,21 +193,8 @@ func (s *Service) RemoveDirIfEmpty(id string) error {
 	if inUse {
 		return errors.New("storage: repository still registered")
 	}
-	path := filepath.Join(s.dir, id)
-	entries, err := os.ReadDir(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if len(entries) > 0 {
-		return nil
-	}
-	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	return nil
+	_, err := removeEmptyTree(filepath.Join(s.dir, id))
+	return err
 }
 
 // Repo returns pairing id's repository, or nil.

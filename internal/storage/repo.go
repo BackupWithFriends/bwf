@@ -188,8 +188,16 @@ func newRepo(ctx context.Context, id, dir string, partner netip.Addr, p Policy, 
 // More than that can only come from a hand edit: those are logged and not
 // served (their files still count against the quota). Entries with other
 // names are ignored and logged.
+//
+// A set directory that holds no file at all, only empty directories, is
+// deleted instead, and sets/ too when nothing is left in it: it was made
+// by a restic init whose config upload then failed (say, for lack of
+// quota), or by a creation cut off by a crash. Deleting it loses nothing
+// and gives the set's slot back (contracts §19.5.2, §19.5.3). It is safe
+// only here, before the area is served.
 func findSets(dir string, log *slog.Logger) ([]string, error) {
-	entries, err := os.ReadDir(filepath.Join(dir, SetsDir))
+	setsDir := filepath.Join(dir, SetsDir)
+	entries, err := os.ReadDir(setsDir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -203,7 +211,18 @@ func findSets(dir string, log *slog.Logger) ([]string, error) {
 			ignored++
 			continue
 		}
+		removed, err := removeEmptyTree(filepath.Join(setsDir, e.Name()))
+		if err != nil {
+			return nil, err
+		}
+		if removed {
+			log.Info("removed a backup set directory that holds no file", "set_id", e.Name())
+			continue
+		}
 		ids = append(ids, e.Name())
+	}
+	if _, err := removeEmptyTree(setsDir); err != nil {
+		return nil, err
 	}
 	if ignored > 0 {
 		log.Warn("ignoring entries in the partner's sets directory that are not backup sets", "entries", ignored)
@@ -214,6 +233,65 @@ func findSets(dir string, log *slog.Logger) ([]string, error) {
 		ids = ids[:MaxSetsPerPartner]
 	}
 	return ids, nil
+}
+
+// removeEmptyTree deletes dir if it holds no file: nothing, or only
+// directories that hold no file, to any depth. A tree with anything else
+// in it (a regular file, a symbolic link, ...) is left exactly as it is,
+// and removed reports false. It first checks the whole tree, then deletes
+// the directories bottom-up with os.Remove, which refuses a directory
+// that is not empty, so a file that appears meanwhile is never deleted.
+// The trees it is used on are restic layouts (two levels deep).
+func removeEmptyTree(dir string) (removed bool, err error) {
+	empty, err := holdsNoFile(dir)
+	if err != nil || !empty {
+		return false, err
+	}
+	return true, removeDirs(dir)
+}
+
+// holdsNoFile reports whether dir holds only directories (to any depth).
+// A missing dir holds no file.
+func holdsNoFile(dir string) (bool, error) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	for _, e := range entries {
+		if !e.IsDir() { // from Lstat: a link to a directory is not one
+			return false, nil
+		}
+		if ok, err := holdsNoFile(filepath.Join(dir, e.Name())); err != nil || !ok {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+// removeDirs deletes dir and the directories in it, bottom-up, each with
+// os.Remove. It fails, deleting no file, if one has appeared.
+func removeDirs(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			if err := removeDirs(filepath.Join(dir, e.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	if err := os.Remove(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // setDir returns the directory of set sid in this area.
@@ -306,9 +384,10 @@ func (sv *serving) clone() *serving {
 var errSetLimit = errors.New("storage: the partner already has the most backup sets allowed")
 
 // addSet registers set sid, creating its directory (0700), and returns
-// the serving state that includes it. It is called only for a request
-// that creates a repository (contracts §19.5.2 step 3). A set that another
-// request added meanwhile is returned as it is.
+// the serving state that includes it. It is called only by createSet,
+// once the creating request has passed every check that could refuse it
+// (contracts §19.5.2 step 3). A set that another request added meanwhile
+// is returned as it is.
 func (r *Repo) addSet(sid string) (*serving, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -418,11 +497,7 @@ func (r *Repo) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 // (contracts §19.5.2). The set id must be exactly 32 lowercase hex
 // characters, so it cannot contain "/", "." or anything else that leaves
 // sets/; anything else is 404 with the disk untouched. A set that does
-// not exist yet is created only by a request that creates a repository:
-// POST / with create=true (restic init) or POST /config (a mirror's first
-// upload). Every other request for a missing set is 404 without touching
-// the disk; this check must come before rest-server, whose saveBlob
-// creates missing directories.
+// not exist yet is handled by createSet.
 func (r *Repo) serveSet(sv *serving, w http.ResponseWriter, req *http.Request) {
 	rest, ok := strings.CutPrefix(req.URL.Path, "/"+SetsDir+"/")
 	if !ok {
@@ -437,28 +512,78 @@ func (r *Repo) serveSet(sv *serving, w http.ResponseWriter, req *http.Request) {
 	inner = "/" + inner
 	s, ok := sv.sets[sid]
 	if !ok {
-		creates := req.Method == http.MethodPost &&
-			(inner == "/" && req.URL.Query().Get("create") == "true" || inner == "/config")
-		if !creates {
-			httpError(w, http.StatusNotFound)
-			return
-		}
-		next, err := r.addSet(sid)
-		switch {
-		case errors.Is(err, errSetLimit):
-			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-			w.Header().Set("X-Content-Type-Options", "nosniff")
-			w.WriteHeader(http.StatusForbidden)
-			fmt.Fprintf(w, "bwf: this box already stores %d backup sets for you, the most it allows\n", MaxSetsPerPartner)
-			return
-		case err != nil:
-			r.log.Error("could not create a backup set repository", "set_id", sid, "err", err)
-			httpError(w, http.StatusInternalServerError)
-			return
-		}
-		sv, s = next, next.sets[sid]
+		r.createSet(sv, sid, w, withPath(req, inner))
+		return
 	}
 	r.serveRepo(sv.policy, s, w, withPath(req, inner))
+}
+
+// createSet serves a request for set sid, which does not exist yet; req's
+// path is already the inner path (contracts §19.5.2 step 3).
+//
+// Only a request that creates a repository can create a set: POST / with
+// create=true (restic init) or POST /config (a mirror's first upload).
+// Every other request is 404 without touching the disk; this check must
+// come before rest-server, whose saveBlob creates missing directories.
+//
+// A creating request that is refused creates nothing. Everything that can
+// refuse it is checked before the set's directory is made: the cap
+// (403); for POST /config the declared length (411, 413), the quota
+// (507) and the whole body (400 when it is cut short); for create=true
+// that at least one allocation unit of the quota is free (507), so a
+// partner with no room left cannot make set directories at all (they
+// are not charged, ledger.go). Otherwise a refused request would keep its
+// set's slot, which lasts as long as the directory does (§19.5.3).
+func (r *Repo) createSet(sv *serving, sid string, w http.ResponseWriter, req *http.Request) {
+	isInit := req.Method == http.MethodPost && req.URL.Path == "/" && req.URL.Query().Get("create") == "true"
+	isConfig := req.Method == http.MethodPost && req.URL.Path == "/config"
+	switch {
+	case !isInit && !isConfig:
+		httpError(w, http.StatusNotFound)
+		return
+	case len(sv.sets) >= MaxSetsPerPartner: // addSet checks again under r.mu
+		setLimitError(w)
+		return
+	}
+
+	var body []byte
+	charge := Charge(0) // create=true: one unit, as a check that there is room
+	if isConfig {
+		var ok bool
+		if body, charge, ok = r.readConfig(w, req); !ok {
+			return
+		}
+	} else if !r.ledger.reserve(charge) {
+		httpError(w, http.StatusInsufficientStorage)
+		return
+	}
+	defer r.ledger.release(charge)
+
+	next, err := r.addSet(sid)
+	switch {
+	case errors.Is(err, errSetLimit):
+		setLimitError(w)
+		return
+	case err != nil:
+		r.log.Error("could not create a backup set repository", "set_id", sid, "err", err)
+		httpError(w, http.StatusInternalServerError)
+		return
+	}
+	s := next.sets[sid]
+	if isConfig {
+		r.storeConfig(s.sub, body, charge, w)
+		return
+	}
+	r.serveRepo(next.policy, s, w, req)
+}
+
+// setLimitError answers a request that would create a set beyond
+// MaxSetsPerPartner.
+func setLimitError(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusForbidden)
+	fmt.Fprintf(w, "bwf: this box already stores %d backup sets for you, the most it allows\n", MaxSetsPerPartner)
 }
 
 // withPath returns a shallow copy of req whose URL path is path, as
@@ -507,42 +632,65 @@ func (r *Repo) saveObject(h *repo.Handler, w http.ResponseWriter, req *http.Requ
 	h.ServeHTTP(w, req) // a completed upload is committed by blobMetric
 }
 
-// saveConfig handles POST /config of one repository. Like rest-server it never replaces an
-// existing config (403). Unlike rest-server it reads the whole body (at
-// most MaxConfigSize) before it touches the disk, then writes it to a
-// temporary file and renames that into place, so an interrupted upload
-// leaves nothing behind; and it counts the config against the quota.
+// saveConfig handles POST /config of one repository. Like rest-server it
+// never replaces an existing config (403). Unlike rest-server it reads the
+// whole body (at most MaxConfigSize) before it touches the disk, then
+// writes it to a temporary file and renames that into place, so an
+// interrupted upload leaves nothing behind; and it counts the config
+// against the quota.
 func (r *Repo) saveConfig(sub *subRepo, w http.ResponseWriter, req *http.Request) {
+	// An existing config is 403 before the body is read; a missing or too
+	// large length is answered first (by readConfig), as in M4.
+	if n := req.ContentLength; n >= 0 && n <= MaxConfigSize {
+		if _, err := os.Lstat(filepath.Join(sub.dir, "config")); err == nil {
+			httpError(w, http.StatusForbidden)
+			return
+		}
+	}
+	body, charge, ok := r.readConfig(w, req)
+	if !ok {
+		return
+	}
+	defer r.ledger.release(charge)
+	r.storeConfig(sub, body, charge, w)
+}
+
+// readConfig checks the declared length of a config upload (411 without
+// one, 413 above MaxConfigSize), reserves its charge in the quota (507
+// when it does not fit) and reads the whole body (400 when it is cut
+// short, as rest-server answers a short upload). On success the caller
+// holds the reservation and must release it. On failure it has answered
+// the request and holds nothing.
+func (r *Repo) readConfig(w http.ResponseWriter, req *http.Request) (body []byte, charge int64, ok bool) {
 	n := req.ContentLength
 	switch {
 	case n < 0:
 		httpError(w, http.StatusLengthRequired)
-		return
+		return nil, 0, false
 	case n > MaxConfigSize:
 		httpError(w, http.StatusRequestEntityTooLarge)
-		return
+		return nil, 0, false
 	}
-	path := filepath.Join(sub.dir, "config")
-	if _, err := os.Lstat(path); err == nil {
-		httpError(w, http.StatusForbidden)
-		return
-	}
-	charge := Charge(n)
+	charge = Charge(n)
 	if !r.ledger.reserve(charge) {
 		httpError(w, http.StatusInsufficientStorage)
-		return
+		return nil, 0, false
 	}
-	defer r.ledger.release(charge)
-
-	body := make([]byte, n)
+	body = make([]byte, n)
 	if _, err := io.ReadFull(req.Body, body); err != nil {
-		httpError(w, http.StatusBadRequest) // as rest-server answers a short upload
-		return
+		r.ledger.release(charge)
+		httpError(w, http.StatusBadRequest)
+		return nil, 0, false
 	}
+	return body, charge, true
+}
 
+// storeConfig writes a config whose body has been read and whose charge
+// is reserved, unless the repository already has one (403).
+func (r *Repo) storeConfig(sub *subRepo, body []byte, charge int64, w http.ResponseWriter) {
 	r.configMu.Lock()
 	defer r.configMu.Unlock()
-	switch err := writeNewFile(path, body); {
+	switch err := writeNewFile(filepath.Join(sub.dir, "config"), body); {
 	case err == nil:
 		r.ledger.commit(sub.id, charge)
 	case errors.Is(err, fs.ErrExist):

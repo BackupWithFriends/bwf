@@ -323,6 +323,9 @@ func TestSetsShareQuota(t *testing.T) {
 	if w := do(t, s, addrA, "POST", "/sets/"+sid(3)+"/config", []byte("c"), 0); w.Code != http.StatusInsufficientStorage {
 		t.Fatalf("config of a new set beyond the quota: %d", w.Code)
 	}
+	if _, err := os.Stat(filepath.Join(dir, idA, "sets", sid(3))); err == nil || slices.Contains(r.SetIDs(), sid(3)) {
+		t.Fatal("the refused config upload created its set")
+	}
 	// The sub-counts add up to the total.
 	as := r.Status()
 	var sum uint64
@@ -483,5 +486,128 @@ func TestSetsIsolated(t *testing.T) {
 	// A stranger reaches nothing.
 	if w := do(t, s, addrX, "GET", "/sets/"+set+"/config", nil, 0); w.Code != http.StatusForbidden {
 		t.Fatalf("stranger: %d", w.Code)
+	}
+}
+
+// TestRefusedSetCreateLeavesNothing: a request that would create a set
+// but is refused (no length, too large, cut short, no quota left) creates
+// no directory and takes no slot, so refused requests cannot use up a
+// partner's MaxSetsPerPartner sets (contracts §19.5.2 step 3).
+func TestRefusedSetCreateLeavesNothing(t *testing.T) {
+	s, dir := newService(t)
+	const quota = 2 * AllocUnit
+	r := mustAdd(t, s, idA, addrA, Policy{AppendOnly: true, QuotaBytes: quota})
+	before := dirTree(t, dir)
+	refused := func(what string, want int, path string, body []byte, length int64) {
+		t.Helper()
+		if w := do(t, s, addrA, "POST", path, body, length); w.Code != want {
+			t.Fatalf("%s: %d, want %d", what, w.Code, want)
+		}
+	}
+	refused("config without a length", http.StatusLengthRequired, "/sets/"+sid(1)+"/config", []byte("cfg"), -1)
+	refused("config too large", http.StatusRequestEntityTooLarge, "/sets/"+sid(2)+"/config", make([]byte, MaxConfigSize+1), 0)
+	refused("config cut short", http.StatusBadRequest, "/sets/"+sid(3)+"/config", []byte("short"), 100)
+	// Fill the quota with the default repository, then neither kind of
+	// creating request finds room.
+	if code, _ := upload(t, s, addrA, "", "data", "fill", quota); code != 200 {
+		t.Fatalf("filling upload: %d", code)
+	}
+	before = dirTree(t, dir)
+	refused("config with the quota full", http.StatusInsufficientStorage, "/sets/"+sid(4)+"/config", []byte("cfg"), 0)
+	refused("init with the quota full", http.StatusInsufficientStorage, "/sets/"+sid(5)+"/?create=true", nil, 0)
+	if after := dirTree(t, dir); !slices.Equal(before, after) {
+		t.Fatalf("refused creations changed the disk:\n%v\n%v", before, after)
+	}
+	if _, err := os.Stat(filepath.Join(dir, idA, SetsDir)); err == nil {
+		t.Fatal("a refused creation made the sets directory")
+	}
+	if ids := r.SetIDs(); len(ids) != 0 {
+		t.Fatalf("refused creations registered sets %v", ids)
+	}
+	if as := r.Status(); len(as.Repositories) != 1 {
+		t.Fatalf("status lists %d repositories", len(as.Repositories))
+	}
+
+	// A partner with quota 0 cannot make set directories at all.
+	mustAdd(t, s, idB, addrB, Policy{AppendOnly: true, QuotaBytes: 0})
+	for i := range MaxSetsPerPartner + 1 {
+		if w := do(t, s, addrB, "POST", "/sets/"+sid(i)+"/?create=true", nil, 0); w.Code != http.StatusInsufficientStorage {
+			t.Fatalf("init with quota 0: %d", w.Code)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, idB, SetsDir)); err == nil {
+		t.Fatal("quota 0: the sets directory was made")
+	}
+
+	// Refused requests use up no slot: after more refusals than the cap,
+	// a partner with room still gets all MaxSetsPerPartner sets.
+	s2, _ := newService(t)
+	r2 := mustAdd(t, s2, idA, addrA, Policy{AppendOnly: true, QuotaBytes: 1 << 24})
+	for i := range MaxSetsPerPartner + 5 {
+		if w := do(t, s2, addrA, "POST", "/sets/"+sid(i)+"/config", []byte("cfg"), -1); w.Code != http.StatusLengthRequired {
+			t.Fatalf("refusal %d: %d", i, w.Code)
+		}
+	}
+	for i := range MaxSetsPerPartner {
+		initSet(t, s2, addrA, sid(100+i))
+	}
+	if n := len(r2.SetIDs()); n != MaxSetsPerPartner {
+		t.Fatalf("%d sets after the refusals, want %d", n, MaxSetsPerPartner)
+	}
+}
+
+// TestEmptySetRemovedAtStart: a set directory that holds no file (a
+// restic init whose config upload never succeeded) is deleted when the
+// area is added again, giving its slot back; a set with a file is kept.
+// RemoveDirIfEmpty likewise deletes an area that holds only empty
+// directories.
+func TestEmptySetRemovedAtStart(t *testing.T) {
+	s, dir := newService(t)
+	area := filepath.Join(dir, idA)
+	mustAdd(t, s, idA, addrA, Policy{AppendOnly: true, QuotaBytes: 1 << 24})
+	initRepo(t, s, addrA)
+	initSet(t, s, addrA, sid(1)) // layout only, no config
+	if w := do(t, s, addrA, "POST", "/sets/"+sid(2)+"/config", []byte("cfg"), 0); w.Code != 200 {
+		t.Fatalf("config: %d", w.Code)
+	}
+	s.Remove(idA)
+	r := mustAdd(t, s, idA, addrA, Policy{AppendOnly: true, QuotaBytes: 1 << 24})
+	if ids := r.SetIDs(); !slices.Equal(ids, []string{sid(2)}) {
+		t.Fatalf("sets after a restart %v, want only the one with a config", ids)
+	}
+	if _, err := os.Stat(filepath.Join(area, SetsDir, sid(1))); err == nil {
+		t.Fatal("the empty set directory was kept")
+	}
+	if _, err := os.Stat(filepath.Join(area, "data", "ff")); err != nil {
+		t.Fatal("the default repository's layout was touched")
+	}
+
+	// An area with only empty set directories in it: sets/ goes too at
+	// Add, and RemoveDirIfEmpty deletes the whole area.
+	mustAdd(t, s, idB, addrB, Policy{AppendOnly: true, QuotaBytes: 1 << 24})
+	initSet(t, s, addrB, sid(3))
+	s.Remove(idB)
+	mustAdd(t, s, idB, addrB, Policy{AppendOnly: true, QuotaBytes: 1 << 24})
+	if _, err := os.Stat(filepath.Join(dir, idB, SetsDir)); err == nil {
+		t.Fatal("an empty sets directory was kept")
+	}
+	initSet(t, s, addrB, sid(4))
+	s.Remove(idB)
+	if err := s.RemoveDirIfEmpty(idB); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, idB)); err == nil {
+		t.Fatal("an area holding only empty directories was kept")
+	}
+	// An area with a file in it is kept, whole.
+	s.Remove(idA)
+	if err := s.RemoveDirIfEmpty(idA); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(area, SetsDir, sid(2), "config")); err != nil {
+		t.Fatal("RemoveDirIfEmpty touched an area with files")
+	}
+	if _, err := os.Stat(filepath.Join(area, "data", "ff")); err != nil {
+		t.Fatal("RemoveDirIfEmpty removed empty directories of an area with files")
 	}
 }

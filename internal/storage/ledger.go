@@ -235,9 +235,17 @@ func scan(ctx context.Context, dir string, removeTemp bool) (used, files int64, 
 // scanArea walks an area and returns the charge and number of its regular
 // files, in total and per repository: a file under sets/<id>/ with id one
 // of setIDs belongs to that set, one under sets/ otherwise to the total
-// only, and any other to the default repository (contracts §19.5.4). Directories are not charged: a repository has a fixed set of them
-// (rest-server creates 261 and accepts no others), whatever the partner
-// does. The temporary files of uploads in progress are not counted either,
+// only, and any other to the default repository (contracts §19.5.4).
+//
+// Directories are not charged. A repository has a fixed set of them
+// (rest-server creates 261 at init and accepts no others), whatever the
+// partner does, and an area holds at most 1 + MaxSetsPerPartner
+// repositories: at most 16 x 262 directories (with each set's own) plus
+// sets/, about 4200 inodes per partner. A set can be created only while
+// at least one allocation unit of the quota is free (Repo.createSet), so
+// a partner with quota 0 or a full quota cannot make set directories.
+//
+// The temporary files of uploads in progress are not counted either,
 // because their reservations stand for them; with removeTemp they are
 // deleted instead, which is right only before the repository is served
 // (they are left over from uploads cut off when bwfd stopped, would

@@ -526,6 +526,12 @@ func TestSetsCap(t *testing.T) {
 	for i := 0; i < 15; i++ {
 		id := newSetID(t)
 		createSetRepo(t, S.dial, b8000, id)
+		// A config too, as restic init uploads right after creating: a
+		// set directory that holds no file is removed when the box
+		// starts (§19.5.2), and these must survive the restart below.
+		if r, err := rawHTTP(S.dial, b8000, "POST", "/sets/"+id+"/config", []byte("cfg"), 20*time.Second); err != nil || r.Status != http.StatusOK {
+			t.Fatalf("config of set %d: %+v, %v", i, r, err)
+		}
 		ids = append(ids, id)
 	}
 	over := newSetID(t)

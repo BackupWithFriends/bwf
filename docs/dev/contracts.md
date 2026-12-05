@@ -4844,15 +4844,33 @@ so it cannot contain `/`, `.` or anything else that leaves `sets/`.
    set's own rest-server handler (`repo.New(<area>/sets/<sid>, ...)`).
 3. The set does not exist: **only** `POST` of inner `/` with
    `create=true` (restic init) or `POST` of inner `/config` (a mirror's
-   first upload) creates it. Under the area's set mutex: if the area
-   already has `MaxSetsPerPartner` sets → `403`, `text/plain`, "bwf: this
-   box already stores 15 backup sets for you, the most it allows";
-   otherwise create `<area>/sets/` and `<area>/sets/<sid>/` (0700),
-   register a handler, and serve the request as in step 2. Every other
-   request for a missing set → `404` without touching the disk. (This
-   check must come before rest-server: its `saveBlob` creates missing
-   parent directories, so an unknown set reaching a handler would be
-   created by any upload.)
+   first upload) creates it. Every other request for a missing set →
+   `404` without touching the disk. (This check must come before
+   rest-server: its `saveBlob` creates missing parent directories, so an
+   unknown set reaching a handler would be created by any upload.)
+   **A creating request that is refused creates nothing**: everything
+   that can refuse it is checked before the set's directory is made, in
+   this order: the cap (the area already has `MaxSetsPerPartner` sets →
+   `403`, `text/plain`, "bwf: this box already stores 15 backup sets for
+   you, the most it allows"); for `POST /config` the declared length
+   (`411` without one, `413` above `MaxConfigSize`), the quota
+   reservation (`507`) and the whole body (`400` when it is cut short);
+   for `create=true` a reservation of one allocation unit as a room check
+   (`507` when not even 4 KiB is free, so a partner with quota 0 or a full
+   quota cannot make set directories). Only then, under the area's set
+   mutex (which checks the cap again), create `<area>/sets/` and
+   `<area>/sets/<sid>/` (0700), register a handler, and store the config
+   or serve the init as in step 2. Without this order a refused request
+   would keep its set's slot for as long as the directory exists
+   (§19.5.3).
+4. **Empty set directories are removed at `Add`.** A set directory that
+   holds no file at all, only empty directories, is deleted when the
+   area is added (bwfd start, before anything is served), and `sets/`
+   too when nothing is left in it. It comes from a restic init whose
+   config upload then failed (say `507`), or from a creation cut off by a
+   crash; deleting it loses nothing and gives its slot back. While bwfd
+   runs such a set keeps its slot. `Service.RemoveDirIfEmpty` likewise
+   deletes an area that holds no file, only empty directories.
 
 Every other path goes to the default handler as in M4; it never sees a
 `/sets` path. The policy (append-only, quota) is per area: `SetAppendOnly`
@@ -4906,6 +4924,13 @@ under `sets/` otherwise to the total only, anywhere else to `default`.
 Therefore quota and file allowance are enforced **per pairing, summed
 over all of that partner's repositories**, and two sets cannot together
 exceed the quota (`TestSetsShareQuota`, §19.15).
+
+Directories are not charged, as in M4: a restic repository has a fixed
+set of them (rest-server creates 261 at init and accepts no others). An
+area holds at most 16 repositories, so a partner can make at most
+16 × 262 directories plus `sets/` (about 4200 inodes), against about 262
+in M4; and only while at least 4 KiB of its quota is free (§19.5.2
+step 3).
 
 ```go
 // Status of one repository. UsedBytes and Files are this repository's
