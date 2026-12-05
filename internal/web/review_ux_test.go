@@ -180,3 +180,45 @@ func TestDoesNotFit(t *testing.T) {
 		t.Error("the set page does not say the set does not fit, or has no edit link")
 	}
 }
+
+// The pages agree about what is off-site: the friend page dates the
+// friend's report and prefers this box's own copy state over an older
+// report; the set page says when the latest backup is not there yet;
+// friend cards say why a friend is not connected.
+func TestCopyStateAgrees(t *testing.T) {
+	e := newEnv(t, envOpts{})
+	now := time.Now()
+	e.api.mu.Lock()
+	pt := &e.api.status.Partners[0]
+	pt.Connection = localapi.Disconnected
+	pt.LastError = "Could not connect to the friend; bwf keeps trying"
+	pt.MyData.FetchedAt = now.Add(-4 * time.Minute)
+	pt.MyData.Repositories[1].Missing = true
+	pt.TheirData.Repositories = []localapi.RepoStatus{{ID: "default"}}
+	e.api.mu.Unlock()
+	e.api.editSet(func(s *localapi.Set) {
+		s.Run.LastSuccessAt = now.Add(-time.Minute)
+		s.Destinations[0].Mirror.NewestSnapshotMirroredAt = now.Add(-10 * time.Minute)
+	})
+	b := e.browser()
+	e.login(b)
+	for _, path := range []string{"/", "/friends"} {
+		if p := b.Get(path); !strings.Contains(p.Body, "Could not connect to the friend") {
+			t.Errorf("%s: the card does not say why the friend is not connected", path)
+		}
+	}
+	p := b.Get("/friends/" + partnerID)
+	if !strings.Contains(p.Body, "from their box&#39;s report from") && !strings.Contains(p.Body, "from their box's report from") {
+		t.Error("the friend page does not date the friend's report")
+	}
+	if !strings.Contains(p.Body, "Copied after their last report") || strings.Contains(p.Body, "Not there yet.") {
+		t.Error("the friend page says a copied set is not there yet")
+	}
+	if strings.Contains(p.Body, "Their own restic repository") {
+		t.Error("an empty, uninitialised default repository of the friend is shown")
+	}
+	p = b.Get("/sets/" + setID)
+	if !strings.Contains(p.Body, "is not on") || strings.Contains(p.Body, "Last complete copy") {
+		t.Error("the set page does not say the latest backup is not on the friend's box yet")
+	}
+}

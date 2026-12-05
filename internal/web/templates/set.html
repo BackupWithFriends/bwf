@@ -21,7 +21,11 @@
 <article class="card" data-mirror-partner="{{.PartnerID}}" data-state="{{.Mirror.State}}" data-newest-snapshot="{{.Mirror.NewestSnapshotMirrored}}">
 <h3>{{.Partner}}</h3>
 <p>{{template "mirror" .Mirror}}{{if eq .Mirror.State "quota_full"}} <a href="/sets/{{$.Data.Set.ID}}/edit">Edit the set</a>{{end}}</p>
-<p>Last complete copy: {{template "time" .Mirror.LastCompleteAt}}. Uses {{bytes .Mirror.RemoteUsedBytes}} on their box.</p>
+{{- $last := $.Data.Set.Run.LastSuccessAt}}
+{{- if and (not (isZero $last)) (or (not .Mirror.NewestSnapshotMirrored) (.Mirror.NewestSnapshotMirroredAt.Before $last))}}
+<p class="warning-text"><strong>Not there yet:</strong> your latest backup ({{template "time" $last}}) is not on {{.Partner}}'s box yet.</p>
+{{- end}}
+<p>Last checked: {{template "time" .Mirror.LastCompleteAt}}. Uses {{bytes .Mirror.RemoteUsedBytes}} on their box.</p>
 <p><a href="/sets/{{$.Data.Set.ID}}/snapshots?from={{.PartnerID}}">Snapshots there</a> · <a href="/sets/{{$.Data.Set.ID}}/restore?from={{.PartnerID}}">Restore from there</a></p>
 </article>
 {{else}}

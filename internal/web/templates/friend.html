@@ -29,12 +29,13 @@
 <section aria-labelledby="h-mine">
 <h2 id="h-mine">What they store for you</h2>
 {{with .MyData.Error}}<p class="problem-text"><strong>Problem:</strong> their report could not be fetched: {{.}}</p>{{end}}
-{{if .MyData.Stale}}<p class="warning-text"><strong>Warning:</strong> their report is from {{ago .MyData.FetchedAt}} and out of date.</p>{{end}}
+{{if .MyData.Stale}}<p class="warning-text"><strong>Warning:</strong> their report is from {{ago .MyData.FetchedAt}} and out of date.</p>
+{{else if not (isZero .MyData.FetchedAt)}}<p>Sizes and dates below are from their box's report from {{template "time" .MyData.FetchedAt}} (it comes every few minutes); this box's own copy state is shown with each set.</p>{{end}}
 {{range .MyData.Repositories}}
 <article class="card">
 <h3>{{if eq .ID "default"}}Your own restic repository{{else if .Label}}{{.Label}}{{else}}Backup set {{short .ID}}{{end}}</h3>
-<p>{{bytes .UsedBytes}}, {{.Files}} files. Last snapshot there: {{template "time" (ptrTime .LastSnapshotAt)}}.</p>
-{{if .Missing}}<p>○ Not there yet.</p>{{end}}
+<p>{{bytes .UsedBytes}}, {{.Files}} files. Last new snapshot arrived there: {{template "time" (ptrTime .LastSnapshotAt)}}.</p>
+{{if .Missing}}{{if and .Mirror .Mirror.NewestSnapshotMirrored}}<p>✓ Copied after their last report; their next report will show it.</p>{{else}}<p>○ Not there yet.</p>{{end}}{{end}}
 {{if .Orphan}}<p>○ No longer sent there; the data stays until deletion is supported.</p>{{end}}
 {{with .Mirror}}<p>{{template "mirror" .}}</p>{{end}}
 {{with .Scrub}}<p>Checked by their box {{template "time" .LastPassAt}}: {{.CheckedFiles}} files{{if .CorruptFiles}}, <strong>! {{.CorruptFiles}} damaged</strong>{{end}}.</p>{{end}}
@@ -45,13 +46,13 @@
 <section aria-labelledby="h-theirs">
 <h2 id="h-theirs">What you store for them</h2>
 {{with .TheirData.Error}}<p class="problem-text"><strong>Problem:</strong> {{.}}</p>{{end}}
-{{range .TheirData.Repositories}}
+{{range .TheirData.Repositories}}{{if or .Initialized .UsedBytes (ne .ID "default")}}
 <article class="card">
 <h3>{{if eq .ID "default"}}Their own restic repository{{else}}Backup set {{short .ID}}{{end}}</h3>
 <p>{{bytes .UsedBytes}}, {{.Files}} files{{if not .Initialized}}, not initialised yet{{end}}. Last snapshot: {{template "time" (ptrTime .LastSnapshotAt)}}.</p>
 {{with .Scrub}}<p>Checked {{template "time" .LastPassAt}}: {{.CheckedFiles}} files{{if .CorruptFiles}}, <strong>! {{.CorruptFiles}} damaged</strong>{{end}}.</p>{{end}}
 </article>
-{{else}}<p>Nothing yet.</p>{{end}}
+{{end}}{{else}}<p>Nothing yet.</p>{{end}}
 </section>
 
 {{if or .Warnings .Alerts}}

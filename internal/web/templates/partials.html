@@ -50,7 +50,7 @@
 
 {{/* mirror: one destination's copy state. */}}
 {{define "mirror"}}<span class="mirror">{{mirrorWord .State}}</span>
-{{- if .NewestSnapshotMirrored}}; newest snapshot there: <code>{{short .NewestSnapshotMirrored}}</code>, {{template "time" .NewestSnapshotMirroredAt}}{{end}}
+{{- if .NewestSnapshotMirrored}}; newest snapshot there: <code>{{short .NewestSnapshotMirrored}}</code>, copied {{template "time" .NewestSnapshotMirroredAt}}{{end}}
 {{- if .FilesBehind}}; {{.FilesBehind}} files ({{ubytes .BytesBehind}}) still to copy{{end}}
 {{- if .RemoteDamaged}}; {{.RemoteDamaged}} damaged files on their box{{end}}
 {{- with .LastError}}<br><strong>Problem:</strong> {{plainError .}}{{end}}{{end}}
@@ -65,9 +65,12 @@
 <article class="card">
 <h3><a href="/friends/{{.ID}}">{{.Name}}</a></h3>
 <p>{{template "conn" .Connection}} · last answered {{template "time" .LastLivenessReplyAt}}</p>
-<p>Mine on their box: {{template "usage" (usage .MyData.UsedBytes .MyData.QuotaBytes)}}{{if .MyData.Stale}} (report from {{ago .MyData.FetchedAt}}, out of date){{end}}{{if noFit .Alerts}}. <strong>! Your data does not fit in this space</strong>{{end}}</p>
+{{- if and (ne .Connection "connected") .LastError}}
+<p class="problem-text"><strong>Problem:</strong> {{plainError .LastError}} <a href="/friends/{{.ID}}">Details</a></p>
+{{- end}}
+<p>Mine on their box: {{template "usage" (usage .MyData.UsedBytes .MyData.QuotaBytes)}}{{if .MyData.Stale}} (report from {{ago .MyData.FetchedAt}}, out of date){{else if not (isZero .MyData.FetchedAt)}} (their report from {{ago .MyData.FetchedAt}}){{end}}{{if noFit .Alerts}}. <strong>! Your data does not fit in this space</strong>{{end}}</p>
 <p>Theirs on this box: {{template "usage" (usage .TheirData.UsedBytes .TheirData.QuotaBytes)}}</p>
-{{- with .Warnings}}<p>! {{len .}} warning{{if ne (len .) 1}}s{{end}}: see the friend's page</p>{{end}}
+{{- template "warnings" .Warnings}}
 {{- template "alerts" .Alerts}}
 </article>
 {{end}}
