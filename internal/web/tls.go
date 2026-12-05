@@ -39,8 +39,12 @@ const (
 	selfSignedOrg = "bwf self-signed"
 	certValidity  = 397 * 24 * time.Hour
 	renewBefore   = 30 * 24 * time.Hour
-	// maxConns bounds the open connections (contracts §20.4).
-	maxConns = 64
+	// maxConns bounds the open connections (contracts §20.4), and
+	// maxConnsPerSource those of one source (an IPv4 address or an IPv6
+	// /64, as for the rate limits), so that one client cannot hold every
+	// slot with idle keep-alive connections (M6 review).
+	maxConns          = 128
+	maxConnsPerSource = 16
 	// peekTimeout bounds the wait for a connection's first byte and for a
 	// plain-HTTP request.
 	peekTimeout = 5 * time.Second
@@ -306,6 +310,9 @@ type protoListener struct {
 	once  sync.Once
 	errMu sync.Mutex
 	err   error
+
+	perMu     sync.Mutex
+	perSource map[string]int // open connections by sourceKey
 }
 
 func newProtoListener(ln net.Listener, s *Server) *protoListener {
@@ -315,6 +322,8 @@ func newProtoListener(ln net.Listener, s *Server) *protoListener {
 		conns: make(chan net.Conn),
 		sem:   make(chan struct{}, maxConns),
 		done:  make(chan struct{}),
+
+		perSource: map[string]int{},
 	}
 	go p.acceptLoop()
 	return p
@@ -341,7 +350,38 @@ func (p *protoListener) acceptLoop() {
 			p.Close()
 			return
 		}
-		go p.classify(&countedConn{Conn: c, release: func() { <-p.sem }})
+		src := sourceKey(c.RemoteAddr().String())
+		if !p.admit(src) {
+			// Over its source's limit: closed at once, its slot freed.
+			c.Close()
+			<-p.sem
+			continue
+		}
+		go p.classify(&countedConn{Conn: c, release: func() {
+			p.leave(src)
+			<-p.sem
+		}})
+	}
+}
+
+// admit counts a new connection of src, unless src has maxConnsPerSource
+// open already.
+func (p *protoListener) admit(src string) bool {
+	p.perMu.Lock()
+	defer p.perMu.Unlock()
+	if p.perSource[src] >= maxConnsPerSource {
+		return false
+	}
+	p.perSource[src]++
+	return true
+}
+
+// leave uncounts a closed connection of src.
+func (p *protoListener) leave(src string) {
+	p.perMu.Lock()
+	defer p.perMu.Unlock()
+	if p.perSource[src]--; p.perSource[src] <= 0 {
+		delete(p.perSource, src)
 	}
 }
 

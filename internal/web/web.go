@@ -237,7 +237,7 @@ func (s *Server) Run(ctx context.Context) error {
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      6 * time.Minute,
-		IdleTimeout:       2 * time.Minute,
+		IdleTimeout:       30 * time.Second, // idle keep-alives hold a connection slot
 		MaxHeaderBytes:    16 << 10,
 		ErrorLog:          discardLog,
 	}
