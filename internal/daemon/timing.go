@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/bwf/bwf/internal/rendezvous"
+	"github.com/bwf/bwf/internal/scrub"
 )
 
 // Timing holds the daemon's connection schedule (plan §6.3, §7.3,
@@ -99,6 +100,21 @@ type Timing struct {
 	AlertCheck    time.Duration
 	AlertRetry    time.Duration
 	AlertRetryMax time.Duration
+
+	// M5b slice 2 (contracts §19.10, §19.11; test hooks, §19.14).
+	//
+	// MirrorInterval is how often each set's copy on each friend gets a
+	// round without another reason (rounds also follow every local
+	// backup and prune, and a connect). A failed round is retried after
+	// MirrorRetry, doubling up to MirrorRetryMax.
+	MirrorInterval time.Duration
+	MirrorRetry    time.Duration
+	MirrorRetryMax time.Duration
+	// ScrubInterval is the shortest time between two scrub passes over a
+	// partner's area on this box; ScrubRate the box-wide scrub read rate
+	// in bytes per second.
+	ScrubInterval time.Duration
+	ScrubRate     int64
 }
 
 // DefaultTiming is the production schedule.
@@ -129,6 +145,11 @@ func DefaultTiming() Timing {
 		AlertCheck:          time.Minute,
 		AlertRetry:          30 * time.Second,
 		AlertRetryMax:       time.Hour,
+		MirrorInterval:      time.Hour,
+		MirrorRetry:         30 * time.Second,
+		MirrorRetryMax:      time.Hour,
+		ScrubInterval:       scrub.DefaultInterval,
+		ScrubRate:           scrub.DefaultRate,
 	}
 }
 
@@ -160,6 +181,10 @@ func FastTiming() Timing {
 	t.AlertCheck = 5 * time.Second
 	t.AlertRetry = 3 * time.Second
 	t.AlertRetryMax = time.Minute
+	t.MirrorInterval = time.Minute
+	t.MirrorRetry = 3 * time.Second
+	t.MirrorRetryMax = time.Minute
+	t.ScrubInterval = time.Minute
 	return t
 }
 
@@ -199,6 +224,13 @@ func (t Timing) withDefaults() Timing {
 	fill(&t.AlertCheck, d.AlertCheck)
 	fill(&t.AlertRetry, d.AlertRetry)
 	fill(&t.AlertRetryMax, d.AlertRetryMax)
+	fill(&t.MirrorInterval, d.MirrorInterval)
+	fill(&t.MirrorRetry, d.MirrorRetry)
+	fill(&t.MirrorRetryMax, d.MirrorRetryMax)
+	fill(&t.ScrubInterval, d.ScrubInterval)
+	if t.ScrubRate <= 0 {
+		t.ScrubRate = d.ScrubRate
+	}
 	return t
 }
 

@@ -57,6 +57,9 @@ type manager struct {
 	republish chan struct{} // capacity 1: "our candidates changed"
 	refetch   chan struct{} // capacity 1: "fetch the partner's blob now"
 	rebind    chan struct{} // capacity 1: "the forwarder bind setting changed"
+	// mirrorWake (capacity 1): "a set going to this friend wants a mirror
+	// round" (mirror.go).
+	mirrorWake chan struct{}
 
 	// hs measures the age of the partner's last handshake on the
 	// monotonic clock (handshake.go); every "is the tunnel up" decision
@@ -164,7 +167,9 @@ func (d *Daemon) startManager(p state.Pairing) {
 		refetch:   make(chan struct{}, 1),
 		rebind:    make(chan struct{}, 1),
 		checking:  true, // the check starts at once
-		hs:        newHandshakeClock(time.Now()),
+
+		mirrorWake: make(chan struct{}, 1),
+		hs:         newHandshakeClock(time.Now()),
 
 		liveDownCh:      make(chan struct{}, 1),
 		partnerSoftware: p.PartnerSoftware,
@@ -285,7 +290,7 @@ var errNoChange = errors.New("no change")
 func (m *manager) run(ctx context.Context) {
 	defer close(m.done)
 	var wg sync.WaitGroup
-	wg.Add(7)
+	wg.Add(8)
 	// The partner's repository on this box, routed by the partner's
 	// tunnel address (contracts §17.2); measuring it can take a while, so
 	// it does not hold up the other loops or other pairings.
@@ -296,6 +301,8 @@ func (m *manager) run(ctx context.Context) {
 	go func() { defer wg.Done(); m.forwardLoop(ctx) }()
 	go func() { defer wg.Done(); m.livenessLoop(ctx) }()
 	go func() { defer wg.Done(); m.statusLoop(ctx) }()
+	// The copies of this box's backup sets on the partner (mirror.go).
+	go func() { defer wg.Done(); m.mirrorLoop(ctx) }()
 	wg.Wait()
 }
 

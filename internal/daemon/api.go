@@ -95,11 +95,18 @@ func (d *Daemon) apiHandler() http.Handler {
 	handle("GET /v1/sets/{ref}", d.handleGetSet)
 	handle("PUT /v1/sets/{ref}", d.handleUpdateSet)
 	handle("DELETE /v1/sets/{ref}", d.handleDeleteSet)
+	handle("POST /v1/sets/{ref}/run", d.handleRunSet)
+	handle("GET /v1/sets/{ref}/snapshots", d.handleSnapshots)
+	handle("POST /v1/sets/{ref}/restore", d.handleRestore)
+	handle("GET /v1/restores/{id}", d.handleRestoreStatus)
 	handle("GET /v1/recovery", d.handleRecovery)
 	handle("POST /v1/recovery/init", d.handleRecoveryInit)
 	handle("POST /v1/recovery/sheet", d.handleRecoverySheet)
 	handle("POST /v1/recovery/challenge", d.handleRecoveryChallenge)
 	handle("POST /v1/recovery/confirm", d.handleRecoveryConfirm)
+	handle("POST /v1/recovery/import", d.handleRecoveryImport)
+	handle("GET /v1/recovery/remote-sets", d.handleRemoteSets)
+	handle("POST /v1/recovery/adopt", d.handleAdopt)
 	// Everything else: an unknown path, or a CLI of another version.
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, localapi.ErrorBody{
@@ -181,6 +188,8 @@ func (d *Daemon) handleStatus(_ http.ResponseWriter, r *http.Request) (any, erro
 	}
 	s.Sets = d.setsOf(st)
 	s.Recovery = recoveryStatus(st)
+	s.Restic, _ = d.resticStatus()
+	s.Warnings = d.boxWarnings(st, s.Restic)
 	return s, nil
 }
 

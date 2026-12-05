@@ -31,6 +31,11 @@ const (
 	evAlertDelivery = "alert_delivery"   // delivering alerts to a destination failed (first failure of a run)
 	evSets          = "sets"             // a backup set was created, changed or deleted
 	evRecovery      = "recovery"         // the household key was created, the recovery sheet shown or confirmed
+	evRestic        = "restic"           // restic is missing, too old, or was found again (contracts §19.9)
+	evBackup        = "backup"           // a set's backup, retention or check ended
+	evMirror        = "mirror"           // a mirror round found local damage or repaired a friend's copy
+	evScrub         = "scrub"            // scrub found damaged files in a partner's repository here
+	evRestore       = "restore"          // a restore started or ended
 )
 
 // eventLog is a fixed-size ring of recent connection events. It holds

@@ -128,6 +128,10 @@ func (d *Daemon) evaluateAlerts() {
 	for _, p := range st.Pairings {
 		found[p.ID] = d.observe(st, p, now)
 	}
+	setObs := make(map[string][]alert.Observation, len(st.Sets))
+	for _, b := range st.Sets {
+		setObs[b.ID] = setObservations(st.Settings.Alerts, b, now)
+	}
 
 	type recorded struct {
 		partnerID, partner string
@@ -188,6 +192,22 @@ func (d *Daemon) evaluateAlerts() {
 					State: e.State, Since: e.Since, Time: e.Time, Message: e.Message,
 					Pending: slices.Clone(dests),
 				})
+			}
+		}
+		// The sets' own conditions (no partner).
+		for i := range s.Sets {
+			b := &s.Sets[i]
+			obs, ok := setObs[b.ID]
+			if !ok {
+				continue
+			}
+			es, err := applySetAlerts(s, b, obs, now)
+			if err != nil {
+				return err
+			}
+			for _, e := range es {
+				changed = true
+				edges = append(edges, recorded{"", "", e})
 			}
 		}
 		if len(s.AlertOutbox) > state.MaxAlertOutbox {
@@ -350,6 +370,7 @@ func (d *Daemon) observe(st *state.State, p state.Pairing, now time.Time) pairin
 	if m != nil {
 		if report, _, _ := m.reportSnapshot(); report != nil {
 			obs, seen := myDataObservations(cfg, st, p, report, now)
+			d.quotaFullFromMirror(cfg, st, p, obs)
 			po.obs = append(po.obs, obs...)
 			po.seen = append(po.seen, seen...)
 		}
@@ -372,6 +393,7 @@ func (d *Daemon) observe(st *state.State, p state.Pairing, now time.Time) pairin
 			}
 			po.obs = append(po.obs, lostObservation(alert.NotInitializedTheirData, rs.ID, wasInit, rs.Initialized, msg))
 		}
+		po.obs = append(po.obs, d.theirScrubObservations(p, knownTheirs)...)
 	}
 
 	// A threshold of 0 turns its alert off, and an active alert of that
@@ -393,9 +415,9 @@ func (d *Daemon) observe(st *state.State, p state.Pairing, now time.Time) pairin
 // condition, or "" for a pairing-wide one.
 func alertSide(condition string) string {
 	switch condition {
-	case alert.SnapshotOld, alert.NotInitializedMyData:
+	case alert.SnapshotOld, alert.NotInitializedMyData, alert.ScrubCorruptMyData:
 		return localapi.SideMyData
-	case alert.NotInitializedTheirData:
+	case alert.NotInitializedTheirData, alert.ScrubCorruptTheirData:
 		return localapi.SideTheirData
 	}
 	return ""
@@ -474,6 +496,7 @@ func myDataObservations(cfg state.AlertSettings, st *state.State, p state.Pairin
 		if r.Initialized && !wasInit {
 			seen = append(seen, key)
 		}
+		obs = append(obs, myScrubObservation(p, st, id, r))
 		if id == defaultRepo {
 			snap := snapshotObservation(cfg, p, id, r.Initialized, r.LastSnapshotAt, now)
 			if len(mine) > 0 && !wasInit && !r.Initialized {
@@ -556,7 +579,7 @@ func disabled(cfg state.AlertSettings, condition string) bool {
 	switch condition {
 	case alert.Unreachable:
 		return cfg.UnreachableAfter <= 0
-	case alert.SnapshotOld:
+	case alert.SnapshotOld, alert.BackupOld:
 		return cfg.SnapshotMaxAge <= 0
 	case alert.QuotaMyData, alert.QuotaTheirData:
 		return cfg.QuotaPercent <= 0
@@ -936,6 +959,13 @@ func (d *Daemon) alertList() localapi.AlertList {
 		Dropped: int(d.alerts.dropped.Load())}
 	for _, p := range st.Pairings {
 		out.Active = append(out.Active, alertsOf(p)...)
+	}
+	// A set's own alerts (backup_old, local_corrupt, §19.9.1) belong to
+	// no partner: partner_id and partner are "".
+	for _, b := range st.Sets {
+		for _, a := range b.Run.ActiveAlerts {
+			out.Active = append(out.Active, localapi.Alert{Condition: a.Condition, Repository: a.Repository, Since: a.Since, Message: a.Message})
+		}
 	}
 	for _, kind := range alertDests {
 		snd, err := d.senderFor(kind, st.Settings.Alerts)

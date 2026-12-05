@@ -101,6 +101,10 @@ type Config struct {
 	// version.Software().
 	Software string
 
+	// ResticPath is the restic binary (bwfd --restic); "" means
+	// BWF_RESTIC, then restic on PATH (contracts §19.9).
+	ResticPath string
+
 	// Timing is the connection schedule; nil means DefaultTiming. Zero
 	// fields take their DefaultTiming value. bwfd sets FastTiming when
 	// BWF_TEST_FAST_TIMERS=1.
@@ -180,6 +184,9 @@ type Daemon struct {
 	events          eventLog
 	alerts          *alertState       // alert delivery state (alerts.go)
 	recovery        recoveryChallenge // the recovery sheet confirmation in progress (recovery.go)
+	runner          *runner           // backup sets' live state and restic (runner.go, mirror.go)
+	scrub           scrubState        // scrub results (scrub.go)
+	restores        restoreState      // restore jobs (restore.go)
 	// upWindowNow, if positive, replaces the up window while the daemon
 	// runs; set only by tests in this package (see testHooks.upWindow).
 	upWindowNow atomic.Int64
@@ -232,6 +239,7 @@ func New(cfg Config) (*Daemon, error) {
 		now:             cfg.Now,
 		net:             newNetState(),
 		alerts:          newAlertState(),
+		runner:          newRunner(),
 		clients:         make(map[string]*rendezvous.Client),
 		invites:         make(map[string]*inviteWorker),
 		outcomes:        make(map[string]inviteOutcome),
@@ -449,6 +457,8 @@ func (d *Daemon) Run(ctx context.Context) (err error) {
 	d.spawn(func() { d.inviteSweepLoop(runCtx) })
 	d.spawn(func() { d.storageRescanLoop(runCtx) })
 	d.spawn(func() { d.alertLoop(runCtx) })
+	d.spawn(func() { d.runnerLoop(runCtx) })
+	d.spawn(func() { d.scrubLoop(runCtx) })
 	for _, kind := range alertDests {
 		d.spawn(func() { d.deliveryLoop(runCtx, kind) })
 	}

@@ -1,0 +1,219 @@
+package daemon
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/bwf/bwf/internal/alert"
+	"github.com/bwf/bwf/internal/control"
+	"github.com/bwf/bwf/internal/localapi"
+	"github.com/bwf/bwf/internal/state"
+)
+
+// Alerts and warnings of M5b slice 2.
+//
+// A set's own conditions (backup_old, local_corrupt) belong to no
+// pairing: they are kept in the set's run record (sets[].run.
+// active_alerts) and their notices have no partner; the repository is
+// the set id. They follow the same rule as the pairing alerts: the
+// active list and the queued notices change in one state write.
+//
+// Scrub results (scrub_corrupt_their_data on the storing box,
+// scrub_corrupt_my_data on the owner's, from the report) are pairing
+// conditions per repository, like the others of §19.7. The mirror's lag
+// per friend is the existing snapshot_old per (friend, set).
+
+// mirrorsGrowNote is the informational note on every set that goes to a
+// friend (§19.10): deletions are not sent until delayed deletion exists.
+const mirrorsGrowNote = "The copies on friends' boxes only grow: snapshots and data that this box's retention removes stay on the friends until deletion is supported, so they need room for that."
+
+// setObservations evaluates a set's own conditions.
+func setObservations(cfg state.AlertSettings, b state.BackupSet, now time.Time) []alert.Observation {
+	old := alert.Observation{Key: alert.Key{Condition: alert.BackupOld, Repository: b.ID}, Reading: alert.Off}
+	if cfg.SnapshotMaxAge > 0 && !b.Paused {
+		base := b.Run.LastSuccessAt
+		if base.IsZero() {
+			base = b.CreatedAt
+		}
+		if age := now.Sub(base); age >= cfg.SnapshotMaxAge {
+			old.Reading = alert.On
+			if b.Run.LastSuccessAt.IsZero() {
+				old.Message = fmt.Sprintf("Your backup set %q has not completed a backup in the %s since it was created.", b.Label, humanDuration(age))
+			} else {
+				old.Message = fmt.Sprintf("The last successful backup of your backup set %q is %s old (%s).",
+					b.Label, humanDuration(age), base.UTC().Format("2006-01-02 15:04 MST"))
+			}
+			if b.Run.LastError != "" {
+				old.Message += " The last run failed: " + b.Run.LastError
+			}
+		}
+	}
+	corrupt := alert.Observation{Key: alert.Key{Condition: alert.LocalCorrupt, Repository: b.ID}, Reading: alert.Off}
+	if b.Run.LocalCorrupt > 0 {
+		corrupt.Reading = alert.On
+		corrupt.Message = fmt.Sprintf("%d files in the local repository of your backup set %q are damaged (their content does not match their name). They are not sent to friends. Run restic check on this set.",
+			b.Run.LocalCorrupt, b.Label)
+	}
+	return []alert.Observation{old, corrupt}
+}
+
+// applySetAlerts applies a set's observations to its active alerts and
+// queues the notices, inside a state update; it returns the edges.
+func applySetAlerts(s *state.State, b *state.BackupSet, obs []alert.Observation, now time.Time) ([]alert.Edge, error) {
+	next, es := alert.Diff(activeOf(b.Run.ActiveAlerts), obs, now)
+	if len(es) == 0 {
+		return nil, nil
+	}
+	b.Run.ActiveAlerts = storedActive(next)
+	dests := configuredDests(s.Settings.Alerts)
+	for _, e := range es {
+		if len(dests) == 0 {
+			continue
+		}
+		id, err := state.NewID()
+		if err != nil {
+			return nil, err
+		}
+		s.AlertOutbox = append(s.AlertOutbox, state.AlertNotice{
+			ID: id, Condition: e.Key.Condition, Repository: e.Key.Repository,
+			State: e.State, Since: e.Since, Time: e.Time, Message: e.Message,
+			Pending: slices.Clone(dests),
+		})
+	}
+	return es, nil
+}
+
+// clearSetAlerts queues a "cleared" notice for each active alert of a set
+// that is being deleted.
+func clearSetAlerts(s *state.State, b *state.BackupSet, now time.Time) error {
+	var obs []alert.Observation
+	for _, a := range b.Run.ActiveAlerts {
+		obs = append(obs, alert.Observation{Key: alert.Key{Condition: a.Condition, Repository: a.Repository}, Reading: alert.Off})
+	}
+	_, err := applySetAlerts(s, b, obs, now)
+	return err
+}
+
+// scrubObservation: a repository's last scrub pass found damaged files.
+// Unknown before a pass (nil).
+func scrubObservation(cond, repo string, sc *control.ScrubStatus, msg func(n int) string) alert.Observation {
+	o := alert.Observation{Key: alert.Key{Condition: cond, Repository: repo}, Reading: alert.Unknown}
+	if sc == nil {
+		return o
+	}
+	o.Reading = alert.Off
+	if sc.CorruptFiles > 0 {
+		o.Reading, o.Message = alert.On, msg(sc.CorruptFiles)
+	}
+	return o
+}
+
+// theirScrubObservations: the scrub of the partner's repositories here.
+func (d *Daemon) theirScrubObservations(p state.Pairing, repos []string) []alert.Observation {
+	var out []alert.Observation
+	name := p.PartnerDisplayName
+	for _, id := range repos {
+		what := name + "'s repository"
+		if id != defaultRepo {
+			what = fmt.Sprintf("%s's backup set %s", name, shortID(id))
+		}
+		out = append(out, scrubObservation(alert.ScrubCorruptTheirData, id, d.scrubStatus(p.ID, id), func(n int) string {
+			return fmt.Sprintf("Scrub found %d damaged files in %s on this box. They are left as they are (report only); %s should run restic check, since the copy here cannot be repaired until deletion is supported.",
+				n, what, name)
+		}))
+	}
+	return out
+}
+
+// myScrubObservation: the partner's scrub of one of our repositories, from
+// its report.
+func myScrubObservation(p state.Pairing, st *state.State, id string, r control.RepoStatus) alert.Observation {
+	name := p.PartnerDisplayName
+	what := "your repository"
+	if b, ok := st.BackupSet(id); ok {
+		what = fmt.Sprintf("the copy of your backup set %q", b.Label)
+	}
+	return scrubObservation(alert.ScrubCorruptMyData, id, r.Scrub, func(n int) string {
+		return fmt.Sprintf("%s's box found %d damaged files in %s there. Run restic check on it; that copy stays damaged until deletion is supported.", name, n, what)
+	})
+}
+
+// quotaFullFromMirror turns the pairing's quota_my_data reading on while a
+// set's copy there is stopped by the friend's 507 (§19.10: "the my_data
+// quota alert reports it"). The usage alone may not show it: a pack that
+// does not fit can leave the usage far below the threshold.
+func (d *Daemon) quotaFullFromMirror(cfg state.AlertSettings, st *state.State, p state.Pairing, obs []alert.Observation) {
+	if cfg.QuotaPercent <= 0 {
+		return
+	}
+	var full []string
+	d.runner.mu.Lock()
+	for _, b := range st.Sets {
+		if l := d.runner.sets[b.ID]; l != nil && b.GoesTo(p.ID) {
+			if ml := l.mirrors[p.ID]; ml != nil && ml.state == localapi.MirrorQuotaFull {
+				full = append(full, fmt.Sprintf("%q", b.Label))
+			}
+		}
+	}
+	d.runner.mu.Unlock()
+	if len(full) == 0 {
+		return
+	}
+	for i := range obs {
+		if obs[i].Key.Condition == alert.QuotaMyData && obs[i].Reading != alert.On {
+			obs[i].Reading = alert.On
+			obs[i].Message = fmt.Sprintf("Your data on %s's box does not fit: it answered that it is full (507) to the copy of %s. Ask %s for more space, or send less there.",
+				p.PartnerDisplayName, strings.Join(full, ", "), p.PartnerDisplayName)
+		}
+	}
+}
+
+// setWarnings are a set's own warnings and notes.
+func (d *Daemon) setWarnings(st *state.State, b state.BackupSet, v localapi.Set) []localapi.Warning {
+	out := []localapi.Warning{}
+	if v.Run.State == localapi.RunUnavailable {
+		out = append(out, localapi.Warning{Code: localapi.WarnResticUnavailable, Repository: b.ID, Message: v.Run.LastError})
+	}
+	for _, a := range b.Run.ActiveAlerts {
+		code := ""
+		switch a.Condition {
+		case alert.BackupOld:
+			code = localapi.WarnBackupOld
+		case alert.LocalCorrupt:
+			code = localapi.WarnLocalCorrupt
+		}
+		if code != "" {
+			out = append(out, localapi.Warning{Code: code, Repository: b.ID, Message: a.Message})
+		}
+	}
+	if b.Run.LocalCorrupt > 0 && !slices.ContainsFunc(out, func(w localapi.Warning) bool { return w.Code == localapi.WarnLocalCorrupt }) {
+		out = append(out, localapi.Warning{Code: localapi.WarnLocalCorrupt, Repository: b.ID,
+			Message: fmt.Sprintf("%d files in the local repository are corrupt and are not sent to friends; run restic check.", b.Run.LocalCorrupt)})
+	}
+	for _, dst := range v.Destinations {
+		if dst.Mirror.State == localapi.MirrorSetLimit {
+			out = append(out, localapi.Warning{Code: localapi.WarnSetLimitReached, Side: localapi.SideMyData, Repository: b.ID, Message: dst.Mirror.LastError})
+		}
+	}
+	if len(v.Destinations) > 0 {
+		out = append(out, localapi.Warning{Code: localapi.WarnMirrorsGrow, Repository: b.ID, Message: mirrorsGrowNote})
+	}
+	return out
+}
+
+// boxWarnings are the box-wide warnings of GET /v1/status.
+func (d *Daemon) boxWarnings(st *state.State, rs localapi.ResticStatus) []localapi.Warning {
+	out := []localapi.Warning{}
+	if !rs.Available && rs.Error != "" && len(st.Sets) > 0 {
+		out = append(out, localapi.Warning{Code: localapi.WarnResticUnavailable, Message: "restic: " + rs.Error})
+	}
+	for _, b := range st.Sets {
+		if len(st.Pairings) > 0 && (b.AllFriends || len(b.Destinations) > 0) {
+			out = append(out, localapi.Warning{Code: localapi.WarnMirrorsGrow, Message: mirrorsGrowNote})
+			break
+		}
+	}
+	return out
+}

@@ -312,8 +312,13 @@ func TestMyDataObservations(t *testing.T) {
 		}
 		reading[o.Key] = o.Reading
 	}
-	if len(obs) != 3 {
+	// quota, snapshot_old, not_initialized and (M5b slice 2)
+	// scrub_corrupt_my_data, unknown without a scrub report.
+	if len(obs) != 4 {
 		t.Errorf("observations = %+v", obs)
+	}
+	if r := reading[alert.Key{Condition: alert.ScrubCorruptMyData, Repository: "default"}]; r != alert.Unknown {
+		t.Errorf("scrub without a report: %v, want unknown", r)
 	}
 	// 950 (the M5-style total: the entries summed) of the agreed 1000 is
 	// over 90 %, whatever the partner claims.

@@ -13,6 +13,7 @@
 //	--socket      BWF_SOCKET      local API socket (default <data>/bwfd.sock)
 //	--web         BWF_WEB         web UI listen address (unused until milestone M6)
 //	--log-level   BWF_LOG_LEVEL   debug, info, warn or error (default info)
+//	--restic      BWF_RESTIC      the restic binary for backup sets (default: restic on PATH)
 //
 // For tests only, BWF_TEST_FAST_TIMERS=1 runs the connection schedule
 // about ten times faster (daemon.FastTiming: echo probes every 2.5 s
@@ -23,6 +24,11 @@
 // the VM lab measure the real recovery time. It has no flag, so that it does not
 // show up in --help, and bwfd logs a warning when it is on. Production
 // boxes must not set it: it multiplies the load on the rendezvous.
+//
+// Also for tests only (no flags): BWF_TEST_MIRROR_INTERVAL and
+// BWF_TEST_SCRUB_INTERVAL (Go durations such as "5s") shorten the mirror
+// round and scrub pass intervals, and BWF_TEST_SCRUB_RATE sets the scrub
+// read rate in bytes per second (contracts §19.14).
 //
 // Logs go to stderr. bwfd stops cleanly on SIGINT or SIGTERM.
 package main
@@ -39,6 +45,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/bwf/bwf/internal/daemon"
 	"github.com/bwf/bwf/internal/localapi"
@@ -66,7 +73,7 @@ func run(args []string, getenv func(string) string, stderr io.Writer) int {
 	slog.SetDefault(cfg.Logger)
 	cfg.Software = version.Software()
 	if cfg.Timing != nil {
-		cfg.Logger.Warn("BWF_TEST_FAST_TIMERS=1: using the fast test schedule; do not use this in production")
+		cfg.Logger.Warn("a BWF_TEST_* schedule variable is set: using a test schedule; do not use this in production")
 	}
 
 	d, err := daemon.New(cfg)
@@ -94,6 +101,7 @@ func parseConfig(args []string, getenv func(string) string, stderr io.Writer) (d
 		socket     = fs.String("socket", "", "local API socket (env BWF_SOCKET; default <data>/bwfd.sock)")
 		web        = fs.String("web", "", "web UI listen address, unused until milestone M6 (env BWF_WEB)")
 		logLevel   = fs.String("log-level", "", "debug, info, warn or error (env BWF_LOG_LEVEL; default info)")
+		resticBin  = fs.String("restic", "", "the restic binary for backup sets (env BWF_RESTIC; default: restic on PATH)")
 		showVer    = fs.Bool("version", false, "print the version and exit")
 	)
 	fs.Usage = func() {
@@ -146,6 +154,10 @@ func parseConfig(args []string, getenv func(string) string, stderr io.Writer) (d
 		cfg.UDPPort = &port
 	}
 
+	// --restic only; the daemon itself reads BWF_RESTIC and PATH, so that
+	// it can say where restic came from.
+	cfg.ResticPath = strings.TrimSpace(*resticBin)
+
 	switch v := strings.TrimSpace(getenv("BWF_TEST_FAST_TIMERS")); v {
 	case "", "0":
 	case "1":
@@ -153,6 +165,38 @@ func parseConfig(args []string, getenv func(string) string, stderr io.Writer) (d
 		cfg.Timing = &t
 	default:
 		return cfg, 0, fmt.Errorf("invalid BWF_TEST_FAST_TIMERS %q (env): use 1, or leave it unset", v)
+	}
+	for _, h := range []struct {
+		env string
+		set func(t *daemon.Timing, d time.Duration)
+	}{
+		{"BWF_TEST_MIRROR_INTERVAL", func(t *daemon.Timing, d time.Duration) { t.MirrorInterval, t.MirrorRetry = d, d }},
+		{"BWF_TEST_SCRUB_INTERVAL", func(t *daemon.Timing, d time.Duration) { t.ScrubInterval = d }},
+	} {
+		v := strings.TrimSpace(getenv(h.env))
+		if v == "" {
+			continue
+		}
+		d, err := time.ParseDuration(v)
+		if err != nil || d <= 0 {
+			return cfg, 0, fmt.Errorf("invalid %s %q (env): use a duration such as 5s", h.env, v)
+		}
+		if cfg.Timing == nil {
+			t := daemon.DefaultTiming()
+			cfg.Timing = &t
+		}
+		h.set(cfg.Timing, d)
+	}
+	if v := strings.TrimSpace(getenv("BWF_TEST_SCRUB_RATE")); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n <= 0 {
+			return cfg, 0, fmt.Errorf("invalid BWF_TEST_SCRUB_RATE %q (env): use bytes per second", v)
+		}
+		if cfg.Timing == nil {
+			t := daemon.DefaultTiming()
+			cfg.Timing = &t
+		}
+		cfg.Timing.ScrubRate = n
 	}
 
 	level := slog.LevelInfo

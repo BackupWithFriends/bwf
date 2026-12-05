@@ -59,7 +59,9 @@ func (d *Daemon) controlStatus(pairingID string) (control.StatusResponse, error)
 		Repositories: make([]control.RepoStatus, 0, len(as.Repositories)),
 	}
 	for _, st := range as.Repositories {
-		resp.Repositories = append(resp.Repositories, controlRepo(st))
+		cr := controlRepo(st)
+		cr.Scrub = d.scrubStatus(pairingID, st.ID)
+		resp.Repositories = append(resp.Repositories, cr)
 	}
 	return resp, nil
 }
@@ -224,7 +226,9 @@ func (d *Daemon) healthInfo(st *state.State, p state.Pairing, info *localapi.Par
 		if r := d.storage.Repo(p.ID); r != nil {
 			as := r.Status()
 			for _, rs := range as.Repositories {
-				info.TheirData.Repositories = append(info.TheirData.Repositories, localRepo(controlRepo(rs)))
+				cr := controlRepo(rs)
+				cr.Scrub = d.scrubStatus(p.ID, rs.ID)
+				info.TheirData.Repositories = append(info.TheirData.Repositories, localRepo(cr))
 				theirSets = theirSets || rs.ID != defaultRepo
 			}
 			info.TheirData.UsedBytes, info.TheirData.Files, info.TheirData.MaxFiles = as.UsedBytes, as.Files, as.MaxFiles
@@ -259,6 +263,10 @@ func (d *Daemon) myDataView(st *state.State, p state.Pairing, report *control.St
 			lr.RepoURL = setRepoURL(info.RepoURL, r.ID)
 			lr.Label = labels[r.ID] // "" for a set this box no longer has
 			lr.Orphan = !slices.Contains(mine, r.ID)
+			if b, ok := st.BackupSet(r.ID); ok && !lr.Orphan {
+				mv := d.mirrorView(*b, p.ID)
+				lr.Mirror = &mv
+			}
 		}
 		v.Repositories = append(v.Repositories, lr)
 	}
@@ -301,12 +309,16 @@ func setRepoURL(base, id string) string {
 
 // localRepo converts a control repository status to the local API form.
 func localRepo(r control.RepoStatus) localapi.RepoStatus {
-	return localapi.RepoStatus{
+	out := localapi.RepoStatus{
 		ID: r.ID, UsedBytes: r.UsedBytes, QuotaBytes: r.QuotaBytes,
 		Files: r.Files, MaxFiles: r.MaxFiles, Initialized: r.Initialized,
 		LastSnapshotAt: r.LastSnapshotAt, AppendOnly: r.AppendOnly,
 		PruneWindowUntil: r.PruneWindowUntil, GraceUntil: r.GraceUntil,
 	}
+	if r.Scrub != nil {
+		out.Scrub = &localapi.ScrubStatus{LastPassAt: r.Scrub.LastPassAt, CheckedFiles: r.Scrub.CheckedFiles, CorruptFiles: r.Scrub.CorruptFiles}
+	}
+	return out
 }
 
 // overQuota reports whether used is at least percent % of quota (a zero

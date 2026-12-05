@@ -1,0 +1,449 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
+	"time"
+
+	"github.com/bwf/bwf/internal/localapi"
+	"github.com/bwf/bwf/internal/mirror"
+	"github.com/bwf/bwf/internal/state"
+	"github.com/bwf/bwf/internal/storage"
+)
+
+// The mirror (contracts §19.10): each pairing's manager runs one worker
+// that copies, set by set, the local repository of every set going to
+// that friend into /sets/<id>/ of the friend's storage service, through
+// the tunnel. internal/mirror does one round; this file decides when,
+// keeps the per-destination state and reports.
+//
+// Rounds run after each successful local backup or prune, on connect,
+// and every Timing.MirrorInterval; a failed round is retried after
+// MirrorRetry, doubling up to MirrorRetryMax. Only while the tunnel is up
+// and the friend's last status report says it stores sets (max_sets > 0).
+//
+// Mirrors only grow: no delete is ever sent (until M5b slice 3).
+
+// mirrorLive is one (set, friend) copy's live state; guarded by
+// runner.mu, except known, which only the friend's worker touches.
+type mirrorLive struct {
+	state          string
+	lastErr        string
+	lastRoundAt    time.Time
+	lastCompleteAt time.Time
+	nextAt         time.Time
+	backoff        time.Duration
+	dirty          bool // a round is wanted now
+	filesBehind    int
+	bytesBehind    int64
+	repaired       int
+	newest         string
+	newestAt       time.Time
+	remoteUsed     uint64 // the copy's size on the friend, from its last report
+	// corrupt is the number of damaged local files the last round that
+	// reached the end (or found damage) met, when corruptKnown. Each
+	// destination hashes only what it still lacks, so one that already
+	// holds a file never sees it damaged; the set's count is the
+	// largest over its destinations.
+	corrupt      int
+	corruptKnown bool
+	// known are the object names confirmed on the friend (worker only).
+	known map[string]bool
+}
+
+// mirrorOf returns the live state of set id's copy on pairing pid,
+// creating it (a new one wants a round).
+func (d *Daemon) mirrorOf(id, pid string) *mirrorLive {
+	l := d.live(id)
+	d.runner.mu.Lock()
+	defer d.runner.mu.Unlock()
+	ml := l.mirrors[pid]
+	if ml == nil {
+		ml = &mirrorLive{state: localapi.MirrorWaiting, dirty: true}
+		l.mirrors[pid] = ml
+	}
+	return ml
+}
+
+// wakeMirrors asks for a round of set id on each of its friends (all
+// friends when id is "").
+func (d *Daemon) wakeMirrors(id string) {
+	st := d.store.Get()
+	d.runner.mu.Lock()
+	for sid, l := range d.runner.sets {
+		if id != "" && sid != id {
+			continue
+		}
+		for _, ml := range l.mirrors {
+			ml.dirty = true
+		}
+	}
+	d.runner.mu.Unlock()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for pid, m := range d.managers {
+		if id != "" {
+			b, ok := st.BackupSet(id)
+			if !ok || !b.GoesTo(pid) {
+				continue
+			}
+		}
+		select {
+		case m.mirrorWake <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// mirrorClient is the HTTP client of a friend's mirror rounds: every
+// connection is dialled through the tunnel to the friend's storage
+// service.
+func (m *manager) mirrorClient() (*http.Client, *http.Transport) {
+	tr := &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return m.dialStorage(ctx)
+		},
+		Proxy:                 nil,
+		MaxConnsPerHost:       mirror.DefaultUploads + 1,
+		MaxIdleConnsPerHost:   mirror.DefaultUploads + 1,
+		IdleConnTimeout:       30 * time.Second,
+		ResponseHeaderTimeout: 5 * time.Minute,
+		DisableCompression:    true,
+	}
+	return &http.Client{Transport: tr}, tr
+}
+
+// mirrorBase is the friend's storage URL for set id.
+func (m *manager) mirrorBase(id string) string {
+	return "http://" + netip.AddrPortFrom(m.addr, storage.Port).String() + "/" + storage.SetsDir + "/" + id
+}
+
+// mirrorLoop is the friend's mirror worker.
+func (m *manager) mirrorLoop(ctx context.Context) {
+	d := m.d
+	client, tr := m.mirrorClient()
+	defer tr.CloseIdleConnections()
+	ready := false
+	for {
+		wait := min(5*time.Second, d.timing.MirrorInterval)
+		st := d.store.Get()
+		var ids []string
+		for _, b := range st.Sets {
+			if b.GoesTo(m.id) {
+				ids = append(ids, b.ID)
+			}
+		}
+		report, _, _ := m.reportSnapshot()
+		up := m.storageReady()
+		if report != nil {
+			for _, rr := range report.Repositories {
+				if slices.Contains(ids, rr.ID) {
+					ml := d.mirrorOf(rr.ID, m.id)
+					d.runner.mu.Lock()
+					ml.remoteUsed = rr.UsedBytes
+					d.runner.mu.Unlock()
+				}
+			}
+		}
+		switch {
+		case report != nil && report.MaxSets == 0:
+			for _, id := range ids {
+				d.setMirrorState(id, m.id, localapi.MirrorUnsupported,
+					fmt.Sprintf("%s runs an older bwf that cannot store backup sets: the set is not copied there.", m.partnerName()))
+			}
+			ready = false
+		case !up || report == nil:
+			for _, id := range ids {
+				d.setMirrorWaiting(id, m.id)
+			}
+			ready = false
+		default:
+			if !ready {
+				// Just connected: a round for every set.
+				for _, id := range ids {
+					ml := d.mirrorOf(id, m.id)
+					d.runner.mu.Lock()
+					ml.dirty = true
+					d.runner.mu.Unlock()
+				}
+				ready = true
+			}
+			wait = d.timing.MirrorInterval
+			for _, id := range ids {
+				if ctx.Err() != nil {
+					return
+				}
+				ml := d.mirrorOf(id, m.id)
+				now := time.Now()
+				d.runner.mu.Lock()
+				due := ml.dirty || !now.Before(ml.nextAt)
+				if due {
+					ml.dirty = false
+				}
+				d.runner.mu.Unlock()
+				if due {
+					if !m.storageReady() {
+						break
+					}
+					d.mirrorRound(ctx, m, client, id, ml)
+				}
+				d.runner.mu.Lock()
+				if ml.dirty {
+					wait = 0
+				} else {
+					wait = min(wait, time.Until(ml.nextAt))
+				}
+				d.runner.mu.Unlock()
+			}
+		}
+		if wait <= 0 {
+			wait = 10 * time.Millisecond
+		}
+		t := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return
+		case <-t.C:
+		case <-m.mirrorWake:
+			t.Stop()
+		}
+	}
+}
+
+// setMirrorWaiting shows a copy as waiting (the friend is not
+// connected), keeping the last round's error if there was one.
+func (d *Daemon) setMirrorWaiting(id, pid string) {
+	ml := d.mirrorOf(id, pid)
+	d.runner.mu.Lock()
+	if ml.state != localapi.MirrorQuotaFull && ml.state != localapi.MirrorSetLimit && ml.state != localapi.MirrorError {
+		ml.state, ml.lastErr = localapi.MirrorWaiting, ""
+	}
+	d.runner.mu.Unlock()
+}
+
+// setMirrorState sets a copy's state and message.
+func (d *Daemon) setMirrorState(id, pid, st, msg string) {
+	ml := d.mirrorOf(id, pid)
+	d.runner.mu.Lock()
+	ml.state, ml.lastErr = st, msg
+	d.runner.mu.Unlock()
+}
+
+// mirrorRound runs one round of set id to the friend and records it.
+func (d *Daemon) mirrorRound(ctx context.Context, m *manager, client *http.Client, id string, ml *mirrorLive) {
+	l := d.live(id)
+	dir := d.setLocalRepo(id)
+	if _, err := os.Stat(filepath.Join(dir, "config")); err != nil {
+		d.runner.mu.Lock()
+		ml.state, ml.lastErr = localapi.MirrorWaiting, ""
+		ml.nextAt = time.Now().Add(d.timing.MirrorInterval)
+		d.runner.mu.Unlock()
+		return
+	}
+	st := d.store.Get()
+	b, ok := st.BackupSet(id)
+	if !ok {
+		return
+	}
+	label, name := b.Label, m.partnerName()
+
+	l.rw.RLock()
+	d.runner.mu.Lock()
+	ml.state, ml.lastRoundAt = localapi.MirrorCopying, time.Now().UTC()
+	known := ml.known
+	d.runner.mu.Unlock()
+	res, err := mirror.Round(ctx, mirror.Config{
+		LocalDir:  dir,
+		RemoteURL: m.mirrorBase(id),
+		Client:    client,
+		Known:     known,
+		Progress: func(files int, bytes int64) {
+			d.runner.mu.Lock()
+			ml.filesBehind, ml.bytesBehind = files, bytes
+			d.runner.mu.Unlock()
+		},
+	})
+	l.rw.RUnlock()
+	if ctx.Err() != nil {
+		d.runner.mu.Lock()
+		ml.state = localapi.MirrorWaiting
+		d.runner.mu.Unlock()
+		return
+	}
+	now := time.Now().UTC()
+
+	// Objects confirmed on the friend, for the next round's "repaired".
+	if ml.known == nil {
+		ml.known = map[string]bool{}
+	}
+	for n := range res.Present {
+		ml.known[n] = true
+	}
+
+	d.runner.mu.Lock()
+	ml.filesBehind, ml.bytesBehind = res.FilesBehind, res.BytesBehind
+	ml.repaired += res.Repaired
+	if res.NewestSnapshot != "" {
+		ml.newest, ml.newestAt = res.NewestSnapshot, res.NewestSnapshotAt.UTC()
+	}
+	switch {
+	case err == nil:
+		ml.state, ml.lastErr, ml.backoff = localapi.MirrorIdle, "", 0
+		ml.nextAt = now.Add(d.timing.MirrorInterval)
+		if res.Complete {
+			ml.lastCompleteAt = now
+		}
+	default:
+		ml.state = localapi.MirrorError
+		switch {
+		case errors.Is(err, mirror.ErrQuotaFull):
+			ml.state = localapi.MirrorQuotaFull
+			ml.lastErr = fmt.Sprintf("%s's box is full (quota reached, 507): %d files (%s) of this set are not copied there yet. Ask %s for more space, or send fewer sets there.",
+				name, res.FilesBehind, localapi.FormatQuota(uint64(max(res.BytesBehind, 0))), name)
+		case errors.Is(err, mirror.ErrSetLimit):
+			ml.state = localapi.MirrorSetLimit
+			ml.lastErr = fmt.Sprintf("%s's box refused this set: it already stores the most backup sets it keeps for this box (403).", name)
+		default:
+			ml.lastErr = err.Error()
+		}
+		if ml.backoff <= 0 {
+			ml.backoff = d.timing.MirrorRetry
+		} else {
+			ml.backoff = min(2*ml.backoff, d.timing.MirrorRetryMax)
+		}
+		ml.nextAt = now.Add(jitter(ml.backoff))
+	}
+	msg, quotaFull := ml.lastErr, ml.state == localapi.MirrorQuotaFull
+	newest, newestAt := ml.newest, ml.newestAt
+	d.runner.mu.Unlock()
+	if quotaFull {
+		d.wakeAlertCheck()
+	}
+
+	if err != nil {
+		d.log.Info("mirror round failed", "set_id", id, "partner", name, "err", msg)
+	} else if res.Uploaded > 0 {
+		d.log.Info("mirror round done", "set_id", id, "partner", name, "uploaded", res.Uploaded, "bytes", res.UploadedBytes, "complete", res.Complete)
+	}
+	if res.Repaired > 0 {
+		d.event(evMirror, m.id, name, "%d files of %q that %s's box had lost were sent again.", res.Repaired, label, name)
+	}
+	if len(res.RemoteDamaged) > 0 {
+		d.log.Warn("the friend holds objects with a wrong size", "set_id", id, "partner", name, "files", len(res.RemoteDamaged))
+	}
+
+	// Persist what must survive a restart, and the local damage count:
+	// the largest count of the set's current destinations.
+	reached := err == nil || len(res.Corrupt) > 0
+	d.runner.mu.Lock()
+	if reached {
+		ml.corrupt, ml.corruptKnown = len(res.Corrupt), true
+	}
+	var dests []string
+	for _, p := range st.Pairings {
+		if b.GoesTo(p.ID) {
+			dests = append(dests, p.ID)
+		}
+	}
+	corrupt, allKnown := setCorrupt(l.mirrors, dests)
+	d.runner.mu.Unlock()
+	var corruptChanged bool
+	d.updateRun(id, func(r *state.SetRun) error {
+		changed := false
+		if reached && (corrupt > r.LocalCorrupt || allKnown && corrupt != r.LocalCorrupt) {
+			corruptChanged = corrupt > r.LocalCorrupt
+			r.LocalCorrupt, r.LocalCorruptAt = corrupt, now
+			changed = true
+		}
+		if _, ok := st.Pairing(m.id); !ok {
+			return errNoChange
+		}
+		rec, had := r.FindMirror(m.id)
+		next := rec
+		next.PairingID = m.id
+		if err == nil && res.Complete {
+			next.LastMirroredAt = now
+		}
+		if newest != "" {
+			next.NewestSnapshot, next.NewestSnapshotAt = newest, newestAt
+		}
+		// A complete round is recorded at most every 10 minutes unless
+		// something else changed (rounds can be frequent).
+		if !had || next.NewestSnapshot != rec.NewestSnapshot ||
+			(next.LastMirroredAt.Sub(rec.LastMirroredAt) >= 10*time.Minute) {
+			*r.Mirror(m.id) = next
+			changed = true
+		}
+		if !changed {
+			return errNoChange
+		}
+		return nil
+	})
+	if corruptChanged {
+		first := ""
+		if len(res.Corrupt) > 0 {
+			first = res.Corrupt[0]
+		}
+		d.log.Warn("damaged files in a backup set's local repository", "set_id", id, "label", label, "files", corrupt, "first", first)
+		d.event(evMirror, "", "", "%d files in the local repository of %q are corrupt (their content does not match their name, first: %s). They are not sent to friends. Run restic check on this set.",
+			corrupt, label, first)
+		d.wakeAlertCheck()
+	} else if allKnown && corrupt == 0 {
+		d.wakeAlertCheck()
+	}
+}
+
+// setCorrupt is a set's count of damaged local files: the largest that a
+// destination's last finished round met. all says whether every one of
+// dests has finished a round in this process: the counts live in memory,
+// so after a restart a friend that already holds a damaged file reports 0
+// before the one that meets it; the stored count is raised at once but
+// lowered only when all is true. Called with runner.mu held.
+func setCorrupt(mirrors map[string]*mirrorLive, dests []string) (n int, all bool) {
+	all = len(dests) > 0
+	for _, pid := range dests {
+		ml := mirrors[pid]
+		if ml == nil || !ml.corruptKnown {
+			all = false
+			continue
+		}
+		n = max(n, ml.corrupt)
+	}
+	return n, all
+}
+
+// mirrorView is a set's copy on pairing pid, for the local API.
+func (d *Daemon) mirrorView(b state.BackupSet, pid string) localapi.MirrorState {
+	v := localapi.MirrorState{State: localapi.MirrorWaiting}
+	if rec, ok := b.Run.FindMirror(pid); ok {
+		v.LastCompleteAt, v.NewestSnapshotMirroredAt, v.NewestSnapshotMirrored = rec.LastMirroredAt, rec.NewestSnapshotAt, rec.NewestSnapshot
+	}
+	if d.runner != nil {
+		d.runner.mu.Lock()
+		if l := d.runner.sets[b.ID]; l != nil {
+			if ml := l.mirrors[pid]; ml != nil {
+				v.State, v.LastError = ml.state, ml.lastErr
+				v.LastRoundAt = ml.lastRoundAt
+				v.LastCompleteAt = latest(v.LastCompleteAt, ml.lastCompleteAt)
+				if ml.newest != "" && ml.newestAt.After(v.NewestSnapshotMirroredAt) {
+					v.NewestSnapshotMirrored, v.NewestSnapshotMirroredAt = ml.newest, ml.newestAt
+				}
+				v.FilesBehind, v.BytesBehind, v.RepairedFiles = ml.filesBehind, ml.bytesBehind, ml.repaired
+				if ml.state != localapi.MirrorCopying && !ml.nextAt.IsZero() {
+					v.NextRoundAt = ml.nextAt
+				}
+				v.RemoteUsedBytes = ml.remoteUsed
+			}
+		}
+		d.runner.mu.Unlock()
+	}
+	return v
+}

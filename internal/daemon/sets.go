@@ -70,6 +70,7 @@ func (d *Daemon) setView(st *state.State, b state.BackupSet) localapi.Set {
 		CreatedAt: b.CreatedAt,
 		Paused:    b.Paused,
 		LocalRepo: d.setLocalRepo(b.ID),
+		Run:       d.runView(b),
 	}
 	if v.Sources == nil {
 		v.Sources = []string{}
@@ -83,8 +84,10 @@ func (d *Daemon) setView(st *state.State, b state.BackupSet) localapi.Set {
 		}
 		v.Destinations = append(v.Destinations, localapi.SetDestination{
 			PartnerID: p.ID, Partner: partnerName(p), AddedAt: destinationSince(&b, p),
+			Mirror: d.mirrorView(b, p.ID),
 		})
 	}
+	v.Warnings = d.setWarnings(st, b, v)
 	return v
 }
 
@@ -207,6 +210,7 @@ func (d *Daemon) handleCreateSet(_ http.ResponseWriter, r *http.Request) (any, e
 		return nil, err
 	}
 	reported := d.reportedSets()
+	holdsRepo := d.setsDirHoldsRepo()
 	now := d.now().UTC()
 	m := rand.IntN(defaultSetHours * 60)
 	b := state.BackupSet{
@@ -231,6 +235,9 @@ func (d *Daemon) handleCreateSet(_ http.ResponseWriter, r *http.Request) (any, e
 			return err
 		}
 		if s.Recovery.HouseholdKey.IsZero() {
+			if holdsRepo {
+				return errSetsNeedImport
+			}
 			s.Recovery = state.Recovery{HouseholdKey: key.Secret(), CreatedAt: now}
 			keyMade = true
 		}
@@ -248,6 +255,8 @@ func (d *Daemon) handleCreateSet(_ http.ResponseWriter, r *http.Request) (any, e
 	d.log.Info("backup set created", "set_id", created.ID, "label", created.Label, "destinations", len(created.Destinations), "all_friends", created.AllFriends)
 	d.event(evSets, "", "", "Backup set %q created (%s).", created.Label, goesTo(created))
 	d.wakeAlertCheck()
+	d.wakeRunner()
+	d.wakeMirrors("")
 	return created, nil
 }
 
@@ -290,12 +299,15 @@ func (d *Daemon) handleUpdateSet(_ http.ResponseWriter, r *http.Request) (any, e
 	d.log.Info("backup set changed", "set_id", updated.ID, "label", updated.Label)
 	d.event(evSets, "", "", "Backup set %q changed (%s).", updated.Label, goesTo(updated))
 	d.wakeAlertCheck()
+	d.wakeRunner()
+	d.wakeMirrors("")
 	return updated, nil
 }
 
 func (d *Daemon) handleDeleteSet(_ http.ResponseWriter, r *http.Request) (any, error) {
 	ref := r.PathValue("ref")
 	var removed localapi.Set
+	var dropped int
 	err := d.store.Update(func(s *state.State) error {
 		b, err := findSet(s, ref)
 		if err != nil {
@@ -303,17 +315,28 @@ func (d *Daemon) handleDeleteSet(_ http.ResponseWriter, r *http.Request) (any, e
 		}
 		removed = d.setView(s, *b)
 		id := b.ID
+		if err := clearSetAlerts(s, b, d.now().UTC()); err != nil {
+			return err
+		}
 		s.Sets = slices.DeleteFunc(s.Sets, func(x state.BackupSet) bool { return x.ID == id })
+		if len(s.AlertOutbox) > state.MaxAlertOutbox {
+			s.AlertOutbox, dropped = trimOutbox(s.AlertOutbox, state.MaxAlertOutbox)
+		}
 		return nil
 	})
 	if err != nil {
 		return nil, err
+	}
+	if dropped > 0 {
+		d.alerts.dropped.Add(int64(dropped))
+		d.log.Warn("the alert outbox is full; dropped the oldest undelivered notifications", "dropped", dropped)
 	}
 	// Only the definition goes: no file is deleted, here or on a friend's
 	// box (contracts §19.4.1).
 	d.log.Info("backup set definition deleted; its data is kept", "set_id", removed.ID, "label", removed.Label)
 	d.event(evSets, "", "", "Backup set %q deleted. Its data was kept: the local repository and the copies on friends' boxes stay, and still count against those friends' quotas.", removed.Label)
 	d.wakeAlertCheck()
+	d.wakeDelivery() // the "cleared" notices of its alerts, queued above
 	return removed, nil
 }
 
