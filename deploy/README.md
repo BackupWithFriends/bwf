@@ -9,7 +9,7 @@ The public site has two parts on one host:
 | `rv.backupwithfriends.com` | rendezvous HTTPS API | nginx → `bwf-rendezvous` on `127.0.0.1:8421` |
 | `rv.backupwithfriends.com` UDP 41821, 41822 | address echo | `bwf-rendezvous` directly |
 
-The host today is `HOST` (Ubuntu 24.04, nginx 1.24 laid out by
+The host today is `backupwithfriends.com` (Ubuntu 24.04, nginx 1.24 laid out by
 nginxconfig.io, certbot with webroot `/var/www/_letsencrypt`). Other sites
 on that host are not touched.
 
@@ -44,7 +44,7 @@ Remove Porkbun's parking and URL-forwarding records for these names.
 ## Install or update
 
 ```sh
-deploy/install.sh HOST [--rev <commit-or-tag>] [--cert-email you@example.org]
+deploy/install.sh backupwithfriends.com [--rev <commit-or-tag>] [--cert-email you@example.org]
 ```
 
 The SSH user needs passwordless sudo. The script builds `bwf-rendezvous`
@@ -68,7 +68,7 @@ the site is removed again so the host's other sites keep working.
 ```sh
 curl -s https://rv.backupwithfriends.com/v1/info
 curl -sI https://backupwithfriends.com/
-ssh HOST 'systemctl status bwf-rendezvous; journalctl -u bwf-rendezvous -n 20'
+ssh backupwithfriends.com 'systemctl status bwf-rendezvous; journalctl -u bwf-rendezvous -n 20'
 ```
 
 The UDP echo can be checked from any box with `bwf diagnose`.

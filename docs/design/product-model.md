@@ -203,8 +203,8 @@ small as possible, option 3.
    the box's own sets and in the bwf app on devices, with the household key
    (§4). Bringing your own restic stays supported: the forwarder and the
    repository URL keep working for people who run restic themselves.
-2. **Deletion protection is configurable.** Proposed shape, still to be
-   confirmed while building M5b:
+2. **Deletion protection is configurable.** Shape confirmed by the owner on
+   2026-12-05:
    - Per pairing, each side sets a **hold period** for deletes on the
      mirrors the friend stores for it. The default is 30 days, the minimum
      is 7, and a mode of "hold until I approve" keeps the plan's manual
@@ -231,6 +231,6 @@ small as possible, option 3.
 - **Away from home:** the app could be a WireGuard peer of the home box,
   found through the rendezvous like a friend. Laptops would then back up
   from anywhere, which reverses the plan §2 non-goal "No travelling-laptop
-  support". To be confirmed by the owner.
+  support". **Confirmed by the owner on 2026-12-05.**
 - **Enrolment:** a short code from the box UI, using the same mailbox
   exchange as pairing, within the household.

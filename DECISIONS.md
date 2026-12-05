@@ -29,9 +29,17 @@ The owner approved the direction in `docs/design/product-model.md` (§11 there):
 - Each backup set has its own destination list of friends.
 - Each pairing may hold several backup sets (`repos/<pairing_id>/<set_id>/`), with quota and accounting kept per pairing.
 
+## Owner decisions after M6 (2026-12-05)
+
+- **M6 items confirmed:** the web UI answers on every address on port 8420 (setup page only until a password exists); a 12-character password minimum; every box makes and confirms a recovery sheet; state schema v4 for M6, so M7 uses v5.
+- **Web UI certificates: self-signed or Let's Encrypt.** Self-signed stays the default. Let's Encrypt is added as an option for a box that has a public DNS name (to build with M5b slice 3).
+- **Deletion protection: option (a) approved** (product-model.md §11.2, replaces the plan's manual 24-hour prune window, §9.1 and §15.5): per pairing each side sets a hold period for deletes on the mirrors the friend stores for it, default 30 days, minimum 7, or "hold until I approve"; the storing box applies the longer of the two; shortening takes effect only after the old hold period, lengthening at once; burst-delete alerts on both boxes; either side can freeze.
+- **Laptops may connect to the home box away from home** (reverses plan §2 non-goal "No travelling-laptop support"): the bwf app is a WireGuard peer of the home box, found through the rendezvous like a friend.
+- **Public docs name the host `backupwithfriends.com`**, not the server's own host name. Earlier commits still contain the old name.
+
 ## Public deployment (2026-12-04)
 
-- **Host:** the owner's server `HOST` (Ubuntu 24.04, 1 vCPU, 1 GB RAM), which already runs nginx and certbot for other sites. The website (apex, `www` redirect) and the rendezvous (`rv`) share it. Files and steps are in `deploy/`.
+- **Host:** the owner's server at `backupwithfriends.com` (Ubuntu 24.04, 1 vCPU, 1 GB RAM), which already runs nginx and certbot for other sites. The website (apex, `www` redirect) and the rendezvous (`rv`) share it. Files and steps are in `deploy/`.
 - **systemd, not Docker:** one static binary under a sandboxed `DynamicUser` unit is the smallest footprint on a 1 GB host and needs no image registry. The plan's rendezvous Docker image (M8) is still planned for self-hosters.
 - **The host's nginx terminates TLS** (certbot webroot, one certificate for the three names), not the built-in autocert, which has not been tested against a real CA. `bwf-rendezvous` listens on `127.0.0.1:8421` with `--trusted-proxies` set to loopback; nginx overwrites `X-Forwarded-For` with the client address.
 - **Memory cap lowered to 64 MiB** (`--max-memory`, `MemoryMax=192M`) because the host has about 400 MB free. This is thousands of pairings' worth.
