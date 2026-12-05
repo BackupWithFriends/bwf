@@ -113,8 +113,8 @@ func TestM5StateUpgrade(t *testing.T) {
 		old []byte
 	}{{a, aOld}, {b, bOld}} {
 		_, schema := c.box.recoveryOnDisk()
-		if schema != 3 {
-			t.Errorf("%s: state.json is schema %d after starting, want 3", c.box.name, schema)
+		if schema != 4 {
+			t.Errorf("%s: state.json is schema %d after starting, want 4", c.box.name, schema)
 		}
 		bak := filepath.Join(c.box.dataDir, "state.json.v2.bak")
 		got, err := os.ReadFile(bak)
@@ -196,7 +196,7 @@ func TestM5StateUpgrade(t *testing.T) {
 	if bakAfter, _ := os.ReadFile(filepath.Join(a.dataDir, "state.json.v2.bak")); !bytes.Equal(bakBefore, bakAfter) {
 		t.Error("a second start rewrote state.json.v2.bak")
 	}
-	if _, schema := a.recoveryOnDisk(); schema != 3 {
-		t.Errorf("schema %d after a restart", schema)
+	if _, schema := a.recoveryOnDisk(); schema != 4 {
+		t.Errorf("schema %d after a restart, want 4", schema)
 	}
 }

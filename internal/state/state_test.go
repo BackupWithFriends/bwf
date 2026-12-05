@@ -161,7 +161,7 @@ func TestRoundTripAndSecretsOnDisk(t *testing.T) {
 	if strings.Contains(string(js), testHouseholdKey.Reveal()) {
 		t.Error("encoding/json of a State shows the household key")
 	}
-	if !strings.HasSuffix(text, "}\n") || !strings.Contains(text, "\n  \"schema_version\": 3,") {
+	if !strings.HasSuffix(text, "}\n") || !strings.Contains(text, "\n  \"schema_version\": 4,") {
 		t.Error("not indented with trailing newline")
 	}
 }
@@ -366,21 +366,21 @@ func TestDamagedFilesRejected(t *testing.T) {
 
 func TestNewerSchemaRefused(t *testing.T) {
 	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, FileName), []byte(`{"schema_version":4}`), 0o600)
+	os.WriteFile(filepath.Join(dir, FileName), []byte(`{"schema_version":5}`), 0o600)
 	_, err := Open(dir, Options{})
-	want := "state.json was written by a newer bwf (schema 4); this bwf supports up to schema 3"
+	want := "state.json was written by a newer bwf (schema 5); this bwf supports up to schema 4"
 	if err == nil || err.Error() != want {
 		t.Fatalf("err %v", err)
 	}
 }
 
-// withFakeSchema4 pretends the current schema is 4, with an injected
-// v3 -> v4 migration after the real ones that renames old_name to
+// withFakeSchema5 pretends the current schema is 5, with an injected
+// v4 -> v5 migration after the real ones that renames old_name to
 // display_name in the "old" document, mimicking a real field rename.
-func withFakeSchema4(t *testing.T) {
+func withFakeSchema5(t *testing.T) {
 	t.Helper()
 	oldM, oldC := migrations, currentSchema
-	currentSchema = 4
+	currentSchema = 5
 	migrations = append(slices.Clone(oldM), func(doc map[string]json.RawMessage) error {
 		doc["display_name"] = doc["old_name"]
 		delete(doc, "old_name")
@@ -390,7 +390,7 @@ func withFakeSchema4(t *testing.T) {
 }
 
 func TestMigration(t *testing.T) {
-	// Build a "synthetic old" document: a valid v3 file using an old field name.
+	// Build a "synthetic old" document: a valid v4 file using an old field name.
 	dir := t.TempDir()
 	st := mustOpen(t, dir)
 	var doc map[string]json.RawMessage
@@ -401,27 +401,27 @@ func TestMigration(t *testing.T) {
 	old, _ := json.Marshal(doc)
 	os.WriteFile(st.Path(), old, 0o600)
 
-	withFakeSchema4(t)
+	withFakeSchema5(t)
 	st = mustOpen(t, dir)
 	if st.Get().DisplayName != "Migrated Box" {
 		t.Errorf("name %q", st.Get().DisplayName)
 	}
-	bak, err := os.ReadFile(filepath.Join(dir, "state.json.v3.bak"))
+	bak, err := os.ReadFile(filepath.Join(dir, "state.json.v4.bak"))
 	if err != nil || string(bak) != string(old) {
 		t.Errorf("backup missing or wrong: %v", err)
 	}
 	if runtime.GOOS != "windows" {
-		if fi, _ := os.Stat(filepath.Join(dir, "state.json.v3.bak")); fi.Mode().Perm() != 0o600 {
+		if fi, _ := os.Stat(filepath.Join(dir, "state.json.v4.bak")); fi.Mode().Perm() != 0o600 {
 			t.Error("backup mode")
 		}
 	}
 	saved, _ := os.ReadFile(st.Path())
-	if !strings.Contains(string(saved), `"schema_version": 4`) {
-		t.Error("not saved as v4")
+	if !strings.Contains(string(saved), `"schema_version": 5`) {
+		t.Error("not saved as v5")
 	}
 	// Reopening needs no migration and keeps the backup untouched.
 	mustOpen(t, dir)
-	bak2, _ := os.ReadFile(filepath.Join(dir, "state.json.v3.bak"))
+	bak2, _ := os.ReadFile(filepath.Join(dir, "state.json.v4.bak"))
 	if string(bak2) != string(old) {
 		t.Error("backup overwritten")
 	}
@@ -431,7 +431,7 @@ func TestMigrationFailureLeavesFile(t *testing.T) {
 	dir := t.TempDir()
 	st := mustOpen(t, dir)
 	before, _ := os.ReadFile(st.Path())
-	withFakeSchema4(t)
+	withFakeSchema5(t)
 	migrations[len(migrations)-1] = func(map[string]json.RawMessage) error { return errors.New("nope") }
 	if _, err := Open(dir, Options{}); err == nil {
 		t.Fatal("expected error")

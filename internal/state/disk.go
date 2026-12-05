@@ -26,6 +26,7 @@ type diskState struct {
 	AlertOutbox    []diskAlertNotice   `json:"alert_outbox"` // schema v2
 	Recovery       diskRecovery        `json:"recovery"`     // schema v3
 	Sets           []diskSet           `json:"sets"`         // schema v3
+	WebAdmin       diskWebAdmin        `json:"web_admin"`    // schema v4
 }
 
 // diskRecovery: the household key is a secret (contracts §19.2.1).
@@ -76,6 +77,7 @@ type diskSettings struct {
 	ManualEndpoint string            `json:"manual_endpoint"`
 	ForwarderBind  string            `json:"forwarder_bind"`
 	Alerts         diskAlertSettings `json:"alerts"` // schema v2
+	Web            diskWebSettings   `json:"web"`    // schema v4
 }
 
 // diskAlertSettings: thresholds are whole seconds (contracts §18.7).
@@ -188,6 +190,7 @@ func encode(s *State, schema int) ([]byte, error) {
 		AlertOutbox:    []diskAlertNotice{},
 		Recovery:       encodeRecovery(s.Recovery),
 		Sets:           []diskSet{},
+		WebAdmin:       encodeWebAdmin(s.WebAdmin),
 	}
 	for _, b := range s.Sets {
 		d.Sets = append(d.Sets, encodeSet(b))
@@ -360,6 +363,9 @@ func decode(data []byte) (*State, error) {
 		}
 		s.Sets = append(s.Sets, b)
 	}
+	if s.WebAdmin, err = decodeWebAdmin(d.WebAdmin); err != nil {
+		return nil, fmt.Errorf("state.json is damaged: web_admin: %w", err)
+	}
 	return s, nil
 }
 
@@ -498,6 +504,7 @@ func encodeSettings(s Settings) diskSettings {
 			SnapshotMaxAgeS:   int64(a.SnapshotMaxAge / time.Second),
 			QuotaPercent:      a.QuotaPercent,
 		},
+		Web: encodeWebSettings(s.Web),
 	}
 }
 
@@ -517,6 +524,7 @@ func decodeSettings(d diskSettings) Settings {
 			SnapshotMaxAge:   time.Duration(a.SnapshotMaxAgeS) * time.Second,
 			QuotaPercent:     a.QuotaPercent,
 		},
+		Web: decodeWebSettings(d.Web),
 	}
 }
 

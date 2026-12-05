@@ -1,0 +1,101 @@
+{
+  "schema_version": 3,
+  "private_key": "yDIMYxRDOy9mtUuAYdcLSFxF9HYOfgQnSxgJNlZX2FU=",
+  "display_name": "Box A",
+  "settings": {
+    "rendezvous": "rv.backupwithfriends.com",
+    "udp_port": 41820,
+    "manual_endpoint": "192.168.0.2:57019",
+    "forwarder_bind": "127.0.0.1",
+    "alerts": {
+      "webhook_url": "https://hooks.example.test/T000/B000/fixture-webhook-secret",
+      "smtp": {
+        "host": "smtp.example.test",
+        "port": 587,
+        "username": "fixture",
+        "password": "fixture-smtp-password",
+        "from": "bwf@example.test",
+        "to": "me@example.test",
+        "insecure": false
+      },
+      "unreachable_after_s": 259200,
+      "snapshot_max_age_s": 604800,
+      "quota_percent": 90
+    }
+  },
+  "pairings": [
+    {
+      "id": "2f299ac53ee4ccf395cf8ff36af52088",
+      "kind": "pair",
+      "slot": "a",
+      "rendezvous": "http://127.0.0.1:47820",
+      "partner_public_key": "mZVqqxDWk4GbWRCzEAlJoCX9n+ylqoVj9u4P2ijJHAE=",
+      "partner_display_name": "Box B",
+      "partner_software": "bwf/0.0.0-dev",
+      "alias": "",
+      "pair_secret": "1ZWLRLEg7F4I16VUDNnyE/3CEYPmue6DnL7bD9VAUI8=",
+      "proto_version": 1,
+      "quota_offered_bytes": 2000000000,
+      "quota_received_bytes": 2000000000,
+      "forwarder_port": 8431,
+      "status": "active",
+      "created_at": "2026-12-05T08:21:20.525024398Z",
+      "first_connected_at": "2026-12-05T08:21:22.530299497Z",
+      "partner_blob_counter": 1796458880525,
+      "our_blob_counter": 1796458880525,
+      "setup": null,
+      "health": {
+        "last_seen_at": "2026-12-05T08:21:22.530715548Z",
+        "initialized_seen": [],
+        "active_alerts": []
+      }
+    }
+  ],
+  "pending_invites": [],
+  "alert_outbox": [],
+  "recovery": {
+    "household_key": "mJ5ZpKTkbR2+z4/zDD6lxmKAc03XnExJafiiA7a2k9w=",
+    "created_at": "2026-12-05T08:21:29.166675999Z"
+  },
+  "sets": [
+    {
+      "id": "345aa069120b072a1427d1982fff4821",
+      "label": "Docs",
+      "sources": [
+        "/tmp/claude-1000/bwf-fixture/docs"
+      ],
+      "excludes": [],
+      "destinations": [],
+      "all_friends": true,
+      "all_friends_since": "2026-12-05T08:21:29.166675999Z",
+      "schedule": {
+        "interval_s": 86400,
+        "at": "04:04",
+        "jitter_s": 1800
+      },
+      "retention": {
+        "keep_daily": 7,
+        "keep_weekly": 4,
+        "keep_monthly": 12,
+        "keep_yearly": 3
+      },
+      "created_at": "2026-12-05T08:21:29.166675999Z",
+      "paused": false,
+      "run": {
+        "last_run_at": "2026-12-05T08:21:50.90125276Z",
+        "last_success_at": "2026-12-05T08:21:52.093235467Z",
+        "snapshots": 2,
+        "size_bytes": 207332,
+        "mirrors": [
+          {
+            "pairing_id": "2f299ac53ee4ccf395cf8ff36af52088",
+            "last_mirrored_at": "2026-12-05T08:21:52.101325185Z",
+            "newest_snapshot_mirrored_at": "2026-12-05T08:21:52.089729712Z",
+            "newest_snapshot_mirrored": "0fbad26a68f6705109ed915270321444b7e0f3a75da51a0270c29310b2b036fe"
+          }
+        ],
+        "active_alerts": []
+      }
+    }
+  ]
+}

@@ -17,9 +17,9 @@ import (
 	"github.com/bwf/bwf/internal/tunnel"
 )
 
-// Schema and defaults (contracts §9.3, §18.7, §19.3).
+// Schema and defaults (contracts §9.3, §18.7, §19.3, §20.12).
 const (
-	SchemaVersion        = 3
+	SchemaVersion        = 4
 	FileName             = "state.json"
 	DefaultRendezvous    = "rv.backupwithfriends.com"
 	DefaultUDPPort       = 41820
@@ -71,6 +71,9 @@ type State struct {
 	// Sets are the box's backup sets, in creation order (schema v3,
 	// contracts §19.3).
 	Sets []BackupSet
+	// WebAdmin is the web UI's admin password and wizard markers (schema
+	// v4, contracts §20.12).
+	WebAdmin WebAdmin
 }
 
 // Settings are the box-wide settings.
@@ -80,6 +83,7 @@ type Settings struct {
 	ManualEndpoint string // "" or host:port
 	ForwarderBind  string // IP literal
 	Alerts         AlertSettings
+	Web            WebSettings // schema v4
 }
 
 // AlertSettings say where alerts go and when they fire (plan §10,
@@ -226,6 +230,7 @@ func (s *State) Clone() *State {
 		c.AlertOutbox[i].Pending = slices.Clone(c.AlertOutbox[i].Pending)
 	}
 	c.Sets = cloneSets(s.Sets)
+	c.Settings.Web.AllowedHosts = slices.Clone(s.Settings.Web.AllowedHosts)
 	return &c
 }
 
@@ -284,6 +289,12 @@ func (s *State) Validate() error {
 		return errors.New("state: settings.forwarder_bind is not an IP address")
 	}
 	if err := s.Settings.Alerts.validate(); err != nil {
+		return err
+	}
+	if err := s.Settings.Web.validate(); err != nil {
+		return err
+	}
+	if err := s.WebAdmin.validate(); err != nil {
 		return err
 	}
 

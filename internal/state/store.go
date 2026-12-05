@@ -31,6 +31,7 @@ var currentSchema = SchemaVersion
 var migrations = []func(doc map[string]json.RawMessage) error{
 	migrateV1toV2,
 	migrateV2toV3,
+	migrateV3toV4,
 }
 
 // afterTempWrite is a test hook, called after the temp file is written and

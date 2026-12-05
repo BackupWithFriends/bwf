@@ -58,20 +58,23 @@ func TestV1StateFileMigrates(t *testing.T) {
 	if len(s.AlertOutbox) != 0 {
 		t.Errorf("outbox %+v", s.AlertOutbox)
 	}
-	// The v1 file is kept, the new file is v3 (M5b: the migration runs
-	// through v2) and loads without another migration. Only the v1 backup
+	// The v1 file is kept, the new file is v4 (M6: the migration runs
+	// through v2 and v3) and loads without another migration. Only the v1 backup
 	// is made (contracts §19.3.3).
 	bak, err := os.ReadFile(path + ".v1.bak")
 	if err != nil || !bytes.Equal(bak, fixture) {
 		t.Errorf("v1 backup missing or different: %v", err)
 	}
-	if _, err := os.Stat(path + ".v2.bak"); err == nil {
-		t.Error("a v2 backup was made for a v1 file")
+	for _, v := range []string{".v2.bak", ".v3.bak"} {
+		if _, err := os.Stat(path + v); err == nil {
+			t.Errorf("a %s backup was made for a v1 file", v)
+		}
 	}
 	after, _ := os.ReadFile(path)
-	if !bytes.Contains(after, []byte(`"schema_version": 3,`)) || !bytes.Contains(after, []byte(`"alert_outbox": []`)) ||
-		!bytes.Contains(after, []byte(`"unreachable_after_s": 259200`)) || !bytes.Contains(after, []byte(`"sets": []`)) {
-		t.Errorf("not written back as v3:\n%s", after)
+	if !bytes.Contains(after, []byte(`"schema_version": 4,`)) || !bytes.Contains(after, []byte(`"alert_outbox": []`)) ||
+		!bytes.Contains(after, []byte(`"unreachable_after_s": 259200`)) || !bytes.Contains(after, []byte(`"sets": []`)) ||
+		!bytes.Contains(after, []byte(`"web_admin": {`)) {
+		t.Errorf("not written back as v4:\n%s", after)
 	}
 	if !s.Recovery.HouseholdKey.IsZero() || len(s.Sets) != 0 {
 		t.Errorf("recovery %v, sets %v after migration", s.Recovery, s.Sets)
