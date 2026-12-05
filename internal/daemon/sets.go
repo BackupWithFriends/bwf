@@ -491,18 +491,25 @@ func (d *Daemon) reportedSets() map[string][]string {
 // checkPerFriendCap checks the per-friend limit for every pairing that set
 // b newly goes to (old is the set before the change, nil on create). A
 // friend's box stores at most state.MaxSetsPerPartner of this box's sets
-// over the pairing's life until deletion exists (contracts §19.5.3), so
-// the sets it already holds (its last report) count together with those
-// that go there: |SetsFor ∪ reported| ≤ 15. Without a report only SetsFor
-// counts (Validate checks it), and the friend's own 403 is the final word.
+// over the pairing's life until deletion exists (contracts §19.5.3).
+//
+// For a friend named in b's destinations, the sets it already holds (its
+// last report, deleted sets included) count together with those that go
+// there: |SetsFor ∪ reported| ≤ 15. For an all_friends set only SetsFor
+// counts (Validate checks it too): one full friend must not block a
+// choice made for the whole household, and that friend's own 403 is the
+// final word, shown on that destination alone (S2's set_limit). Without
+// a report only SetsFor counts in either case.
 func checkPerFriendCap(s *state.State, old, b *state.BackupSet, reported map[string][]string) error {
 	for _, p := range s.Pairings {
 		if !b.GoesTo(p.ID) || (old != nil && old.GoesTo(p.ID)) {
 			continue
 		}
 		holds := map[string]bool{}
-		for _, id := range reported[p.ID] {
-			holds[id] = true
+		if !b.AllFriends {
+			for _, id := range reported[p.ID] {
+				holds[id] = true
+			}
 		}
 		for _, id := range s.SetsFor(p.ID) {
 			holds[id] = true

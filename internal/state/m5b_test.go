@@ -333,6 +333,26 @@ func TestValidateSets(t *testing.T) {
 			t.Errorf("%s: refused: %v", name, err)
 		}
 	}
+
+	// The all_friends rule on its own: without pairings the per-pairing
+	// check cannot catch a 16th all_friends set, and the first pairing
+	// would then break the cap.
+	allFriendsOnly := func(n int) *State {
+		s := base(t)
+		s.Pairings, s.PendingInvites, s.Sets = nil, nil, nil
+		for i := range n {
+			b := testSet(byte(i+10), fmt.Sprintf("all %d", i))
+			b.AllFriends, b.AllFriendsSince = true, b.CreatedAt
+			s.Sets = append(s.Sets, b)
+		}
+		return s
+	}
+	if err := allFriendsOnly(MaxSetsPerPartner).Validate(); err != nil {
+		t.Errorf("%d all_friends sets, no pairing: %v", MaxSetsPerPartner, err)
+	}
+	if err := allFriendsOnly(MaxSetsPerPartner + 1).Validate(); err == nil || !strings.Contains(err.Error(), "go to all friends") {
+		t.Errorf("%d all_friends sets, no pairing: %v", MaxSetsPerPartner+1, err)
+	}
 }
 
 func manyPaths(n int) []string {

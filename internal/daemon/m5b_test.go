@@ -336,9 +336,10 @@ func TestFindSet(t *testing.T) {
 	}
 }
 
-// TestPerFriendCap: a friend gets at most 15 of this box's sets; the sets
-// it already holds (its last report, deleted ones included) count too;
-// all_friends sets on their own must fit.
+// TestPerFriendCap: a friend gets at most 15 of this box's sets; for a
+// friend named as a destination, the sets it already holds (its last
+// report, deleted ones included) count too, but not for an all_friends
+// set; all_friends sets on their own must fit.
 func TestPerFriendCap(t *testing.T) {
 	w := newTestWorld(t)
 	a := w.newBox("Alice", nil)
@@ -382,6 +383,18 @@ func TestPerFriendCap(t *testing.T) {
 	m.mu.Unlock()
 	if _, err := a.api.UpdateSet(ctx, home.ID, localapi.SetRequest{Destinations: &[]string{"Bob"}}); !hasCode(err, 409) || !strings.Contains(err.Error(), "deleted sets still count") {
 		t.Fatalf("a deleted set's slot was reused: %v", err)
+	}
+	// An all_friends set does not count Bob's report: one full friend
+	// does not block a choice for the whole household (Bob's own 403 is
+	// the final word for Bob). The sets defined here still count.
+	if _, err := a.api.UpdateSet(ctx, home.ID, localapi.SetRequest{AllFriends: ptr(true)}); err != nil {
+		t.Fatalf("all friends with Bob's report full: %v", err)
+	}
+	if _, err := a.api.CreateSet(ctx, localapi.SetRequest{Label: ptr("all 2"), Sources: &[]string{src}, AllFriends: ptr(true)}); !hasCode(err, 409) || !strings.Contains(err.Error(), "Bob already holds 15") {
+		t.Fatalf("an all_friends set beyond the sets defined for Bob: %v", err)
+	}
+	if _, err := a.api.UpdateSet(ctx, home.ID, localapi.SetRequest{AllFriends: ptr(false)}); err != nil {
+		t.Fatal(err)
 	}
 	// Without the report, only the sets defined here count.
 	m.mu.Lock()
@@ -976,6 +989,36 @@ func TestSetCapsAgree(t *testing.T) {
 	}
 	if state.MaxSetsPerPartner != storage.MaxSetsPerPartner {
 		t.Errorf("state.MaxSetsPerPartner (%d) != storage.MaxSetsPerPartner (%d)", state.MaxSetsPerPartner, storage.MaxSetsPerPartner)
+	}
+}
+
+// TestAllFriendsCap: at most state.MaxSetsPerPartner sets go to all
+// friends, also on a box with no partner yet, so that the first pairing
+// cannot break the per-friend cap; the 16th is 409 with its own message,
+// and nothing is created.
+func TestAllFriendsCap(t *testing.T) {
+	w := newTestWorld(t)
+	a := w.newBox("Alice", nil)
+	ctx := context.Background()
+	src := t.TempDir()
+	for i := range state.MaxSetsPerPartner {
+		if _, err := a.api.CreateSet(ctx, localapi.SetRequest{Label: ptr(fmt.Sprintf("All %d", i)), Sources: &[]string{src}, AllFriends: ptr(true)}); err != nil {
+			t.Fatalf("all_friends set %d: %v", i, err)
+		}
+	}
+	_, err := a.api.CreateSet(ctx, localapi.SetRequest{Label: ptr("All 15"), Sources: &[]string{src}, AllFriends: ptr(true)})
+	if status, code := apiCode(err); status != http.StatusConflict || code != "conflict" || !strings.Contains(err.Error(), "already go to all friends") {
+		t.Fatalf("16th all_friends set: %d %q (%v)", status, code, err)
+	}
+	home, err := a.api.CreateSet(ctx, localapi.SetRequest{Label: ptr("Home"), Sources: &[]string{src}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.api.UpdateSet(ctx, home.ID, localapi.SetRequest{AllFriends: ptr(true)}); !hasCode(err, 409) || !strings.Contains(err.Error(), "already go to all friends") {
+		t.Fatalf("turning all_friends on for a 16th set: %v", err)
+	}
+	if n := len(a.status().Sets); n != state.MaxSetsPerPartner+1 {
+		t.Fatalf("%d sets, want %d", n, state.MaxSetsPerPartner+1)
 	}
 }
 

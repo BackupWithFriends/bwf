@@ -4649,7 +4649,10 @@ names the field and why, e.g. "sources: /srv/foto does not exist on this
 box"), `404 not_found` (unknown set), `409 conflict` (duplicate label;
 `MaxSets` reached; "Bob already holds 15 of your backup sets (the most a
 box stores per friend; deleted sets still count until deletion is
-supported)" (§19.5.3); ambiguous ref; the recovery cases above). **Unknown
+supported)" (§19.5.3: Bob's last report counts only when Bob is named in
+`destinations`, not for an `all_friends` set); "15 backup sets already
+go to all friends, the most a box stores per friend"; ambiguous ref; the
+recovery cases above). **Unknown
 keys in a set request are refused (`400`)**, unlike `PUT /v1/settings`:
 a mistyped `destinations` silently ignored would leave data home only.
 
@@ -4903,13 +4906,19 @@ partner over the pairing's whole life**, not 15 at a time: a deleted
 set keeps its slot (and its bytes) on every friend it reached. The owning
 box therefore counts, for its per-friend check on set create and edit
 (§19.4.1), `SetsFor(P)` **plus** the `orphan` ids in P's last report
-(§19.7) when a report is in memory. Without a report it counts only
-`SetsFor(P)`, and the storing box's `403` is the final word: S2's mirror
-shows it on that destination as `set_limit` ("Bob's box already holds 15
-of your backup sets, including deleted ones; no more can go there until
-deletion is supported") and raises the `set_limit_reached` warning
-(my_data). Re-adopting a deleted set (§19.12) reuses its slot. **For the
-owner.**
+(§19.7) when a report is in memory, **for a friend P named in the set's
+`destinations`**. For an `all_friends` set it counts only `SetsFor(P)`
+for every friend: one friend whose box is full must not block a choice
+made for the whole household (the owner decision says `all_friends` also
+covers future friends), so the set is accepted and only that friend
+refuses it. Without a report it counts only `SetsFor(P)` in either case.
+Whenever the report is not counted, the storing box's `403` is the final
+word: S2's mirror shows it on that destination alone as `set_limit`
+("Bob's box already holds 15 of your backup sets, including deleted
+ones; no more can go there until deletion is supported") and raises the
+`set_limit_reached` warning (my_data). (S1 has no mirror, so nothing
+shows it yet.) Re-adopting a deleted set (§19.12) reuses its slot. **For
+the owner.**
 
 #### 19.5.4 Accounting
 
