@@ -308,3 +308,36 @@ func TestRoundListOrderDuringBackup(t *testing.T) {
 		t.Fatalf("the copy right after the round: %v", err)
 	}
 }
+
+// TestRoundKnownDamagedNewestSnapshot: when the newest snapshot on the
+// friend is known to be damaged, the newest intact one is the one checked
+// and reported as mirrored.
+func TestRoundKnownDamagedNewestSnapshot(t *testing.T) {
+	b := newBox(t)
+	f := newFriend(t, 1<<30)
+	b.addFiles(2, 20_000)
+	b.backup()
+	if _, err := Round(context.Background(), f.config(b.repo.URL)); err != nil {
+		t.Fatal(err)
+	}
+	older := relsOf(f.dir(), "snapshots")[0]
+	b.addFiles(2, 20_000)
+	b.backup()
+	if _, err := Round(context.Background(), f.config(b.repo.URL)); err != nil {
+		t.Fatal(err)
+	}
+	var newest string
+	for _, rel := range relsOf(f.dir(), "snapshots") {
+		if rel != older {
+			newest = rel
+		}
+	}
+	flipByte(t, filepath.Join(f.dir(), newest))
+	cfg := f.config(b.repo.URL)
+	cfg.SpotChecks = -1
+	cfg.KnownDamaged = []string{newest}
+	res, err := Round(context.Background(), cfg)
+	if err != nil || !slices.Equal(res.RemoteDamaged, []string{newest}) || !slices.Contains(res.SpotChecked, older) || res.NewestSnapshot != filepath.Base(older) {
+		t.Errorf("newest known damaged: %+v %v", res, err)
+	}
+}
