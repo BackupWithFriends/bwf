@@ -877,3 +877,26 @@ func TestMirrorRoundStopsWhenTunnelDrops(t *testing.T) {
 		t.Errorf("after %v: %+v", time.Since(start), m)
 	}
 }
+
+// TestMirrorDamagedWarningWhileCopying: the mirror_damaged warning comes
+// from the damage count, so it stays while a round runs (state
+// "copying"); a run under -race showed it flicker off.
+func TestMirrorDamagedWarningWhileCopying(t *testing.T) {
+	d := &Daemon{now: time.Now}
+	b := state.BackupSet{ID: "0123456789abcdef0123456789abcdef"}
+	for _, tc := range []struct {
+		m    localapi.MirrorState
+		want bool
+	}{
+		{localapi.MirrorState{State: localapi.MirrorDamaged, RemoteDamaged: 2, LastError: "2 files are damaged"}, true},
+		{localapi.MirrorState{State: localapi.MirrorCopying, RemoteDamaged: 2}, true},
+		{localapi.MirrorState{State: localapi.MirrorIdle}, false},
+	} {
+		v := localapi.Set{Destinations: []localapi.SetDestination{{Partner: "Bob", Mirror: tc.m}}}
+		ws := d.setWarnings(&state.State{}, b, v)
+		i := slices.IndexFunc(ws, func(w localapi.Warning) bool { return w.Code == localapi.WarnMirrorDamaged })
+		if (i >= 0) != tc.want || (i >= 0 && !strings.Contains(ws[i].Message, "damaged")) {
+			t.Errorf("%+v: warnings %+v", tc.m, ws)
+		}
+	}
+}

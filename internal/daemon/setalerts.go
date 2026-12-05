@@ -274,11 +274,17 @@ func (d *Daemon) setWarnings(st *state.State, b state.BackupSet, v localapi.Set)
 			Message: fmt.Sprintf("The retention has been postponed since %s because copies to friends were running; the local repository keeps its old snapshots until it runs.", t.UTC().Format("2006-01-02 15:04 MST"))})
 	}
 	for _, dst := range v.Destinations {
-		switch dst.Mirror.State {
-		case localapi.MirrorSetLimit:
+		if dst.Mirror.State == localapi.MirrorSetLimit {
 			out = append(out, localapi.Warning{Code: localapi.WarnSetLimitReached, Side: localapi.SideMyData, Repository: b.ID, Message: dst.Mirror.LastError})
-		case localapi.MirrorDamaged:
-			out = append(out, localapi.Warning{Code: localapi.WarnMirrorDamaged, Side: localapi.SideMyData, Repository: b.ID, Message: dst.Mirror.LastError})
+		}
+		// From the count, not the state: the state is "copying" while a
+		// round runs, and the damage stays until a round finds it gone.
+		if n := dst.Mirror.RemoteDamaged; n > 0 {
+			msg := dst.Mirror.LastError
+			if dst.Mirror.State != localapi.MirrorDamaged || msg == "" {
+				msg = fmt.Sprintf("%d files of this set on %s's box are damaged. That copy cannot be repaired until deletion is supported; %s should check its disk.", n, dst.Partner, dst.Partner)
+			}
+			out = append(out, localapi.Warning{Code: localapi.WarnMirrorDamaged, Side: localapi.SideMyData, Repository: b.ID, Message: msg})
 		}
 	}
 	if len(v.Destinations) > 0 {
