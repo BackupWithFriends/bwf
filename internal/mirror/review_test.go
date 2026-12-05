@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -172,28 +173,52 @@ func TestRoundDeadlines(t *testing.T) {
 			w.(http.Flusher).Flush()
 		}
 	}
+	// stall answers nothing until the request is abandoned.
+	stall := func(w http.ResponseWriter, r *http.Request, _ string) {
+		io.Copy(io.Discard, r.Body) // then the server notices a closed connection
+		select {
+		case <-r.Context().Done():
+		case <-time.After(60 * time.Second):
+		}
+	}
+	isObject := func(typ string) func(string) bool {
+		return func(p string) bool {
+			i := strings.LastIndex(p, "/"+typ+"/")
+			return i >= 0 && len(p)-i-len(typ)-2 == 64
+		}
+	}
 	for _, tc := range []struct {
-		name string
-		path string // suffix of the trickled request
-		body string
+		name   string
+		method string
+		match  func(path string) bool
+		answer func(w http.ResponseWriter, r *http.Request, first string)
+		body   string
+		fresh  bool // the friend holds nothing yet
 	}{
-		{"listing", "/keys/", "["},
-		{"config", "/config", ""},
+		{"listing", http.MethodGet, func(p string) bool { return strings.HasSuffix(p, "/keys/") }, trickle, "[", false},
+		{"config", http.MethodGet, func(p string) bool { return strings.HasSuffix(p, "/config") }, trickle, "", false},
+		// The newest snapshot is always spot-checked.
+		{"spot-check read", http.MethodGet, isObject("snapshots"), trickle, "{", false},
+		{"upload", http.MethodPost, isObject("keys"), stall, "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFriend(t, 1<<30)
-			if _, err := Round(context.Background(), f.config(b.repo.URL)); err != nil {
-				t.Fatal(err)
+			if !tc.fresh {
+				if _, err := Round(context.Background(), f.config(b.repo.URL)); err != nil {
+					t.Fatal(err)
+				}
 			}
 			f.raw = func(w http.ResponseWriter, r *http.Request) bool {
-				if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, tc.path) {
-					trickle(w, r, tc.body)
+				if r.Method == tc.method && tc.match(r.URL.Path) {
+					tc.answer(w, r, tc.body)
 					return true
 				}
 				return false
 			}
 			cfg := f.config(b.repo.URL)
-			cfg.Timeouts = Timeouts{Request: 2 * time.Second, List: 2 * time.Second}
+			// A transfer may take Request plus its size at MinRate: about
+			// 2 s here.
+			cfg.Timeouts = Timeouts{Request: 2 * time.Second, List: 2 * time.Second, MinRate: 1 << 30}
 			start := time.Now()
 			_, err := Round(context.Background(), cfg)
 			if err == nil || time.Since(start) > 20*time.Second {
