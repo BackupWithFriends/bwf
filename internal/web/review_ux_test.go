@@ -363,6 +363,20 @@ func TestLocalOnlyConfirmAndFormerCopies(t *testing.T) {
 	if !strings.Contains(f.Body, `<option value="`+partnerID+`"`) {
 		t.Error("the restore form does not offer the friend that still holds a copy")
 	}
+	// A friend whose report lists only other repositories holds no copy.
+	e.api.mu.Lock()
+	pt := &e.api.status.Partners[0]
+	var others []localapi.RepoStatus
+	for _, r := range pt.MyData.Repositories {
+		if r.ID != setID {
+			others = append(others, r)
+		}
+	}
+	pt.MyData.Repositories = others
+	e.api.mu.Unlock()
+	if p := b.Get("/sets/" + setID); strings.Contains(p.Body, "An older copy is still on") {
+		t.Error("a friend without the set's repository is offered as holding a copy")
+	}
 }
 
 // On a phone the recovery sheet stays a table, and each row's check word

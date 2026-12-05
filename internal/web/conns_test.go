@@ -47,13 +47,18 @@ func TestConnectionsPerSource(t *testing.T) {
 	if err := other.Handshake(); err != nil {
 		t.Errorf("another source was refused: %v", err)
 	}
-	// Closing one frees its place.
+	// Closing one frees its place (once the server has seen the close).
 	held[0].Close()
 	held = held[1:]
-	time.Sleep(100 * time.Millisecond)
-	c, err = tls.Dial("tcp", addr, cfg)
-	if err != nil {
-		t.Fatalf("after closing one: %v", err)
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		c, err = tls.Dial("tcp", addr, cfg)
+		if err == nil {
+			held = append(held, c)
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("after closing one: %v", err)
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
-	held = append(held, c)
 }
