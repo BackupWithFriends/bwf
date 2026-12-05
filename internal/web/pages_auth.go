@@ -67,7 +67,7 @@ func (s *Server) ensureAnon(w http.ResponseWriter, c *reqCtx) *reqCtx {
 	if c.sess != nil {
 		return c
 	}
-	sess, cookie := s.sessions.create(false)
+	sess, cookie := s.sessions.newAnon()
 	setCookie(w, cookie)
 	return &reqCtx{sess: sess}
 }
@@ -76,7 +76,7 @@ func (s *Server) ensureAnon(w http.ResponseWriter, c *reqCtx) *reqCtx {
 // and CSRF token: no session fixation).
 func (s *Server) signIn(w http.ResponseWriter, c *reqCtx) *reqCtx {
 	s.sessions.delete(c.sess)
-	sess, cookie := s.sessions.create(true)
+	sess, cookie := s.sessions.create()
 	setCookie(w, cookie)
 	return &reqCtx{sess: sess}
 }

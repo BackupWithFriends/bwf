@@ -32,3 +32,21 @@ func TestSetupTokenRateLimited(t *testing.T) {
 		t.Error("the 429 page does not say why")
 	}
 }
+
+// Many cookieless visits to /login cannot expire another browser's
+// sign-in form (anonymous sessions are not stored, so nothing is evicted).
+func TestSignInFormSurvivesFloods(t *testing.T) {
+	e := newEnv(t, envOpts{})
+	b := e.browser()
+	form := b.Get("/login")
+	for i := 0; i < 300; i++ {
+		e.raw(e.browser(), "GET", "/login", nil, nil)
+	}
+	p := b.Submit(form, "login-form", url.Values{"password": {testPassword}})
+	if p.Status != http.StatusOK || strings.Contains(p.URL, "/login") {
+		t.Errorf("sign-in after 300 other visits: %d at %s", p.Status, p.URL)
+	}
+	if n := e.srv.sessions.count(); n != 1 {
+		t.Errorf("%d stored sessions, want only the signed-in one", n)
+	}
+}

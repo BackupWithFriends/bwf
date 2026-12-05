@@ -1,24 +1,32 @@
 package web
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/binary"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 )
 
 // Sessions (contracts §20.6), all in memory: a restart signs everyone out,
 // and no session activity ever writes state.json.
+//
+// Only signed-in sessions are stored. The anonymous session that carries
+// the CSRF token of the sign-in and setup forms is stateless: its cookie
+// is a random nonce and the time it was made, signed with a key bwfd
+// makes at start, and its CSRF token is derived from the nonce. So a
+// client that fetches /login many times cannot push another browser's
+// sign-in form out of a store (M6 review).
 
 const (
 	cookieName = "__Host-bwf_session"
 
-	anonIdle     = 15 * time.Minute
 	anonAbsolute = time.Hour
-	maxAnon      = 256
 	authIdle     = 30 * time.Minute
 	authAbsolute = 12 * time.Hour
 	maxAuth      = 32
@@ -56,11 +64,71 @@ type session struct {
 type sessionStore struct {
 	mu   sync.Mutex
 	now  func() time.Time
-	byID map[[32]byte]*session
+	byID map[[32]byte]*session // signed-in sessions only
+	// anonKey signs anonymous cookies and derives their CSRF tokens.
+	anonKey [32]byte
 }
 
 func newSessionStore(now func() time.Time) *sessionStore {
-	return &sessionStore{now: now, byID: map[[32]byte]*session{}}
+	st := &sessionStore{now: now, byID: map[[32]byte]*session{}}
+	if _, err := rand.Read(st.anonKey[:]); err != nil {
+		panic("web: crypto/rand failed: " + err.Error())
+	}
+	return st
+}
+
+// anonPrefix starts an anonymous cookie: "a.<nonce and time>.<mac>".
+const anonPrefix = "a."
+
+func (st *sessionStore) mac(parts ...[]byte) []byte {
+	m := hmac.New(sha256.New, st.anonKey[:])
+	for _, p := range parts {
+		m.Write(p)
+		m.Write([]byte{0})
+	}
+	return m.Sum(nil)
+}
+
+// newAnon makes an anonymous session and its cookie value.
+func (st *sessionStore) newAnon() (*session, string) {
+	var body [24]byte // 16 bytes nonce, 8 bytes unix seconds
+	if _, err := rand.Read(body[:16]); err != nil {
+		panic("web: crypto/rand failed: " + err.Error())
+	}
+	binary.BigEndian.PutUint64(body[16:], uint64(st.now().Unix()))
+	b64 := base64.RawURLEncoding
+	cookie := anonPrefix + b64.EncodeToString(body[:]) + "." + b64.EncodeToString(st.mac([]byte("cookie"), body[:]))
+	return st.anon(cookie), cookie
+}
+
+// anon returns the anonymous session of a cookie value, or nil when the
+// value is not one this server signed or is older than an hour.
+func (st *sessionStore) anon(cookie string) *session {
+	rest, ok := strings.CutPrefix(cookie, anonPrefix)
+	if !ok {
+		return nil
+	}
+	bodyText, macText, ok := strings.Cut(rest, ".")
+	if !ok {
+		return nil
+	}
+	b64 := base64.RawURLEncoding
+	body, err1 := b64.DecodeString(bodyText)
+	got, err2 := b64.DecodeString(macText)
+	if err1 != nil || err2 != nil || len(body) != 24 || !hmac.Equal(got, st.mac([]byte("cookie"), body)) {
+		return nil
+	}
+	created := time.Unix(int64(binary.BigEndian.Uint64(body[16:])), 0)
+	now := st.now()
+	if now.Sub(created) >= anonAbsolute || created.After(now.Add(time.Minute)) {
+		return nil
+	}
+	return &session{
+		key:        keyOf(cookie),
+		createdAt:  created,
+		lastSeenAt: now,
+		csrf:       b64.EncodeToString(st.mac([]byte("csrf"), body[:16])),
+	}
 }
 
 // randomToken returns 32 random bytes as base64url without padding (43
@@ -75,20 +143,20 @@ func randomToken() string {
 
 func keyOf(cookie string) [32]byte { return sha256.Sum256([]byte(cookie)) }
 
-// expired reports whether sess has passed its idle or absolute limit.
+// expired reports whether a stored (signed-in) session has passed its
+// idle or absolute limit.
 func (sess *session) expired(now time.Time) bool {
-	idle, abs := anonIdle, anonAbsolute
-	if sess.authenticated {
-		idle, abs = authIdle, authAbsolute
-	}
-	return now.Sub(sess.lastSeenAt) >= idle || now.Sub(sess.createdAt) >= abs
+	return now.Sub(sess.lastSeenAt) >= authIdle || now.Sub(sess.createdAt) >= authAbsolute
 }
 
 // get returns the live session for a cookie value and marks it seen; nil
-// if there is none.
+// if there is none. An anonymous cookie gives its stateless session.
 func (st *sessionStore) get(cookie string) *session {
 	if cookie == "" {
 		return nil
+	}
+	if strings.HasPrefix(cookie, anonPrefix) {
+		return st.anon(cookie)
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -107,39 +175,29 @@ func (st *sessionStore) get(cookie string) *session {
 	return &cp
 }
 
-// create makes a session and returns it with its cookie value. The least
-// recently used session of the same kind is evicted beyond the cap.
-func (st *sessionStore) create(authenticated bool) (*session, string) {
+// create makes a signed-in session and returns it with its cookie value.
+// The least recently used one is evicted beyond the cap.
+func (st *sessionStore) create() (*session, string) {
 	cookie := randomToken()
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	now := st.now()
-	limit := maxAnon
-	if authenticated {
-		limit = maxAuth
-	}
-	n := 0
 	var oldest *session
 	for _, s := range st.byID {
-		if s.authenticated == authenticated {
-			n++
-			if oldest == nil || s.lastSeenAt.Before(oldest.lastSeenAt) {
-				oldest = s
-			}
+		if oldest == nil || s.lastSeenAt.Before(oldest.lastSeenAt) {
+			oldest = s
 		}
 	}
-	if n >= limit && oldest != nil {
+	if len(st.byID) >= maxAuth && oldest != nil {
 		delete(st.byID, oldest.key)
 	}
 	sess := &session{
 		key:           keyOf(cookie),
-		authenticated: authenticated,
+		authenticated: true,
 		createdAt:     now,
 		lastSeenAt:    now,
+		authAt:        now,
 		csrf:          randomToken(),
-	}
-	if authenticated {
-		sess.authAt = now
 	}
 	st.byID[sess.key] = sess
 	cp := *sess

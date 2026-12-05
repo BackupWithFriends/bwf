@@ -306,42 +306,38 @@ func TestSessionExpiry(t *testing.T) {
 	if signedIn() {
 		t.Fatal("still signed in after 12 hours")
 	}
-	// Anonymous: 15 min idle, 1 h absolute.
+	// Anonymous: stateless, valid for an hour, signed by this store only.
 	st := newSessionStore(e.clock.Now)
-	_, c := st.create(false)
-	e.clock.Advance(14 * time.Minute)
-	if st.get(c) == nil {
-		t.Fatal("anonymous session gone before 15 min")
+	a, c := st.newAnon()
+	e.clock.Advance(59 * time.Minute)
+	if got := st.get(c); got == nil || got.csrf != a.csrf || got.authenticated {
+		t.Fatal("anonymous session gone before an hour")
 	}
-	e.clock.Advance(15 * time.Minute)
-	if st.get(c) != nil {
-		t.Fatal("anonymous session alive after 15 idle minutes")
-	}
-	_, c = st.create(false)
-	for i := 0; i < 5; i++ {
-		e.clock.Advance(14 * time.Minute)
-		st.get(c)
-	}
+	e.clock.Advance(2 * time.Minute)
 	if st.get(c) != nil {
 		t.Fatal("anonymous session alive after an hour")
 	}
-	// Caps with eviction of the least recently used.
+	_, c = st.newAnon()
+	if other := newSessionStore(e.clock.Now); other.get(c) != nil {
+		t.Error("another store accepted the anonymous cookie")
+	}
+	for _, bad := range []string{c[:len(c)-2] + "AA", "a." + c[2:10], "a.x.y", c + "x"} {
+		if st.get(bad) != nil {
+			t.Errorf("a damaged anonymous cookie %q was accepted", bad)
+		}
+	}
+	if st.count() != 0 {
+		t.Errorf("anonymous sessions are stored: %d", st.count())
+	}
+	// The signed-in cap, with eviction of the least recently used.
 	st = newSessionStore(e.clock.Now)
-	_, first := st.create(true)
+	_, first := st.create()
 	for i := 0; i < maxAuth; i++ {
 		e.clock.Advance(time.Second)
-		st.create(true)
+		st.create()
 	}
 	if st.get(first) != nil || st.signedIn() != maxAuth {
 		t.Errorf("signed-in cap: %d", st.signedIn())
-	}
-	_, first = st.create(false)
-	for i := 0; i < maxAnon; i++ {
-		e.clock.Advance(time.Millisecond)
-		st.create(false)
-	}
-	if st.get(first) != nil || st.count() != maxAuth+maxAnon {
-		t.Errorf("anonymous cap: %d", st.count())
 	}
 	// The janitor sweeps.
 	e.clock.Advance(13 * time.Hour)
@@ -367,7 +363,9 @@ func TestSessionRotation(t *testing.T) {
 	anon := cookieOf()
 	b.Submit(p, "setup-form", url.Values{"token": {e.setupToken()}, "password": {testPassword}, "password2": {testPassword}})
 	afterSetup := cookieOf()
-	if anon == "" || afterSetup == anon || e.srv.sessions.get(anon) != nil {
+	// The anonymous cookie stays a valid anonymous session (it is
+	// stateless), but the signed-in session has a new value.
+	if old := e.srv.sessions.get(anon); anon == "" || afterSetup == anon || old == nil || old.authenticated {
 		t.Fatal("setup did not rotate the session")
 	}
 	b.Submit(b.Get("/settings"), "logout-form", nil)
@@ -429,12 +427,20 @@ func TestCookieAttributes(t *testing.T) {
 	b := e.browser()
 	resp := e.raw(b, "GET", "/login", nil, nil)
 	sc := resp.Header.Get("Set-Cookie")
-	re := regexp.MustCompile(`^__Host-bwf_session=[A-Za-z0-9_-]{43}; Path=/; HttpOnly; Secure; SameSite=Strict$`)
+	// An anonymous cookie: "a.", 24 bytes of nonce and time, ".", a
+	// 32-byte MAC, all base64url.
+	re := regexp.MustCompile(`^__Host-bwf_session=a\.[A-Za-z0-9_-]{32}\.[A-Za-z0-9_-]{43}; Path=/; HttpOnly; Secure; SameSite=Strict$`)
 	if !re.MatchString(sc) {
 		t.Errorf("Set-Cookie %q", sc)
 	}
-	// Logout expires it.
+	// A signed-in cookie: 32 random bytes.
 	e.login(b)
+	for _, c := range b.HTTPClient().Jar.Cookies(mustURL(t, e.base)) {
+		if c.Name == cookieName && !regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`).MatchString(c.Value) {
+			t.Errorf("signed-in cookie %q", c.Value)
+		}
+	}
+	// Logout expires it.
 	csrf := csrfOf(t, b.Get("/"), "logout-form")
 	resp = e.raw(b, "POST", "/logout", url.Values{"csrf": {csrf}}, nil)
 	if sc := resp.Header.Get("Set-Cookie"); !strings.Contains(sc, "Max-Age=0") || !strings.HasPrefix(sc, "__Host-bwf_session=;") {
@@ -480,4 +486,13 @@ func TestSetupChargesOnlyTheTokenCheck(t *testing.T) {
 	if resp := anon.raw(anon.browser(), "GET", "/static/nothing.txt", nil, nil); resp.StatusCode != 404 {
 		t.Errorf("unknown static file in S0: %d", resp.StatusCode)
 	}
+}
+
+func mustURL(t *testing.T, s string) *url.URL {
+	t.Helper()
+	u, err := url.Parse(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u
 }
