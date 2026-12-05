@@ -4923,7 +4923,8 @@ under `sets/` otherwise to the total only, anywhere else to `default`.
 `setIfUnchanged` replaces the total and every sub-count together.
 Therefore quota and file allowance are enforced **per pairing, summed
 over all of that partner's repositories**, and two sets cannot together
-exceed the quota (`TestSetsShareQuota`, §19.15).
+exceed the quota (`TestSetsShareQuota`) or the file allowance
+(`TestSetsShareFileAllowance`, §19.15).
 
 Directories are not charged, as in M4: a restic repository has a fixed
 set of them (rest-server creates 261 at init and accepts no others). An

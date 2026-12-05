@@ -611,3 +611,47 @@ func TestEmptySetRemovedAtStart(t *testing.T) {
 		t.Fatal("RemoveDirIfEmpty removed empty directories of an area with files")
 	}
 }
+
+// TestSetsShareFileAllowance: the file allowance, like the quota, is the
+// area's: with default and one set together holding all but one of the
+// allowed files, a second set may store exactly one more file and then
+// nothing, in any repository (contracts §19.5.4).
+func TestSetsShareFileAllowance(t *testing.T) {
+	s, _ := newService(t)
+	const quota = 1 << 30
+	r := mustAdd(t, s, idA, addrA, Policy{AppendOnly: true, QuotaBytes: quota})
+	initRepo(t, s, addrA)
+	initSet(t, s, addrA, sid(1))
+	initSet(t, s, addrA, sid(2))
+	limit := MaxFiles(quota)
+	// As if default and set 1 held limit-1 files between them (set 2
+	// holds none of its own).
+	half := (limit - 1) / 2
+	r.ledger.init(quota, areaCount{
+		total: count{used: (limit - 1) * AllocUnit, files: limit - 1},
+		repos: map[string]count{
+			DefaultRepoID: {used: half * AllocUnit, files: half},
+			sid(1):        {used: (limit - 1 - half) * AllocUnit, files: limit - 1 - half},
+			sid(2):        {},
+		},
+	})
+	if code, _ := upload(t, s, addrA, "/sets/"+sid(2), "data", "last", AllocUnit); code != 200 {
+		t.Fatalf("the last allowed file: %d", code)
+	}
+	for i, p := range []string{"/sets/" + sid(2), "/sets/" + sid(1), ""} {
+		if code, _ := upload(t, s, addrA, p, "data", fmt.Sprint("over", i), AllocUnit); code != http.StatusInsufficientStorage {
+			t.Fatalf("a file beyond the area's allowance in %q: %d", p, code)
+		}
+	}
+	as := r.Status()
+	if as.Files != limit || as.MaxFiles != limit {
+		t.Fatalf("area holds %d files of %d", as.Files, as.MaxFiles)
+	}
+	var sum int64
+	for _, st := range as.Repositories {
+		sum += st.Files
+	}
+	if sum != as.Files {
+		t.Fatalf("repositories hold %d files, the area %d", sum, as.Files)
+	}
+}
