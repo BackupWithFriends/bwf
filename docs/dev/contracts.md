@@ -5103,7 +5103,9 @@ key-name invariants hold):
   entries that are my sets), `Missing bool \`json:"missing,omitempty"\``
   (my_data: a set this box sends there that the report does not list yet;
   added by this box with zero usage, the pairing's quota and allowance,
-  `repo_initialized` false) and
+  `repo_initialized` false, and, since the M6 review, the set's `mirror`
+  state like a reported set: a round may have copied it after the
+  report) and
   `Orphan bool \`json:"orphan,omitempty"\`` (my_data: a reported set id
   that is not one of `SetsFor(P)`: a deleted set or a removed
   destination, whose data stays there until S3). Set entries get
@@ -5115,7 +5117,8 @@ key-name invariants hold):
 - `quota_high` becomes pairing-wide (`repository` ""), on the totals.
 - `not_initialized` for `default` is not shown on a side that has a set
   repository (my_data: `SetsFor(P)` is not empty; their_data: the
-  partner has a set here): a household that uses only sets never
+  partner has a set here, or, since the M6 review, the partner's report
+  has `max_sets` > 0, so its bwf backs up with sets): a household that uses only sets never
   initialises `default`. No `not_initialized` warning for a `missing`
   set (S2 adds the mirror's own state) nor for an `orphan` one (it is no
   longer sent there). A set's `not_initialized` warning names my set by
@@ -5486,7 +5489,12 @@ while `tunnelUp`). No password is involved.
 - **Quota.** While a set's copy on a friend is in `quota_full`, that
   pairing's `quota_my_data` alert is on (when quota alerts are on) with a
   message naming the set: one pack that does not fit can leave the usage
-  far below the percentage, so the usage alone would not say it.
+  far below the percentage, so the usage alone would not say it. The
+  alert and the mirror's `last_error` say what the user can do now
+  (choose fewer folders, or stop sending the set there) and that
+  changing the space offered is not available yet; they no longer name
+  the HTTP status or say "ask for more space" (M6 review: the quota is
+  fixed at pairing until M7).
 - **Local damage.** Damaged local files are counted per set
   (`run.local_corrupt`: the largest count among the set's destinations'
   last rounds that reached the end or found damage; a friend that already
@@ -6223,8 +6231,11 @@ Go error string from the standard library.
 
 `http.Server` settings: `ReadHeaderTimeout` 10 s, `ReadTimeout` 30 s,
 `WriteTimeout` 6 min (the slowest page waits for a local API call of up
-to 5 min, §20.8), `IdleTimeout` 2 min, `MaxHeaderBytes` 16 KiB, at most
-64 open connections (a counting listener), `ErrorLog` discarding
+to 5 min, §20.8), `IdleTimeout` 30 s (an idle keep-alive holds a
+connection slot), `MaxHeaderBytes` 16 KiB, at most 128 open connections
+and at most 16 per source (IPv4 address or IPv6 /64, as for the rate
+limits): a counting listener closes a source's connection beyond its
+16 at once (M6 review), `ErrorLog` discarding
 everything (TLS handshake errors from browsers that do not yet trust
 the certificate would otherwise fill the log, and the standard
 library's lines name client addresses).
@@ -6273,7 +6284,11 @@ library's lines name client addresses).
   the next token) and the page "Too many attempts. Try again in N
   minutes. If someone else is trying passwords on your network, set a
   new password on the box with: bwf web password". A **successful**
-  attempt refills its source's bucket. These are delays, never a lockout:
+  attempt refills its source's bucket and makes the source **known**
+  (the last 16 sources that signed in or finished setup, in memory): a
+  known source with tokens of its own is not held back by an empty
+  global bucket, so guessing from other addresses cannot lock the owner
+  out of their own browser (M6 review). These are delays, never a lockout:
   buckets refill by themselves, and `bwf web password` over the socket
   (§20.11) always works and also refills both buckets. Behind a Docker
   bridge every client has the same source address; the global bucket
@@ -6312,10 +6327,15 @@ delay requests).
   `createdAt`, `lastSeenAt`, `authAt` (the last time a password or the
   setup token was entered in it), `csrf` (32 random bytes, base64url),
   and at most one pending flash message.
-- **Anonymous sessions** (before sign-in): created by `GET /login` and
+- **Anonymous sessions** (before sign-in): made by `GET /login` and
   `GET /setup` when the request has no valid session, so their forms
-  can carry a CSRF token. Idle expiry 15 min, absolute 1 h, at most 256
-  (the least recently used is evicted).
+  can carry a CSRF token. They are **stateless** (M6 review: a map of
+  them could be flooded until the owner's own sign-in form expired):
+  the cookie value is `a.` + base64url(16 random bytes ‖ creation time,
+  8 bytes) + `.` + base64url(HMAC-SHA-256 under a key made at start);
+  its CSRF token is HMAC("csrf" ‖ nonce) under the same key. Valid for
+  1 h from creation (no idle expiry, nothing stored, no cap); a restart
+  ends them like every session.
 - **Signed-in sessions:** idle expiry 30 min, absolute 12 h, at most
   32 (the least recently used is evicted). Every request through a
   session sets `lastSeenAt` (memory only). Meta-refresh pages keep a
@@ -6327,8 +6347,19 @@ delay requests).
   always needs the admin password in the request, with one exception:
   in the wizard (`from=welcome`) a session whose `authAt` is at most
   5 min old (it has just set or entered the password) is not asked
-  again. The form shows the password field exactly when the server
-  will require it.
+  again, and only while setup is not complete and the sheet is not
+  yet confirmed (M6 review: the exemption must not reach a box that is
+  already set up). The form shows the password field exactly when the
+  server will require it.
+- **The sheet's grant for its confirmation** (M6 review): the words
+  the confirmation asks for are part of the sheet, so asking for them
+  is gated like the sheet. Showing the sheet grants the session 30 min
+  and at most 3 challenges; `POST /recovery/challenge` without a grant
+  (or after it is used up) needs the admin password again (the form
+  then has the field), which grants anew. The session remembers the
+  challenge it was given; `POST /recovery/confirm` with another
+  `challenge_id` gets `409` "Confirmation expired" with a "Give me new
+  words" form, and makes no API call.
 - **Revocation:** `POST /logout` (that session), a password change in
   the UI (every other session), `bwf web password` and `bwf web
   logout-all` (all sessions), a bwfd restart (all).
@@ -6433,12 +6464,21 @@ when complete.
   is at most 5 min old, §20.6). The sheet page then offers
   "I have printed or written it down: confirm it" (`POST
   /recovery/challenge`), and a correct confirmation returns to
-  `/welcome`. There is no way to finish setup without confirming.
+  `/welcome`. There is no way to finish setup without confirming:
+  `GET /welcome/friend` before W3 is a 303 to the step not done, and
+  an invite or accept with `wizard=1` stores `wizard_done_at` only when
+  W1..W3 are done (M6 review).
+- W2's set is backed up at once (`RunSet` after `CreateSet`; an error
+  is ignored, the schedule runs it later), so that the first copy to a
+  friend does not wait for the schedule (M6 review). Until a set has a
+  successful backup, Home and the set pages say "! Not backed up yet"
+  or "◐ Making the first backup now" and "no copy of this set is on a
+  friend's box yet".
 - **W4:** the invite form and the accept form (both with the hidden
   field `wizard=1`) and a "Later" button (`POST /welcome/finish`).
   Creating an invite or accepting one with `wizard=1` also stores
-  `wizard_done_at`. `POST /welcome/finish` with W1..W3 not all done
-  answers `409` with the step to finish.
+  `wizard_done_at` (when W1..W3 are done). `POST /welcome/finish` with
+  W1..W3 not all done answers `409` with the step to finish.
 
 ### 20.8 Routes
 
@@ -6505,6 +6545,7 @@ transport error renders `502` "bwfd did not answer: ...".
 | GET | `/sets/{id}/delete` | admin | `Set(id)` | `set_delete.html` (what is kept, §19.4.1) |
 | POST | `/sets/{id}/delete` | admin | `DeleteSet` | → `/sets` (flash: data kept) |
 | POST | `/sets/{id}/run` | admin | `RunSet` | → `/sets/{id}` (409 shown) |
+| POST | `/sets/{id}/resume` | admin | `UpdateSet{paused: false}` | → `/sets/{id}` (M6 review) |
 | GET | `/sets/{id}/snapshots?from=local\|{partner id}` | admin | `Snapshots` | `snapshots.html` |
 | GET | `/sets/{id}/restore?from=…&snapshot=…` | admin | `Set(id)` | `restore_form.html` (query only pre-selects) |
 | POST | `/sets/{id}/restore` | admin | `Restore` | → `/restores/{job id}` |
@@ -6580,8 +6621,13 @@ data-copy="ELEMENT-ID" hidden>Copy</button>`, un-hidden by the script;
 `navigator.clipboard.writeText`, falling back to selecting the text)
 and the print button on the sheet (`window.print()`). Without the
 script the buttons stay hidden and the text is selectable. Auto-refresh
-is `<meta http-equiv="refresh" content="N">` plus a visible "Reload"
-link, and stops once the state is final.
+is `<meta http-equiv="refresh" content="N">`, stops once the state is
+final, and is said under the page heading with a "Stop reloading" link
+(`#refresh-off`, the same URL with `?refresh=0`), so that a screen
+reader or someone reading a long page is not interrupted. Intervals
+(M6 review; slower than first planned): 15 s on a friend page while
+connecting, an invite while waiting and a set while running, copying or
+waiting; 10 s on a running restore.
 
 **Stable hooks for tests and users' scripts** (ids and `data-*`
 attributes; tests use these, never wording):
@@ -6676,7 +6722,7 @@ attributes; tests use these, never wording):
   connection explanation) with a link to Diagnostics; the
   bring-your-own section (§20.10); and "Allow pruning, replace device
   and unpair are not available in this version yet." While
-  `connection` is `connecting` the page refreshes every 3 s; when it is
+  `connection` is `connecting` the page refreshes every 15 s; when it is
   `disconnected` with a `last_error` it shows it and stops refreshing.
   Connection words: `connected` "● Connected", `connecting` "◐
   Connecting…", `disconnected` "○ Not connected" (a shape and a word,
@@ -6687,7 +6733,7 @@ attributes; tests use these, never wording):
   … (24 hours), for one friend only"), "Send it to your friend over any
   chat app; anyone who has it can pair with this box until it is used
   or expires", and a link to `/invites/{id}`. **Invite** status page:
-  state words; refresh every 10 s while `waiting`; `paired` links to
+  state words; refresh every 15 s while `waiting`; `paired` links to
   the friend; cancel form while `waiting`.
 - **Accept** form: `invite` (`autocomplete="off"`, `spellcheck="false"`),
   quota; on success the friend page watches the connection check.
@@ -6696,7 +6742,7 @@ attributes; tests use these, never wording):
   page: every field, `local_repo`, run state and `last_error` /
   `warning`, snapshots count and size, per destination its full mirror
   state, warnings; forms Run now, Edit, Delete; links Snapshots (local
-  and per friend) and Restore. Refresh every 5 s while the run state is
+  and per friend) and Restore. Refresh every 15 s while the run state is
   `running` or `waiting` or a destination is `copying`. **Set form**:
   the fields above; paths are typed (no folder browser in M6, §20.16);
   the API's validation message ("sources: /srv/foto does not exist on
@@ -6709,7 +6755,7 @@ attributes; tests use these, never wording):
   page says the target must be an absolute folder on this box that is
   empty or does not exist. **Restore job**: state, from, snapshot,
   target, started/ended, error, `files` and `bytes` (counted when done),
-  warnings, cancel while running; refresh every 3 s while `running`.
+  warnings, cancel while running; refresh every 10 s while `running`.
 - **Recovery**: `RecoveryStatus` (created, shown, confirmed) and the
   warning; forms "Show the recovery sheet" (with the admin password
   field) and "Confirm the sheet"; link to import (only while no key and
@@ -7119,7 +7165,7 @@ server run on a `127.0.0.1:0` `Config.Listener`, the browser trusting
   `m` too large: no allocation), `TestPasswordPolicy` (table),
   `TestHashConcurrency` (one at a time; 503 after the wait).
 - `TestSessionExpiry` (idle 30 min and absolute 12 h on the fake clock;
-  anonymous 15 min / 1 h; caps 32 and 256 with eviction),
+  anonymous sessions stateless, 1 h; cap 32 with eviction),
   `TestSessionRotation` (new cookie on setup, login, password change;
   the old one refused), `TestLogoutAndRevocation` (logout, password
   change revokes others, `LogoutAll`), `TestCookieAttributes` (exact
@@ -7372,3 +7418,63 @@ M6 changes no item of plan §15 and no "decided" item: §15.9 is met
 (authentication, CSRF, binding only where configured), §15.10 holds
 (the setup token's one log line is plan §12.1's own requirement), and
 nothing touches storage policy, pairing or keys.
+
+### 20.17 Review round (M6 review)
+
+A review of the built UI found 29 points; the changes are in the
+sections above and listed here for `DECISIONS.md` (numbers continue
+§20.16):
+
+28. The confirmation words are gated like the sheet (§20.6): a grant of
+    30 min and 3 challenges from showing the sheet, else the password
+    again; a confirm with a challenge the session was not given is `409`.
+    The wizard's sheet exemption needs setup not complete and the sheet
+    not confirmed. bwfd's own challenge endpoint keeps no limit (the
+    socket is trusted, §19.14).
+29. The wizard cannot be finished, nor marked done by an invite or
+    accept with `wizard=1`, before the sheet is confirmed (§20.7); W2's
+    set is backed up at once.
+30. Anonymous sessions are stateless signed cookies, valid 1 h (§20.6);
+    known sources (signed in before) are not held back by the global
+    bucket (§20.5); connections are capped per source, idle keep-alives
+    end after 30 s (§20.4).
+31. Self-reloading pages reload every 15 s (10 s for a restore), say so
+    under the heading and offer `?refresh=0` (§20.9).
+32. Error pages have plain headings by status ("Not found", "Not
+    allowed", "This box is busy", ...); API errors lose their
+    `field: ` prefix and transport details.
+33. A recovery import's errors and notices name the printed sheet's
+    places ("row 3, word 1 (key word 9)", "the check word of row 3",
+    "the first check word at the end"), not bwfd's positions 1..42; the
+    printed table is accepted as typed (numbers and headings dropped).
+34. The banner and the sheet say how to get to the sheet in the UI; the
+    recovery and home pages say when the printed sheet lists fewer
+    friends than there are now ("print it again").
+35. Copy state agrees across Home, the friend page and the set page:
+    friend cards say why a friend is not connected and how old its
+    report is; the friend page dates the report and prefers this box's
+    copy state to an older report; the set page says "Not there yet"
+    while the friend's newest snapshot is older than the start of the
+    last successful run (a snapshot's time is when restic started it;
+    after a failed run: while no round has completed since the last
+    success); the snapshot's time is labelled "taken", not "copied".
+36. A set that does not fit says so on Home, the friend card and the
+    set page with what can be done (§19.10's wording).
+37. "Copies only grow" (`mirrors_grow`) is a note on the set page, not a
+    warning banner.
+38. Restore pages say that files keep their full original paths under
+    the target, name the source ("this box", "<friend>'s box"), and say
+    that no progress figures are shown; the set page lists the last 5
+    restores started through the UI (in the UI's memory: the local API
+    has no list of jobs). A friend that still holds a copy of a set the
+    set no longer goes to is offered for snapshots and restore.
+39. The test alert's outcome is shown at the top of Settings; with no
+    destination the page says to fill one in and save.
+40. A paused set is said on Home and its page, which has "Resume
+    backups" (`POST /sets/{id}/resume`, §20.8); the flash after bringing
+    a set back says how to resume it.
+41. An edit that takes every friend off a set that goes to friends asks
+    for the "Keep this set on this box only" box first (`409`).
+42. On a phone the sheet stays a table and each row's check word is
+    labelled for screen readers; a wrong word on the confirm form is
+    marked inside its label (`aria-invalid`, `aria-describedby`).

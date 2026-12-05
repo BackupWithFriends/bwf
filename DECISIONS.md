@@ -504,8 +504,8 @@ Engineering contract: `docs/dev/contracts.md` §20 (§20.16 lists the departures
 3. `daemon.Config.WebUI` (default false) departs from "zero values mean production" so that embedding programs and tests never open port 8420; `cmd/bwfd` sets it.
 4. **Argon2id** (64 MiB, t=3, p=4; RFC 9106's second recommended option) stored as a PHC string, one hash at a time (503 after 10 s), re-hashed on sign-in when the parameters change; constant-time compares for the hash, the setup token and the CSRF token.
 5. Password at least 12 characters, no composition rules, no Unicode normalisation. **For the owner** (provisional).
-6. Rate limits checked before hashing: 5 attempts per source (IPv4 address or IPv6 /64; one back per minute) and 20 in total (one back per 30 s); 429 with `Retry-After`; they delay rather than lock out, and `bwf web password` over the socket resets them.
-7. Sessions in memory only (a restart signs everyone out); cookie `__Host-bwf_session` (Secure, HttpOnly, SameSite=Strict); idle 30 min, absolute 12 h; the session rotates on sign-in and password change, which also ends other sessions. The recovery sheet always needs the password again, except in the wizard within 5 minutes of entering it. **For the owner** (the exemption).
+6. Rate limits checked before hashing: 5 attempts per source (IPv4 address or IPv6 /64; one back per minute) and 20 in total (one back per 30 s); 429 with `Retry-After`; they delay rather than lock out, and `bwf web password` over the socket resets them. Since the review round, a source that signed in before (the last 16, in memory) is not held back by an empty global bucket, and connections are capped at 16 per source and 128 in all, with a 30 s keep-alive.
+7. Sessions in memory only (a restart signs everyone out); cookie `__Host-bwf_session` (Secure, HttpOnly, SameSite=Strict); idle 30 min, absolute 12 h; the session rotates on sign-in and password change, which also ends other sessions. Anonymous sessions (sign-in and setup forms) are, since the review round, stateless HMAC-signed cookies valid 1 h, so a flood of them cannot push out the owner's form. The recovery sheet always needs the password again, except in the wizard within 5 minutes of entering it while setup is not complete and the sheet not confirmed; asking for the confirmation words needs the sheet's grant (30 min, 3 challenges) or the password again. **For the owner** (the exemption).
 8. CSRF: a per-session synchronizer token in every POST form (anonymous sessions for the sign-in and setup forms), plus the standard library's `http.CrossOriginProtection`, plus an Origin and Referer check. No GET or HEAD changes anything.
 9. Host allow-list against DNS rebinding: any IP literal, `localhost`, the host name and `.local`, plus `settings.web.allowed_hosts`; ports are never compared; a refused host gets 421 before any session. Strict CSP (no inline script or style, `frame-ancestors 'none'`), `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: same-origin` on every answer.
 10. Setup token (160 bits) in memory only, a new one at every start until a password is set, logged exactly once (the plan's requirement; the only secret ever logged) and readable with `bwf web token`.
@@ -528,6 +528,62 @@ Engineering contract: `docs/dev/contracts.md` §20 (§20.16 lists the departures
 27. File layout as in §20.1 (as built); the 10 s wait for the hash slot is a package variable so a test can shorten it.
 
 Not built in M6 (out of scope, the pages say "not available yet" where it matters): unpair, replace device, prune window and grace periods (M7), deletion hold/freeze (M5b slice 3), devices/laptops, multi-user accounts, partner aliases. Recovering onto a new box still needs M7's replace device.
+
+#### Review round (contracts §20.17, items 28–42)
+
+A review of the built UI reported 29 findings: 5 about security or abuse, 19 about usability and 5 test gaps. I checked each one against the code. The 27 fixes each have a regression test, and every test was mutation-checked: a mutant of the fixed line makes the test fail. Disposition:
+
+| # | Finding | Disposition |
+|---|---------|-------------|
+| 1 | The confirmation words leak the key to a signed-in session without the password | Fixed. The challenge needs the sheet's grant or the password, and the session must own the challenge it confirms (item 28). Not adopted: charging the sign-in buckets on confirm, because it would make finding 3 worse; and answering only right or wrong for the whole attempt, because the gate already removes the oracle. bwfd's own challenge endpoint keeps no limit: the socket is trusted (§19.14), and limiting it would change the CLI flow. |
+| 2 | The wizard's sheet exemption depends on `from=welcome` only | Fixed. It also needs setup not complete and the sheet not confirmed. |
+| 3 | Other sources can drain the global bucket and lock the owner out | Fixed for addresses that signed in before (known sources). Gap: a new owner address during an ongoing attack from many addresses is still delayed. |
+| 4 | 64 shared connections and a 2 min keep-alive let one client hang the UI | Fixed: 16 connections per source, 128 in all, 30 s keep-alive. Gap: many addresses together can still fill the total. |
+| 5 | Anonymous sessions can be flooded out | Fixed: they are stateless signed cookies. The anonymous 15 min idle limit is gone; the 1 h limit stays. |
+| 6 | No backup runs after the wizard, and a check mark stands next to "never" | Fixed. The wizard starts the first backup; pages say "! Not backed up yet" or "◐ Making the first backup now"; "Back up now" is hidden while a backup runs. |
+| 7 | Pages contradict each other right after a copy | Fixed. Reports are dated and this box's copy state is preferred. Sets missing from a report now carry their copy state (a bwfd change). "Not there yet" is decided from the run's start. The two-box run found this again; it is fixed there too. |
+| 8 | Import errors use positions the printed sheet does not show | Fixed. Errors name places such as "row 3, word 1 (key word 9)", and the table can be typed with its numbers. |
+| 9 | The banner and the "Conflict" page send people to the CLI | Fixed. The banner links to the sheet in the UI, and too many wrong words leads to a "Give me new words" form. |
+| 10 | The friend page reloads every 3 s and swallows the pairing message | Fixed. It reloads every 15 s, has a stop link, and shows the verification phrase first, with "You paired …" for 24 h. |
+| 11 | The "full" text asks for more space and shows 507 | Fixed. The text says what can be done now, and "does not fit" is shown next to the meter (the bwfd wording changed). |
+| 12 | "Last complete copy" suggests that a fresh backup is off-site | Fixed: the page says "Last checked" and adds an explicit "Not there yet". |
+| 13 | Friend cards hide why a friend is not connected | Fixed: the card shows the reason and the age of the friend's report. |
+| 14 | A friend who uses only sets gets a warning about the default repository | Fixed in bwfd (no warning when the friend's box stores sets), and the empty card is hidden. |
+| 15 | A "copies only grow" banner on every page | Fixed: it is a note on the set page only. |
+| 16 | Dead end after a sheet import on a new box | Partly fixed. The page says what this version can and cannot do: without M7's replace device, the friends' old copies cannot be reached. The key's age now reads "on this box since". The full path needs M7. |
+| 17 | Restore pages: where the files go, no progress, the job is lost | Fixed. The page explains the full paths with an example, says that no progress figures are shown, and names the source. The set page lists the last 5 restores (kept in the UI's memory). Gap: live progress needs a daemon capability. |
+| 18 | Raw status phrases and Go errors on error pages | Fixed. Headings are plain and chosen by status; field prefixes and transport details are removed. |
+| 19 | The test alert answers out of sight, with a CLI hint | Fixed. The result is at the top of the page, and the text for a missing destination is about the UI. |
+| 20 | The sheet points to the CLI and lists no friends | Fixed. The sheet names the way to it in the UI, and a "print it again" note appears once friends were added after printing. |
+| 21 | The wrong-word marker is not tied to its input; right words are cleared | Marker fixed: it sits inside the label, with `aria-invalid` and `aria-describedby`. Not adopted: putting the right words back. Item 15 above keeps secret fields empty after an error, and a unit test checks that rule. |
+| 22 | A brought-back set is paused without guidance, and its snapshot count contradicts the list | Fixed. Home warns, the set page has a "Resume backups" button, the flash text says how to resume, and the count is labelled "at the last backup". |
+| 23 | One untick removes all off-site copies, with no restore from the copy left behind | Fixed. A confirmation box is asked for, and friends that still hold a copy are offered for snapshots and restore. |
+| 24 | On a phone the check word looks like a fifth key word | Fixed. The sheet stays a table, and the check word has a hidden label. |
+| 25 | The wizard could finish without the confirmation (a surviving mutant) | Fixed. The friend step is gated, and finishing needs the sheet confirmed. Also found and fixed: an invite or accept with `wizard=1` marked the wizard done before the sheet step. |
+| 26 | The restore request was not checked (surviving mutants) | Fixed: a test checks the request body and the set, with three sets. The "include always" mutant is equivalent, because an empty include is left out. |
+| 27 | The setup-token rate limit was not tested | Fixed: a test makes more attempts than one source's capacity. |
+| 28 | The sheet-word leak check was too narrow | Fixed. The e2e check matches three list words with any short separator, in the page body and in the visible text. A unit test checks every other page after the sheet was shown. |
+| 29 | A Host suffix mutant survives | Fixed in the test: the allow-list test now has suffix and prefix negatives. No code change was needed, because the code compares exactly. |
+
+Other changes from the review round:
+- The restore page said "a friend's box" instead of naming the friend: a job's `from` is the friend's name, not its id.
+- "1 snapshot" is now spelled correctly.
+- The mirror partial now labels the snapshot's time "taken", because it is not the time of the copy.
+
+**Known gaps** after the review round:
+- The two DoS residuals in rows 3 and 4.
+- Restore progress (row 17) and the recovery path on a new box (row 16) need daemon work and M7.
+- The list of restores is lost when bwfd restarts; bwfd forgets its jobs then too.
+- bwfd's challenge endpoint has no limit for socket clients.
+- Pages refresh only with `<meta>`.
+
+**For the owner:**
+- The sheet grant's 30 min and 3 challenges (item 28).
+- The cap of 16 connections per source behind a Docker bridge, where every client shares one address. A household with many tabs open stays far below it.
+- Putting the right confirmation words back stays off (row 21).
+- The "Not there yet" rule assumes that the box's clock does not jump back between a backup's start and its snapshot.
+
+**Evidence:** `docs/dev/m6-pages/` holds Home, a friend page and a set page from a real two-box run after the review round. Ids, tokens, words, addresses and paths are replaced by placeholders. Open the pages from disk.
 
 #### Integration findings (round 1)
 
