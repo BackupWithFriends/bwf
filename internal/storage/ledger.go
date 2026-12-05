@@ -60,34 +60,69 @@ func MaxFiles(quota uint64) int64 {
 	return max(minFileAllowance, int64(min(quota, maxQuota)/fileAllowanceBytes))
 }
 
-// ledger is one repository's running count. Stored files are counted when
-// their upload has completed (committed); an upload in progress holds a
-// reservation for its declared size instead, taken before anything is
+// count is the charge and number of some stored files.
+type count struct {
+	used  int64 // charge (Charge) of the files
+	files int64
+}
+
+// areaCount is what a walk of an area found: the total, which the quota
+// limits, and each repository's own part of it. Files under sets/ that
+// belong to no served set count in the total only.
+type areaCount struct {
+	total count
+	repos map[string]count // by repository id: DefaultRepoID and the served sets
+}
+
+// ledger is one area's running count: one partner's files on this box,
+// over all its repositories (contracts §19.5.4). Stored files are counted
+// when their upload has completed (committed); an upload in progress holds
+// a reservation for its declared size instead, taken before anything is
 // written and released when the request ends. A write is accepted only if
-// its reservation fits, so the quota can never be overrun, not even by
-// concurrent uploads.
+// its reservation fits the area's quota and file allowance, so they can
+// never be overrun, not even by concurrent uploads to several
+// repositories. Besides the total, the ledger keeps a sub-count per
+// repository, for the status report; reservations are area-wide.
 type ledger struct {
 	mu       sync.Mutex
 	quota    int64 // bytes; 0 means nothing may be stored
 	maxFiles int64
 
-	used  int64 // charge of the committed files
-	files int64 // number of committed files
+	total count             // the committed files of the whole area
+	repos map[string]*count // each repository's part; keys only from init and addRepo
 
 	resBytes int64 // reservations of uploads in progress
 	resFiles int64
 
 	// gen changes with every commit and removal. Rescan uses it to tell
-	// whether the repository changed while it walked (see Repo.Rescan).
+	// whether the area changed while it walked (see Repo.Rescan).
 	gen uint64
 }
 
-func (l *ledger) init(quota uint64, used, files int64) {
+// init sets the quota and the measured counts. The repositories in c are
+// the ones the ledger keeps sub-counts for; the default repository always
+// has one.
+func (l *ledger) init(quota uint64, c areaCount) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.quota = int64(min(quota, maxQuota))
 	l.maxFiles = MaxFiles(quota)
-	l.used, l.files = used, files
+	l.total = c.total
+	l.repos = map[string]*count{DefaultRepoID: {}}
+	for id, rc := range c.repos {
+		v := rc
+		l.repos[id] = &v
+	}
+}
+
+// addRepo starts a sub-count for a new repository (a set the partner just
+// created). It holds no files yet.
+func (l *ledger) addRepo(id string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.repos[id] == nil {
+		l.repos[id] = &count{}
+	}
 }
 
 // reserve reserves room for one file whose charge is charge. It reports
@@ -96,7 +131,7 @@ func (l *ledger) init(quota uint64, used, files int64) {
 func (l *ledger) reserve(charge int64) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.quota == 0 || charge > l.quota-l.used-l.resBytes || l.files+l.resFiles >= l.maxFiles {
+	if l.quota == 0 || charge > l.quota-l.total.used-l.resBytes || l.total.files+l.resFiles >= l.maxFiles {
 		return false
 	}
 	l.resBytes += charge
@@ -112,31 +147,49 @@ func (l *ledger) release(charge int64) {
 	l.resFiles--
 }
 
-// commit counts a file that is now stored. It is called while the
-// upload's reservation is still held, so for a moment the file counts
-// twice: the safe direction.
-func (l *ledger) commit(charge int64) {
+// commit counts a file that is now stored in repository repo. It is
+// called while the upload's reservation is still held, so for a moment the
+// file counts twice: the safe direction.
+func (l *ledger) commit(repo string, charge int64) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.used += charge
-	l.files++
+	l.total.used += charge
+	l.total.files++
+	if c := l.repos[repo]; c != nil {
+		c.used += charge
+		c.files++
+	}
 	l.gen++
 }
 
-// remove stops counting a file that was deleted.
-func (l *ledger) remove(charge int64) {
+// remove stops counting a file of repository repo that was deleted.
+func (l *ledger) remove(repo string, charge int64) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.used -= charge
-	l.files--
+	l.total.used -= charge
+	l.total.files--
+	if c := l.repos[repo]; c != nil {
+		c.used -= charge
+		c.files--
+	}
 	l.gen++
 }
 
-// usage returns the committed charge and file count.
+// usage returns the area's committed charge and file count.
 func (l *ledger) usage() (used, files int64) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.used, l.files
+	return l.total.used, l.total.files
+}
+
+// repoUsage returns one repository's committed charge and file count.
+func (l *ledger) repoUsage(repo string) (used, files int64) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if c := l.repos[repo]; c != nil {
+		return c.used, c.files
+	}
+	return 0, 0
 }
 
 func (l *ledger) generation() uint64 {
@@ -145,17 +198,23 @@ func (l *ledger) generation() uint64 {
 	return l.gen
 }
 
-// setIfUnchanged replaces the committed count with a measured one, unless
-// a file was committed or removed since gen was read. It returns the count
-// it replaced.
-func (l *ledger) setIfUnchanged(gen uint64, used, files int64) (old int64, ok bool) {
+// setIfUnchanged replaces the committed counts, the total and every
+// sub-count together, with measured ones, unless a file was committed or
+// removed since gen was read. A repository the measurement does not know
+// (a set added while the walk ran) has no committed file, or gen would
+// have changed: its sub-count becomes zero. It returns the total charge it
+// replaced.
+func (l *ledger) setIfUnchanged(gen uint64, c areaCount) (old int64, ok bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.gen != gen {
 		return 0, false
 	}
-	old = l.used
-	l.used, l.files = used, files
+	old = l.total.used
+	l.total = c.total
+	for id, rc := range l.repos {
+		*rc = c.repos[id] // zero when absent
+	}
 	return old, true
 }
 
@@ -166,8 +225,17 @@ func (l *ledger) setIfUnchanged(gen uint64, used, files int64) (old int64, ok bo
 // with this name any other way.
 const uploadTempMarker = ".rest-server-temp"
 
-// scan walks a repository and returns the charge and number of its regular
-// files. Directories are not charged: a repository has a fixed set of them
+// scan walks a directory and returns the charge and number of its regular
+// files (scanArea without attribution, for tests and single repositories).
+func scan(ctx context.Context, dir string, removeTemp bool) (used, files int64, err error) {
+	c, err := scanArea(ctx, dir, nil, removeTemp)
+	return c.total.used, c.total.files, err
+}
+
+// scanArea walks an area and returns the charge and number of its regular
+// files, in total and per repository: a file under sets/<id>/ with id one
+// of setIDs belongs to that set, one under sets/ otherwise to the total
+// only, and any other to the default repository (contracts §19.5.4). Directories are not charged: a repository has a fixed set of them
 // (rest-server creates 261 and accepts no others), whatever the partner
 // does. The temporary files of uploads in progress are not counted either,
 // because their reservations stand for them; with removeTemp they are
@@ -177,8 +245,13 @@ const uploadTempMarker = ".rest-server-temp"
 // delete them). Entries that vanish during the walk (an upload's
 // temporary file being renamed, a lock being deleted) are skipped, not
 // treated as errors.
-func scan(ctx context.Context, dir string, removeTemp bool) (used, files int64, err error) {
-	err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+func scanArea(ctx context.Context, dir string, setIDs []string, removeTemp bool) (areaCount, error) {
+	c := areaCount{repos: map[string]count{DefaultRepoID: {}}}
+	for _, id := range setIDs {
+		c.repos[id] = count{}
+	}
+	setsPrefix := SetsDir + string(filepath.Separator)
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) && path != dir {
 				return nil
@@ -206,9 +279,23 @@ func scan(ctx context.Context, dir string, removeTemp bool) (used, files int64, 
 		if err != nil {
 			return err
 		}
-		used += Charge(info.Size())
-		files++
+		charge := Charge(info.Size())
+		c.total.used += charge
+		c.total.files++
+		repo := DefaultRepoID
+		if rel, err := filepath.Rel(dir, path); err == nil && (rel == SetsDir || strings.HasPrefix(rel, setsPrefix)) {
+			repo = "" // under sets/: the total only, unless in a served set
+			sid, _, _ := strings.Cut(strings.TrimPrefix(rel, setsPrefix), string(filepath.Separator))
+			if _, ok := c.repos[sid]; ok && sid != DefaultRepoID {
+				repo = sid
+			}
+		}
+		if rc, ok := c.repos[repo]; ok {
+			rc.used += charge
+			rc.files++
+			c.repos[repo] = rc
+		}
 		return nil
 	})
-	return used, files, err
+	return c, err
 }

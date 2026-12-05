@@ -49,7 +49,7 @@ func (d *Daemon) startStorage() error {
 		return fmt.Errorf("cannot listen for storage inside the tunnel: %w", err)
 	}
 	d.storage = svc
-	go svc.Serve(ln)
+	go svc.Serve(d.hookListener(ln))
 	return nil
 }
 
@@ -283,7 +283,7 @@ func (m *manager) dialStorage(ctx context.Context) (net.Conn, error) {
 	if err != nil {
 		return nil, err // not a typed nil in the interface
 	}
-	return c, nil
+	return m.d.hookConn(c, true), nil
 }
 
 // storageReady is the forwarder's "tunnel up" check: a handshake within

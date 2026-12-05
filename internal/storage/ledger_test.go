@@ -86,17 +86,17 @@ func TestTinyFilesCharged(t *testing.T) {
 // 507, even when bytes are left.
 func TestFileAllowance(t *testing.T) {
 	var l ledger
-	l.init(1<<40, 0, MaxFiles(1<<40)-1)
+	l.init(1<<40, areaCount{total: count{files: MaxFiles(1<<40) - 1}})
 	if !l.reserve(AllocUnit) {
 		t.Fatal("the last allowed file was refused")
 	}
-	l.commit(AllocUnit)
+	l.commit(DefaultRepoID, AllocUnit)
 	l.release(AllocUnit)
 	if l.reserve(AllocUnit) {
 		t.Fatal("a file beyond the allowance was accepted")
 	}
 	// A file in progress counts towards the allowance too.
-	l.init(1<<40, 0, MaxFiles(1<<40)-1)
+	l.init(1<<40, areaCount{total: count{files: MaxFiles(1<<40) - 1}})
 	if !l.reserve(AllocUnit) || l.reserve(AllocUnit) {
 		t.Fatal("two reservations for the last allowed file")
 	}
@@ -108,7 +108,7 @@ func TestFileAllowance(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := mustAdd(t, s, idA, addrA, Policy{AppendOnly: true, QuotaBytes: 1 << 30})
-	r.ledger.init(1<<30, 0, minFileAllowance) // as if it held 100 000 files
+	r.ledger.init(1<<30, areaCount{total: count{files: minFileAllowance}}) // as if it held 100 000 files
 	b, n := object("k", 10)
 	if w := do(t, s, addrA, "POST", "/keys/"+n, b, 0); w.Code != http.StatusInsufficientStorage {
 		t.Fatalf("upload beyond the file allowance: %d", w.Code)

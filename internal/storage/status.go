@@ -5,19 +5,23 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 )
 
-// Status is what a repository looks like now, for the control API's
-// GET /v1/status and the local status (plan §8.2, §10; contracts §18.1).
-// It only reads: nothing here changes the repository.
+// Status is what one repository looks like now, for the control API's
+// GET /v1/status and the local status (plan §8.2, §10; contracts §18.1,
+// §19.5.4). It only reads: nothing here changes the repository.
+// UsedBytes and Files are this repository's own; QuotaBytes and MaxFiles
+// are the area's, the same in every repository of a partner.
 type Status struct {
-	UsedBytes  uint64 // charge of the stored files (UsedBytes)
-	QuotaBytes uint64 // the policy's quota
-	Files      int64  // stored files
-	MaxFiles   int64  // the file allowance, MaxFiles(quota)
+	ID         string // DefaultRepoID or a set id
+	UsedBytes  uint64 // charge of this repository's stored files
+	QuotaBytes uint64 // the area's quota (the policy's)
+	Files      int64  // this repository's stored files
+	MaxFiles   int64  // the area's file allowance, MaxFiles(quota)
 	// Initialized: the repository's config file exists (plan §8.2).
 	Initialized bool
 	// LastSnapshotAt is the modification time of the newest regular file
@@ -44,23 +48,54 @@ type snapshotCache struct {
 	valid    bool
 }
 
-// Status returns the repository's current status. It stats the config
-// file and the snapshots/ directory, and lists snapshots/ only when it
-// changed (snapshotCache).
-func (r *Repo) Status() Status {
+// AreaStatus is what a partner's whole area looks like now.
+type AreaStatus struct {
+	UsedBytes    uint64 // everything the partner stores here: what the quota limits
+	Files        int64
+	QuotaBytes   uint64
+	MaxFiles     int64
+	Repositories []Status // "default" first, then the sets by id
+}
+
+// Status returns the area's current status with every repository's. For
+// each repository it stats the config file and the snapshots/ directory,
+// and lists snapshots/ only when it changed (snapshotCache).
+func (r *Repo) Status() AreaStatus {
+	sv := r.cur.Load()
 	used, files := r.ledger.usage()
-	p := r.Policy()
+	as := AreaStatus{
+		UsedBytes:  uint64(max(used, 0)),
+		Files:      max(files, 0),
+		QuotaBytes: sv.policy.QuotaBytes,
+		MaxFiles:   MaxFiles(sv.policy.QuotaBytes),
+	}
+	as.Repositories = append(as.Repositories, r.repoStatus(sv.policy, sv.def.sub))
+	ids := make([]string, 0, len(sv.sets))
+	for sid := range sv.sets {
+		ids = append(ids, sid)
+	}
+	slices.Sort(ids)
+	for _, sid := range ids {
+		as.Repositories = append(as.Repositories, r.repoStatus(sv.policy, sv.sets[sid].sub))
+	}
+	return as
+}
+
+// repoStatus returns one repository's status.
+func (r *Repo) repoStatus(p Policy, sub *subRepo) Status {
+	used, files := r.ledger.repoUsage(sub.id)
 	st := Status{
+		ID:         sub.id,
 		UsedBytes:  uint64(max(used, 0)),
 		QuotaBytes: p.QuotaBytes,
 		Files:      max(files, 0),
 		MaxFiles:   MaxFiles(p.QuotaBytes),
 		AppendOnly: p.AppendOnly,
 	}
-	if fi, err := os.Stat(filepath.Join(r.dir, "config")); err == nil && fi.Mode().IsRegular() {
+	if fi, err := os.Stat(filepath.Join(sub.dir, "config")); err == nil && fi.Mode().IsRegular() {
 		st.Initialized = true
 	}
-	st.LastSnapshotAt = r.snaps.newestIn(filepath.Join(r.dir, "snapshots"), time.Now())
+	st.LastSnapshotAt = sub.snaps.newestIn(filepath.Join(sub.dir, "snapshots"), time.Now())
 	return st
 }
 

@@ -244,14 +244,15 @@ func (d *Daemon) clearSetup(id string) error {
 func (d *Daemon) removePairing(id string) error {
 	var removed state.Pairing
 	err := d.store.Update(func(s *state.State) error {
-		for i := range s.Pairings {
-			if s.Pairings[i].ID == id {
-				removed = s.Pairings[i]
-				s.Pairings = append(s.Pairings[:i], s.Pairings[i+1:]...)
-				return nil
-			}
+		p, ok := s.Pairing(id)
+		if !ok {
+			return errNoChange
 		}
-		return errNoChange
+		removed = *p
+		// RemovePairing also strips the pairing from every backup set's
+		// destinations (contracts §19.3.2).
+		s.RemovePairing(id)
+		return nil
 	})
 	if errors.Is(err, errNoChange) {
 		return nil

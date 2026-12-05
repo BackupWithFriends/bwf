@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/bwf/bwf/internal/control"
@@ -13,12 +16,13 @@ import (
 	"github.com/bwf/bwf/internal/storage"
 )
 
-// Health status (plan §10, contracts §18.3, §18.4): both directions of
-// every pairing's storage, as lists of repositories. Today a pairing has
-// exactly one repository each way, served at the forwarder's root.
+// Health status (plan §10, contracts §18.3, §18.4, §19.7): both
+// directions of every pairing's storage, as lists of repositories: the
+// "default" repository at the forwarder's root and the backup sets.
 
-// defaultRepo is the id of a pairing's one repository (contracts §18).
-const defaultRepo = "default"
+// defaultRepo is the id of a pairing's repository at the forwarder's root
+// (contracts §18).
+const defaultRepo = storage.DefaultRepoID
 
 // statusFetchTimeout bounds one GET /v1/status to the partner.
 const statusFetchTimeout = 10 * time.Second
@@ -34,8 +38,10 @@ const lastSeenPersist = time.Hour
 
 // ---- The control API's GET /v1/status (served to partners)
 
-// controlStatus answers a partner's GET /v1/status: its own repository on
-// this box (control.ServerConfig.Status).
+// controlStatus answers a partner's GET /v1/status: every repository it
+// has on this box, default first, then its sets, by id only (the storing
+// box never knows a label), with the pairing's totals
+// (control.ServerConfig.Status, contracts §19.6).
 func (d *Daemon) controlStatus(pairingID string) (control.StatusResponse, error) {
 	if d.storage == nil {
 		return control.StatusResponse{}, errors.New("storage is not running")
@@ -44,13 +50,24 @@ func (d *Daemon) controlStatus(pairingID string) (control.StatusResponse, error)
 	if r == nil {
 		return control.StatusResponse{}, errors.New("the repository is not being served yet")
 	}
-	return control.StatusResponse{Repositories: []control.RepoStatus{controlRepo(defaultRepo, r.Status())}}, nil
+	as := r.Status()
+	resp := control.StatusResponse{
+		Total: &control.StatusTotal{
+			UsedBytes: as.UsedBytes, QuotaBytes: as.QuotaBytes, Files: as.Files, MaxFiles: as.MaxFiles,
+		},
+		MaxSets:      storage.MaxSetsPerPartner,
+		Repositories: make([]control.RepoStatus, 0, len(as.Repositories)),
+	}
+	for _, st := range as.Repositories {
+		resp.Repositories = append(resp.Repositories, controlRepo(st))
+	}
+	return resp, nil
 }
 
 // controlRepo converts the storage status of one repository.
-func controlRepo(id string, st storage.Status) control.RepoStatus {
+func controlRepo(st storage.Status) control.RepoStatus {
 	cr := control.RepoStatus{
-		ID:          id,
+		ID:          st.ID,
 		UsedBytes:   st.UsedBytes,
 		QuotaBytes:  st.QuotaBytes,
 		Files:       st.Files,
@@ -164,14 +181,23 @@ func (m *manager) persistLastSeen() {
 
 // ---- Building the local API view
 
-// healthInfo fills the M5 health fields of a partner's local API view:
-// the last reply, both directions of storage, warnings and active alerts.
+// healthInfo fills the health fields of a partner's local API view: the
+// last reply, both directions of storage, warnings and active alerts
+// (contracts §18.4, §19.7).
+//
+// my_data lists what the partner reports, with this box's knowledge
+// added: the label of each of my sets (local only), a "missing" entry for
+// each set this box sends there that the report does not list yet, and
+// "orphan" on a reported set that is no longer sent there. The totals are
+// the pairing's: never the sum of the entries' quotas.
 func (d *Daemon) healthInfo(st *state.State, p state.Pairing, info *localapi.Partner) {
 	now := d.now()
 	info.Warnings = []localapi.Warning{}
 	info.Alerts = alertsOf(p)
 	info.MyData = localapi.DataView{QuotaBytes: p.QuotaReceivedBytes, Repositories: []localapi.RepoStatus{}}
 	info.TheirData = localapi.DataView{QuotaBytes: p.QuotaOfferedBytes, Repositories: []localapi.RepoStatus{}, FetchedAt: now.UTC()}
+	mine := st.SetsFor(p.ID)
+	theirSets := false
 
 	m := d.managerFor(p.ID)
 	if m != nil {
@@ -190,42 +216,87 @@ func (d *Daemon) healthInfo(st *state.State, p state.Pairing, info *localapi.Par
 		if report != nil {
 			info.MyData.FetchedAt = at.UTC()
 			info.MyData.Stale = now.Sub(at) > d.timing.StatusStale
-			info.MyData.QuotaBytes = 0
-			for _, r := range report.Repositories {
-				lr := localRepo(r)
-				if r.ID == defaultRepo {
-					lr.RepoURL = info.RepoURL
-				}
-				info.MyData.Repositories = append(info.MyData.Repositories, lr)
-				info.MyData.QuotaBytes += r.QuotaBytes
-				info.MyData.UsedBytes += r.UsedBytes
-			}
-			// The quota is fixed when pairing; a partner reporting
-			// another one is shown, but warned about (the quota alert
-			// uses the smaller, see agreedQuota).
-			if len(report.Repositories) > 0 && info.MyData.QuotaBytes != p.QuotaReceivedBytes {
-				info.Warnings = append(info.Warnings, localapi.Warning{
-					Code: localapi.WarnQuotaMismatch, Side: localapi.SideMyData,
-					Message: fmt.Sprintf("%s's box reports a quota of %s for your data, but %s was agreed when pairing.",
-						p.PartnerDisplayName, localapi.FormatQuota(info.MyData.QuotaBytes), localapi.FormatQuota(p.QuotaReceivedBytes)),
-				})
-			}
+			d.myDataView(st, p, report, mine, info)
 		}
 		info.TheirData.Error = m.storageError()
 	}
 	if d.storage != nil {
 		if r := d.storage.Repo(p.ID); r != nil {
-			lr := localRepo(controlRepo(defaultRepo, r.Status()))
-			info.TheirData.Repositories = append(info.TheirData.Repositories, lr)
-			info.TheirData.UsedBytes += lr.UsedBytes
+			as := r.Status()
+			for _, rs := range as.Repositories {
+				info.TheirData.Repositories = append(info.TheirData.Repositories, localRepo(controlRepo(rs)))
+				theirSets = theirSets || rs.ID != defaultRepo
+			}
+			info.TheirData.UsedBytes, info.TheirData.Files, info.TheirData.MaxFiles = as.UsedBytes, as.Files, as.MaxFiles
 		}
 	}
 	percent := st.Settings.Alerts.QuotaPercent
 	if percent <= 0 {
 		percent = state.DefaultQuotaPercent
 	}
-	info.Warnings = append(info.Warnings, warningsFor(localapi.SideMyData, p.PartnerDisplayName, info.MyData, percent, now)...)
-	info.Warnings = append(info.Warnings, warningsFor(localapi.SideTheirData, p.PartnerDisplayName, info.TheirData, percent, now)...)
+	info.Warnings = append(info.Warnings, warningsFor(localapi.SideMyData, p.PartnerDisplayName, info.MyData, len(mine) > 0, percent, now)...)
+	info.Warnings = append(info.Warnings, warningsFor(localapi.SideTheirData, p.PartnerDisplayName, info.TheirData, theirSets, percent, now)...)
+}
+
+// myDataView fills info.MyData from the partner's report (contracts
+// §19.7). mine is state.SetsFor(p.ID).
+func (d *Daemon) myDataView(st *state.State, p state.Pairing, report *control.StatusResponse, mine []string, info *localapi.Partner) {
+	tot := report.Totals()
+	v := &info.MyData
+	v.QuotaBytes, v.UsedBytes, v.Files, v.MaxFiles = tot.QuotaBytes, tot.UsedBytes, tot.Files, tot.MaxFiles
+	v.MaxSets = report.MaxSets
+	labels := make(map[string]string, len(st.Sets))
+	for _, b := range st.Sets {
+		labels[b.ID] = b.Label
+	}
+	reported := make(map[string]bool, len(report.Repositories))
+	for _, r := range report.Repositories {
+		reported[r.ID] = true
+		lr := localRepo(r)
+		if r.ID == defaultRepo {
+			lr.RepoURL = info.RepoURL
+		} else {
+			lr.RepoURL = setRepoURL(info.RepoURL, r.ID)
+			lr.Label = labels[r.ID] // "" for a set this box no longer has
+			lr.Orphan = !slices.Contains(mine, r.ID)
+		}
+		v.Repositories = append(v.Repositories, lr)
+	}
+	for _, id := range mine {
+		if reported[id] {
+			continue
+		}
+		v.Repositories = append(v.Repositories, localapi.RepoStatus{
+			ID: id, Label: labels[id], Missing: true, RepoURL: setRepoURL(info.RepoURL, id),
+			QuotaBytes: tot.QuotaBytes, MaxFiles: tot.MaxFiles,
+		})
+	}
+	name := p.PartnerDisplayName
+	// The quota is fixed when pairing; a partner reporting another one is
+	// shown, but warned about (the quota alert uses the smaller, see
+	// agreedQuota).
+	if len(report.Repositories) > 0 && tot.QuotaBytes != p.QuotaReceivedBytes {
+		info.Warnings = append(info.Warnings, localapi.Warning{
+			Code: localapi.WarnQuotaMismatch, Side: localapi.SideMyData,
+			Message: fmt.Sprintf("%s's box reports a quota of %s for your data, but %s was agreed when pairing.",
+				name, localapi.FormatQuota(tot.QuotaBytes), localapi.FormatQuota(p.QuotaReceivedBytes)),
+		})
+	}
+	if len(mine) > 0 && report.MaxSets == 0 {
+		info.Warnings = append(info.Warnings, localapi.Warning{
+			Code: localapi.WarnSetsUnsupported, Side: localapi.SideMyData,
+			Message: fmt.Sprintf("%s's bwf does not store backup sets yet (it runs an older version): your sets are not copied there.", name),
+		})
+	}
+}
+
+// setRepoURL returns the restic URL of set id through the forwarder whose
+// default repository URL is base ("rest:http://127.0.0.1:8431/").
+func setRepoURL(base, id string) string {
+	if base == "" {
+		return ""
+	}
+	return strings.TrimSuffix(base, "/") + "/" + storage.SetsDir + "/" + id + "/"
 }
 
 // localRepo converts a control repository status to the local API form.
@@ -254,28 +325,40 @@ func usePercent(used, quota uint64) int {
 }
 
 // warningsFor returns the plan §10 warnings for one side of a pairing.
-func warningsFor(side, partner string, v localapi.DataView, percent int, now time.Time) []localapi.Warning {
+// hasSets: that side has a set repository (my_data: this box sends sets
+// there; their_data: the partner has a set here), so a "default" that was
+// never initialised is not worth a warning: a household that uses only
+// sets never initialises it (contracts §19.7).
+func warningsFor(side, partner string, v localapi.DataView, hasSets bool, percent int, now time.Time) []localapi.Warning {
 	var out []localapi.Warning
 	add := func(code, repo, format string, args ...any) {
 		out = append(out, localapi.Warning{Code: code, Side: side, Repository: repo, Message: fmt.Sprintf(format, args...)})
 	}
-	for _, r := range v.Repositories {
-		if !r.Initialized {
-			if side == localapi.SideMyData {
-				add(localapi.WarnNotInitialized, r.ID, "Your repository on %s's box is not initialised yet: run restic -r %s init.", partner, r.RepoURL)
-			} else {
-				add(localapi.WarnNotInitialized, r.ID, "%s has not initialised its repository on this box yet.", partner)
-			}
+	// The quota is the pairing's, over all its repositories.
+	if overQuota(v.UsedBytes, v.QuotaBytes, percent) {
+		pct := usePercent(v.UsedBytes, v.QuotaBytes)
+		if side == localapi.SideMyData {
+			add(localapi.WarnQuotaHigh, "", "Your data on %s's box uses %d%% of its quota (%s of %s).", partner, pct,
+				localapi.FormatQuota(v.UsedBytes), localapi.FormatQuota(v.QuotaBytes))
+		} else {
+			add(localapi.WarnQuotaHigh, "", "%s's data on this box uses %d%% of its quota (%s of %s).", partner, pct,
+				localapi.FormatQuota(v.UsedBytes), localapi.FormatQuota(v.QuotaBytes))
 		}
-		if overQuota(r.UsedBytes, r.QuotaBytes, percent) {
-			pct := usePercent(r.UsedBytes, r.QuotaBytes)
-			if side == localapi.SideMyData {
-				add(localapi.WarnQuotaHigh, r.ID, "Your data on %s's box uses %d%% of its quota (%s of %s).", partner, pct,
-					localapi.FormatQuota(r.UsedBytes), localapi.FormatQuota(r.QuotaBytes))
-			} else {
-				add(localapi.WarnQuotaHigh, r.ID, "%s's data on this box uses %d%% of its quota (%s of %s).", partner, pct,
-					localapi.FormatQuota(r.UsedBytes), localapi.FormatQuota(r.QuotaBytes))
-			}
+	}
+	for _, r := range v.Repositories {
+		switch {
+		case r.Initialized, r.Missing, r.Orphan:
+			// A missing set has its own state (the mirror, M5b slice 2); an
+			// orphan is no longer sent there.
+		case r.ID == defaultRepo && hasSets:
+		case side == localapi.SideMyData && r.ID == defaultRepo:
+			add(localapi.WarnNotInitialized, r.ID, "Your repository on %s's box is not initialised yet: run restic -r %s init.", partner, r.RepoURL)
+		case side == localapi.SideMyData:
+			add(localapi.WarnNotInitialized, r.ID, "Your backup set %s is not initialised on %s's box yet.", setName(r.Label, r.ID), partner)
+		case r.ID == defaultRepo:
+			add(localapi.WarnNotInitialized, r.ID, "%s has not initialised its repository on this box yet.", partner)
+		default:
+			add(localapi.WarnNotInitialized, r.ID, "%s has not initialised its backup set %s on this box yet.", partner, shortID(r.ID))
 		}
 		if side == localapi.SideMyData && r.LastSnapshotAt != nil && r.LastSnapshotAt.Sub(now) > maxClockSkew {
 			add(localapi.WarnSnapshotInFuture, r.ID, "%s's box reports your last backup at %s, which is in the future: the clock of one of the boxes is wrong.",
@@ -289,6 +372,24 @@ func warningsFor(side, partner string, v localapi.DataView, percent int, now tim
 		}
 	}
 	return out
+}
+
+// setName names one of my sets in a message: its label, quoted, or the
+// first 8 hex digits of its id when the label is not known.
+func setName(label, id string) string {
+	if label != "" {
+		return strconv.Quote(label)
+	}
+	return shortID(id)
+}
+
+// shortID is the first 8 hex digits of a set id, how messages name a
+// partner's set (its label is never known here).
+func shortID(id string) string {
+	if len(id) > 8 {
+		return id[:8]
+	}
+	return id
 }
 
 // alertsOf returns a pairing's active alerts in the local API form; never

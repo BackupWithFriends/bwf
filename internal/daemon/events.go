@@ -29,6 +29,8 @@ const (
 	evVersion       = "version_mismatch" // the partner speaks no common control API version
 	evAlert         = "alert"            // an alert condition started or cleared
 	evAlertDelivery = "alert_delivery"   // delivering alerts to a destination failed (first failure of a run)
+	evSets          = "sets"             // a backup set was created, changed or deleted
+	evRecovery      = "recovery"         // the household key was created, the recovery sheet shown or confirmed
 )
 
 // eventLog is a fixed-size ring of recent connection events. It holds

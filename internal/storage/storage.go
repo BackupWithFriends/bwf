@@ -36,6 +36,29 @@ import (
 // (contracts §1).
 const Port = 8000
 
+// Multi-set storage (contracts §19.5). A partner's area holds its
+// "default" repository (M4, served at /) and up to MaxSetsPerPartner set
+// repositories under sets/<set_id>/ (served at /sets/<set_id>/).
+const (
+	// DefaultRepoID is the id of the repository at the area's root.
+	DefaultRepoID = "default"
+	// SetsDir is the directory, and the URL path segment, that holds the
+	// set repositories. It is the only name in an area bwf reserves:
+	// restic's repository root holds only "config" and the five type
+	// directories, and rest-server's router accepts no other path.
+	SetsDir = "sets"
+	// MaxSetsPerPartner is the most set repositories one partner may
+	// keep on this box: control.MaxRepositories (16) minus "default", so
+	// that a status report always fits. Until deletion exists (M5b slice
+	// 3), a set keeps its slot for as long as its directory exists.
+	MaxSetsPerPartner = 15
+)
+
+// ValidSetID reports whether id is a set id: exactly 32 lowercase hex
+// characters. The id becomes a directory name, so this is what keeps a
+// set inside sets/: it cannot contain "/", "." or anything else.
+func ValidSetID(id string) bool { return validID(id) }
+
 // MaxConnsPerRepo limits how many connections one partner may hold open at
 // once. restic uses 5 by default (-o rest.connections); the limit only
 // stops a misbehaving partner from using up this box's file descriptors.

@@ -322,7 +322,7 @@ func (d *Daemon) completeInvite(pi state.PendingInvite, mailbox pairing.MailboxI
 			inviteGone = true // cancelled or expired meanwhile
 			return errNoChange
 		}
-		for j, q := range s.Pairings {
+		for _, q := range s.Pairings {
 			if q.PartnerPublicKey != msgB.PublicKey {
 				continue
 			}
@@ -332,7 +332,9 @@ func (d *Daemon) completeInvite(pi state.PendingInvite, mailbox pairing.MailboxI
 			}
 			old := q
 			replaced = &old
-			s.Pairings = append(s.Pairings[:j], s.Pairings[j+1:]...)
+			// RemovePairing also strips it from every backup set's
+			// destinations (contracts §19.3.2).
+			s.RemovePairing(q.ID)
 			break
 		}
 		port := s.NextForwarderPort()

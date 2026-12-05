@@ -269,27 +269,28 @@ func TestQuotaHysteresis(t *testing.T) {
 }
 
 // TestMyDataObservations: the "my data" conditions come from the
-// partner's report, but only for repositories this box knows (today
-// "default"), so a partner cannot grow the state with made-up ids; the
-// quota alert uses the smaller of the reported and the agreed quota; and a
-// last snapshot time in the future is not believed.
+// partner's report, but only for repositories this box knows ("default"
+// and its own sets there, contracts §19.7), so a partner cannot grow the
+// state with made-up ids; the quota alert is pairing-wide, on the
+// report's totals against the smaller of the reported and the agreed
+// quota; and a last snapshot time in the future is not believed.
 func TestMyDataObservations(t *testing.T) {
 	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
 	cfg := state.DefaultAlertSettings()
 	p := state.Pairing{PartnerDisplayName: "Bob", QuotaReceivedBytes: 1000, FirstConnectedAt: now.Add(-time.Hour)}
 	recent := now.Add(-time.Hour)
 	report := &control.StatusResponse{Repositories: []control.RepoStatus{
-		{ID: "made-up-1", Initialized: true, UsedBytes: 10_000, QuotaBytes: 10_000},
-		{ID: "default", Initialized: true, UsedBytes: 950, QuotaBytes: 1_000_000, LastSnapshotAt: &recent},
+		{ID: "made-up-1", Initialized: true, UsedBytes: 450, QuotaBytes: 1_000_000},
+		{ID: "default", Initialized: true, UsedBytes: 500, QuotaBytes: 1_000_000, LastSnapshotAt: &recent},
 		{ID: "made-up-2", Initialized: true},
 	}}
-	obs, seen := myDataObservations(cfg, p, report, now)
+	obs, seen := myDataObservations(cfg, &state.State{}, p, report, now)
 	if !slices.Equal(seen, []string{"my_data/default"}) {
 		t.Errorf("seen = %v", seen)
 	}
 	reading := map[alert.Key]alert.Reading{}
 	for _, o := range obs {
-		if o.Key.Repository != "default" {
+		if o.Key.Repository != "default" && o.Key.Repository != "" {
 			t.Errorf("observation for an unknown repository: %+v", o)
 		}
 		reading[o.Key] = o.Reading
@@ -297,8 +298,9 @@ func TestMyDataObservations(t *testing.T) {
 	if len(obs) != 3 {
 		t.Errorf("observations = %+v", obs)
 	}
-	// 950 of the agreed 1000 is over 90 %, whatever the partner claims.
-	if r := reading[alert.Key{Condition: alert.QuotaMyData, Repository: "default"}]; r != alert.On {
+	// 950 (the M5-style total: the entries summed) of the agreed 1000 is
+	// over 90 %, whatever the partner claims.
+	if r := reading[alert.Key{Condition: alert.QuotaMyData, Repository: ""}]; r != alert.On {
 		t.Errorf("quota against the agreed quota: %v, want on", r)
 	}
 	if r := reading[alert.Key{Condition: alert.SnapshotOld, Repository: "default"}]; r != alert.Off {
@@ -325,7 +327,7 @@ func TestFutureSnapshotWarning(t *testing.T) {
 	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
 	future := now.Add(48 * time.Hour)
 	v := localapi.DataView{Repositories: []localapi.RepoStatus{{ID: "default", Initialized: true, QuotaBytes: 10, LastSnapshotAt: &future}}}
-	ws := warningsFor(localapi.SideMyData, "Bob", v, 90, now)
+	ws := warningsFor(localapi.SideMyData, "Bob", v, false, 90, now)
 	if len(ws) != 1 || ws[0].Code != localapi.WarnSnapshotInFuture {
 		t.Fatalf("warnings = %+v", ws)
 	}

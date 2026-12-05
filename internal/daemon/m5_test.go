@@ -891,9 +891,9 @@ func TestDisabledAlertClears(t *testing.T) {
 	cfg.SnapshotMaxAge = 0
 	p := state.Pairing{ID: "p1", PartnerDisplayName: "Bob", Health: state.Health{ActiveAlerts: []state.ActiveAlert{
 		{Condition: alert.SnapshotOld, Repository: "default", Since: time.Now(), Message: "old"},
-		{Condition: alert.QuotaMyData, Repository: "default", Since: time.Now(), Message: "full"},
+		{Condition: alert.QuotaMyData, Repository: "", Since: time.Now(), Message: "full"},
 	}}}
-	po := d.observe(cfg, p, time.Now())
+	po := d.observe(&state.State{Settings: state.Settings{Alerts: cfg}}, p, time.Now())
 	next, edges := alert.Diff(activeOf(p.Health.ActiveAlerts), po.obs, time.Now())
 	if len(edges) != 1 || edges[0].Key.Condition != alert.SnapshotOld || edges[0].State != alert.Cleared ||
 		len(next) != 1 || next[0].Key.Condition != alert.QuotaMyData {

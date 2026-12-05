@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"log"
 	"log/slog"
+	"maps"
 	"math/rand/v2"
 	"net"
 	"net/http"
@@ -15,7 +16,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -59,7 +62,8 @@ var ErrBusy = errors.New("storage: the repository changed while it was measured"
 // similar), as the control server does.
 var discardLog = log.New(io.Discard, "", 0)
 
-// Policy is what a partner may do with its repository on this box.
+// Policy is what a partner may do with its repositories on this box. It
+// applies to the whole area: the default repository and every set.
 type Policy struct {
 	// AppendOnly refuses deletes, except of lock files, which restic
 	// removes after every operation (plan §8.1, §15 item 5).
@@ -69,49 +73,76 @@ type Policy struct {
 	QuotaBytes uint64
 }
 
-// Repo is one partner's repository: its directory, policy, quota and
-// accounting. The rest-server handler that serves it is rebuilt when the
-// policy changes and swapped in atomically, so a policy change needs no
-// restart and does not disturb open connections.
+// Repo is one partner's area on this box (contracts §19.1, §19.5): the
+// directory <data>/repos/<pairing_id>/, which is the partner's "default"
+// repository (M4) and also holds its backup set repositories under
+// sets/<set_id>/. The policy, the quota, the file allowance and the
+// ledger are the area's: they apply to all of the partner's repositories
+// together.
+//
+// The rest-server handlers that serve the repositories are rebuilt when
+// the policy changes, and a set's handler is added when the partner
+// creates the set; the whole collection is swapped in atomically, so
+// neither needs a restart or disturbs open connections.
 type Repo struct {
 	id      string
 	dir     string
 	partner netip.Addr
 	log     *slog.Logger
 
-	// ledger counts what is stored and enforces the quota (ledger.go). The
-	// handlers report completed uploads and deletes to it through
-	// rest-server's blob metric callback.
+	// ledger counts what is stored and enforces the quota (ledger.go),
+	// for the area and per repository. The handlers report completed
+	// uploads and deletes to it through rest-server's blob metric
+	// callback.
 	ledger ledger
 	// fsyncWarning is shared by the handlers, so rest-server's "fsync is
-	// not supported" warning is logged once per repository. rest-server
+	// not supported" warning is logged once per area. rest-server
 	// dereferences it without a nil check.
 	fsyncWarning *sync.Once
 
-	mu  sync.Mutex // serialises policy changes
-	cur atomic.Pointer[policyHandler]
+	// mu serialises policy changes and set creation, the two writers of
+	// cur.
+	mu  sync.Mutex
+	cur atomic.Pointer[serving]
 
 	// configMu serialises the config writes and deletes, which bwf
-	// handles itself (saveConfig, deleteConfig).
+	// handles itself (saveConfig, deleteConfig), in every repository of
+	// the area.
 	configMu sync.Mutex
 
 	connMu sync.Mutex
 	conns  map[*trackedConn]struct{}
+}
 
+// subRepo is one restic repository inside an area: the default
+// repository (the area's own directory) or a set (sets/<set_id>/).
+type subRepo struct {
+	id  string // DefaultRepoID or a set id
+	dir string
 	// snaps caches the newest snapshot time for Status (status.go).
 	snaps snapshotCache
 }
 
-// policyHandler is a rest-server handler together with the policy it was
-// built with.
-type policyHandler struct {
-	policy Policy
-	h      *repo.Handler
+// served is a repository with the rest-server handler that serves it
+// under the current policy.
+type served struct {
+	sub *subRepo
+	h   *repo.Handler
 }
 
-// newRepo creates the repository directory if needed, deletes the
-// temporary files of uploads cut off by an earlier stop, measures what is
-// stored (one walk), and builds the handler.
+// serving is the area's current policy with one handler per repository,
+// all built with that policy. It is never modified once stored in
+// Repo.cur: a change builds a new one.
+type serving struct {
+	policy Policy
+	def    served
+	sets   map[string]served // by set id; at most MaxSetsPerPartner
+}
+
+// newRepo creates the area directory if needed, finds the set
+// repositories in it, deletes the temporary files of uploads cut off by
+// an earlier stop, measures what is stored (one walk), and builds the
+// handlers.
 func newRepo(ctx context.Context, id, dir string, partner netip.Addr, p Policy, logger *slog.Logger) (*Repo, error) {
 	if p.QuotaBytes > maxQuota {
 		return nil, errors.New("storage: quota too large")
@@ -119,7 +150,12 @@ func newRepo(ctx context.Context, id, dir string, partner netip.Addr, p Policy, 
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("storage: create the repository directory: %w", err)
 	}
-	used, files, err := scan(ctx, dir, true)
+	log := logger.With("partner_id", id)
+	setIDs, err := findSets(dir, log)
+	if err != nil {
+		return nil, fmt.Errorf("storage: list the backup sets: %w", err)
+	}
+	counts, err := scanArea(ctx, dir, setIDs, true)
 	if err != nil {
 		return nil, fmt.Errorf("storage: measure the repository: %w", err)
 	}
@@ -127,84 +163,200 @@ func newRepo(ctx context.Context, id, dir string, partner netip.Addr, p Policy, 
 		id:           id,
 		dir:          dir,
 		partner:      partner,
-		log:          logger.With("partner_id", id),
+		log:          log,
 		fsyncWarning: new(sync.Once),
 		conns:        make(map[*trackedConn]struct{}),
 	}
-	r.ledger.init(p.QuotaBytes, used, files)
-	if err := r.setPolicy(p); err != nil {
+	r.ledger.init(p.QuotaBytes, counts)
+	sv := &serving{
+		policy: p,
+		def:    served{sub: &subRepo{id: DefaultRepoID, dir: dir}},
+		sets:   make(map[string]served, len(setIDs)),
+	}
+	for _, sid := range setIDs {
+		sv.sets[sid] = served{sub: &subRepo{id: sid, dir: r.setDir(sid)}}
+	}
+	if err := r.rebuild(sv); err != nil {
 		return nil, err
 	}
+	r.cur.Store(sv)
 	return r, nil
+}
+
+// findSets lists the set repositories of an area: the directories under
+// sets/ whose names are valid set ids, sorted, at most MaxSetsPerPartner.
+// More than that can only come from a hand edit: those are logged and not
+// served (their files still count against the quota). Entries with other
+// names are ignored and logged.
+func findSets(dir string, log *slog.Logger) ([]string, error) {
+	entries, err := os.ReadDir(filepath.Join(dir, SetsDir))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	ignored := 0
+	for _, e := range entries { // sorted by name
+		if !e.IsDir() || !ValidSetID(e.Name()) {
+			ignored++
+			continue
+		}
+		ids = append(ids, e.Name())
+	}
+	if ignored > 0 {
+		log.Warn("ignoring entries in the partner's sets directory that are not backup sets", "entries", ignored)
+	}
+	if len(ids) > MaxSetsPerPartner {
+		log.Warn("the partner's area holds more backup sets than allowed; serving only the first ones",
+			"sets", len(ids), "served", MaxSetsPerPartner, "not_served", ids[MaxSetsPerPartner:])
+		ids = ids[:MaxSetsPerPartner]
+	}
+	return ids, nil
+}
+
+// setDir returns the directory of set sid in this area.
+func (r *Repo) setDir(sid string) string { return filepath.Join(r.dir, SetsDir, sid) }
+
+// rebuild builds sv's handlers for sv.policy: one per repository.
+func (r *Repo) rebuild(sv *serving) error {
+	var err error
+	if sv.def.h, err = r.handler(sv.def.sub, sv.policy); err != nil {
+		return err
+	}
+	for sid, s := range sv.sets {
+		if s.h, err = r.handler(s.sub, sv.policy); err != nil {
+			return err
+		}
+		sv.sets[sid] = s
+	}
+	return nil
+}
+
+// handler builds the rest-server handler of one repository.
+func (r *Repo) handler(sub *subRepo, p Policy) (*repo.Handler, error) {
+	h, err := repo.New(sub.dir, repo.Options{
+		AppendOnly: p.AppendOnly,
+		BlobMetricFunc: func(_ string, op repo.BlobOperation, n uint64) {
+			r.blobMetric(sub.id, op, n)
+		},
+		FsyncWarning: r.fsyncWarning,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("storage: %w", err)
+	}
+	return h, nil
 }
 
 // ID returns the pairing ID.
 func (r *Repo) ID() string { return r.id }
 
-// Dir returns the repository directory, <data>/repos/<pairing_id>.
+// Dir returns the area directory, <data>/repos/<pairing_id>, which is also
+// the default repository's.
 func (r *Repo) Dir() string { return r.dir }
 
 // Policy returns the current policy.
 func (r *Repo) Policy() Policy { return r.cur.Load().policy }
 
-// SetAppendOnly turns append-only on or off at once. Requests already
-// running finish under the old policy; every later request, also on a
-// connection that is already open, gets the new one. This is the storage
-// side of the prune window (plan §9.1, M7).
+// SetIDs returns the ids of the set repositories served in this area,
+// sorted.
+func (r *Repo) SetIDs() []string {
+	sv := r.cur.Load()
+	ids := make([]string, 0, len(sv.sets))
+	for sid := range sv.sets {
+		ids = append(ids, sid)
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+// SetAppendOnly turns append-only on or off at once, for every repository
+// of the area. Requests already running finish under the old policy;
+// every later request, also on a connection that is already open, gets
+// the new one. This is the storage side of the prune window (plan §9.1,
+// M7).
 func (r *Repo) SetAppendOnly(on bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	p := r.cur.Load().policy
-	if p.AppendOnly == on {
+	old := r.cur.Load()
+	if old.policy.AppendOnly == on {
 		return
 	}
-	p.AppendOnly = on
-	if err := r.setPolicyLocked(p); err != nil {
+	next := old.clone()
+	next.policy.AppendOnly = on
+	if err := r.rebuild(next); err != nil {
 		// repo.New fails only for an empty path; cannot happen.
 		r.log.Error("could not change the repository policy", "err", err)
 		return
 	}
+	r.cur.Store(next)
 	r.log.Info("repository policy changed", "append_only", on)
 }
 
-func (r *Repo) setPolicy(p Policy) error {
+// clone copies sv with its own sets map (the handlers are rebuilt or
+// shared, never changed).
+func (sv *serving) clone() *serving {
+	c := *sv
+	c.sets = maps.Clone(sv.sets)
+	return &c
+}
+
+// errSetLimit: the area already has MaxSetsPerPartner sets.
+var errSetLimit = errors.New("storage: the partner already has the most backup sets allowed")
+
+// addSet registers set sid, creating its directory (0700), and returns
+// the serving state that includes it. It is called only for a request
+// that creates a repository (contracts §19.5.2 step 3). A set that another
+// request added meanwhile is returned as it is.
+func (r *Repo) addSet(sid string) (*serving, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.setPolicyLocked(p)
-}
-
-// setPolicyLocked builds a rest-server handler for p and makes it current.
-// The quota in p must be the one the ledger was made with.
-func (r *Repo) setPolicyLocked(p Policy) error {
-	h, err := repo.New(r.dir, repo.Options{
-		AppendOnly:     p.AppendOnly,
-		BlobMetricFunc: r.blobMetric,
-		FsyncWarning:   r.fsyncWarning,
-	})
-	if err != nil {
-		return fmt.Errorf("storage: %w", err)
+	old := r.cur.Load()
+	if _, ok := old.sets[sid]; ok {
+		return old, nil
 	}
-	r.cur.Store(&policyHandler{policy: p, h: h})
-	return nil
+	if len(old.sets) >= MaxSetsPerPartner {
+		return nil, errSetLimit
+	}
+	if err := os.Mkdir(filepath.Join(r.dir, SetsDir), 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return nil, err
+	}
+	dir := r.setDir(sid)
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return nil, err
+	}
+	sub := &subRepo{id: sid, dir: dir}
+	h, err := r.handler(sub, old.policy)
+	if err != nil {
+		return nil, err
+	}
+	r.ledger.addRepo(sid)
+	next := old.clone()
+	next.sets[sid] = served{sub: sub, h: h}
+	r.cur.Store(next)
+	r.log.Info("the partner created a backup set repository", "set_id", sid, "sets", len(next.sets))
+	return next, nil
 }
 
-// blobMetric is rest-server's report of a completed operation. It reports
-// a write only after the object has been stored under its final name, and
-// a delete only when its own os.Remove succeeded, with the size the file
-// had; so each stored or deleted object is counted exactly once, also
-// when deletes of the same object race.
-func (r *Repo) blobMetric(_ string, op repo.BlobOperation, n uint64) {
+// blobMetric is rest-server's report of a completed operation in
+// repository repoID. It reports a write only after the object has been
+// stored under its final name, and a delete only when its own os.Remove
+// succeeded, with the size the file had; so each stored or deleted object
+// is counted exactly once, also when deletes of the same object race.
+func (r *Repo) blobMetric(repoID string, op repo.BlobOperation, n uint64) {
 	switch op {
 	case repo.BlobWrite:
-		r.ledger.commit(Charge(int64(n)))
+		r.ledger.commit(repoID, Charge(int64(n)))
 	case repo.BlobDelete:
-		r.ledger.remove(Charge(int64(n)))
+		r.ledger.remove(repoID, Charge(int64(n)))
 	}
 }
 
 // UsedBytes returns how much the partner's stored files count against its
-// quota (plan §9.3): each regular file's size rounded up to whole 4 KiB
-// allocation units (Charge). Uploads in progress are not included.
+// quota (plan §9.3), summed over all its repositories in this area: each
+// regular file's size rounded up to whole 4 KiB allocation units
+// (Charge). Uploads in progress are not included.
 func (r *Repo) UsedBytes() uint64 {
 	if n, _ := r.ledger.usage(); n > 0 {
 		return uint64(n)
@@ -223,15 +375,15 @@ func (r *Repo) UsedBytes() uint64 {
 func (r *Repo) Rescan() error {
 	for range rescanAttempts {
 		gen := r.ledger.generation()
-		used, files, err := scan(context.Background(), r.dir, false)
+		counts, err := scanArea(context.Background(), r.dir, r.SetIDs(), false)
 		if err != nil {
 			return fmt.Errorf("storage: measure the repository: %w", err)
 		}
 		if rescanWalked != nil {
 			rescanWalked()
 		}
-		if old, ok := r.ledger.setIfUnchanged(gen, used, files); ok {
-			if old != used {
+		if old, ok := r.ledger.setIfUnchanged(gen, counts); ok {
+			if used := counts.total.used; old != used {
 				r.log.Debug("repository usage corrected by a rescan", "delta_bytes", used-old, "used_bytes", used)
 			}
 			return nil
@@ -240,7 +392,10 @@ func (r *Repo) Rescan() error {
 	return ErrBusy
 }
 
-// ServeHTTP serves one request of this repository's partner.
+// ServeHTTP serves one request of this area's partner.
+//
+// A path under /sets/ goes to one of the partner's set repositories
+// (serveSet); every other path goes to the default repository, as in M4.
 //
 // rest-server implements the restic REST protocol. Around it, bwf
 // enforces the quota on every upload before anything is written, writes
@@ -248,19 +403,86 @@ func (r *Repo) Rescan() error {
 // config behind, which an append-only partner could then never replace),
 // and limits how long an upload body may stall.
 func (r *Repo) ServeHTTP(w http.ResponseWriter, req *http.Request) {
-	ph := r.cur.Load()
+	sv := r.cur.Load()
 	if req.Method == http.MethodPost {
 		watchBody(w, req)
 	}
+	if p := req.URL.Path; p == "/"+SetsDir || strings.HasPrefix(p, "/"+SetsDir+"/") {
+		r.serveSet(sv, w, req)
+		return
+	}
+	r.serveRepo(sv.policy, sv.def, w, req)
+}
+
+// serveSet serves a request for /sets/<set_id>[/<inner path>]
+// (contracts §19.5.2). The set id must be exactly 32 lowercase hex
+// characters, so it cannot contain "/", "." or anything else that leaves
+// sets/; anything else is 404 with the disk untouched. A set that does
+// not exist yet is created only by a request that creates a repository:
+// POST / with create=true (restic init) or POST /config (a mirror's first
+// upload). Every other request for a missing set is 404 without touching
+// the disk; this check must come before rest-server, whose saveBlob
+// creates missing directories.
+func (r *Repo) serveSet(sv *serving, w http.ResponseWriter, req *http.Request) {
+	rest, ok := strings.CutPrefix(req.URL.Path, "/"+SetsDir+"/")
+	if !ok {
+		httpError(w, http.StatusNotFound) // "/sets" itself
+		return
+	}
+	sid, inner, _ := strings.Cut(rest, "/")
+	if !ValidSetID(sid) {
+		httpError(w, http.StatusNotFound)
+		return
+	}
+	inner = "/" + inner
+	s, ok := sv.sets[sid]
+	if !ok {
+		creates := req.Method == http.MethodPost &&
+			(inner == "/" && req.URL.Query().Get("create") == "true" || inner == "/config")
+		if !creates {
+			httpError(w, http.StatusNotFound)
+			return
+		}
+		next, err := r.addSet(sid)
+		switch {
+		case errors.Is(err, errSetLimit):
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			w.WriteHeader(http.StatusForbidden)
+			fmt.Fprintf(w, "bwf: this box already stores %d backup sets for you, the most it allows\n", MaxSetsPerPartner)
+			return
+		case err != nil:
+			r.log.Error("could not create a backup set repository", "set_id", sid, "err", err)
+			httpError(w, http.StatusInternalServerError)
+			return
+		}
+		sv, s = next, next.sets[sid]
+	}
+	r.serveRepo(sv.policy, s, w, withPath(req, inner))
+}
+
+// withPath returns a shallow copy of req whose URL path is path, as
+// http.StripPrefix does.
+func withPath(req *http.Request, path string) *http.Request {
+	r2 := new(http.Request)
+	*r2 = *req
+	u := *req.URL
+	u.Path, u.RawPath = path, ""
+	r2.URL = &u
+	return r2
+}
+
+// serveRepo serves one request of one repository under policy p.
+func (r *Repo) serveRepo(p Policy, s served, w http.ResponseWriter, req *http.Request) {
 	switch {
 	case req.URL.Path == "/config" && req.Method == http.MethodPost:
-		r.saveConfig(w, req)
+		r.saveConfig(s.sub, w, req)
 	case req.URL.Path == "/config" && req.Method == http.MethodDelete:
-		r.deleteConfig(ph, w)
+		r.deleteConfig(p, s.sub, w)
 	case req.Method == http.MethodPost && req.URL.Path != "/": // "/" creates the directories
-		r.saveObject(ph, w, req)
+		r.saveObject(s.h, w, req)
 	default:
-		ph.h.ServeHTTP(w, req)
+		s.h.ServeHTTP(w, req)
 	}
 }
 
@@ -270,7 +492,7 @@ func (r *Repo) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 // not fit is answered 507 at once, the status restic reports as a full
 // repository; one that fits cannot fail for lack of quota later, because
 // its reservation is held until it ends.
-func (r *Repo) saveObject(ph *policyHandler, w http.ResponseWriter, req *http.Request) {
+func (r *Repo) saveObject(h *repo.Handler, w http.ResponseWriter, req *http.Request) {
 	n := req.ContentLength
 	if n < 0 {
 		httpError(w, http.StatusLengthRequired)
@@ -282,15 +504,15 @@ func (r *Repo) saveObject(ph *policyHandler, w http.ResponseWriter, req *http.Re
 		return
 	}
 	defer r.ledger.release(charge)
-	ph.h.ServeHTTP(w, req) // a completed upload is committed by blobMetric
+	h.ServeHTTP(w, req) // a completed upload is committed by blobMetric
 }
 
-// saveConfig handles POST /config. Like rest-server it never replaces an
+// saveConfig handles POST /config of one repository. Like rest-server it never replaces an
 // existing config (403). Unlike rest-server it reads the whole body (at
 // most MaxConfigSize) before it touches the disk, then writes it to a
 // temporary file and renames that into place, so an interrupted upload
 // leaves nothing behind; and it counts the config against the quota.
-func (r *Repo) saveConfig(w http.ResponseWriter, req *http.Request) {
+func (r *Repo) saveConfig(sub *subRepo, w http.ResponseWriter, req *http.Request) {
 	n := req.ContentLength
 	switch {
 	case n < 0:
@@ -300,7 +522,7 @@ func (r *Repo) saveConfig(w http.ResponseWriter, req *http.Request) {
 		httpError(w, http.StatusRequestEntityTooLarge)
 		return
 	}
-	path := filepath.Join(r.dir, "config")
+	path := filepath.Join(sub.dir, "config")
 	if _, err := os.Lstat(path); err == nil {
 		httpError(w, http.StatusForbidden)
 		return
@@ -322,7 +544,7 @@ func (r *Repo) saveConfig(w http.ResponseWriter, req *http.Request) {
 	defer r.configMu.Unlock()
 	switch err := writeNewFile(path, body); {
 	case err == nil:
-		r.ledger.commit(charge)
+		r.ledger.commit(sub.id, charge)
 	case errors.Is(err, fs.ErrExist):
 		httpError(w, http.StatusForbidden)
 	case errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT):
@@ -337,14 +559,14 @@ func (r *Repo) saveConfig(w http.ResponseWriter, req *http.Request) {
 // the config is deleted and stops counting, only if this request deleted
 // it. Deleting a config that does not exist succeeds, as in rest-server
 // (restic retries requests).
-func (r *Repo) deleteConfig(ph *policyHandler, w http.ResponseWriter) {
-	if ph.policy.AppendOnly {
+func (r *Repo) deleteConfig(p Policy, sub *subRepo, w http.ResponseWriter) {
+	if p.AppendOnly {
 		httpError(w, http.StatusForbidden)
 		return
 	}
 	r.configMu.Lock()
 	defer r.configMu.Unlock()
-	path := filepath.Join(r.dir, "config")
+	path := filepath.Join(sub.dir, "config")
 	fi, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return
@@ -354,7 +576,7 @@ func (r *Repo) deleteConfig(ph *policyHandler, w http.ResponseWriter) {
 	}
 	switch {
 	case err == nil:
-		r.ledger.remove(Charge(fi.Size()))
+		r.ledger.remove(sub.id, Charge(fi.Size()))
 	case errors.Is(err, fs.ErrNotExist):
 	default:
 		r.log.Error("could not delete a repository config", "err", err)

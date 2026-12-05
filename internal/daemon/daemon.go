@@ -112,6 +112,16 @@ type Config struct {
 	// services (candidateSet). No flag or environment variable sets it.
 	AcceptLoopbackPeers bool
 
+	// TunnelConnHook, if set, wraps every TCP connection inside the
+	// tunnel: those this daemon dials (control client, liveness, status
+	// polls, forwarder splices) and those it accepts (control server on
+	// 8001, storage service on 8000), so that a test can record every
+	// plaintext byte the box sends to its partners (contracts §19.8). The
+	// returned connection must keep RemoteAddr, and should pass on
+	// CloseWrite (the storage service half-closes early answers). A test
+	// hook: no flag or environment variable sets it.
+	TunnelConnHook func(partner netip.AddrPort, c net.Conn, dialed bool) net.Conn
+
 	// Test hooks.
 	ProtoVersions   []int            // overrides pairing.ProtoVersions (version-mismatch test)
 	ControlVersions []int            // overrides control.Versions
@@ -168,7 +178,8 @@ type Daemon struct {
 	now             func() time.Time
 	net             *netState
 	events          eventLog
-	alerts          *alertState // alert delivery state (alerts.go)
+	alerts          *alertState       // alert delivery state (alerts.go)
+	recovery        recoveryChallenge // the recovery sheet confirmation in progress (recovery.go)
 	// upWindowNow, if positive, replaces the up window while the daemon
 	// runs; set only by tests in this package (see testHooks.upWindow).
 	upWindowNow atomic.Int64
@@ -355,7 +366,7 @@ func (d *Daemon) Run(ctx context.Context) (err error) {
 			if err != nil {
 				return nil, err // not a typed nil in the interface
 			}
-			return c, nil
+			return d.hookConn(c, true), nil
 		},
 	})
 	// From here on, everything started is stopped in reverse order.
@@ -396,7 +407,7 @@ func (d *Daemon) Run(ctx context.Context) (err error) {
 		WriteTimeout:      30 * time.Second,
 		ErrorLog:          discardLog,
 	}
-	go ctrlSrv.Serve(ctrlLn)
+	go ctrlSrv.Serve(d.hookListener(ctrlLn))
 	defer ctrlSrv.Close()
 
 	apiLn, err := listenSocket(d.socketPath)
@@ -487,6 +498,38 @@ func listenSocket(path string) (net.Listener, error) {
 		}
 	}
 	return ln, nil
+}
+
+// hookConn passes a tunnel connection through Config.TunnelConnHook, if
+// set (a test hook, contracts §19.8).
+func (d *Daemon) hookConn(c net.Conn, dialed bool) net.Conn {
+	if d.cfg.TunnelConnHook == nil {
+		return c
+	}
+	ap, _ := netip.ParseAddrPort(c.RemoteAddr().String())
+	return d.cfg.TunnelConnHook(ap, c, dialed)
+}
+
+// hookListener wraps ln so that every accepted connection passes through
+// hookConn; without a hook it returns ln.
+func (d *Daemon) hookListener(ln net.Listener) net.Listener {
+	if d.cfg.TunnelConnHook == nil {
+		return ln
+	}
+	return &hookedListener{Listener: ln, d: d}
+}
+
+type hookedListener struct {
+	net.Listener
+	d *Daemon
+}
+
+func (l *hookedListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return l.d.hookConn(c, false), nil
 }
 
 // spawn runs fn in a goroutine that Run waits for at shutdown. It returns

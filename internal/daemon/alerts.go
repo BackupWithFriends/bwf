@@ -14,6 +14,7 @@ import (
 	"github.com/bwf/bwf/internal/control"
 	"github.com/bwf/bwf/internal/localapi"
 	"github.com/bwf/bwf/internal/state"
+	"github.com/bwf/bwf/internal/storage"
 )
 
 // Alerts (plan §10, contracts §18.5).
@@ -111,7 +112,12 @@ func (d *Daemon) alertLoop(ctx context.Context) {
 type pairingObservation struct {
 	obs      []alert.Observation
 	seen     []string  // "<side>/<repo>" newly seen initialised
+	unseen   []string  // "<side>/<repo>" of repositories no longer known: removed from initialized_seen
 	lastSeen time.Time // to persist as health.last_seen_at, zero for no change
+	// gone holds the "cleared" message of alerts whose repository is no
+	// longer known (contracts §19.7), replacing alert.Diff's "Resolved:
+	// <started message>".
+	gone map[alert.Key]string
 }
 
 // evaluateAlerts runs one evaluation and stores what changed.
@@ -120,7 +126,7 @@ func (d *Daemon) evaluateAlerts() {
 	now := d.now().UTC()
 	found := make(map[string]pairingObservation, len(st.Pairings))
 	for _, p := range st.Pairings {
-		found[p.ID] = d.observe(st.Settings.Alerts, p, now)
+		found[p.ID] = d.observe(st, p, now)
 	}
 
 	type recorded struct {
@@ -139,6 +145,13 @@ func (d *Daemon) evaluateAlerts() {
 			if !ok {
 				continue // a pairing added since the snapshot: next round
 			}
+			// Forget first, then add, so the list never holds more than
+			// the known repositories (state.MaxInitializedSeen).
+			if n := len(p.Health.InitializedSeen); len(po.unseen) > 0 {
+				p.Health.InitializedSeen = slices.DeleteFunc(p.Health.InitializedSeen,
+					func(k string) bool { return slices.Contains(po.unseen, k) })
+				changed = changed || len(p.Health.InitializedSeen) != n
+			}
 			for _, k := range po.seen {
 				if !slices.Contains(p.Health.InitializedSeen, k) {
 					p.Health.InitializedSeen = append(p.Health.InitializedSeen, k)
@@ -152,6 +165,11 @@ func (d *Daemon) evaluateAlerts() {
 			next, es := alert.Diff(activeOf(p.Health.ActiveAlerts), po.obs, now)
 			if len(es) == 0 {
 				continue
+			}
+			for i, e := range es {
+				if msg, ok := po.gone[e.Key]; ok && e.State == alert.Cleared {
+					es[i].Message = msg
+				}
 			}
 			changed = true
 			p.Health.ActiveAlerts = storedActive(next)
@@ -280,10 +298,21 @@ func storedActive(as []alert.Active) []state.ActiveAlert {
 	return out
 }
 
-// observe evaluates one pairing's conditions (contracts §18.5). It reads
-// only memory and the local repository's status; it writes nothing.
-func (d *Daemon) observe(cfg state.AlertSettings, p state.Pairing, now time.Time) pairingObservation {
-	var po pairingObservation
+// observe evaluates one pairing's conditions (contracts §18.5, §19.7). It
+// reads only memory and the local repositories' status; it writes
+// nothing.
+//
+// Repository conditions are evaluated only for the repositories this box
+// knows the pairing has, so that what is kept in the state file
+// (initialized_seen, active alerts, queued notices) is bounded by this
+// box, never by what a partner chooses to report: on the my_data side
+// "default" and state.SetsFor (at most 16), on the their_data side
+// "default" and the sets served in the partner's area here (at most 16).
+// An alert on a repository that stops being known reads off, with a
+// message that says why, and its initialized_seen entry is forgotten.
+func (d *Daemon) observe(st *state.State, p state.Pairing, now time.Time) pairingObservation {
+	cfg := st.Settings.Alerts
+	po := pairingObservation{gone: map[alert.Key]string{}}
 	name := p.PartnerDisplayName
 	m := d.managerFor(p.ID)
 
@@ -297,33 +326,51 @@ func (d *Daemon) observe(cfg state.AlertSettings, p state.Pairing, now time.Time
 		seen := latest(lastReply, p.Health.LastSeenAt, p.FirstConnectedAt, p.CreatedAt)
 		unreach = unreachableObservation(cfg, name, m.connected(), firstDone, seen, now)
 	}
+
+	// The repositories this box knows, per side.
+	knownMine := append([]string{defaultRepo}, st.SetsFor(p.ID)...)
+	var knownTheirs []string // nil: not known (the area is not served)
+	var area *storage.AreaStatus
+	if d.storage != nil {
+		if r := d.storage.Repo(p.ID); r != nil {
+			as := r.Status()
+			area = &as
+			for _, rs := range as.Repositories {
+				knownTheirs = append(knownTheirs, rs.ID)
+			}
+		}
+	}
+
+	// First the alerts and records of repositories no longer known, so
+	// they are cleared before anything new starts in the same write.
+	po.goneObservations(st, p, knownMine, knownTheirs)
 	po.obs = append(po.obs, unreach)
 
 	// Our repositories on the partner's box, from its last report.
 	if m != nil {
 		if report, _, _ := m.reportSnapshot(); report != nil {
-			obs, seen := myDataObservations(cfg, p, report, now)
+			obs, seen := myDataObservations(cfg, st, p, report, now)
 			po.obs = append(po.obs, obs...)
 			po.seen = append(po.seen, seen...)
 		}
 	}
 
-	// The partner's repository on this box.
-	if d.storage != nil {
-		if r := d.storage.Repo(p.ID); r != nil {
-			rs := r.Status()
-			key := localapi.SideTheirData + "/" + defaultRepo
-			if rs.Initialized && !slices.Contains(p.Health.InitializedSeen, key) {
+	// The partner's repositories on this box.
+	if area != nil {
+		po.obs = append(po.obs, quotaObservation(alert.QuotaTheirData, "", area.UsedBytes, area.QuotaBytes, cfg.QuotaPercent,
+			isActive(p, alert.QuotaTheirData, ""),
+			"%s's data on this box uses %d%% of its quota (%s of %s).", name))
+		for _, rs := range area.Repositories {
+			key := localapi.SideTheirData + "/" + rs.ID
+			wasInit := slices.Contains(p.Health.InitializedSeen, key)
+			if rs.Initialized && !wasInit {
 				po.seen = append(po.seen, key)
 			}
-			wasInit := slices.Contains(p.Health.InitializedSeen, key)
-			po.obs = append(po.obs,
-				quotaObservation(alert.QuotaTheirData, defaultRepo, rs.UsedBytes, rs.QuotaBytes, cfg.QuotaPercent,
-					isActive(p, alert.QuotaTheirData, defaultRepo),
-					"%s's data on this box uses %d%% of its quota (%s of %s).", name),
-				lostObservation(alert.NotInitializedTheirData, defaultRepo, wasInit, rs.Initialized,
-					fmt.Sprintf("%s's repository on this box is no longer initialised (its config file is gone).", name)),
-			)
+			msg := fmt.Sprintf("%s's repository on this box is no longer initialised (its config file is gone).", name)
+			if rs.ID != defaultRepo {
+				msg = fmt.Sprintf("%s's backup set %s on this box is no longer initialised (its config file is gone).", name, shortID(rs.ID))
+			}
+			po.obs = append(po.obs, lostObservation(alert.NotInitializedTheirData, rs.ID, wasInit, rs.Initialized, msg))
 		}
 	}
 
@@ -342,41 +389,124 @@ func (d *Daemon) observe(cfg state.AlertSettings, p state.Pairing, now time.Time
 	return po
 }
 
+// alertSide returns the side ("my_data" or "their_data") of a repository
+// condition, or "" for a pairing-wide one.
+func alertSide(condition string) string {
+	switch condition {
+	case alert.SnapshotOld, alert.NotInitializedMyData:
+		return localapi.SideMyData
+	case alert.NotInitializedTheirData:
+		return localapi.SideTheirData
+	}
+	return ""
+}
+
+// goneObservations adds an "off" reading for every active alert of a
+// repository that is no longer known (a set deleted, a destination
+// removed, all_friends turned off, a set directory gone from this box),
+// with a cleared message that says why, and marks its initialized_seen
+// entry for removal. knownTheirs nil means the their_data side is not
+// known now (the area is not served): nothing of that side is touched.
+func (po *pairingObservation) goneObservations(st *state.State, p state.Pairing, knownMine, knownTheirs []string) {
+	known := func(side, id string) bool {
+		if side == localapi.SideMyData {
+			return slices.Contains(knownMine, id)
+		}
+		return knownTheirs == nil || slices.Contains(knownTheirs, id)
+	}
+	why := func(side, id string) string {
+		if side == localapi.SideTheirData {
+			return fmt.Sprintf("Resolved: %s's backup set %s is no longer on this box.", p.PartnerDisplayName, shortID(id))
+		}
+		if b, ok := st.BackupSet(id); ok {
+			return fmt.Sprintf("Resolved: %s is no longer sent to %s.", b.Label, p.PartnerDisplayName)
+		}
+		return fmt.Sprintf("Resolved: your backup set %s was deleted on this box; it is no longer sent to %s.", shortID(id), p.PartnerDisplayName)
+	}
+	for _, a := range p.Health.ActiveAlerts {
+		side := alertSide(a.Condition)
+		if side == "" || known(side, a.Repository) {
+			continue
+		}
+		k := alert.Key{Condition: a.Condition, Repository: a.Repository}
+		po.obs = append(po.obs, alert.Observation{Key: k, Reading: alert.Off})
+		po.gone[k] = why(side, a.Repository)
+	}
+	for _, k := range p.Health.InitializedSeen {
+		side, id, ok := strings.Cut(k, "/")
+		if !ok || (side != localapi.SideMyData && side != localapi.SideTheirData) || !known(side, id) {
+			po.unseen = append(po.unseen, k)
+		}
+	}
+}
+
 // myDataObservations evaluates the conditions of our repositories on the
 // partner's box from its report, and returns them with the repositories
 // newly seen initialised ("my_data/<id>").
 //
-// Only the repositories this box knows the pairing has (today only
-// "default") are evaluated: what is kept in the state file
-// (initialized_seen, active alerts, queued notices) must be bounded by
-// this box, not by what a partner chooses to report. A known repository
-// missing from the report is unknown: no change.
-func myDataObservations(cfg state.AlertSettings, p state.Pairing, report *control.StatusResponse, now time.Time) (obs []alert.Observation, seen []string) {
+// The quota is the pairing's, on the report's totals. The repository
+// conditions are evaluated only for the repositories this box knows the
+// pairing has: "default" and state.SetsFor (what is kept in the state file
+// must be bounded by this box, not by what a partner chooses to report).
+// A known repository missing from the report reads as "not initialised,
+// no snapshot", the worst case, so a partner cannot clear an alert by
+// leaving an entry out (contracts §19.7).
+func myDataObservations(cfg state.AlertSettings, st *state.State, p state.Pairing, report *control.StatusResponse, now time.Time) (obs []alert.Observation, seen []string) {
 	name := p.PartnerDisplayName
+	tot := report.Totals()
+	// The quota is the partner's word; the one agreed when pairing cannot
+	// change, so the smaller of the two is used: a partner cannot hide a
+	// full repository by reporting a larger quota (health.go warns when
+	// they differ).
+	obs = append(obs, quotaObservation(alert.QuotaMyData, "", tot.UsedBytes, agreedQuota(tot.QuotaBytes, p.QuotaReceivedBytes),
+		cfg.QuotaPercent, isActive(p, alert.QuotaMyData, ""),
+		"Your data on %s's box uses %d%% of its quota (%s of %s).", name))
+
+	byID := make(map[string]control.RepoStatus, len(report.Repositories))
 	for _, r := range report.Repositories {
-		if r.ID != defaultRepo {
-			continue
-		}
-		key := localapi.SideMyData + "/" + r.ID
+		byID[r.ID] = r
+	}
+	mine := st.SetsFor(p.ID)
+	for _, id := range append([]string{defaultRepo}, mine...) {
+		r := byID[id] // missing: zero, "not initialised, no snapshot"
+		key := localapi.SideMyData + "/" + id
 		wasInit := slices.Contains(p.Health.InitializedSeen, key)
 		if r.Initialized && !wasInit {
 			seen = append(seen, key)
 		}
-		obs = append(obs,
-			snapshotObservation(cfg, p, r.ID, r.Initialized, r.LastSnapshotAt, now),
-			// The quota is the partner's word; the one agreed when
-			// pairing cannot change, so the smaller of the two is used: a
-			// partner cannot hide a full repository by reporting a larger
-			// quota (health.go warns when they differ).
-			quotaObservation(alert.QuotaMyData, r.ID, r.UsedBytes, agreedQuota(r.QuotaBytes, p.QuotaReceivedBytes),
-				cfg.QuotaPercent, isActive(p, alert.QuotaMyData, r.ID),
-				"Your data on %s's box uses %d%% of its quota (%s of %s).", name),
-			lostObservation(alert.NotInitializedMyData, r.ID, wasInit, r.Initialized,
-				fmt.Sprintf("Your repository on %s's box is no longer initialised (its config file is gone): the backup there may be lost.", name)),
-		)
-		break // ids are unique (control.Client.Status checks)
+		if id == defaultRepo {
+			snap := snapshotObservation(cfg, p, id, r.Initialized, r.LastSnapshotAt, now)
+			if len(mine) > 0 && !wasInit && !r.Initialized {
+				// A household that uses only sets never initialises
+				// "default": no alert for it (contracts §19.7).
+				snap = alert.Observation{Key: snap.Key, Reading: alert.Off}
+			}
+			obs = append(obs, snap,
+				lostObservation(alert.NotInitializedMyData, id, wasInit, r.Initialized,
+					fmt.Sprintf("Your repository on %s's box is no longer initialised (its config file is gone): the backup there may be lost.", name)))
+			continue
+		}
+		b, _ := st.BackupSet(id)
+		obs = append(obs, setSnapshotObservation(cfg, p, b, r.LastSnapshotAt, now),
+			lostObservation(alert.NotInitializedMyData, id, wasInit, r.Initialized,
+				fmt.Sprintf("Your backup set %q is no longer initialised on %s's box (its config file is gone): the copy there may be lost.", b.Label, name)))
 	}
 	return obs, seen
+}
+
+// destinationSince returns when set b started going to pairing p: the
+// destination's added_at, or with all_friends the later of
+// all_friends_since and the pairing's creation.
+func destinationSince(b *state.BackupSet, p state.Pairing) time.Time {
+	if b.AllFriends {
+		return latest(b.AllFriendsSince, p.CreatedAt)
+	}
+	for _, dst := range b.Destinations {
+		if dst.PairingID == p.ID {
+			return dst.AddedAt
+		}
+	}
+	return time.Time{}
 }
 
 // unreachableObservation: the partner has not been connected for
@@ -434,14 +564,54 @@ func disabled(cfg state.AlertSettings, condition string) bool {
 	return false
 }
 
-// snapshotObservation: our newest snapshot on the partner's box (or, with
-// none, the first connection) is older than the threshold.
+// snapshotObservation: our newest snapshot in the default repository on
+// the partner's box (or, with none, the first connection) is older than
+// the threshold.
 func snapshotObservation(cfg state.AlertSettings, p state.Pairing, repo string, initialized bool, last *time.Time, now time.Time) alert.Observation {
+	name := p.PartnerDisplayName
+	return snapshotAge(cfg, p, repo, last, p.FirstConnectedAt, now,
+		func(age time.Duration, at time.Time) string {
+			return fmt.Sprintf("Your last backup on %s's box is %s old (%s).", name, humanDuration(age), at.UTC().Format("2006-01-02 15:04 MST"))
+		},
+		func(age time.Duration) string {
+			if initialized {
+				return fmt.Sprintf("No backup of yours has reached %s's box yet (paired %s ago).", name, humanDuration(age))
+			}
+			return fmt.Sprintf("Your repository on %s's box has not been set up yet (paired %s ago).", name, humanDuration(age))
+		})
+}
+
+// setSnapshotObservation: set b's newest snapshot on the partner's box is
+// older than the threshold or, with none, the set has gone there for
+// longer than the threshold: counted from the later of when the partner
+// became a destination and the pairing's first connection (contracts
+// §19.7). The message names the set's label: it goes only to the user's
+// own alert destinations, never to a friend.
+func setSnapshotObservation(cfg state.AlertSettings, p state.Pairing, b *state.BackupSet, last *time.Time, now time.Time) alert.Observation {
+	name := p.PartnerDisplayName
+	since := time.Time{}
+	if !p.FirstConnectedAt.IsZero() {
+		since = latest(destinationSince(b, p), p.FirstConnectedAt)
+	}
+	return snapshotAge(cfg, p, b.ID, last, since, now,
+		func(age time.Duration, at time.Time) string {
+			return fmt.Sprintf("The last snapshot of your backup set %q on %s's box is %s old (%s).",
+				b.Label, name, humanDuration(age), at.UTC().Format("2006-01-02 15:04 MST"))
+		},
+		func(age time.Duration) string {
+			return fmt.Sprintf("Your backup set %q has no snapshot on %s's box for %s.", b.Label, name, humanDuration(age))
+		})
+}
+
+// snapshotAge is the common part of the snapshot_old observations: the
+// newest snapshot last (or, with none, since: the start of the wait) is
+// at least the threshold old. A zero since without a snapshot is unknown.
+func snapshotAge(cfg state.AlertSettings, p state.Pairing, repo string, last *time.Time, since, now time.Time,
+	oldMsg func(age time.Duration, at time.Time) string, noneMsg func(age time.Duration) string) alert.Observation {
 	o := alert.Observation{Key: alert.Key{Condition: alert.SnapshotOld, Repository: repo}, Reading: alert.Off}
 	if cfg.SnapshotMaxAge <= 0 || p.QuotaReceivedBytes == 0 {
 		return o // off, or the partner stores nothing for us
 	}
-	name := p.PartnerDisplayName
 	if last != nil && !last.IsZero() {
 		if last.Sub(now) > maxClockSkew {
 			// A time in the future is not believed: a wrong clock on one
@@ -452,22 +622,16 @@ func snapshotObservation(cfg state.AlertSettings, p state.Pairing, repo string, 
 			return o
 		}
 		if age := now.Sub(*last); age >= cfg.SnapshotMaxAge {
-			o.Reading = alert.On
-			o.Message = fmt.Sprintf("Your last backup on %s's box is %s old (%s).", name, humanDuration(age), last.UTC().Format("2006-01-02 15:04 MST"))
+			o.Reading, o.Message = alert.On, oldMsg(age, *last)
 		}
 		return o
 	}
-	if p.FirstConnectedAt.IsZero() {
+	if since.IsZero() {
 		o.Reading = alert.Unknown
 		return o
 	}
-	if age := now.Sub(p.FirstConnectedAt); age >= cfg.SnapshotMaxAge {
-		o.Reading = alert.On
-		if initialized {
-			o.Message = fmt.Sprintf("No backup of yours has reached %s's box yet (paired %s ago).", name, humanDuration(age))
-		} else {
-			o.Message = fmt.Sprintf("Your repository on %s's box has not been set up yet (paired %s ago).", name, humanDuration(age))
-		}
+	if age := now.Sub(since); age >= cfg.SnapshotMaxAge {
+		o.Reading, o.Message = alert.On, noneMsg(age)
 	}
 	return o
 }

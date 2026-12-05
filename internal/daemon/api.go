@@ -90,6 +90,16 @@ func (d *Daemon) apiHandler() http.Handler {
 	handle("GET /v1/events", d.handleEvents)
 	handle("GET /v1/alerts", d.handleAlerts)
 	handle("POST /v1/alerts/test", d.handleTestAlert)
+	handle("GET /v1/sets", d.handleListSets)
+	handle("POST /v1/sets", d.handleCreateSet)
+	handle("GET /v1/sets/{ref}", d.handleGetSet)
+	handle("PUT /v1/sets/{ref}", d.handleUpdateSet)
+	handle("DELETE /v1/sets/{ref}", d.handleDeleteSet)
+	handle("GET /v1/recovery", d.handleRecovery)
+	handle("POST /v1/recovery/init", d.handleRecoveryInit)
+	handle("POST /v1/recovery/sheet", d.handleRecoverySheet)
+	handle("POST /v1/recovery/challenge", d.handleRecoveryChallenge)
+	handle("POST /v1/recovery/confirm", d.handleRecoveryConfirm)
 	// Everything else: an unknown path, or a CLI of another version.
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, localapi.ErrorBody{
@@ -169,6 +179,8 @@ func (d *Daemon) handleStatus(_ http.ResponseWriter, r *http.Request) (any, erro
 	for _, pi := range st.PendingInvites {
 		s.PendingInvites = append(s.PendingInvites, pendingInfo(pi))
 	}
+	s.Sets = d.setsOf(st)
+	s.Recovery = recoveryStatus(st)
 	return s, nil
 }
 

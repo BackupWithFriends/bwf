@@ -14,7 +14,18 @@ func TestRepoStatus(t *testing.T) {
 	s, dir := newService(t)
 	r := mustAdd(t, s, idA, addrA, Policy{AppendOnly: true, QuotaBytes: 1 << 20})
 
-	st := r.Status()
+	// defaultStatus is the default repository's entry; with no sets it is
+	// the only one, and its counts are the area's.
+	defaultStatus := func() Status {
+		t.Helper()
+		as := r.Status()
+		if len(as.Repositories) != 1 || as.Repositories[0].ID != DefaultRepoID ||
+			as.UsedBytes != as.Repositories[0].UsedBytes || as.Files != as.Repositories[0].Files {
+			t.Fatalf("area status %+v", as)
+		}
+		return as.Repositories[0]
+	}
+	st := defaultStatus()
 	if st.Initialized || !st.LastSnapshotAt.IsZero() || st.UsedBytes != 0 || st.Files != 0 ||
 		st.QuotaBytes != 1<<20 || st.MaxFiles != MaxFiles(1<<20) || !st.AppendOnly {
 		t.Fatalf("empty repository: %+v", st)
@@ -44,7 +55,7 @@ func TestRepoStatus(t *testing.T) {
 	// cache explicitly by making the directory look changed.
 	touchDir(t, filepath.Join(dir, idA, "snapshots"))
 
-	st = r.Status()
+	st = defaultStatus()
 	if !st.Initialized || !st.LastSnapshotAt.Equal(t1) || st.Files != 2 || st.UsedBytes != 2*AllocUnit {
 		t.Fatalf("after config and one snapshot: %+v (want last snapshot %v)", st, t1)
 	}
@@ -54,7 +65,7 @@ func TestRepoStatus(t *testing.T) {
 	if w := do(t, s, addrA, "POST", "/snapshots/"+name2, snap2, 0); w.Code != 200 {
 		t.Fatalf("snapshot 2: %d", w.Code)
 	}
-	st = r.Status()
+	st = defaultStatus()
 	if !st.LastSnapshotAt.After(t1) || time.Since(st.LastSnapshotAt) > time.Minute {
 		t.Fatalf("second snapshot not seen: %v", st.LastSnapshotAt)
 	}
@@ -64,7 +75,7 @@ func TestRepoStatus(t *testing.T) {
 	if err := os.Remove(filepath.Join(dir, idA, "config")); err != nil {
 		t.Fatal(err)
 	}
-	if r.Status().Initialized {
+	if defaultStatus().Initialized {
 		t.Fatal("still initialised without a config")
 	}
 }
