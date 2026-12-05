@@ -5412,15 +5412,25 @@ lift append-only. S3 will extend `control.RepoStatus`, the v3 schema
   `TestV1StateFileMigrates` to v3, the quota-alert rewrite, round trip
   with the household key on disk but not in a printed `State`, every
   `Validate` rule (table), `RemovePairing` strips destinations, the cap
-  with `all_friends`.
+  with `all_friends` (also with no pairing: 15 accepted, 16 refused);
+  `TestMigrationBackupKept` (a damaged existing backup is kept and the
+  new copy goes to `.bak.1`; a rollback migrates again, keeps the
+  identical backup and warns).
 - `internal/storage`: routing (`/sets/<id>/...` served from its
   directory; invalid ids, `/sets`, `/sets/` and path tricks → 404 with
   the disk untouched); creation only by `?create=true` or `POST /config`
   (a data upload, `HEAD`/`GET /config` to a missing set create nothing);
-  the 16th set → 403 and nothing created; sets registered from disk at
-  `Add`; **`TestSetsShareQuota`**: two sets and `default` filling one
-  quota, concurrent uploads near it get only 200 or 507, the total never
-  exceeds the quota; per-repository and total counts after uploads,
+  the 16th set → 403 and nothing created; `TestRefusedSetCreateLeavesNothing`
+  (411, 413, a body cut short, 507 on a full quota and quota 0: no
+  directory, no slot; more refusals than the cap, then 15 sets still
+  fit); `TestEmptySetRemovedAtStart` (a set with no file is removed at
+  `Add`, `RemoveDirIfEmpty` removes an area of empty directories and
+  keeps one with files); sets registered from disk at `Add`;
+  **`TestSetsShareQuota`**: two sets and `default` filling one quota,
+  concurrent uploads near it get only 200 or 507, the total never
+  exceeds the quota, the refused new set is not created;
+  `TestSetsShareFileAllowance`: the file allowance is the area's;
+  per-repository and total counts after uploads,
   deletes of locks, rescans and rescans racing uploads; append-only in
   sets (403 on deletes, locks allowed); the 32-connection limit shared;
   `Status()` lists default first and quotas equal in every entry; two
@@ -5430,10 +5440,14 @@ lift append-only. S3 will extend `control.RepoStatus`, the v3 schema
   an M5-style answer; 16 entries accepted, 17 refused (unchanged).
 - `internal/daemon`: sets CRUD and validation through the local API (each
   error case and code, unknown keys refused, refs, destinations by alias
-  and name, the per-friend cap, `all_friends` rules, source checks
-  including the data directory and symlinks into it); first set creates
-  the key (one event, key never in any answer but the sheet); sheet,
-  challenge and confirm (wrong positions, 5 attempts, expiry, restart);
+  and name, the per-friend cap (a friend's report counts for a named
+  destination, not for `all_friends`), `all_friends` rules (the 16th
+  `all_friends` set with no partner is 409), source checks including the
+  data directory and symlinks into it); first set creates the key (one
+  event, key never in any answer but the sheet); sheet, challenge and
+  confirm (wrong positions, 5 attempts, expiry, restart; the failure
+  events' text exactly; the key created by `recovery init` in no log
+  line);
   the recovery warning; status aggregation with sets both ways (labels on
   my_data, `missing`, `orphan`, set `repo_url`, totals not multiplied,
   no false `quota_mismatch`); alerts: pairing-wide quota on the sum of two
@@ -5445,13 +5459,18 @@ lift append-only. S3 will extend `control.RepoStatus`, the v3 schema
   `max_sets`.
 - `cmd/bwf`: `set create/list/show/edit/delete` output and `--json`;
   `recovery init/show/confirm` (words only from stdin, never echoed back
-  on failure).
+  on failure, compared as whole words); `TestCLIImports` (the binary
+  links no internal package but `localapi` and `version`).
 - End-to-end (`test/e2e/sets_*`, real restic 0.18.0): restic `init`,
   `backup` and `restore` to `/sets/<id>/` through the forwarder with two
   sets and `default` side by side; the storing box's status lists all
   three with the right sizes; quota shared across them; isolation probes
   aimed at another partner's `sets/` (as §17.6); `TestSetLabelPrivacy`
-  (§19.8); an M5 state file upgraded in place keeps the pairing working.
+  (§19.8); an M5 state file upgraded in place keeps the pairing working;
+  `TestHouseholdKeyNeverLeaks` covers a key made by `bwf recovery init`
+  and a failed confirmation. Each e2e test process binds its forwarders
+  in its own random `127.<a>.<b>.0/24`, so two runs on one host cannot
+  reach each other's boxes.
 
 ### 19.16 Test vectors
 
@@ -5524,7 +5543,10 @@ Additions and choices made here:
    words that do not match are reported, not fatal, when the final check
    words match.
 7. Cap 15 sets per friend plus `default` = `control.MaxRepositories`
-   (§19.5.3); 64 sets per box.
+   (§19.5.3); 64 sets per box. A friend's last report counts toward the
+   cap only for a friend named in `destinations`, not for an
+   `all_friends` set, so one full friend does not block a household-wide
+   choice (§19.5.3). **For the owner.**
 8. Unknown keys in set requests are refused (§19.4.1).
 9. A known repository missing from a report reads as the worst case
    (§19.7).
@@ -5545,6 +5567,11 @@ Additions and choices made here:
     owner's mirror finds and re-uploads missing files instead.
 16. Recovery onto a new box needs M7's replace device (§19.12). **For the
     owner.**
+17. A refused creating request creates no set, a set needs 4 KiB of free
+    quota to be created, and empty set directories are removed at start
+    (§19.5.2).
+18. The state migration backup is written atomically and never replaced;
+    rolling back to M5 loses the household key and sets (§9.4, §19.3.3).
 
 S1 changes no item of plan §15 and no other "decided" item beyond what
 product-model §11 approved. S2 as written here does not either; the one

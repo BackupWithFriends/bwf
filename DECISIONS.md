@@ -50,6 +50,8 @@ The owner approved the direction in `docs/design/product-model.md` (§11 there):
 
   The wireguard-go, gVisor and golang.org/x pins did not move. `bwfd` and the other commands still build with `CGO_ENABLED=0` for linux/amd64, linux/arm64, darwin/arm64 and windows/amd64. The modules only rest-server's root package needs are not in `go.sum` or the binary.
 
+- **restic (runtime, from M5b slice 2):** box-run backup sets run the restic binary (provisional minimum 0.16.0, tested with 0.18.0); it is never imported as a Go module. bwfd finds it by `--restic`, then `BWF_RESTIC`, then `PATH` (contracts §19.9). Storage for friends and bring-your-own restic do not need it.
+
 ## Test environment
 
 - Rootless network simulation works on the dev host: `unshare -rnm` allows veth pairs, nftables NAT rules and nested `ip netns`. The M3 netsim suite will use this, so it does not need real root.
@@ -326,7 +328,7 @@ No liveness flapping: in the full VM matrix "did not answer the liveness checks"
 - Commits: the daemon's liveness, status aggregation and alerts share `manager.go`, `daemon.go`, `api.go` and `timing.go`, so they are one commit rather than three. Each commit was built, vetted and unit-tested with `-race` in a separate worktree; the e2e, netsim and VM lab runs are on the final tree.
 - The forwarder still splices an already open connection after the tunnel is declared down; restic's own timeouts handle it (as in M4).
 
-### M5b slice 1 — backup sets, household key, multi-set storage
+### M5b slice 1 — sets, household key, multi-set storage
 
 Engineering contract: `docs/dev/contracts.md` §19 (S1 items). Slice 1 defines backup sets and stores them on friends' boxes; it runs no restic (the runner, mirror, scrub and restore are slice 2), so it is not released alone (§19.7).
 
@@ -350,16 +352,49 @@ Owner-approved reversals (product-model §11.1): plan §2 "No backup engine" and
 14. **Until S3 a friend holds at most 15 set ids per partner over the pairing's life** (deleted sets keep their slots: delete removes the definition only, never data). **For the owner.**
 15. **Set labels are local.** They appear in this box's answers, logs, events and alert messages (the user's own), never on the wire to a friend: the storing box knows a set only by its id, and names a partner's set by the first 8 hex digits of the id.
 16. **Alerts of repositories that stop being known** (set deleted, destination removed, `all_friends` off, set directory gone) clear once in the same evaluation, with a message that says why, and their `initialized_seen` entries are removed in the same state write, so durable state stays bounded by this box.
+17. **A refused creating request creates no set** (§19.5.2): the cap, the config's length, the quota reservation and the whole body are checked before the set's directory is made; restic init needs 4 KiB of free quota (so a partner with no room makes no uncharged directories; at most 16 × 262 directories per area otherwise). A set directory with no file is removed at start, giving its slot back.
+18. **Runtime dependency for slice 2: restic**, run as an external binary, never imported (no Go module is added). bwfd will find it by `--restic`, then `BWF_RESTIC`, then `PATH`; provisional minimum 0.16.0, only 0.18.0 tested; the password goes to restic on standard input, never argv, environment or a file (§19.9). Without restic, storage for friends and bring-your-own restic keep working; only box-run sets stop. S1 runs no restic itself; the tests use `BWF_RESTIC` (`.cache/restic/restic`, 0.18.0).
+
+#### Review findings (round 2)
+
+A review of slice 1 (code, mutation testing, real restic 0.18.0) made 14 findings. All were real; none needed an ask-before-change item.
+
+- **Fixed: a refused first request took a set slot** (`storage/repo.go`). A 411, 413, 400 or 507 on a set's first `POST /config`, or an init with no quota, still made `sets/<id>/` and registered the set, using one of the 15 slots for the pairing's life; a partner with quota 0 could make 15 × 262 uncharged directories. Item 17 above. Tests: `TestRefusedSetCreateLeavesNothing`, `TestEmptySetRemovedAtStart`, and `TestSetsShareQuota` now checks that the refused set does not exist.
+- **Fixed: one full friend blocked every `all_friends` set** (`daemon/sets.go`). The friend's last report (15 ids, deleted or made up) made every new `all_friends` set 409 though the other friends had room. Item 7 above. **For the owner.**
+- **Fixed: a confirmed sheet could be refused for one miscopied check word** (`household/sheet.go`). Item 6 above; the final-pair message names words 41 and 42.
+- **Fixed: `cmd/bwf` imported `internal/household`** against the §19 import rule; the CLI computes the row and place itself, and `TestCLIImports` pins the binary's internal imports to `localapi` and `version`.
+- **Fixed (pre-existing since M2): the migration backup was not atomic** and a truncated one was accepted as the only copy. Item 12 above; `TestMigrationBackupKept`.
+- **Fixed: rollback to M5 was unspecified** and silently dropped the household key. Item 12 above (warning, contract paragraph, S2 rule).
+- **Fixed: S2 contract §19.10 would have raised false `local_corrupt` alerts** for restic's own `<64 hex>-tmp-<n>` files during a backup; the mirror now lists only 64-hex object names and `config`.
+- **Fixed: e2e runs on one host reached each other's boxes** (the earlier M4 "config file already exists" and 503 flakes): forwarder ports are fixed from 8431, so fixed `127.0.0.<n>` binds collided. Each e2e process now binds in its own random `127.<a>.<b>.0/24`.
+- **Fixed: a flaky CLI test** (1 run in 60): it looked for typed words as substrings and the prompt contains "letter", a list word. It compares whole words now.
+- **Tests added for surviving mutants:** logging the key at `recovery init` (`TestRecoveryFlow` captures logs; the e2e leak test adds a box whose key comes from `bwf recovery init`), typed words or positions in the failed-confirmation event (exact text checked before the restart), the `all_friends` cap alone (`TestValidateSets` with no pairing, `TestAllFriendsCap`), and the file allowance per area (`TestSetsShareFileAllowance`). Each new test was checked against its mutant.
+- **Documented: uncharged directories** (16 × 262 per area, ledger comment and §19.5.4).
 
 #### Test approach
 
 - Unit: the §19.16 vectors (sheet words, check words, set passwords), sheet round trip and single-substitution detection, prefixes, error positions, redaction of `household.Key`; state validation (table), the v2→v3 migration from a real M5 file, the quota-alert rewrite, `RemovePairing`, the caps with `all_friends`; storage routing and set-id validation with traversal attempts (404, disk untouched), creation only by `init` or `POST /config`, the 16th set 403, sets registered from disk, one quota shared by default and sets under concurrent uploads, per-repository accounting, append-only, isolation; control `total`/`max_sets` and `Totals()` for an M5 partner.
 - Daemon: sets CRUD and every validation error through the local API, refs, the per-friend cap with a report holding deleted sets, the recovery flow (sheet, challenge, wrong positions, 5 attempts, expiry, restart, warning), the key in no answer but the sheet; status aggregation with sets both ways (labels, missing, orphan, set URLs, totals not multiplied, no false `quota_mismatch`, `sets_unsupported`); alerts over sets (pairing-wide quota, `snapshot_old` from `added_at`, the `default` suppression, missing reads as worst case, gone ids cleared once with `initialized_seen` pruned, junk report ids ignored); `TestSetLabelPrivacy` with `Config.TunnelConnHook` recording every byte box A writes on tunnel connections, plus B's files, logs and API answers.
 - CLI: set flags to requests, `set create/list/show/edit/delete`, `recovery init/show/confirm` against a real `bwfd` (words from standard input only, never echoed).
-- End to end (`test/e2e/sets_*`, `household_*`, real restic 0.18.0): written separately against the contract.
+- End to end (`test/e2e/sets_*`, `household_*`, real restic 0.18.0): written separately against the contract. Each e2e process binds its forwarders in its own loopback /24, so concurrent runs on one host do not interfere.
+- Mutation checks: each fix of the round-2 review was checked by applying the bug (or the surviving mutant) in a throwaway worktree and watching the new test fail.
+- Commits: the round-1 tree was committed by package in dependency order; `storage` and `daemon` share one commit because `storage.Repo.Status` changed shape. Each commit was built, vetted and unit-tested in a separate worktree; the e2e, netsim and `-count=2` runs are on the final tree.
 
 #### Known gaps
 
 - Nothing is copied to friends yet (slice 2): every set with friends shows as "not there yet" and raises `snapshot_old` after the threshold.
 - `bwf recovery confirm` reads the words from standard input but cannot turn off terminal echo without a new module; typed words are visible on the user's own terminal while typing, and never printed by bwf.
-- The per-friend cap before a friend's first report counts only the sets defined here; the friend's 403 is the final word.
+- The per-friend cap before a friend's first report, and for `all_friends` sets always, counts only the sets defined here; the friend's 403 is the final word, and nothing shows it until slice 2's mirror (`set_limit`).
+- A set whose init succeeded but whose config upload then failed keeps its slot until the storing box restarts (empty set directories are removed at start only).
+- A wrong key word that matches the final check words (1 in 65536) is accepted by `ParseSheet`; restic then refuses the derived password. Slice 2's import must report that clearly.
+- The atomicity of the migration backup under a crash is argued, not tested (no crash injection in the state tests).
+
+#### Items for the owner to confirm
+
+- The `sets/<set_id>/` layout instead of product-model §6's `<pairing_id>/<set_id>/` (item 1).
+- No `snapshot_old` alert or `not_initialized` warning for `default` when a friend receives sets and `default` was never used (item 3).
+- Until slice 3, a friend holds at most 15 set ids per partner over the pairing's life (item 14), and an `all_friends` set is not refused because one friend is full (item 7).
+- Set labels for recovery in an encrypted restic snapshot tag rather than a separate file (item 10).
+- Scrub reports corruption only; self-healing quarantine needs approval because it changes plan §15.5 (contracts §19.17 item 15).
+- Recovery onto a new box depends on M7's "replace device" (contracts §19.12).
+- Provisional values: retention 7/4/12/3, the daily slot 01:00–04:59 with 30 min jitter, restic 0.16.0 as the minimum, the scrub rate and interval.
