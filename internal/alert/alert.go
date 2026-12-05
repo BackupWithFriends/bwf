@@ -43,6 +43,13 @@ const (
 	// found damaged files in ours (from its status report).
 	ScrubCorruptTheirData = "scrub_corrupt_their_data"
 	ScrubCorruptMyData    = "scrub_corrupt_my_data"
+	// SourceMissing: a source of a backup set did not exist at its last
+	// backup (an unmounted disk, a renamed folder); restic skipped it.
+	// Per set; no partner.
+	SourceMissing = "source_missing"
+	// CheckFailed: restic check (or its read check) of a set's local
+	// repository found a problem. Per set; no partner.
+	CheckFailed = "check_failed"
 )
 
 // Notification states and events.

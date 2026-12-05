@@ -28,8 +28,10 @@ type SetRun struct {
 	// LastError is restic's own message for the last failed run, or why
 	// restic cannot run at all; never a password.
 	LastError string `json:"last_error,omitempty"`
-	// Warning is set after a run that succeeded with restic exit code 3:
-	// some source files could not be read and are not in the snapshot.
+	// Warning is set after a backup that succeeded but left something
+	// out: restic exit code 3 (some source files could not be read) or a
+	// source that does not exist (restic skips it and exits 0). Kept
+	// until the next successful backup without one.
 	Warning   string `json:"warning,omitempty"`
 	Snapshots int    `json:"snapshots"`
 	SizeBytes uint64 `json:"size_bytes"` // the local repository on disk
@@ -42,6 +44,14 @@ type SetRun struct {
 	// LocalCorrupt is how many local files the last mirror round found
 	// damaged (not sent to friends; run restic check).
 	LocalCorrupt int `json:"local_corrupt,omitempty"`
+	// CheckError and ReadCheckError are restic's message from the last
+	// failed restic check and check --read-data-subset; cleared by the
+	// next clean run of the same check.
+	CheckError     string `json:"check_error,omitempty"`
+	ReadCheckError string `json:"read_check_error,omitempty"`
+	// PrunePostponedAt is when the retention was first postponed because
+	// a copy to a friend held the set (zero once it ran).
+	PrunePostponedAt time.Time `json:"prune_postponed_at,omitzero"`
 }
 
 // Mirror states of one destination (MirrorState.State).
@@ -53,6 +63,11 @@ const (
 	MirrorQuotaFull   = "quota_full"  // the friend's box is full (507)
 	MirrorSetLimit    = "set_limit"   // the friend refuses more sets from this box (403)
 	MirrorUnsupported = "unsupported" // the friend's bwf cannot store backup sets
+	// MirrorDamaged: the round ended, but the friend holds files of this
+	// set that are damaged (another size than here, or content that does
+	// not match the name when spot-checked); they cannot be replaced until
+	// deletion is supported.
+	MirrorDamaged = "damaged"
 )
 
 // MirrorState is a set's copy on one friend (contracts §19.10), in
@@ -72,6 +87,9 @@ type MirrorState struct {
 	// RepairedFiles counts files the friend had lost and a round sent
 	// again, since bwfd started.
 	RepairedFiles int `json:"repaired_files"`
+	// RemoteDamaged counts files of the set the friend holds damaged, as
+	// the last round found (state "damaged").
+	RemoteDamaged int `json:"remote_damaged,omitempty"`
 	// RemoteUsedBytes is what the copy uses on the friend's box, from its
 	// last status report (0 before one).
 	RemoteUsedBytes uint64    `json:"remote_used_bytes"`
@@ -99,6 +117,20 @@ const (
 	// WarnScrubCorrupt: scrub found damaged files in a repository (my_data:
 	// the friend reports it; their_data: this box found it).
 	WarnScrubCorrupt = "scrub_corrupt"
+	// WarnBackupPartial: the last successful backup left source files
+	// out (restic could not read them).
+	WarnBackupPartial = "backup_partial"
+	// WarnSourceMissing: a source of the set did not exist at the last
+	// backup; restic skipped it.
+	WarnSourceMissing = "source_missing"
+	// WarnCheckFailed: the last restic check (or read check) of the
+	// set's local repository found a problem.
+	WarnCheckFailed = "check_failed"
+	// WarnRetentionPostponed: the retention has been postponed for more
+	// than a day because copies to friends held the set.
+	WarnRetentionPostponed = "retention_postponed"
+	// WarnMirrorDamaged: a friend holds damaged files of the set's copy.
+	WarnMirrorDamaged = "mirror_damaged"
 )
 
 // ResticStatus says whether this box can run restic (Status.Restic).
@@ -122,6 +154,10 @@ type ScrubStatus struct {
 type SnapshotList struct {
 	From      string         `json:"from"` // "local" or the partner's name
 	Snapshots []SnapshotInfo `json:"snapshots"`
+	// Warnings: snapshot files restic could not load and left out, and,
+	// for a friend's copy, the newest snapshot this box sent there when
+	// it is missing from the list. Never null.
+	Warnings []string `json:"warnings"`
 }
 
 // SnapshotInfo is one snapshot of a set (from restic snapshots --json).
@@ -163,6 +199,10 @@ type RestoreJob struct {
 	Error     string    `json:"error,omitempty"`
 	Files     int64     `json:"files"`
 	Bytes     int64     `json:"bytes"`
+	// Warnings of a restore that succeeded: what restic left out or could
+	// not write, and, from a friend, a newest snapshot there that is older
+	// than the one this box sent.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // RecoveryImportRequest is the body of POST /v1/recovery/import.
@@ -231,6 +271,14 @@ func (c *Client) Restore(ctx context.Context, ref string, req RestoreRequest) (R
 func (c *Client) RestoreStatus(ctx context.Context, id string) (RestoreJob, error) {
 	var out RestoreJob
 	err := c.do(ctx, http.MethodGet, "/v1/restores/"+url.PathEscape(id), nil, &out)
+	return out, err
+}
+
+// CancelRestore stops a running restore job (POST
+// /v1/restores/{id}/cancel); the files restored so far stay in the target.
+func (c *Client) CancelRestore(ctx context.Context, id string) (RestoreJob, error) {
+	var out RestoreJob
+	err := c.do(ctx, http.MethodPost, "/v1/restores/"+url.PathEscape(id)+"/cancel", struct{}{}, &out)
 	return out, err
 }
 
