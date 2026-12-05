@@ -202,3 +202,43 @@ func (f *fakeAPI) setConfirmed(v bool) {
 	defer f.mu.Unlock()
 	f.status.Recovery.Confirmed = v
 }
+
+// The wizard cannot be finished before the sheet is confirmed (product
+// model §4): not by the finish form reached by URL, nor by an invite or
+// an accept from step 4.
+func TestWizardSheetStepMandatory(t *testing.T) {
+	e := newEnv(t, envOpts{noAdmin: true, empty: true})
+	b := e.browser()
+	p := b.Get("/setup")
+	p = b.Submit(p, "setup-form", url.Values{"token": {e.setupToken()}, "password": {testPassword}, "password2": {testPassword}})
+	p = b.Submit(p, "name-form", url.Values{"display_name": {"Kitchen"}})
+	p = b.Submit(p, "folders-form", url.Values{"sources": {"/home/me"}, "label": {"Home"}})
+	if !strings.HasSuffix(p.URL, "/welcome/sheet") {
+		t.Fatalf("after folders: %s", p.URL)
+	}
+	// Step 4 by URL leads back to the sheet.
+	if p := b.Get("/welcome/friend"); !strings.HasSuffix(p.URL, "/welcome/sheet") {
+		t.Errorf("GET /welcome/friend before the sheet: %d at %s", p.Status, p.URL)
+	}
+	csrf := csrfOf(t, p, "logout-form")
+	resp := e.raw(b, "POST", "/welcome/finish", url.Values{"csrf": {csrf}}, nil)
+	if resp.StatusCode != http.StatusConflict || !e.admin.Admin().WizardDoneAt.IsZero() {
+		t.Errorf("finish before the sheet: %d, done %v", resp.StatusCode, e.admin.Admin().WizardDoneAt)
+	}
+	for _, form := range []url.Values{
+		{"csrf": {csrf}, "wizard": {"1"}, "quota": {"1G"}},
+		{"csrf": {csrf}, "wizard": {"1"}, "quota": {"1G"}, "invite": {"bwf1-x"}},
+	} {
+		path := "/invite"
+		if form.Has("invite") {
+			path = "/accept"
+		}
+		e.raw(b, "POST", path, form, nil)
+		if !e.admin.Admin().WizardDoneAt.IsZero() {
+			t.Errorf("POST %s with wizard=1 before the sheet finished the wizard", path)
+		}
+	}
+	if p := b.Get("/"); !strings.HasSuffix(p.URL, "/welcome/sheet") {
+		t.Errorf("/ after the attempts: %s", p.URL)
+	}
+}

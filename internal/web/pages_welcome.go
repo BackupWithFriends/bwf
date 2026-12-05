@@ -173,6 +173,11 @@ func (s *Server) welcomeFriendPage(w http.ResponseWriter, r *http.Request, c *re
 		s.apiError(w, r, c, err, "/welcome")
 		return
 	}
+	// Step 4 only after the earlier steps: the sheet step is mandatory.
+	if ws := s.wizard(st); !ws.Complete && ws.next() != stepFriend {
+		s.redirect(w, r, ws.next())
+		return
+	}
 	p := s.newPage(c, "Invite a friend", "")
 	s.withStatus(p, st)
 	p.SetupUnfinished = false
@@ -189,7 +194,7 @@ func (s *Server) welcomeFinishPost(w http.ResponseWriter, r *http.Request, c *re
 		return
 	}
 	ws := s.wizard(st)
-	if !ws.Named || !ws.Folders || !ws.Sheet {
+	if !ws.ready() {
 		s.renderErrorBack(w, c.sess, http.StatusConflict,
 			"Finish the earlier setup steps first: name the box, choose folders, and save and confirm the recovery sheet.", ws.next())
 		return
@@ -199,6 +204,18 @@ func (s *Server) welcomeFinishPost(w http.ResponseWriter, r *http.Request, c *re
 		return
 	}
 	s.redirect(w, r, "/")
+}
+
+// finishWizardIfReady marks the wizard done after an invite or accept
+// made from step 4, only when the earlier steps are done (an invite made
+// by posting to /invite directly must not skip the sheet).
+func (s *Server) finishWizardIfReady(r *http.Request) {
+	ctx, cancel := apiCtx(r, apiDefault)
+	defer cancel()
+	st, err := s.api.Status(ctx)
+	if err == nil && s.wizard(st).ready() {
+		_ = s.markWizard(true)
+	}
 }
 
 // apiError renders a local API failure as the error page, with a link

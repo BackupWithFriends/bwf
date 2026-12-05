@@ -98,6 +98,10 @@ func (s *Server) wizard(st localapi.Status) wizardState {
 	return w
 }
 
+// ready reports whether steps 1 to 3 are done, so that the wizard may be
+// finished.
+func (w wizardState) ready() bool { return w.Named && w.Folders && w.Sheet }
+
 // next is the page of the first step not done, or "/" when complete.
 func (w wizardState) next() string {
 	switch {

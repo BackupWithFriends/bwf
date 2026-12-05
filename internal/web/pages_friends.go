@@ -124,7 +124,7 @@ func (s *Server) invitePost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 		return
 	}
 	if wizard {
-		_ = s.markWizard(true)
+		s.finishWizardIfReady(r)
 	}
 	p := s.newPage(c, "Invite created", "friends")
 	p.Script = true
@@ -212,7 +212,7 @@ func (s *Server) acceptPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 		return
 	}
 	if wizard {
-		_ = s.markWizard(true)
+		s.finishWizardIfReady(r)
 	}
 	s.flash(c, "Paired with "+pt.Name+". Compare the verification phrase with your friend.")
 	s.redirect(w, r, "/friends/"+pt.ID)
