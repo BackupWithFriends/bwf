@@ -6,7 +6,6 @@ package e2e
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -24,7 +23,7 @@ func (w *world) startHookedBox(name string, n int, rec *recorder) *box {
 		c.Timing = &tm
 		hookTunnel(w.t, c, rec)
 	})
-	b.putSettings(map[string]any{"forwarder_bind": fmt.Sprintf("127.0.0.%d", n)})
+	b.putSettings(map[string]any{"forwarder_bind": loopbackAddr(n)})
 	b.setManualEndpoint()
 	return b
 }

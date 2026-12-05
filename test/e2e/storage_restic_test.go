@@ -22,7 +22,7 @@ func TestStorageResticRoundTrip(t *testing.T) {
 	b := w.startStorageBox("Bob's Pi", 3)
 	pAB, pBA := w.pair(a, b, 500_000_000, 500_000_000) // pAB: A's view of B
 
-	wantURL := regexp.MustCompile(`^rest:http://127\.0\.0\.[23]:84\d\d/$`)
+	wantURL := regexp.MustCompile(`^rest:http://(` + regexp.QuoteMeta(loopbackAddr(2)) + `|` + regexp.QuoteMeta(loopbackAddr(3)) + `):84\d\d/$`)
 	if !wantURL.MatchString(pAB.RepoURL) || !wantURL.MatchString(pBA.RepoURL) {
 		t.Fatalf("repository URLs %q, %q", pAB.RepoURL, pBA.RepoURL)
 	}

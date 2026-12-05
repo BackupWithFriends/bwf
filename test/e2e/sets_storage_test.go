@@ -49,7 +49,7 @@ func TestSetsRestic(t *testing.T) {
 	pm := a.rawPartner(b.name)
 	urlDefault := pAB.RepoURL
 	urlP, urlD := setRepoURL(pm, idP), setRepoURL(pm, idD)
-	wantURL := regexp.MustCompile(`^rest:http://127\.0\.0\.2:84\d\d/sets/[0-9a-f]{32}/$`)
+	wantURL := regexp.MustCompile(`^rest:http://` + regexp.QuoteMeta(loopbackAddr(2)) + `:84\d\d/sets/[0-9a-f]{32}/$`)
 	if !wantURL.MatchString(urlP) || !wantURL.MatchString(urlD) {
 		t.Fatalf("set URLs %q, %q", urlP, urlD)
 	}
@@ -211,7 +211,7 @@ func TestSetsDefaultUnchanged(t *testing.T) {
 	b := w.startStorageBox("Bob's Pi", 3)
 	w.pair(b, a, 500_000_000, 500_000_000)
 	before := a.partner(b.name).RepoURL
-	if !regexp.MustCompile(`^rest:http://127\.0\.0\.2:84\d\d/$`).MatchString(before) {
+	if !regexp.MustCompile(`^rest:http://` + regexp.QuoteMeta(loopbackAddr(2)) + `:84\d\d/$`).MatchString(before) {
 		t.Fatalf("repo_url %q is not the M4 form", before)
 	}
 	src := srcDir(t, 51)

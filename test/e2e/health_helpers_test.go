@@ -18,7 +18,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -55,7 +54,7 @@ func (w *world) startHealthBox(name string, n int) *box {
 		tm := fastHealthTiming(w.t)
 		c.Timing = &tm
 	})
-	bind := fmt.Sprintf("127.0.0.%d", n)
+	bind := loopbackAddr(n)
 	b.putSettings(map[string]any{"forwarder_bind": bind})
 	b.setManualEndpoint()
 	return b
