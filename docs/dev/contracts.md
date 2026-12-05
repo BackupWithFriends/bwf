@@ -5254,6 +5254,17 @@ while `tunnelUp`). No password is involved.
   indexes, then the snapshot, everything a listed snapshot needs is
   already on disk when the later listings run, even while a backup is
   adding files.
+- **Only object names are listed:** in `snapshots/`, `index/`, `keys/`
+  and `data/<2 hex>/`, a file counts only if its name matches
+  `^[0-9a-f]{64}$`, plus `config` at the root. Everything else is
+  ignored without a read, an error or an alert: above all restic's own
+  in-progress files, which restic 0.18's local backend writes as
+  `<64 hex>-tmp-<n>` in the same directories while a backup runs
+  (measured: 8 such files seen under `data/` during a 300 MB backup), and
+  stray files such as rest-server's `.rest-server-temp`. A listed file
+  that is gone when it is read (renamed or removed meanwhile) is skipped
+  for this round, not counted as corrupt. S2 test: a mirror round during
+  a local backup reports no `local_corrupt`.
 - **Remote listing:** `GET /sets/<id>/<type>/` with `Accept:
   application/vnd.x.restic.rest.v2` (names and sizes). `404`: the set is
   not there yet → `POST /sets/<id>/?create=true`.
@@ -5262,8 +5273,8 @@ while `tunnelUp`). No password is involved.
 - **Copy order:** `config` → `keys/` → `data/` → `index/` →
   `snapshots/`, only files missing remotely, so the mirror is a valid
   repository at every step. `locks/` is never copied.
-- **Hash first:** each file is read and its SHA-256 compared with its name
-  before it is sent (re-read for sending; the file is immutable). A
+- **Hash first:** each listed object file is read and its SHA-256
+  compared with its name before it is sent (re-read for sending; the file is immutable). A
   mismatch is local corruption: skipped, counted, an event and an alert
   (`local_corrupt`, per set), and `restic check` is suggested. The
   friend's rest-server checks the hash again on receipt.
