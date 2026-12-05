@@ -98,7 +98,8 @@ func (s *Server) welcomeFoldersPost(w http.ResponseWriter, r *http.Request, c *r
 	req := localapi.SetRequest{Label: &label, Sources: &sources, AllFriends: &all}
 	ctx, cancel := apiCtx(r, apiDefault)
 	defer cancel()
-	if _, err := s.api.CreateSet(ctx, req); err != nil {
+	set, err := s.api.CreateSet(ctx, req)
+	if err != nil {
 		status, msg := apiMessage(err)
 		p := s.newPage(c, "Choose folders", "")
 		p.Error = msg
@@ -109,6 +110,10 @@ func (s *Server) welcomeFoldersPost(w http.ResponseWriter, r *http.Request, c *r
 		s.render(w, status, "welcome_folders.html", p)
 		return
 	}
+	// The first backup starts now, not at the next scheduled time (up to
+	// a day away). A failure here (restic missing, say) shows on the set
+	// page and must not stop the wizard.
+	_, _ = s.api.RunSet(ctx, set.ID)
 	s.redirect(w, r, "/welcome")
 }
 

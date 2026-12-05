@@ -129,6 +129,8 @@ func (s *Server) funcs() template.FuncMap {
 		"connWord":    connWord,
 		"connShape":   connShape,
 		"runWord":     runWord,
+		"runText":     runText,
+		"offsite":     offsite,
 		"mirrorWord":  mirrorWord,
 		"restoreWord": restoreWord,
 		"inviteWord":  inviteWord,
@@ -227,6 +229,30 @@ func runWord(st string) string {
 		return "! Cannot run: restic is not available"
 	}
 	return st
+}
+
+// runText is a set's run state for people: runWord, except that a set
+// that never had a successful backup is never shown as fine.
+func runText(run localapi.SetRun) string {
+	if run.LastSuccessAt.IsZero() {
+		switch run.State {
+		case localapi.RunIdle:
+			return "! Not backed up yet"
+		case localapi.RunRunning:
+			return "◐ Making the first backup now"
+		}
+	}
+	return runWord(run.State)
+}
+
+// offsite reports whether at least one friend holds a copy of the set.
+func offsite(set localapi.Set) bool {
+	for _, d := range set.Destinations {
+		if d.Mirror.NewestSnapshotMirrored != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func mirrorWord(st string) string {

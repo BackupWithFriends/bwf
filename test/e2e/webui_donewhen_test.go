@@ -168,6 +168,11 @@ func TestWebUIDoneWhen(t *testing.T) {
 	if len(edited.all("data-mirror-partner", bPairingOnA)) != 1 {
 		t.Errorf("after editing the label the set lost its destination (edit must send every field, §20.9)")
 	}
+	// The wizard's folders step started the first backup; "Back up now"
+	// is offered once no backup of the set is running.
+	edited = brA.until(edited, 3*time.Minute, "the first backup to end", func(p *wpage) bool {
+		return p.formOf("run-form") != nil
+	})
 	run := edited.submit("run-form", nil)
 	if run.Status != 200 && run.Status != 409 {
 		t.Fatalf("run now: %d %s", run.Status, run.notice())

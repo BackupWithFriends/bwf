@@ -10,8 +10,9 @@
 {{range .Status.Sets}}
 <article class="card">
 <h3><a href="/sets/{{.ID}}">{{.Label}}</a></h3>
-<p>{{runWord .Run.State}}. Last successful backup: {{template "time" .Run.LastSuccessAt}}.{{if not (isZero .Run.NextRunAt)}} Next: {{template "time" .Run.NextRunAt}}.{{end}}</p>
-{{if .Destinations}}<ul>{{range .Destinations}}<li>{{.Partner}}: {{template "mirror" .Mirror}}</li>{{end}}</ul>{{else}}<p class="muted">Kept on this box only.</p>{{end}}
+<p>{{runText .Run}}. Last successful backup: {{template "time" .Run.LastSuccessAt}}.{{if not (isZero .Run.NextRunAt)}} Next: {{template "time" .Run.NextRunAt}}.{{end}}</p>
+{{if .Destinations}}{{if not (offsite .)}}<p class="warning-text"><strong>Warning:</strong> no copy of this set is on a friend's box yet.</p>{{end}}
+<ul>{{range .Destinations}}<li>{{.Partner}}: {{template "mirror" .Mirror}}</li>{{end}}</ul>{{else}}<p class="muted">Kept on this box only.</p>{{end}}
 {{template "warnings" .Warnings}}
 </article>
 {{else}}
