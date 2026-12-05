@@ -18,24 +18,27 @@ import (
 // takes about 300 bytes, so this leaves room for many (contracts §18.1).
 const maxStatusBody = 64 << 10
 
-// MaxRepositories is the most repositories a status response may list.
-// Today a pairing has exactly one; the limit leaves room for the planned
-// several per pairing while bounding what a partner can make this box
-// show and keep (contracts §18.1).
+// MaxRepositories is the most repositories a status response may list:
+// "default" and up to 15 backup sets (contracts §18.1, §19.5.3). It
+// bounds what a partner can make this box show and keep.
 const MaxRepositories = 16
 
 // RepoStatus describes one of the caller's repositories on the answering
-// box (plan §8.2, contracts §18.1). Today a pairing has exactly one, with
-// ID "default"; the list form leaves room for several.
+// box (plan §8.2, contracts §18.1, §19.6): "default" (the repository at
+// the forwarder's /) or a backup set, named by its id only. The storing
+// box never knows a set's label.
 type RepoStatus struct {
-	// ID names the repository; "default" for the one at the forwarder's /.
+	// ID names the repository: "default", or a set id (32 hex).
 	ID string `json:"id"`
-	// UsedBytes is what the stored files count against the quota (4 KiB
-	// allocation units, contracts §17.2).
+	// UsedBytes is what this repository's stored files count against the
+	// quota (4 KiB allocation units, contracts §17.2).
 	UsedBytes uint64 `json:"used_bytes"`
-	// QuotaBytes is the space the answering box offers the caller.
+	// QuotaBytes is the space the answering box offers the caller for
+	// all its repositories together, repeated in every entry: never add
+	// up the entries' quotas.
 	QuotaBytes uint64 `json:"quota_bytes"`
-	// Files and MaxFiles are the stored file count and its allowance.
+	// Files is this repository's stored file count; MaxFiles is the
+	// pairing's allowance (as QuotaBytes).
 	Files    int64 `json:"files"`
 	MaxFiles int64 `json:"max_files"`
 	// Initialized: the repository's config file exists.
@@ -50,9 +53,43 @@ type RepoStatus struct {
 	GraceUntil       *time.Time `json:"grace_until"`
 }
 
-// StatusResponse is the 200 answer to GET /v1/status.
+// StatusTotal is the pairing's whole storage on the answering box: what
+// the quota and the file allowance limit (contracts §19.6).
+type StatusTotal struct {
+	UsedBytes  uint64 `json:"used_bytes"`
+	QuotaBytes uint64 `json:"quota_bytes"`
+	Files      int64  `json:"files"`
+	MaxFiles   int64  `json:"max_files"`
+}
+
+// StatusResponse is the 200 answer to GET /v1/status. Total and MaxSets
+// were added in M5b; readers ignore unknown fields, so the control
+// version stays 1.
 type StatusResponse struct {
+	// Total is nil from a partner older than M5b (use Totals).
+	Total *StatusTotal `json:"total,omitempty"`
+	// MaxSets is how many set repositories the partner stores per friend;
+	// 0 from an older partner, which stores none.
+	MaxSets      int          `json:"max_sets,omitempty"`
 	Repositories []RepoStatus `json:"repositories"`
+}
+
+// Totals returns Total or, for a partner older than M5b, the sum of the
+// entries' used_bytes and files with the first entry's quota_bytes and
+// max_files (the quota is the pairing's, repeated in each entry).
+func (r StatusResponse) Totals() StatusTotal {
+	if r.Total != nil {
+		return *r.Total
+	}
+	var t StatusTotal
+	for i, e := range r.Repositories {
+		t.UsedBytes += e.UsedBytes
+		t.Files += e.Files
+		if i == 0 {
+			t.QuotaBytes, t.MaxFiles = e.QuotaBytes, e.MaxFiles
+		}
+	}
+	return t
 }
 
 // ResponseError means the partner's control server answered, but not with

@@ -2,6 +2,7 @@ package control
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -224,5 +225,66 @@ func TestStatusRefusesBadLists(t *testing.T) {
 	body = list(MaxRepositories + 1)
 	if _, err := c.Status(context.Background(), partnerAddr, 1); err == nil || !strings.Contains(err.Error(), "more than 16 repositories") {
 		t.Fatalf("%d repositories: %v", MaxRepositories+1, err)
+	}
+}
+
+// TestStatusTotalsWireFormat pins the M5b additions (contracts §19.6):
+// "total" and "max_sets" before the list, set ids in the entries, and the
+// pairing's quota repeated in every entry.
+func TestStatusTotalsWireFormat(t *testing.T) {
+	set := strings.Repeat("0d", 16)
+	srv := newTestServer(t, ServerConfig{
+		Status: func(string) (StatusResponse, error) {
+			return StatusResponse{
+				Total:   &StatusTotal{UsedBytes: 12288, QuotaBytes: 5, Files: 3, MaxFiles: 7},
+				MaxSets: 15,
+				Repositories: []RepoStatus{
+					{ID: "default", UsedBytes: 4096, Files: 1, QuotaBytes: 5, MaxFiles: 7},
+					{ID: set, UsedBytes: 8192, Files: 2, QuotaBytes: 5, MaxFiles: 7},
+				},
+			}, nil
+		},
+	})
+	resp, err := http.Get(srv.URL + "/v1/status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	want := `{"total":{"used_bytes":12288,"quota_bytes":5,"files":3,"max_files":7},"max_sets":15,"repositories":[` +
+		`{"id":"default","used_bytes":4096,"quota_bytes":5,"files":1,"max_files":7,"repo_initialized":false,"last_snapshot_at":null,"append_only":false,"prune_window_until":null,"grace_until":null},` +
+		`{"id":"` + set + `","used_bytes":8192,"quota_bytes":5,"files":2,"max_files":7,"repo_initialized":false,"last_snapshot_at":null,"append_only":false,"prune_window_until":null,"grace_until":null}]}`
+	if got := strings.TrimSpace(string(raw)); got != want {
+		t.Fatalf("body\n%s\nwant\n%s", got, want)
+	}
+	c := clientFor(t, srv, nil)
+	sr, err := c.Status(context.Background(), partnerAddr, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sr.MaxSets != 15 || sr.Total == nil || sr.Totals() != *sr.Total || len(sr.Repositories) != 2 {
+		t.Fatalf("decoded %+v", sr)
+	}
+}
+
+// TestTotalsOfOlderPartner: an M5 partner sends no "total": Totals sums
+// the entries' usage and takes the first entry's quota, never the sum of
+// the quotas; "max_sets" reads 0.
+func TestTotalsOfOlderPartner(t *testing.T) {
+	var sr StatusResponse
+	m5 := `{"repositories":[{"id":"default","used_bytes":8192,"quota_bytes":1000,"files":2,"max_files":100000},` +
+		`{"id":"other","used_bytes":4096,"quota_bytes":1000,"files":1,"max_files":100000}]}`
+	if err := json.Unmarshal([]byte(m5), &sr); err != nil {
+		t.Fatal(err)
+	}
+	if sr.MaxSets != 0 || sr.Total != nil {
+		t.Fatalf("M5 answer decoded as %+v", sr)
+	}
+	want := StatusTotal{UsedBytes: 12288, QuotaBytes: 1000, Files: 3, MaxFiles: 100000}
+	if got := sr.Totals(); got != want {
+		t.Fatalf("Totals = %+v, want %+v", got, want)
+	}
+	if (StatusResponse{}).Totals() != (StatusTotal{}) {
+		t.Fatal("Totals of an empty answer")
 	}
 }
