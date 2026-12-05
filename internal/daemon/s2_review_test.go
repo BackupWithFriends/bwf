@@ -5,12 +5,16 @@ import (
 	"crypto/rand"
 	"fmt"
 	"io/fs"
+	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,6 +24,7 @@ import (
 	"github.com/bwf/bwf/internal/pairing"
 	"github.com/bwf/bwf/internal/restic/restictest"
 	"github.com/bwf/bwf/internal/state"
+	"github.com/bwf/bwf/internal/storage"
 )
 
 // Tests added after the slice 2 review (see DECISIONS.md, "M5b slice 2").
@@ -591,41 +596,67 @@ func TestS2RealResticReview(t *testing.T) {
 		t.Error("the snapshot restored from Bob is not the first one")
 	}
 
-	// Damage on Bob: an index altered in place (same size). The mirror's
-	// spot-check finds it; the copy is not complete; the set warns and the
-	// my-data damage alert starts.
 	bobDir := filepath.Join(b.cfg.DataDir, ReposDir, b.onlyPartner().ID, "sets", family.ID)
-	idx, _ := filepath.Glob(filepath.Join(bobDir, "index", "*"))
-	if len(idx) == 0 {
-		t.Fatal("no index on Bob")
+	// flip alters files on Bob in place (same size) and returns a function
+	// that puts them back.
+	flip := func(pattern string) func() {
+		t.Helper()
+		files, _ := filepath.Glob(filepath.Join(bobDir, pattern))
+		if len(files) == 0 {
+			t.Fatalf("no %s on Bob", pattern)
+		}
+		orig := map[string][]byte{}
+		for _, f := range files {
+			raw, _ := os.ReadFile(f)
+			orig[f] = slices.Clone(raw)
+			raw[len(raw)/2] ^= 1
+			os.Chmod(f, 0o600)
+			os.WriteFile(f, raw, 0o600)
+		}
+		return func() {
+			for f, raw := range orig {
+				os.WriteFile(f, raw, 0o600)
+			}
+		}
 	}
-	for _, f := range idx {
-		raw, _ := os.ReadFile(f)
-		raw[len(raw)/2] ^= 1
-		os.Chmod(f, 0o600)
-		os.WriteFile(f, raw, 0o600)
+
+	// Bob's indexes damaged: a restore from Bob reads them, not the local
+	// cache (which holds the same, intact, indexes), and fails.
+	unflip := flip("index/*")
+	if job, _ := restoreFrom(family.ID, "Bob", "latest"); job.State != localapi.RestoreFailed {
+		t.Errorf("a restore from a damaged copy: %+v", job)
 	}
+	unflip()
+
+	// Bob's packs damaged. A round's spot-check reads one pack a day; let
+	// the next round be due for it. It finds the damage: the copy is not
+	// complete, the set warns, the my-data damage alert starts.
+	flip("data/*/*")
+	ml := a.d.mirrorOf(family.ID, p.ID)
+	a.d.runner.mu.Lock()
+	ml.lastPackCheck = time.Time{}
+	a.d.runner.mu.Unlock()
 	var s localapi.Set
 	pollUntil(t, 60*time.Second, "the mirror finds the damage on Bob", func() bool {
 		s, _ = a.api.Set(ctx, family.ID)
-		return len(s.Destinations) == 1 && s.Destinations[0].Mirror.State == localapi.MirrorDamaged
+		return len(s.Destinations) == 1 && s.Destinations[0].Mirror.State == localapi.MirrorDamaged && strings.Contains(s.Destinations[0].Mirror.LastError, "first: data/")
 	})
-	if m := s.Destinations[0].Mirror; m.RemoteDamaged == 0 || !strings.Contains(m.LastError, "damaged") || !hasWarning(s, localapi.WarnMirrorDamaged) {
+	if m := s.Destinations[0].Mirror; m.RemoteDamaged == 0 || !hasWarning(s, localapi.WarnMirrorDamaged) {
 		t.Errorf("damaged copy: %+v, warnings %+v", m, s.Warnings)
 	}
 	complete := s.Destinations[0].Mirror.LastCompleteAt
 	pollUntil(t, 20*time.Second, "the damage alert", func() bool { return activeAlert(t, a, alert.ScrubCorruptMyData, family.ID) })
-	// Later rounds (every second) pick other files at random; the damage
-	// found stays reported.
+	// Later rounds (every second) check no pack for a day, except those
+	// found damaged: the damage stays reported. (A review found that a
+	// round that does not pick the damaged file calls the copy intact.)
 	for end := time.Now().Add(4 * time.Second); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
 		s, _ = a.api.Set(ctx, family.ID)
-		if m := s.Destinations[0].Mirror; m.State != localapi.MirrorDamaged || !m.LastCompleteAt.Equal(complete) {
-			t.Fatalf("a later round forgot the damage: %+v", m)
+		// The state is "copying" while a round runs; the count, the
+		// warning and the last complete round must hold throughout.
+		m := s.Destinations[0].Mirror
+		if (m.State != localapi.MirrorDamaged && m.State != localapi.MirrorCopying) || m.RemoteDamaged == 0 || !m.LastCompleteAt.Equal(complete) || !hasWarning(s, localapi.WarnMirrorDamaged) {
+			t.Fatalf("a later round forgot the damage: %+v %+v", m, s.Warnings)
 		}
-	}
-	// A restore from Bob reads Bob's damaged indexes, not the local cache.
-	if job, _ := restoreFrom(family.ID, "Bob", "latest"); job.State != localapi.RestoreFailed {
-		t.Errorf("a restore from a damaged copy: %+v", job)
 	}
 	// Bob loses the newest snapshot: the list from Bob says so.
 	snaps, _ := filepath.Glob(filepath.Join(bobDir, "snapshots", "*"))
@@ -654,6 +685,13 @@ func TestS2RealResticReview(t *testing.T) {
 	}
 	if len(list.Snapshots) != 1 || !ignoring || !newestGone {
 		t.Errorf("snapshots from Bob without the newest: %+v", list)
+	}
+	// A restore of "latest" from Bob says so too (restic would restore
+	// the older snapshot without a word; here it fails on the damaged
+	// packs, and the warning is kept with the error).
+	job, _ = restoreFrom(family.ID, "Bob", "latest")
+	if !slices.ContainsFunc(job.Warnings, func(w string) bool { return strings.Contains(w, "is not in its copy") }) {
+		t.Errorf("restore of latest from Bob without the newest: %+v", job)
 	}
 
 	// Household recovery with word 42 miscopied: the key is tried on Bob's
@@ -734,5 +772,108 @@ func TestScrubOrder(t *testing.T) {
 	}
 	if want := []string{"never", "old", "recent"}; !slices.Equal(ids, want) {
 		t.Errorf("order %v, want %v", ids, want)
+	}
+}
+
+// stallConn holds every read and write while stall is set, until the
+// connection is closed: a friend's storage that has stopped answering
+// (and, once the friend is gone, a connection that never says so).
+type stallConn struct {
+	net.Conn
+	stall  *atomic.Bool
+	closed chan struct{}
+	once   sync.Once
+}
+
+func (c *stallConn) Write(p []byte) (int, error) {
+	if c.stall.Load() {
+		<-c.closed
+		return 0, net.ErrClosed
+	}
+	return c.Conn.Write(p)
+}
+
+func (c *stallConn) Read(p []byte) (int, error) {
+	if c.stall.Load() {
+		<-c.closed
+		return 0, net.ErrClosed
+	}
+	return c.Conn.Read(p)
+}
+
+func (c *stallConn) Close() error {
+	c.once.Do(func() { close(c.closed) })
+	return c.Conn.Close()
+}
+
+func (c *stallConn) CloseWrite() error {
+	if cw, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return cw.CloseWrite()
+	}
+	return nil
+}
+
+// TestMirrorRoundStopsWhenTunnelDrops: a round stuck on a friend that
+// stopped answering ends a few seconds after the friend's tunnel goes
+// down, not when the request deadline (minutes) passes, so it does not
+// hold the set's shared lock (which retention needs). A review found
+// nothing bounded a round.
+func TestMirrorRoundStopsWhenTunnelDrops(t *testing.T) {
+	bin := restictest.Find(t)
+	var stall atomic.Bool
+	t.Cleanup(func() { stall.Store(false) })
+	cfg := func(c *Config) {
+		m5Config(nil)(c)
+		c.ResticPath = bin
+		c.Timing.MirrorInterval = time.Hour
+		c.Timing.MirrorRetry = time.Hour
+	}
+	w := newEchoWorld(t)
+	a := w.newBox("Alice", func(c *Config) {
+		cfg(c)
+		c.TunnelConnHook = func(partner netip.AddrPort, c net.Conn, dialed bool) net.Conn {
+			if dialed && partner.Port() == storage.Port {
+				return &stallConn{Conn: c, stall: &stall, closed: make(chan struct{})}
+			}
+			return c
+		}
+	})
+	b := w.newBox("Bob", cfg)
+	a.setBind("127.77.20.4")
+	ctx := context.Background()
+	inv, err := a.api.CreateInvite(ctx, 200_000_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.api.Accept(ctx, inv.Invite, 200_000_000); err != nil {
+		t.Fatal(err)
+	}
+	a.waitConnected(30 * time.Second)
+	b.waitConnected(30 * time.Second)
+	src := t.TempDir()
+	os.WriteFile(filepath.Join(src, "f"), []byte("some data"), 0o644)
+	set, err := a.api.CreateSet(ctx, localapi.SetRequest{Label: ptr("Docs"), Sources: &[]string{src}, Destinations: &[]string{"Bob"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stall.Store(true)
+	if _, err := a.api.RunSet(ctx, set.ID); err != nil {
+		t.Fatal(err)
+	}
+	copying := func() bool {
+		s, _ := a.api.Set(ctx, set.ID)
+		return len(s.Destinations) == 1 && s.Destinations[0].Mirror.State == localapi.MirrorCopying
+	}
+	pollUntil(t, 60*time.Second, "a round to Bob starts", copying)
+	time.Sleep(3 * time.Second)
+	if !copying() {
+		t.Fatal("the round did not stall")
+	}
+	b.stop()
+	start := time.Now()
+	pollUntil(t, 30*time.Second, "the stuck round ends once Bob is gone", func() bool { return !copying() })
+	s, _ := a.api.Set(ctx, set.ID)
+	if m := s.Destinations[0].Mirror; !strings.Contains(m.LastError, "connection went down") && m.State != localapi.MirrorWaiting {
+		t.Errorf("after %v: %+v", time.Since(start), m)
 	}
 }
