@@ -12,6 +12,10 @@ Reference documents: `backup-with-friends-plan.md` (cited as "plan §N"),
 The user- and auditor-facing description is `docs/protocol.md`. It is derived
 from this file, and this file wins where the two differ.
 
+**Status (M6):** §20 adds the web UI (HTTPS with a self-signed
+certificate, admin password, sessions and CSRF, the first-run wizard, the
+pages) and state schema v4. M7 now uses schema v5.
+
 **Status (M5b):** §19 adds backup sets, the household key and recovery
 sheet, multi-set storage (state schema v3), and the slice 2 contracts for
 the restic runner, mirroring, scrub and restore. Slice 1 is specified
@@ -1684,7 +1688,7 @@ connection) and HTTP/2, and ignores proxy environment variables, so that
 |---|---|---|---|
 | `--data` | `BWF_DATA` | Linux: `$XDG_DATA_HOME/bwf` or `~/.local/share/bwf`. macOS: `~/Library/Application Support/bwf`. Windows: `%LocalAppData%\bwf`. The Docker image sets `/data` | data directory |
 | `--udp-port` | `BWF_UDP_PORT` | the state setting (41820) | tunnel and probe port. 0 means random (tests) |
-| `--web` | `BWF_WEB` | `""` (unused until M6) | web UI listen address |
+| `--web` | `BWF_WEB` | `""` (unused until M6) | web UI listen address. **M6: superseded by §20.3** (default the state setting, `:8420`; `off`) |
 | `--rendezvous` | `BWF_RENDEZVOUS` | the state setting (`rv.backupwithfriends.com`) | `host[:port]`, `https://...` or `http://...` (§3.3) |
 | `--socket` | `BWF_SOCKET` | `<data>/bwfd.sock` | local API socket |
 | `--log-level` | `BWF_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
@@ -3570,7 +3574,7 @@ No schema change: schema v1 already has `settings.forwarder_bind` and
 `pairings[].forwarder_port` (§9.2: allocated when the pairing is stored,
 the smallest free port ≥ 8431, never changed). `quota_offered_bytes` is
 the storage quota. The append-only toggle and the used bytes are not
-stored. M7's prune window and grace fields will be schema v4 (M5 took v2, §18.7; M5b takes v3, §19.3).
+stored. M7's prune window and grace fields will be schema v4 (M5 took v2, §18.7; M5b takes v3, §19.3). (Superseded by §20.12: M6 takes v4, M7 uses v5.)
 
 ### 17.5 Local API and CLI
 
@@ -4111,7 +4115,7 @@ and `bwf diagnose` print it.
 
 ### 18.7 State schema v2
 
-`state.SchemaVersion` becomes 2. M7 (unpair, grace) will be v4 (M5b takes v3, §19.3). Added:
+`state.SchemaVersion` becomes 2. M7 (unpair, grace) will be v4 (M5b takes v3, §19.3; superseded by §20.12: M6 takes v4, M7 uses v5). Added:
 
 ```json
 "settings": {
@@ -4523,7 +4527,8 @@ func CheckKeyWords(k Key, positions []int, typed []string) (wrong []int)
   default so that a v3 file written by an earlier slice loads. At the M5b
   release v3 is frozen. **M7 must use schema v4** (this replaces the "M7
   must use v3" notes in §17.4, §18.7 and `DECISIONS.md`; the S1 builder
-  updates the `DECISIONS.md` line).
+  updates the `DECISIONS.md` line). *(M6:)* superseded by §20.12: M6
+  takes v4 and M7 uses v5.
 
 #### 19.3.2 Go types (`internal/state`)
 
@@ -5864,6 +5869,7 @@ Additions and choices made here:
     file).
 11. Control status gains `total` and `max_sets`; control version stays 1.
 12. Schema v3 grows additively within M5b; M7 uses v4 (§19.3.1).
+    (Superseded by §20.12: M6 takes v4, M7 uses v5.)
 13. Provisional values for the owner: default retention 7/4/12/3, the
     daily schedule between 01:00 and 05:00, minimum restic 0.18.0 (S2; was 0.16.0), scrub
     rate and interval, the 30-day quarantine (if approved).
@@ -5927,3 +5933,1442 @@ product-model §11 approved. S2 does not either: mirrors stay add-only
 (nothing deleted on a friend, append-only unchanged), scrub only reports,
 and the one proposal that would change §15.5 (scrub quarantine, item 15)
 waits for the owner.
+
+---
+
+## 20. M6: web UI
+
+Plan §12.1, §15.9, §17 M6; `docs/design/product-model.md` §3 A (the
+first-run path), §3 C (the Friends page) and §4 (the sheet is
+mandatory); §18 (health and alerts) and §19 (sets, household key,
+mirror, restore) for what the pages show. Owner: the M6 builder
+(`internal/web` (new), `internal/web/webtest` (new, test helper),
+`internal/daemon` (web wiring and `/v1/web`), `internal/localapi`,
+`internal/state` (schema v4), `cmd/bwf`, `cmd/bwfd`). End-to-end
+tests: `test/e2e/webui_*`.
+
+**The UI is a thin client.** Every box operation goes through the local
+API with `localapi.Client`, the same calls `bwf` makes; `internal/web`
+holds no backup, pairing or set logic and never touches `state.json`
+except through the small `AdminStore` interface (§20.13) for its own
+record (password hash, wizard markers). What `internal/web` owns is what
+only a browser front end needs: TLS, sessions, the admin password,
+CSRF, the Host check, templates and the bring-your-own command text.
+
+**Done when (plan §17 M6, adapted to box-run sets):** two boxes, each
+set up through the browser (setup token from the log, admin password,
+wizard), paired through the browser, a set created and run through the
+browser, the set's copy reaches the friend, and a restore from the
+friend's copy through the browser matches the source. Also: the
+bring-your-own restic commands shown on the friend page work when pasted
+(§20.10). Both are e2e tests (§20.15).
+
+**Out of scope for M6** (the UI shows nothing, or one sentence "Not
+available in this version yet."; no route, no API call): allow pruning,
+replace device and unpair (M7; plan §9.1, §11, §9.2); grace periods
+(M7); deletion hold and freeze (M5b slice 3, §19.13); devices, laptops
+and the bwf app; more than one admin account; a folder browser (paths
+are typed, §20.9); partner aliases (no API to set them).
+
+### 20.1 Package layout, ownership and import rules
+
+```
+internal/web/
+  web.go          Config, Server, New, Run, Handler, Info; the http.Server
+  tls.go          certificate load/create/renew, fingerprint, plain-HTTP redirect listener (§20.2)
+  guard.go        security headers, Host allow-list, cross-origin check, body limits (§20.4)
+  auth.go         password policy, Argon2id hashing (PHC string), verify, PasswordHash type (§20.5)
+  ratelimit.go    token buckets for password and token attempts (§20.5)
+  session.go      in-memory sessions, cookie, CSRF tokens, recent auth, flash (§20.6)
+  setup.go        setup token, first-run gate, wizard (§20.7)
+  render.go       template loading (embed.FS), template funcs, page data, error pages
+  pages.go        the route table, the per-route wrapper (body, session, gate, CSRF), shared helpers
+  pages_auth.go   setup, login, logout, re-authentication
+  pages_welcome.go the wizard (§20.7)
+  pages_friends.go dashboard, friends, friend detail, invite, accept
+  pages_sets.go   sets, set form, run, snapshots, restore, restore job
+  pages_recovery.go recovery status, sheet, confirm, import, remote sets, adopt
+  pages_settings.go settings, alert test, password change, diagnostics
+  commands.go     bring-your-own restic command text (§20.10), a pure function
+  templates/*.html  html/template files (§20.9)
+  static/style.css, static/app.js, static/icon.svg
+internal/web/webtest/  Browser and Page helpers for tests only (§20.15); never imported by non-test code
+internal/daemon/web.go  starts the web server, AdminStore adapter over state, /v1/web handlers
+```
+
+The directory `internal/web` is the plan §13 name (it already exists,
+empty). Templates and static files are embedded with
+`//go:embed templates static`; nothing is read from disk at run time
+except the certificate files (§20.2).
+
+**Import rules (§0.2) gain:**
+
+| Package | May import (internal) | Modules |
+|---|---|---|
+| `internal/web` | `internal/localapi` | stdlib; `golang.org/x/crypto/argon2` (module already required) |
+| `internal/web/webtest` | `internal/localapi` | stdlib; `golang.org/x/net/html` (module already a direct dependency) |
+
+`internal/daemon` imports `internal/web`. `cmd/bwf` does not (it talks
+to `/v1/web` with `localapi`; `TestCLIImports` is unchanged). No
+package other than `_test.go` files and `test/e2e` imports
+`internal/web/webtest`; a test checks that `go list -deps ./cmd/bwfd`
+contains neither `internal/web/webtest` nor `golang.org/x/net/html`.
+**No new module.** `golang.org/x/crypto/argon2` is a new package of an
+existing module (one `DECISIONS.md` line).
+
+### 20.2 Transport: HTTPS with a self-signed certificate (decision)
+
+**Decision: the web UI speaks only HTTPS**, with a certificate bwfd
+creates on first start, on every bind address including loopback.
+There is no plain-HTTP mode and no flag for one.
+
+Why: the admin password, the setup token, the invite string and the
+recovery sheet (which *is* the household key) all cross this listener;
+the plan wants the UI on a LAN port (plan §12.1, scenario A uses it
+from another machine, a phone or through Docker's port mapping, which
+needs a non-loopback bind), and plan §12.1 asks for secure cookies,
+whose `Secure` attribute cannot work over plain HTTP. The alternative,
+HTTP on loopback by default with a LAN opt-in, would send the password
+and the sheet in clear on the LAN for everyone who opts in, which is
+most users, and would weaken plan §15.9 in practice. The cost is a
+browser warning on the first visit; the fingerprint shown by bwfd lets
+the user check it. Plan §15 is unchanged. **For the owner.**
+
+- **Files:** `<data>/web/tls-cert.pem` (one `CERTIFICATE` block) and
+  `<data>/web/tls-key.pem` (PKCS #8 `PRIVATE KEY`). The directory is
+  created 0700, both files 0600, written to a temporary file in the same
+  directory, synced and renamed (key first, then certificate). The key
+  is a secret: never logged, never in an API answer.
+- **Made by bwf:** ECDSA P-256 key; serial 128 random bits; subject
+  `CN=bwf web UI, O=bwf self-signed`, issuer = subject; `NotBefore` now
+  − 1 h, `NotAfter` now + 397 days; key usage digital signature, extended
+  key usage server auth, `BasicConstraintsValid` true, `IsCA` false.
+  SANs at creation: DNS `localhost`, the host name, `<host name>.local`,
+  each `settings.web.allowed_hosts` entry; IP `127.0.0.1`, `::1` and
+  every unicast address of every up interface except link-local. A
+  name or address missing from the SANs only adds another reason to the
+  same overridable browser warning, so the certificate is **not**
+  re-created when addresses or settings change (deleting the two files
+  and restarting re-creates it).
+- **Renewal:** at start and every 24 h, a certificate whose subject
+  organisation is `bwf self-signed` and whose `NotAfter` is less than 30
+  days away is replaced by a new key and certificate (new fingerprint:
+  log line, event `web`). The server takes the certificate through
+  `tls.Config.GetCertificate` from an atomic pointer, so renewal needs no
+  restart.
+- **Your own certificate:** a user may replace both files with their own
+  pair (for example from their own CA) and restart. A certificate whose
+  organisation is not `bwf self-signed` is never replaced or renewed;
+  when it has expired, bwfd logs a Warn at start and daily and keeps
+  serving it. A pair that does not load (`tls.X509KeyPair` fails):
+  if the certificate file is missing, empty or bwf-made, both files are
+  created again (Warn: "the web UI certificate could not be loaded and
+  was created again; its fingerprint changed"); otherwise the web UI does
+  not start and `GET /v1/web` reports the error (bwfd keeps running).
+- **Fingerprint:** SHA-256 of the certificate's DER bytes, uppercase hex
+  pairs joined with `:` (`3A:7F:...`, 95 characters), the usual form
+  of certificate viewers. Shown in the start log line, `GET /v1/web`
+  (`cert_sha256`), `bwf web`, and the Settings page.
+- **TLS:** `MinVersion` TLS 1.2, Go's default cipher suites, no client
+  certificates, HTTP/1.1 and HTTP/2.
+- **No HSTS header**, ever: with a self-signed certificate, HSTS turns
+  the overridable warning into an error the user cannot get past.
+- **Plain HTTP on the TLS port** (a user typing `192.168.1.10:8420`):
+  the listener peeks at the first byte of each connection (5 s
+  deadline). `0x16` (a TLS handshake record) goes to TLS. Anything else
+  is read as one HTTP/1.x request (5 s deadline, 8 KiB of header at
+  most); if its `Host` passes the allow-list (§20.4), the answer is
+  `302 Found` to `https://<Host as received>/` with `Connection: close`
+  and an empty body; otherwise `421` as in §20.4. The connection is then
+  closed. Nothing else is ever served over plain HTTP.
+
+### 20.3 Listening, configuration and precedence
+
+| Flag | Env | State setting | Default | Notes |
+|---|---|---|---|---|
+| `--web ADDR` | `BWF_WEB` | `settings.web.listen` | `:8420` (every address, IPv4 and IPv6) | `host:port` with an IP literal or empty host, or `off`. Supersedes the §11.1 row |
+
+- Precedence as §11.1: flag, environment variable, state setting,
+  built-in default. The flag and variable do not write state. `off`
+  turns the UI off for this run (flag or variable) or until changed
+  (setting). The flag and variable also accept port 0 (tests); the
+  setting does not.
+- `daemon.Config` gains:
+
+  ```go
+  // WebUI makes Run serve the web UI (contracts §20). cmd/bwfd sets it.
+  // Programs that embed the daemon, such as tests, leave it false unless
+  // they test the UI, so several daemons on one host never compete for
+  // port 8420 and no existing test changes.
+  WebUI bool
+  // WebAddr overrides settings.web.listen for this run: "host:port" or
+  // "off"; "" means the setting. Port 0 picks a free port (tests).
+  WebAddr string
+  // WebAddrSource is "flag" or "env" (cmd/bwfd); "" with a non-empty
+  // WebAddr reports "config".
+  WebAddrSource string
+  // WebHostname and WebKDF are passed to web.Config's Hostname and KDF
+  // test hooks ("" and nil in production). WebKDF is also used by
+  // POST /v1/web/password while the UI is not served.
+  WebHostname string
+  WebKDF      *web.KDFParams
+  ```
+
+  This departs from "zero values mean production" (§11.2) on purpose:
+  with `WebUI` false, `GET /v1/web` answers `enabled: false` and the
+  `/v1/web` POSTs answer as for `off` (§20.11).
+- **Startup:** a new step after §11.2 step 6 (the local API's socket
+  is listening; the step runs just before the API server starts
+  answering, so that a `bwf web token` right after start already sees
+  the web server; builder's change): create the web server (`web.New`: certificate, setup token
+  when there is no password) and start `Server.Run` in a goroutine.
+  `web.New` failing (for example an unreadable user certificate) is
+  logged at Error, recorded as an event `web` and in `GET /v1/web`
+  `error`; bwfd keeps running.
+- **A bind failure is not fatal** (like a forwarder, §17.3): Error log
+  once, event `web`, `GET /v1/web` `error`, retried every 30 s.
+- **Shutdown:** the web server is shut down (2 s, like the local API)
+  before the local API.
+- `settings.web.listen` changed through `PUT /v1/settings` takes effect
+  at the next start (like `udp_port`); the answer and the Settings page
+  say so. `settings.web.allowed_hosts` takes effect at once (read per
+  request).
+- "Binds only where configured" (plan §15.9) holds: the UI listens on
+  exactly the resolved address and nowhere else. The default of every
+  address is what plan §12.1 ("a LAN port") and the Docker bridge set-up
+  need; before an admin password exists only the setup page answers,
+  and it needs the setup token from the log (§20.7). **For the owner.**
+
+### 20.4 Request pipeline
+
+Every request passes these layers in this order. Each refusal is a
+small HTML page with the headers of item 1, never a stack trace or a
+Go error string from the standard library.
+
+1. **Headers on every answer** (pages, redirects, errors, static files):
+
+   ```
+   Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'
+   X-Frame-Options: DENY
+   X-Content-Type-Options: nosniff
+   Referrer-Policy: same-origin
+   Cross-Origin-Opener-Policy: same-origin
+   Cross-Origin-Resource-Policy: same-origin
+   Permissions-Policy: camera=(), microphone=(), geolocation=(), usb=()
+   ```
+
+   HTML and redirects also get `Cache-Control: no-store`; static files
+   `Cache-Control: no-cache` with an `ETag`. HTML is `text/html;
+   charset=utf-8`. The CSP allows no inline script, no inline style, no
+   `style=` attribute and no external resource: every page uses
+   `/static/style.css`, at most `/static/app.js`, and `/static/icon.svg`.
+   `Referrer-Policy: same-origin` (not `no-referrer`) keeps the Referer
+   that item 4 falls back on.
+2. **Host allow-list** (against DNS rebinding). The host is `r.Host`
+   without its port (`net.SplitHostPort` when it has one, brackets
+   removed), lowercased, one trailing `.` removed. **The port is never
+   compared** (Docker and port forwards remap it). Allowed:
+   - any IP literal (`netip.ParseAddr` succeeds; a DNS-rebinding page
+     can only send a DNS name, never an IP literal, as its Host);
+   - `localhost`;
+   - the host name (`os.Hostname()`, lowercased) and its first label,
+     each also with `.local` appended;
+   - every entry of `settings.web.allowed_hosts` (read per request).
+
+   Otherwise `421 Misdirected Request`, a standalone page
+   (`host_refused.html`, no session, no forms, no layout): "This box
+   does not answer to the name <host>. Open it by its IP address, or add
+   the name on the box: bwf settings --web-allowed-hosts <host>". The
+   host is HTML-escaped by the template. The check runs before sessions,
+   so a refused request never creates or reads one.
+3. **Routing** with Go 1.22 `http.ServeMux` patterns (§20.8). A path
+   that matches nothing: signed in, the `404` error page; otherwise a
+   303 to `/login` (or `/setup` during first run). A known path with a
+   wrong method: `405` from the mux (with the item 1 headers).
+4. **Cross-origin check for every non-GET/HEAD request:** the standard
+   library's `http.CrossOriginProtection` (Go 1.25+; `Sec-Fetch-Site`,
+   then `Origin` against `Host`) wraps the mux, with no trusted origins
+   and no bypass patterns, and `SetDenyHandler` set to the 403 page
+   below (so the refusal carries the item 1 headers). In addition, an
+   `Origin` header, when present, must equal `https://` + `r.Host`
+   (case-insensitive; `null` is refused) even when `Sec-Fetch-Site` is
+   `same-origin`, since the standard library then ignores `Origin` and
+   no browser sends the two disagreeing (builder's addition). And when a request carries neither
+   `Sec-Fetch-Site` nor `Origin` but has a `Referer`, the Referer's
+   scheme and host must be `https` and `r.Host`, else `403`. (Requests
+   with none of the three, such as Go test clients, are left to the CSRF
+   token, item 6.) Refusal: `403`, page "This request came from another
+   site and was refused."
+5. **Bodies:** only `POST` changes anything; there are no `PUT`, `PATCH`
+   or `DELETE` routes (HTML forms only send GET and POST). A POST must
+   be `application/x-www-form-urlencoded` (else `415`), at most 64 KiB
+   (`http.MaxBytesReader`; else `413`). No state changes on GET or HEAD:
+   GET handlers call only `GET` local API endpoints (a test enforces
+   this, §20.15). (A GET may create an anonymous session, consume a
+   flash message or touch a session's idle timer; these are in memory
+   and are not the box's state.)
+6. **Session and CSRF** (§20.6): every POST must carry the hidden field
+   `csrf` equal (`subtle.ConstantTimeCompare`) to its session's token,
+   else `403` with the page "This form has expired. Go back, reload the
+   page and try again." The login and setup forms use an anonymous
+   session's token.
+7. **First-run gate** (§20.7), then the route's auth requirement
+   (§20.8). For a POST the session and token checks come first: a POST
+   without a signed-in session on an admin route is `403` "Your session
+   has ended. Sign in again.", and a POST without its session's token
+   is the item 6 `403`, also on a route whose GET the gate would
+   redirect (`POST /setup` once a password exists, `POST /login` during
+   first run); a POST is never answered with a redirect it has not
+   earned (builder's clarification).
+
+`http.Server` settings: `ReadHeaderTimeout` 10 s, `ReadTimeout` 30 s,
+`WriteTimeout` 6 min (the slowest page waits for a local API call of up
+to 5 min, §20.8), `IdleTimeout` 2 min, `MaxHeaderBytes` 16 KiB, at most
+64 open connections (a counting listener), `ErrorLog` discarding
+everything (TLS handshake errors from browsers that do not yet trust
+the certificate would otherwise fill the log, and the standard
+library's lines name client addresses).
+
+### 20.5 Admin password
+
+- **One admin**, no user name. The login form has a password field
+  only.
+- **Policy:** at least 12 characters (Unicode code points; nothing is
+  trimmed), at most 1024 bytes, valid UTF-8, not only
+  whitespace, and the two "new password" fields equal. No composition
+  rules, no normalisation (a password typed with a different Unicode
+  normalisation on another device will not match; documented). The
+  minimum length is provisional. **For the owner.**
+- **Hash: Argon2id** (`golang.org/x/crypto/argon2.IDKey`), memory
+  64 MiB (65536 KiB), 3 passes, 4 lanes (RFC 9106 §4, second recommended
+  option), 16-byte salt from `crypto/rand`, 32-byte output. Stored as
+  the PHC string
+  `$argon2id$v=19$m=65536,t=3,p=4$<salt>$<hash>` (standard base64
+  **without** padding, as the PHC format requires), at most 256 bytes.
+  The parameters travel with the hash, so they can be raised later:
+  after a successful verification with parameters other than the
+  current ones, the password is hashed again with the current ones and
+  stored (one state write).
+- **Verify:** parse the PHC string; refuse (as "wrong password",
+  logged at Error once: "the stored admin password hash is damaged")
+  a string that does not parse or whose parameters are outside
+  `m` 8 MiB..256 MiB, `t` 1..10, `p` 1..16 (a damaged or hand-edited
+  state file must not make every login allocate gigabytes); parameters
+  equal to the server's own `KDFParams` are always accepted (the test
+  hook `Config.KDF` uses 64 KiB, below the bound; builder's fix); compute;
+  compare with `subtle.ConstantTimeCompare`.
+- **At most one hash at a time** (a semaphore of 1, so two attempts
+  never hold 128 MiB on a Pi). A request that waits more than 10 s for
+  it gets `503` "The box is busy; try again in a moment."
+- **Rate limits** (checked **before** hashing; in memory; lost on
+  restart). Two token buckets, both charged one token per attempt
+  before the password or token is checked:
+  - per source: the client address from `r.RemoteAddr` (IPv4 address
+    or IPv6 /64; no proxy header is trusted), capacity 5, one token back
+    every 60 s; at most 1024 sources tracked (the least recently used
+    is dropped);
+  - global: capacity 20, one token back every 30 s.
+
+  An empty bucket answers `429` with `Retry-After` (whole seconds until
+  the next token) and the page "Too many attempts. Try again in N
+  minutes. If someone else is trying passwords on your network, set a
+  new password on the box with: bwf web password". A **successful**
+  attempt refills its source's bucket. These are delays, never a lockout:
+  buckets refill by themselves, and `bwf web password` over the socket
+  (§20.11) always works and also refills both buckets. Behind a Docker
+  bridge every client has the same source address; the global bucket
+  then decides. Charged attempts: `POST /login`, `POST /setup` (the
+  token check; the password policy is checked first and a refused
+  password costs no attempt, since it reveals nothing about the token;
+  builder's clarification), and every password re-entry (`POST /recovery/sheet`
+  with a password, `POST /settings/password`).
+- **Logging of failures:** at most one Warn line per source per 10
+  minutes: "web UI: failed sign-in attempts" with `from` (the address)
+  and `count`. Never the password, token or cookie.
+- **Changing the password** (Settings): current password, new password
+  twice. On success: stored, every other session revoked, the current
+  session's token rotated (§20.6), event `web` "The web UI admin
+  password was changed.".
+- **`PasswordHash` type** in `internal/web`: a string type following
+  §0.3 (`String`, `Format`, `LogValue`, `MarshalText` print
+  `"(password hash)"`; `Reveal() string` with the §0.3 WARNING; no
+  `UnmarshalText`). In state it is a `state.SecretString` (§20.12).
+
+### 20.6 Sessions and CSRF
+
+All in memory (lost on restart: everyone signs in again). **No session
+activity ever writes `state.json`**; only a password change, the wizard
+markers and a re-hash do (the §18.2 lesson: a slow fsync must not
+delay requests).
+
+- **Cookie:** name `__Host-bwf_session`, value 32 random bytes as
+  base64url without padding (43 characters); attributes `Path=/`,
+  `Secure`, `HttpOnly`, `SameSite=Strict`, no `Domain`, no `Expires` or
+  `Max-Age` (a browser-session cookie). The `__Host-` prefix makes the
+  browser refuse it unless it is Secure, host-only and for `/`. Logout
+  sends the same cookie with `Max-Age=0`.
+- **Server side:** a map keyed by SHA-256 of the cookie value (the value
+  itself is not kept). A session holds: `authenticated` (bool),
+  `createdAt`, `lastSeenAt`, `authAt` (the last time a password or the
+  setup token was entered in it), `csrf` (32 random bytes, base64url),
+  and at most one pending flash message.
+- **Anonymous sessions** (before sign-in): created by `GET /login` and
+  `GET /setup` when the request has no valid session, so their forms
+  can carry a CSRF token. Idle expiry 15 min, absolute 1 h, at most 256
+  (the least recently used is evicted).
+- **Signed-in sessions:** idle expiry 30 min, absolute 12 h, at most
+  32 (the least recently used is evicted). Every request through a
+  session sets `lastSeenAt` (memory only). Meta-refresh pages keep a
+  session alive like any other request.
+- **Rotation:** a successful setup, sign-in or password change makes a
+  new session (new cookie value, new CSRF token, `authenticated`,
+  `authAt` = now) and deletes the old one (no session fixation).
+- **Re-entering the password for the sheet:** `POST /recovery/sheet`
+  always needs the admin password in the request, with one exception:
+  in the wizard (`from=welcome`) a session whose `authAt` is at most
+  5 min old (it has just set or entered the password) is not asked
+  again. The form shows the password field exactly when the server
+  will require it.
+- **Revocation:** `POST /logout` (that session), a password change in
+  the UI (every other session), `bwf web password` and `bwf web
+  logout-all` (all sessions), a bwfd restart (all).
+- **Expiry:** an expired session counts as absent; a janitor removes
+  expired sessions every minute. A POST with an expired or missing
+  signed-in session gets `403` "Your session has ended. Sign in again."
+  (with a link), never a silent redirect that would drop the form.
+- **CSRF token:** one per session (synchronizer token), rotated with the
+  session, sent as the hidden input `<input type="hidden" name="csrf"
+  value="...">` in **every** POST form (templates use one partial,
+  `{{template "csrf" .}}`), compared in constant time. Never in a URL,
+  never logged.
+- **Flash messages** ("Backup started.", "Set deleted; its data is
+  kept, see below."): stored in the session by a POST and shown once by
+  the next GET (POST/redirect/GET), never in a query string.
+
+### 20.7 Setup token and first-run state machine
+
+**Setup token.**
+
+- Made by `web.New` when the stored password hash is empty: 20 bytes
+  from `crypto/rand`, base32 (RFC 4648 alphabet, lowercase, no padding;
+  32 characters), shown as 8 groups of 4 joined by `-`
+  (`abcd-efgh-...`). Input is normalised by removing spaces and `-` and
+  lowercasing, then compared with `subtle.ConstantTimeCompare`.
+- Lives **in memory only** (never in state, never in a URL). A restart
+  with no password makes a new one (the old one is void).
+- **Logged exactly once per process**, at Info, the first time the web
+  server listens, as the one exception to "secrets never in logs" that
+  plan §12.1 requires:
+  `msg="web UI: no admin password yet; open the web UI and enter this one-time setup token" setup_token=abcd-efgh-ijkl-mnop-qrst-uvwx-yz23-4567 url=https://192.168.1.10:8420/setup`.
+  No other log line, event, error or API answer contains it, except
+  `POST /v1/web/setup-token` over the socket (`bwf web token`, §20.11).
+- Void (zeroed in memory) as soon as a password exists: set through
+  `POST /setup`, or through `bwf web password`. There is no path back to
+  "no password": `bwf web password` replaces a forgotten password
+  instead.
+- Token attempts are rate-limited with the passwords (§20.5).
+
+**States** (derived on every request; only the markers in **bold** are
+stored, in `web_admin`, §20.12):
+
+| State | Condition | What the UI does |
+|---|---|---|
+| S0 first run | **`password_hash`** empty | only `GET/POST /setup` and `/static/*` answer; every other path is a 303 to `/setup` |
+| S1 signed out | a hash exists, no signed-in session | `/login`, `/static/*`; other GETs 303 to `/login`; `/setup` 303 to `/login` |
+| S2 wizard | signed in, setup not complete | `GET /` is a 303 to `/welcome`; every other page works and shows the banner "Setup is not finished. Continue setup" |
+| S3 normal | signed in, setup complete | everything |
+
+`POST /setup` (token, password, password again; §20.5 policy): on
+success the hash is stored with `password_set_at`, the token is voided,
+the session rotates to signed in, event `web` "The web UI admin password
+was set.", then 303 to `/welcome`.
+
+**Wizard (scenario A).** The steps are derived from the box's state
+through the local API, so the wizard resumes after a restart and fits a
+box already configured with the CLI:
+
+| Step | Page | Done when |
+|---|---|---|
+| W1 name the box | `/welcome/name` | **`wizard_named_at`** is set (the display name always has a default, so this needs a marker) |
+| W2 choose folders, or recover | `/welcome/folders` | `len(Status.Sets) > 0` or `Status.Recovery.Initialized` |
+| W3 save and confirm the sheet | `/welcome/sheet` | `Status.Recovery.Confirmed` |
+| W4 invite or accept | `/welcome/friend` | setup complete |
+
+**Setup complete** = **`wizard_done_at`** is set, or (W2 and W3 are done
+and `Status.Partners` is not empty), so that a box paired before M6 with
+a confirmed sheet never sees the wizard. `GET /welcome` is a 303 to the
+first step not done (W1, W2, W3 in that order), else to W4, or to `/`
+when complete.
+
+- **W1:** the display name field, pre-filled with the current name;
+  `POST /welcome/name` calls `UpdateSettings{DisplayName}` and stores
+  `wizard_named_at`.
+- **W2:** a set form reduced to label (pre-filled "Home"), folders (one
+  absolute path per line) and the checkbox "Copy to every friend,
+  including friends you add later" (`all_friends`, **checked by
+  default**: scenario A's "Off-site", and the only choice that works
+  before the first friend exists). Schedule, retention and excludes take
+  the API defaults (§19.4.1); the page says they can be changed under
+  Backup sets. Two more choices on the same page:
+  - "I only want to store a friend's backups" (`POST
+    /welcome/folders/skip`): calls `RecoveryInit` (a household key is
+    still made, so the sheet step means something and later sets use a
+    confirmed key);
+  - "I have a recovery sheet from an earlier box" → `/recovery/import`
+    (offered only while `Recovery.Initialized` is false and there is no
+    set, because import is refused after that, §19.12). After an import,
+    W2 and W3 are done. The page says what M6 can and cannot do next:
+    "Your friends' boxes still know your old box. Connecting this box to
+    them again ('replace device') comes in a later version; until then
+    a friend's copy can be read with plain restic from a copy of the
+    files and `bwf recovery password`." (§19.12 depends on M7.)
+
+  A `409` from `CreateSet` or `RecoveryInit` because old set
+  repositories exist without a key (§19.9.1) is shown with a link to
+  `/recovery/import`.
+- **W3:** explains the sheet (keep it outside the home and not with a
+  friend who stores your data; without it nobody can read your backups
+  if this box is lost) and has the "Show the recovery sheet" form (`POST
+  /recovery/sheet`, `from=welcome`; no password field while the session
+  is at most 5 min old, §20.6). The sheet page then offers
+  "I have printed or written it down: confirm it" (`POST
+  /recovery/challenge`), and a correct confirmation returns to
+  `/welcome`. There is no way to finish setup without confirming.
+- **W4:** the invite form and the accept form (both with the hidden
+  field `wizard=1`) and a "Later" button (`POST /welcome/finish`).
+  Creating an invite or accepting one with `wizard=1` also stores
+  `wizard_done_at`. `POST /welcome/finish` with W1..W3 not all done
+  answers `409` with the step to finish.
+
+### 20.8 Routes
+
+Auth column: **public** (no session needed), **first-run** (only in S0),
+**anon** (any session, for the CSRF token), **admin** (signed in;
+otherwise a GET is a 303 to `/login` and a POST is `403` "session
+ended"), **admin+pw** (signed in, and the admin password in the field
+`password` of this request; in the wizard, a session authenticated at
+most 5 min ago is exempt, §20.6). Every
+POST needs the CSRF token and no GET has or needs one (this sentence
+stands for a CSRF column, which would say "yes" on every POST row and
+"no" on every GET row). "API" names `localapi.Client` methods;
+"web" means in-process `web.Server` code with no local API call.
+Results: a POST that succeeds answers `303 See Other` to the page in the
+last column (POST/redirect/GET), **except** the three that show a
+one-time secret, which render it directly with `200` and `no-store`
+(marked ⚑): the invite string (only in the `POST /v1/invites` answer),
+the recovery sheet (only in `POST /v1/recovery/sheet`) and the
+confirmation challenge. A validation error re-renders the form with the
+API's message and status (400, 404, 409, 422, 502) and the user's
+input, **except secret fields, which are never re-filled**: passwords,
+the setup token, the invite string, the webhook URL and the SMTP
+password. (The 42 words of a recovery import are re-filled, deliberately:
+the user typed them from paper, the page is `no-store`, and retyping 42
+words is the error-prone part; §20.16.)
+
+Local API call timeouts (context per call): 30 s by default; `Accept`
+90 s; `CreateInvite` 60 s; `Snapshots`, `RecoveryImport` and
+`RecoveryAdopt` 150 s; `RecoveryRemoteSets` 5 min. A timeout or
+transport error renders `502` "bwfd did not answer: ...".
+
+| Method | Path | Auth | Calls | Result |
+|---|---|---|---|---|
+| GET | `/static/{file}` | public | embedded file | `style.css`, `app.js`, `icon.svg`; anything else 404 |
+| GET | `/setup` | first-run | web (anonymous session) | `setup.html` |
+| POST | `/setup` | first-run, anon | web: token check, policy, hash, `AdminStore` | → `/welcome` |
+| GET | `/login` | public (S1) | web (anonymous session) | `login.html`; signed in → `/` |
+| POST | `/login` | anon | web: verify | → `/welcome` or `/` |
+| POST | `/logout` | admin | web | → `/login` |
+| GET | `/welcome` | admin | `Status` | → the current step (§20.7) |
+| GET | `/welcome/name` | admin | `Settings` | `welcome_name.html` |
+| POST | `/welcome/name` | admin | `UpdateSettings{DisplayName}`, web: `wizard_named_at` | → `/welcome` |
+| GET | `/welcome/folders` | admin | `Status` | `welcome_folders.html` |
+| POST | `/welcome/folders` | admin | `CreateSet{Label, Sources, AllFriends}` | → `/welcome` |
+| POST | `/welcome/folders/skip` | admin | `RecoveryInit` (only when not initialised) | → `/welcome` |
+| GET | `/welcome/sheet` | admin | `Recovery` | `welcome_sheet.html` |
+| GET | `/welcome/friend` | admin | `Status` | `welcome_friend.html` |
+| POST | `/welcome/finish` | admin | `Status`, web: `wizard_done_at` | → `/` (409 if W1..W3 not done) |
+| GET | `/{$}` | admin | `Status`, `Alerts` | `dashboard.html` (S2: → `/welcome`); `{$}` because the mux pattern `/` matches every path |
+| GET | `/friends` | admin | `Status` | `friends.html` |
+| GET | `/friends/{id}` | admin | `Partner(id)`, `Sets` | `friend.html`; meta refresh while connecting |
+| GET | `/invite` | admin | none | `invite_new.html` |
+| POST | `/invite` | admin | `CreateInvite(quota)` (+ web `wizard_done_at` with `wizard=1`) | ⚑ `invite_created.html` |
+| GET | `/invites/{id}` | admin | `Invite(id)` | `invite.html`; meta refresh while waiting |
+| POST | `/invites/{id}/cancel` | admin | `CancelInvite(id)` | → `/friends` (409 shown: it was accepted) |
+| GET | `/accept` | admin | none | `accept.html` |
+| POST | `/accept` | admin | `Accept(invite, quota)` (+ web `wizard_done_at` with `wizard=1`) | → `/friends/{partner id}` |
+| GET | `/sets` | admin | `Sets` | `sets.html` |
+| GET | `/sets/new` | admin | `Status` (friends for the destination list) | `set_form.html` |
+| POST | `/sets/new` | admin | `CreateSet` | → `/sets/{id}` |
+| GET | `/sets/{id}` | admin | `Set(id)` | `set.html`; meta refresh while running or copying |
+| GET | `/sets/{id}/edit` | admin | `Set(id)`, `Status` | `set_form.html` |
+| POST | `/sets/{id}/edit` | admin | `UpdateSet` (every field, §20.9) | → `/sets/{id}` |
+| GET | `/sets/{id}/delete` | admin | `Set(id)` | `set_delete.html` (what is kept, §19.4.1) |
+| POST | `/sets/{id}/delete` | admin | `DeleteSet` | → `/sets` (flash: data kept) |
+| POST | `/sets/{id}/run` | admin | `RunSet` | → `/sets/{id}` (409 shown) |
+| GET | `/sets/{id}/snapshots?from=local\|{partner id}` | admin | `Snapshots` | `snapshots.html` |
+| GET | `/sets/{id}/restore?from=…&snapshot=…` | admin | `Set(id)` | `restore_form.html` (query only pre-selects) |
+| POST | `/sets/{id}/restore` | admin | `Restore` | → `/restores/{job id}` |
+| GET | `/restores/{id}` | admin | `RestoreStatus` | `restore_job.html`; meta refresh while running |
+| POST | `/restores/{id}/cancel` | admin | `CancelRestore` | → `/restores/{id}` |
+| GET | `/recovery` | admin | `Recovery`, `Status` | `recovery.html` |
+| POST | `/recovery/sheet` | admin+pw | `RecoverySheet` | ⚑ `recovery_sheet.html` (printable) |
+| POST | `/recovery/challenge` | admin | `RecoveryChallenge` | ⚑ `recovery_confirm.html` |
+| POST | `/recovery/confirm` | admin | `RecoveryConfirm` | right: → `/welcome` (`from=welcome`) or `/recovery`; wrong: `recovery_confirm.html` again with the same challenge and the wrong positions (422) |
+| GET | `/recovery/import` | admin | `Recovery`, `Sets` | `recovery_import.html` (or why it is not offered) |
+| POST | `/recovery/import` | admin | `RecoveryImport(words)` | → `/recovery` (with `miscopied`/`notice` as flash) |
+| GET | `/recovery/remote-sets` | admin | `RecoveryRemoteSets` | `recovery_remote.html` |
+| POST | `/recovery/adopt` | admin | `RecoveryAdopt(partner, set_id)` | → `/sets/{id}` |
+| GET | `/settings` | admin | `Settings`, `Status`, web `Info` | `settings.html` |
+| POST | `/settings/box` | admin | `UpdateSettings{DisplayName}` | → `/settings` |
+| POST | `/settings/network` | admin | `UpdateSettings{Rendezvous, UDPPort, ManualEndpoint}` (only fields not overridden by a flag or variable) | → `/settings` |
+| POST | `/settings/forwarder` | admin | `UpdateSettings{ForwarderBind}` | → `/settings` |
+| POST | `/settings/alerts` | admin | `UpdateSettings{Alerts}` (§20.9 write-only rules) | → `/settings` |
+| POST | `/settings/alerts/test` | admin | `TestAlert` | `settings.html` with the results (200) |
+| POST | `/settings/web` | admin | `UpdateSettings{Web}` | → `/settings` |
+| POST | `/settings/password` | admin (+ current password, always) | web: verify, policy, hash, revoke, rotate | → `/settings` |
+| GET | `/diagnostics` | admin | `Diagnose` (up to ~15 s), `Events` | `diagnostics.html` |
+| — | allow pruning, replace device, unpair | **not in M6** | none | the friend page says "Not available in this version yet." |
+| — | deletion hold, freeze, devices, accounts | **not in M6** | none | nothing shown |
+
+`{id}` for friends is the pairing id, for sets the set id, for invites
+and restore jobs their ids: all 32 lowercase hex (validated before any
+call; anything else is 404). The query parameter `from` is `local` or a
+pairing id; `snapshot` is `latest` or a restic snapshot id
+(`[0-9a-f]{8,64}`). No secret is ever put in a URL: not the invite
+string, password, setup token, sheet words, challenge words, webhook URL
+or SMTP password. **No web route calls a `/v1/web/*` endpoint**: those
+exist for the CLI over the socket; the UI reaches its own state
+in-process.
+
+### 20.9 Pages, templates and visual design
+
+**Templates** (`internal/web/templates/`; each page is parsed with
+`layout.html` and `partials.html` into its own `*template.Template` at
+`web.New`; a parse error fails `web.New`, and a unit test parses them
+all):
+
+| File | Purpose |
+|---|---|
+| `layout.html` | `<html lang="en">`, head (charset, viewport, title, CSS, icon, optional `app.js`, optional meta refresh), skip link, header with box name, nav, banners, flash, `main`, footer (software version) |
+| `partials.html` | `csrf`, `nav`, `banners` (setup unfinished, recovery warning, box warnings such as `restic_unavailable`), `flash`, `form-error`, `usage` (a `<meter>` plus text), `conn` (connection state), `time` (`<time datetime>` with local time and "3 hours ago"), `warnings`, `alerts`, `mirror` (one destination's state), `copy-button`, `print-button` |
+| `host_refused.html` | standalone 421 page (§20.4) |
+| `error.html` | 403, 404, 405, 409, 413, 415, 429, 502, 503 pages |
+| `setup.html`, `login.html` | first run, sign-in |
+| `welcome_name.html`, `welcome_folders.html`, `welcome_sheet.html`, `welcome_friend.html` | wizard W1..W4 (each shows "Step N of 4") |
+| `dashboard.html` | home |
+| `friends.html`, `friend.html` | friends list and detail |
+| `invite_new.html`, `invite_created.html`, `invite.html`, `accept.html` | pairing |
+| `sets.html`, `set.html`, `set_form.html`, `set_delete.html`, `snapshots.html`, `restore_form.html`, `restore_job.html` | backup sets |
+| `recovery.html`, `recovery_sheet.html`, `recovery_confirm.html`, `recovery_import.html`, `recovery_remote.html` | household recovery |
+| `settings.html`, `diagnostics.html` | settings, diagnostics |
+
+**Escaping.** Everything goes through `html/template`'s contextual
+escaping. **No `template.HTML`, `template.URL`, `template.JS`,
+`template.CSS` or `template.HTMLAttr` conversion of any value** (a test
+greps the package). Partner display names, set labels, paths, event and
+error messages come from users and partners and are untrusted text.
+Template funcs: `bytes` (`localapi.FormatQuota`), `pct`, `when` (box
+local time, `2006-01-02 15:04 MST`), `ago` / `until` (relative to
+`Config.Now`), `short` (first 8 characters of an id), `days` (seconds to
+"3 days"), and word maps for the state enums (`connWord`, `runWord`,
+`mirrorWord`, `restoreWord`) that turn each documented value into a
+plain sentence and any unknown value into itself.
+
+**Every page works without JavaScript.** `app.js` (at most about 60
+lines, no framework) only adds: copy buttons (`<button type="button"
+data-copy="ELEMENT-ID" hidden>Copy</button>`, un-hidden by the script;
+`navigator.clipboard.writeText`, falling back to selecting the text)
+and the print button on the sheet (`window.print()`). Without the
+script the buttons stay hidden and the text is selectable. Auto-refresh
+is `<meta http-equiv="refresh" content="N">` plus a visible "Reload"
+link, and stops once the state is final.
+
+**Stable hooks for tests and users' scripts** (ids and `data-*`
+attributes; tests use these, never wording):
+
+- every POST form has an `id` (below) and the hidden `csrf` input;
+- `#flash`, `#form-error` (also `role="alert"`), every time is
+  `<time datetime="RFC 3339">`;
+- invite: `textarea#invite-string` (readonly), `time#invite-expires`,
+  `#invite-state[data-state]` (an `InviteInfo.State`);
+- friend: `#connection[data-state]` (`connecting` | `connected` |
+  `disconnected`), `#verification-phrase`, `#last-error`,
+  `#repo-url`, `pre#byo-env`, `pre#byo-init`, `pre#byo-backup`,
+  `pre#byo-restore` (each with `data-run`), `pre#byo-cron` (no
+  `data-run`);
+- set: `#run-state[data-state]` (a `SetRun.State`), `time#last-success`,
+  one `[data-mirror-partner="<pairing id>"]` per destination with
+  `data-state` (a `MirrorState.State`) and `data-newest-snapshot` (the
+  mirrored snapshot id, "" before one);
+- snapshots: `tr[data-snapshot="<id>"]`;
+- restore job: `#restore-state[data-state]`, `#restore-error`;
+- sheet: `#sheet`; each word `span.word[data-sheet-pos="1..42"]`, key
+  words also `data-key-pos="1..32"`; confirm form inputs `word1`..`word4`
+  with `<label>` "Word 7 (row 2, word 3)" and the hidden `challenge_id`,
+  `positions` (the four positions, comma-separated, so that a wrong
+  answer can label the inputs again without a new challenge) and `from`;
+- form ids: `setup-form`, `login-form`, `logout-form`, `name-form`,
+  `folders-form`, `folders-skip-form`, `sheet-form`, `challenge-form`,
+  `confirm-form`, `finish-form`, `invite-form`, `invite-cancel-form`,
+  `accept-form`, `set-form`, `run-form`, `delete-form`, `restore-form`,
+  `restore-cancel-form`, `import-form`, `adopt-form-<set id>`,
+  `box-form`, `network-form`, `forwarder-form`, `alerts-form`,
+  `alert-test-form`, `web-form`, `password-form`.
+
+**Form field names** (the handlers' contract with the templates):
+
+- setup: `token`, `password`, `password2`; login: `password`;
+  password change: `current`, `password`, `password2`;
+- invite: `quota` (`localapi.ParseQuota` syntax, e.g. `500G`); accept:
+  `invite`, `quota`; wizard forms also `wizard=1`;
+- set (`set-form`, create and edit): `label`, `sources` and `excludes`
+  (textareas, one entry per line, blank lines ignored), `all_friends`
+  (checkbox), `dest` (one checkbox per friend, value the pairing id;
+  ignored when `all_friends` is checked, so the API never gets both),
+  `every` (select: `1h 2h 3h 4h 6h 8h 12h 24h 2d 3d 4d 5d 6d 7d`), `at`
+  (`HH:MM`), `jitter_min` (0..60), `keep_daily`, `keep_weekly`,
+  `keep_monthly`, `keep_yearly`, `paused` (checkbox). **Edit sends every
+  field** (a full `SetRequest` with every pointer set): an unchecked box
+  is `false`, no `dest` is an empty list, so the result is exactly what
+  the form shows; with `all_friends` checked `destinations` is left out
+  (the API clears it; it would refuse a non-empty one);
+- restore: `from`, `snapshot`, `target` (absolute path on the box),
+  `include` (textarea, optional, one absolute path per line);
+- recovery: `password` (§20.6), `from` (`welcome` or empty),
+  `challenge_id`, `word1`..`word4`, import `words` (one textarea; split
+  on whitespace; 42 words), adopt `partner`, `set_id`;
+- settings: `display_name`; `rendezvous`, `udp_port`,
+  `manual_endpoint`; `forwarder_bind`; alerts `webhook_url`,
+  `webhook_off` (checkbox), `smtp_host`, `smtp_port`, `smtp_username`,
+  `smtp_password`, `smtp_password_clear` (checkbox), `smtp_from`,
+  `smtp_to`, `unreachable_days`, `snapshot_age_days`, `quota_percent`;
+  web `listen`, `allowed_hosts` (one per line).
+
+**Page contents** (what each shows, all from the calls in §20.8):
+
+- **Dashboard.** Banners. Friends: name, connection (§ below), last
+  seen, "Mine on their box: used of quota" and "Theirs on this box:
+  used of quota" (`my_data`, `their_data` totals, with "(report from N
+  minutes ago, out of date)" when `stale`), warning count, link. Backup
+  sets: label, last successful backup, next run, run state, and per
+  destination the mirror state and how old the newest copied snapshot
+  is. Active alerts (`AlertList.Active`) and delivery problems
+  (destinations with `last_error`, `dropped_since_start`). Pending
+  invites with expiry. Empty states say what to do ("No friends yet.
+  Invite a friend.").
+- **Friends** list: the same friend rows plus pending invites (each
+  links to `/invites/{id}`).
+- **Friend detail** (product-model §3 C, plan §10, §12.1 item 4): name
+  and display name; connection, last seen, endpoint, the partner's
+  software, created; the **verification phrase** with "Compare these
+  six words with your friend, for example by phone"; quotas both ways
+  ("You offer them X; they use Y" / "They offer you Z; you use W");
+  **what they store for me**, one row per `my_data` repository: my set
+  label (or "Your own restic repository" for `default`), size, last
+  snapshot there, the set's mirror state with `files_behind` /
+  `bytes_behind` / `remote_damaged`, notes for `missing` ("not there
+  yet") and `orphan` ("no longer sent there; the data stays until
+  deletion is supported"), and scrub results; **what I store for
+  them**, one row per `their_data` repository: "Their own restic
+  repository" or "Backup set <8 hex>" (labels are never known here),
+  size, initialised, last snapshot, scrub; the report's `error` /
+  `stale`; warnings and alerts; `last_error` (the plain-language
+  connection explanation) with a link to Diagnostics; the
+  bring-your-own section (§20.10); and "Allow pruning, replace device
+  and unpair are not available in this version yet." While
+  `connection` is `connecting` the page refreshes every 3 s; when it is
+  `disconnected` with a `last_error` it shows it and stops refreshing.
+  Connection words: `connected` "● Connected", `connecting` "◐
+  Connecting…", `disconnected` "○ Not connected" (a shape and a word,
+  never colour alone).
+- **Invite** form: quota, with "This is the space you offer your friend
+  on this box". **Invite created** (⚑): the string in
+  `textarea#invite-string` with a copy button, its expiry ("valid until
+  … (24 hours), for one friend only"), "Send it to your friend over any
+  chat app; anyone who has it can pair with this box until it is used
+  or expires", and a link to `/invites/{id}`. **Invite** status page:
+  state words; refresh every 10 s while `waiting`; `paired` links to
+  the friend; cancel form while `waiting`.
+- **Accept** form: `invite` (`autocomplete="off"`, `spellcheck="false"`),
+  quota; on success the friend page watches the connection check.
+- **Backup sets** list: label, sources, goes to (names, "all friends" or
+  "home only"), schedule, last backup, state, warnings; "New set". **Set**
+  page: every field, `local_repo`, run state and `last_error` /
+  `warning`, snapshots count and size, per destination its full mirror
+  state, warnings; forms Run now, Edit, Delete; links Snapshots (local
+  and per friend) and Restore. Refresh every 5 s while the run state is
+  `running` or `waiting` or a destination is `copying`. **Set form**:
+  the fields above; paths are typed (no folder browser in M6, §20.16);
+  the API's validation message ("sources: /srv/foto does not exist on
+  this box") is shown at the field. **Delete** confirmation: says that
+  only the definition is removed and the data on this box and on friends
+  is kept (§19.4.1). **Snapshots** (`from` local or a friend): time, id,
+  paths, label tag, a "Restore this" link per row, and the API's
+  `warnings`. **Restore form**: source (local, or each destination
+  friend), snapshot (`latest` or the chosen id), target, include; the
+  page says the target must be an absolute folder on this box that is
+  empty or does not exist. **Restore job**: state, from, snapshot,
+  target, started/ended, error, `files` and `bytes` (counted when done),
+  warnings, cancel while running; refresh every 3 s while `running`.
+- **Recovery**: `RecoveryStatus` (created, shown, confirmed) and the
+  warning; forms "Show the recovery sheet" (with the admin password
+  field) and "Confirm the sheet"; link to import (only while no key and
+  no set) and to "Sets your friends hold for you"
+  (`/recovery/remote-sets`). **Sheet** (⚑, print-friendly): the title,
+  box, date, the 8 rows as a table (key words numbered 1..32 and the
+  row's check word), the two final check words, the rendezvous address,
+  the friends' names, and the §19.2.4 instructions in the same wording
+  as `RecoverySheet.Text`; a print button; "I have printed or written it
+  down: confirm it" (`challenge-form`). `@media print` hides
+  everything but the sheet. **Confirm**: four labelled inputs, wrong
+  positions shown after a failed try (never the words), the 5-attempt
+  limit explained. **Import**: one textarea for the 42 words; `SheetError`
+  positions and rows shown; on success the flash names miscopied
+  positions and the notice. **Remote sets**: per friend the set ids the
+  friend holds that have no definition here, with label and newest
+  snapshot or the error, and an "Adopt" form each.
+- **Settings** (sections, each its own form): **Box**: display name.
+  **Storage directory**: `BoxStatus.DataDir`, read-only, with "set with
+  --data or BWF_DATA when bwfd starts". **Network**: rendezvous, UDP
+  port, manual public endpoint; a value overridden by a flag or variable
+  (`rendezvous_source` `flag`/`env`) is shown read-only with the stored
+  value and "set by --rendezvous / BWF_RENDEZVOUS for this run"; the UDP
+  port says "takes effect when bwfd restarts" and stays editable when
+  the port in use differs from the setting (the API does not say whether
+  a flag set it), with "this run uses port N" (builder's change). **Forwarder address**: with the plan
+  §8.3 warning shown whenever the value is not loopback: "Anyone on your
+  network who can reach this address can write encrypted data into your
+  friends' space on their boxes." **Alerts**: the webhook as
+  `AlertSettings.Webhook` (redacted) with an empty `webhook_url` field
+  ("leave empty to keep") and the `webhook_off` checkbox; SMTP host,
+  port, user, from, to, an empty `smtp_password` field ("leave empty to
+  keep"; "a password is stored" from `password_set`) and
+  `smtp_password_clear`; thresholds in days and percent ("0 turns this
+  alert off"); "Send a test alert" shows each destination's result.
+  Write-only rule: an empty secret field sends nothing (the pointer
+  stays nil, so the API leaves it unchanged); only the explicit checkbox
+  sends `""`. **Web UI**: listen address ("takes effect when bwfd
+  restarts"; read-only with its source when set by `--web`/`BWF_WEB`),
+  allowed host names, the certificate fingerprint and expiry with "Check
+  that your browser shows the same fingerprint", and how to use one's
+  own certificate (§20.2). **Admin password**: current, new, new again.
+- **Diagnostics**: "Checking the network can take up to 15 seconds."
+  Then `Diagnosis.Summary`, the network classification
+  (`Network`, per family available / observed / mapping / direct), the
+  rendezvous (reachable, versions, error), each friend's connection and
+  message, restic availability (`Status.Restic`), and the events
+  (newest first, all `EventList` entries).
+
+**Visual design.** Calm and plain, one column, `max-width: 52rem`,
+readable on a phone (`<meta name="viewport" content="width=device-width,
+initial-scale=1">`; tables become stacked rows under 40rem). Colours
+are the public site's (`deploy/site/style.css`, read only): `--ink
+#1d2422`, `--muted #5b6662`, `--paper #fbfaf7`, `--line #e4e1d9`,
+`--green #2f6f5e`, `--amber #d98e3a`, and in `prefers-color-scheme:
+dark` `--ink #e8ebe9`, `--muted #a3aca8`, `--paper #151a19`, `--line
+#2b3331`, `--green #6fbba4`; plus one addition for errors, `--red
+#a8322d` (dark `#f08a80`). The system font stack of the site; no web
+fonts. Amber is never used for text (it fails contrast on paper); it
+marks warning boxes as a border, with the word "Warning:" in the text.
+Errors say "Problem:". Status is never colour alone: a word and a shape
+(● ◐ ○ ✓ !). Accessibility: every input has a `<label for>`; errors are
+tied with `aria-describedby` and summarised at the top with
+`role="alert"`; the nav is `<nav aria-label="Main">` with
+`aria-current="page"`; a skip link; visible `:focus-visible` outlines
+(3 px, `--green`); targets at least 44 px high; usage is a `<meter>`
+with the same numbers in text ("412 GB of 500 GB, 82 %"); tables use
+`<th scope>`; WCAG 2.1 AA contrast for text in both schemes; no
+animation. Password inputs use `autocomplete="current-password"` or
+`"new-password"`; the invite and sheet inputs `autocomplete="off"
+autocapitalize="none" spellcheck="false"`.
+
+### 20.10 Bring-your-own restic commands (friend page)
+
+Plan §12.1 item 4 and owner decision product-model §11.1 (bring-your-own
+restic stays supported). Built by `commands.go`
+(`func BYOCommands(p localapi.Partner) BYO`, pure, unit-tested) from
+**locally generated values only**: `p.RepoURL` (made by this box, §17.5)
+and `id8`, the first 8 hex digits of the local pairing id. The partner's
+display name, which the partner chose, is **never** put into a command.
+The URL is single-quoted (it may contain `[` for IPv6). Exact text,
+for `RepoURL` `rest:http://127.0.0.1:8431/` and pairing id
+`9f2c4e6a…`:
+
+`pre#byo-env`:
+```
+export RESTIC_REPOSITORY='rest:http://127.0.0.1:8431/'
+export RESTIC_PASSWORD_FILE="$HOME/.config/bwf-restic/9f2c4e6a.password"
+```
+
+`pre#byo-init` (once):
+```
+umask 077
+mkdir -p "$HOME/.config/bwf-restic"
+test -e "$RESTIC_PASSWORD_FILE" || head -c 32 /dev/urandom | base64 > "$RESTIC_PASSWORD_FILE"
+restic init
+```
+
+`pre#byo-backup`:
+```
+restic backup /path/to/data
+```
+
+`pre#byo-restore`:
+```
+restic snapshots
+restic restore latest --target /path/to/restore
+```
+
+`pre#byo-cron` (crontab line, daily at 02:30):
+```
+30 2 * * * RESTIC_REPOSITORY='rest:http://127.0.0.1:8431/' RESTIC_PASSWORD_FILE="$HOME/.config/bwf-restic/9f2c4e6a.password" restic backup --quiet /path/to/data
+```
+
+Text around them on the page:
+
+- "This repository uses **your own password**, made by the first block
+  and kept in that file. bwf never sees it and it is **not** on your
+  recovery sheet: keep a copy somewhere safe, or nobody can restore this
+  data." (Box-run backup sets use the household key instead; they are
+  restored under Backup sets.)
+- "Run these on this box. The forwarder listens on <Forwarder>; to back
+  up another computer through this box, change the forwarder address in
+  Settings." (only while the bind is loopback); otherwise "From another
+  computer on your network, use this box's address instead of
+  127.0.0.1/0.0.0.0." When `ForwarderError` is set, it is shown first.
+- "Replace /path/to/data with the folder to back up and /path/to/restore
+  with an empty folder. If cron cannot find restic, use its full path."
+- "Deleting old snapshots (restic forget --prune) is refused: your
+  friend's box keeps everything (append-only)."
+- `kind: replace` (M7) shows `byo-restore` before `byo-backup` with
+  "This box replaced an earlier one: restore first." (plan §11 step 5).
+
+The placeholders are exactly `/path/to/data` and `/path/to/restore`; the
+e2e test substitutes only these two strings (§20.15). The `test -e`
+guard keeps a pasted block from overwriting an existing password.
+
+### 20.11 Local API and CLI additions
+
+**Local API** (`internal/localapi` types, served by `internal/daemon`):
+
+| Method and path | Request | Response |
+|---|---|---|
+| `GET /v1/web` | none | `WebStatus` |
+| `POST /v1/web/setup-token` | `{}` | `{"token":"abcd-efgh-…"}` while no password is set; `409` once one is ("an admin password is set; replace it with: bwf web password"); `409` when the UI is off |
+| `POST /v1/web/password` | `{"password":"…"}` | `WebStatus`. Sets or replaces the admin password (§20.5 policy, `400` with the reason), voids the setup token, revokes every session, refills the rate-limit buckets; event `web` "The web UI admin password was set from the command line; every web session was signed out." Works with the UI off too (it only stores the hash) |
+| `POST /v1/web/logout-all` | `{}` | `{"signed_out": N}`; `409` when the UI is off |
+
+```go
+package localapi
+
+type WebStatus struct {
+    Enabled        bool      `json:"enabled"`         // the daemon serves the UI and listen is not "off"
+    Listen         string    `json:"listen"`          // resolved, e.g. ":8420"
+    ListenSource   string    `json:"listen_source"`   // "flag" | "env" | "config" | "state" | "default"
+    Addresses      []string  `json:"addresses"`       // where it listens now, e.g. "[::]:8420"; never null; empty while not listening
+    URLs           []string  `json:"urls"`            // suggestions: https://<address>:<port>/ per non-loopback unicast interface address, then https://<host name>:<port>/; never null
+    Error          string    `json:"error,omitempty"` // why it is not listening or not running
+    CertSHA256     string    `json:"cert_sha256,omitempty"` // "3A:7F:…"
+    CertNotAfter   time.Time `json:"cert_not_after,omitzero"`
+    CertSelfSigned bool      `json:"cert_self_signed"` // made by bwf (renewed automatically)
+    PasswordSet    bool      `json:"password_set"`
+    SetupComplete  bool      `json:"setup_complete"`  // §20.7
+    Sessions       int       `json:"sessions"`        // signed-in sessions now
+    AllowedHosts   []string  `json:"allowed_hosts"`   // the effective allow-list of DNS names (§20.4); never null
+}
+type WebSettings struct {   // in Settings
+    Listen       *string   `json:"listen,omitempty"`        // "" (default :8420), "off", or "host:port" (IP literal or empty host, port 1..65535); next start
+    AllowedHosts *[]string `json:"allowed_hosts,omitempty"` // DNS names; live
+}
+// Settings gains:   Web *WebSettings `json:"web,omitempty"`
+// BoxStatus gains:  DataDir string `json:"data_dir"` // the data directory (absolute)
+
+func (c *Client) Web(ctx) (WebStatus, error)
+func (c *Client) WebSetupToken(ctx) (string, error)
+func (c *Client) WebSetPassword(ctx, password string) (WebStatus, error) // the password only in the body
+func (c *Client) WebLogoutAll(ctx) (int, error)
+```
+
+`PUT /v1/settings` validates `web` with the rest, before anything
+changes: `listen` as in the comment (an IP literal or empty host; a
+host name is refused, so "binds only where configured" means an
+address); `allowed_hosts` at most 16 entries, each a DNS name of at
+most 253 bytes with labels `[a-z0-9-]{1,63}` not starting or ending
+with `-` (stored lowercased, trailing dot removed, unique), and not an
+IP literal (those are always allowed). A changed `listen` records an
+event `web` "The web UI address changes to X when bwfd restarts.".
+`GET /v1/settings` includes `web` (no secret in it).
+
+The daemon fills `listen`, `listen_source`, `enabled`, `password_set`
+(the stored hash is not empty) and `setup_complete` (§20.7, computed
+from state: `wizard_done_at`, sets, the recovery key's confirmation and
+pairings) itself; `web.Server.Info()` supplies only addresses, URLs,
+`error`, the certificate fields, sessions and the allow-list. So the
+answer works with the UI off and never makes a local API call from
+inside a local API handler.
+
+`/v1/web` answers never contain the password, its hash, the session
+tokens or the certificate key; the token appears only in the
+`setup-token` answer.
+
+**CLI** (`cmd/bwf`):
+
+| Command | Behaviour |
+|---|---|
+| `bwf web [status] [--json]` | listen address and source, where it listens, the URLs, the certificate fingerprint and expiry ("made by bwf" or "your own"), whether a password is set ("not yet: run bwf web token and open one of the URLs"), whether setup is complete, sessions, `error` |
+| `bwf web token` | prints the setup token on its own line; exit 1 with the `409` message when a password exists |
+| `bwf web password` | reads the new password from **standard input** (one line; never from argv), sends it, prints "Admin password set. Every web session was signed out." The prompt on stderr says the input is shown as typed and that it can be piped in (as `--alert-smtp-password -`, §18.4; there is no terminal library) |
+| `bwf web logout-all` | signs out every session, prints how many |
+| `bwf settings --web-listen ADDR` | `""` default, `off`, or `host:port`; prints that it takes effect at the next start |
+| `bwf settings --web-allowed-hosts a,b` | replaces the list; `""` clears it |
+
+`bwfd --help`: `--web` now reads "web UI listen address: host:port or
+off (env BWF_WEB; default: the stored setting, :8420)".
+
+### 20.12 State schema v4
+
+**Decision: M6 bumps the schema to v4.** v3 was allowed to grow only
+within M5b (§19.3.1); M6 is another milestone, the decoder rejects
+unknown fields (§9.3), and a bump gives an older bwfd the clean
+"written by a newer bwf (schema 4)" refusal and keeps
+`state.json.v3.bak` for a rollback, where adding to v3 would make an S2
+bwfd fail on an unknown field with no backup. v4 grows additively only
+within M6 (its review rounds) and is frozen when M6 is done. **The next
+change to persisted state takes v5: M7 (unpair, grace, replace) uses
+v5**, and S3 (§19.13), if built after M6, takes the next free number.
+This supersedes "M7 uses v4" in §17.4, §18.7, §19.3.1 and §19.17
+item 12, and the two `DECISIONS.md` lines that say so (M5, M5b S1).
+
+On disk, added:
+
+```json
+"settings": {
+  "...": "as v3",
+  "web": {"listen": "", "allowed_hosts": []}
+},
+"web_admin": {
+  "password_hash": "$argon2id$v=19$m=65536,t=3,p=4$<salt>$<hash>",
+  "password_set_at": "2026-12-06T10:00:00Z",
+  "wizard_named_at": "2026-12-06T10:01:00Z",
+  "wizard_done_at": "2026-12-06T10:09:00Z"
+}
+```
+
+```go
+package state
+
+const (
+    SchemaVersion      = 4
+    DefaultWebPort     = 8420 // copied by internal/web (§1: "web UI port (M6)")
+    MaxWebAllowedHosts = 16
+)
+type Settings struct {
+    ...              // as v3
+    Web WebSettings  // schema v4
+}
+type WebSettings struct {
+    Listen       string   // "" = default ":8420"; "off"; or host:port
+    AllowedHosts []string // lowercase DNS names
+}
+type State struct {
+    ...                // as v3
+    WebAdmin WebAdmin  // schema v4
+}
+type WebAdmin struct {
+    PasswordHash  SecretString // "" until set; a PHC string (§20.5)
+    PasswordSetAt time.Time
+    WizardNamedAt time.Time
+    WizardDoneAt  time.Time
+}
+```
+
+- Times RFC 3339 UTC, omitted while zero; `allowed_hosts` `[]` when
+  empty; `password_hash` `""` when unset. `Clone` copies
+  `AllowedHosts`.
+- **Validate adds:** `listen` empty, `off`, or `host:port` with an empty
+  host or an IP literal and a port 1..65535; `allowed_hosts` at most
+  `MaxWebAllowedHosts`, each as §20.11, unique; `password_hash` empty or
+  starting with `$argon2id$` and at most 256 bytes (`internal/web`
+  parses it fully); `password_set_at` set exactly when the hash is not
+  empty.
+- **Migration v3→v4** (`migrations[2]`): adds `settings.web` =
+  `{"listen": "", "allowed_hosts": []}` and `"web_admin":
+  {"password_hash": ""}`. Nothing else changes. The v3 file is kept as
+  `state.json.v3.bak` (§9.4). A v1 or v2 file migrates through every
+  step and keeps only the backup of its own version.
+- **Rollback to M5b:** put `state.json.v3.bak` back. Only the admin
+  password, the wizard markers and the web settings are lost (the next
+  M6 start prints a new setup token).
+- **Fixture from a real M5b bwfd**, made once by the builder as in
+  §19.3.3: build `bwfd`, `bwf` and `bwf-rendezvous` from commit `f800b4e`
+  in a temporary `git worktree` outside the repository, run a loopback
+  rendezvous and two daemons, pair them, create a set with a household
+  key on box A, run a backup with restic 0.18.0 so that `sets[].run`
+  and `run.mirrors` are written, set an alert webhook and an SMTP
+  password, stop everything, copy A's `state.json` to
+  `internal/state/testdata/state-v3-m5b.json`, remove the worktree and
+  every process. `TestV3StateFileMigrates`: loads as v4; the backup is
+  byte-identical (0600); keys, pairings, sets, runs, mirrors, the
+  household key and both alert secrets (compared with `Reveal`) are
+  unchanged; `settings.web` and `web_admin` have the defaults; written
+  back as v4; a second open makes no new backup.
+  `TestV2StateFileMigrates` and `TestV1StateFileMigrates` now expect v4;
+  the §9.4 framework test pretends schema 5.
+
+`internal/daemon/web.go` implements `web.AdminStore` with
+`state.Store.Get` / `Update` on `WebAdmin`, converting between
+`state.SecretString` and `web.PasswordHash`; `Update` is called only
+when a password, re-hash or wizard marker changes, never per request.
+
+### 20.13 Go API of `internal/web` and daemon integration
+
+```go
+package web
+
+const DefaultPort = 8420 // copied from state.DefaultWebPort
+
+type Config struct {
+    Listen       string           // resolved address, e.g. ":8420" or "127.0.0.1:0"; never "" or "off"
+    ListenSource string           // "flag" | "env" | "config" | "state" | "default", shown on Settings (builder's addition)
+    CertDir      string           // <data>/web
+    API          *localapi.Client // the local API over the unix socket: localapi.NewClient(socketPath), the CLI's path
+    Admin        AdminStore
+    AllowedHosts func() []string  // settings.web.allowed_hosts, read per request
+    Event        func(msg string) // records an event of kind "web"; nil: none
+    Logger       *slog.Logger     // nil: discard
+    Software     string           // footer, e.g. "bwf/0.6.0"
+
+    // Test hooks; zero values mean production.
+    Listener net.Listener     // serve here instead of listening on Listen
+    Now      func() time.Time // sessions, expiry, "ago"; default time.Now
+    Hostname string           // "" = os.Hostname() (Host allow-list, SANs, URLs)
+    KDF      *KDFParams       // nil = Argon2id 64 MiB, t=3, p=4
+}
+type KDFParams struct {
+    MemoryKiB uint32
+    Time      uint32
+    Threads   uint8
+}
+
+type AdminRecord struct {
+    PasswordHash  PasswordHash // "" = first run (§20.7)
+    PasswordSetAt time.Time
+    WizardNamedAt time.Time
+    WizardDoneAt  time.Time
+}
+type AdminStore interface {
+    Admin() AdminRecord
+    // UpdateAdmin applies fn to a copy and persists it in one
+    // state.Store.Update; on error nothing changes.
+    UpdateAdmin(fn func(*AdminRecord) error) error
+}
+
+func New(cfg Config) (*Server, error)        // loads or creates the certificate, parses templates, makes the setup token when no password
+func (s *Server) Run(ctx context.Context) error // listens (retry every 30 s), serves, renews the certificate daily; nil when ctx ends
+func (s *Server) Handler() http.Handler      // the whole chain of §20.4 (for in-process tests)
+func (s *Server) TLSConfig() *tls.Config     // the server's TLS config (tests: httptest.Server.TLS)
+func (s *Server) Certificate() *x509.Certificate
+func (s *Server) Info() Info                  // addresses, URLs, error, certificate, sessions, allow-list (no API call)
+func (s *Server) SetupToken() (string, bool)  // "", false once a password exists
+func (s *Server) SetPassword(pw string) error // the socket path (§20.11): policy, hash, store, void token, revoke all, refill buckets
+func (s *Server) LogoutAll() int
+func HashPassword(pw string, p *KDFParams) (PasswordHash, error) // for the daemon when the UI is off
+```
+
+`web` imports no daemon or state package; the daemon converts (§0.2
+pattern). `daemon.Daemon` keeps the `*web.Server` (nil while the UI is
+not served) for the `/v1/web` handlers. The daemon passes
+`localapi.NewClient(<its socket>)`: the UI uses exactly the CLI's
+transport and the same handlers, validation and errors. (An in-process
+transport would save a socket round trip, about 0.1 ms, and was not
+chosen: one path is simpler to audit.)
+
+### 20.14 Logging, events and secrets
+
+- **Never logged, never in an event, an error, an API answer or a URL:**
+  the admin password (new, current or wrong), its hash, session cookie
+  values, CSRF tokens, the certificate key, invite strings, sheet and
+  challenge words, the webhook URL and the SMTP password (the last four
+  already by §0.5, §18.4, §19.2). **The setup token** appears only in
+  its one log line (§20.7) and in the `setup-token` answer.
+- Form values are never logged; a handler logs at most the route and
+  the API error code. There is no access log.
+- Info logs: "web UI listening" (`addr`, `url`, `cert_sha256`); the
+  setup token line; certificate created or renewed (`cert_sha256`);
+  "web UI sign-in" (`from`), "web UI sign-out". Warn: failed attempts
+  (§20.5), an expired user certificate, a re-created certificate.
+  Error: cannot listen (once per change of error), a damaged hash.
+- **Event kind `web`** (one sentence each): password set (UI or command
+  line), password changed, every session signed out, certificate
+  created or renewed (with the fingerprint), cannot listen, the listen
+  setting changed.
+
+### 20.15 Tests
+
+**Unit, `internal/web`** (fake local API: an `http.Handler` serving the
+needed `/v1` paths from memory on a unix socket in `t.TempDir()`, used
+through `localapi.NewClient`, recording every call's method, path and
+body; an in-memory `AdminStore`; `Config.Now` a settable fake clock;
+`Config.KDF` cheap (64 KiB, t=1, p=1) except in the KDF tests; the
+server run on a `127.0.0.1:0` `Config.Listener`, the browser trusting
+`Certificate()`):
+
+- `TestPasswordHashFormat` (PHC string, parameters, salt length, verify
+  right and wrong, `ConstantTimeCompare` used), `TestRehashOnLogin`
+  (old parameters upgraded once), `TestDamagedHashRefused` (bad string,
+  `m` too large: no allocation), `TestPasswordPolicy` (table),
+  `TestHashConcurrency` (one at a time; 503 after the wait).
+- `TestSessionExpiry` (idle 30 min and absolute 12 h on the fake clock;
+  anonymous 15 min / 1 h; caps 32 and 256 with eviction),
+  `TestSessionRotation` (new cookie on setup, login, password change;
+  the old one refused), `TestLogoutAndRevocation` (logout, password
+  change revokes others, `LogoutAll`), `TestCookieAttributes` (exact
+  `__Host-bwf_session; Path=/; HttpOnly; Secure; SameSite=Strict`, no
+  Domain or Expires).
+- `TestCSRF`: every POST route without the token, with another
+  session's token and with a wrong one → 403 and **no** API call;
+  login and setup need the anonymous session's token.
+- `TestCrossOrigin`: `Sec-Fetch-Site: cross-site` → 403;
+  `Origin: https://evil.example` → 403; a foreign `Referer` without
+  `Origin` → 403; same-origin passes.
+- `TestHostAllowList`: IP literals v4/v6 with any port, `localhost`,
+  the hostname (`Config.Hostname`) and `.local`, a configured name
+  (changed live) pass; `evil.example` → 421 with the escaped host and no
+  session created.
+- `TestSecurityHeaders`: the exact §20.4 set on a page, a redirect, a
+  403, a 404, a 421, a 429 and a static file; no
+  `Strict-Transport-Security`; `no-store` on HTML.
+- `TestNoStateChangeOnGet`: walks every GET route (signed in, with ids
+  from the fake) and fails on any non-GET API call or `AdminStore`
+  update. The fake fails the test on **any** `/v1/web/*` call from any
+  route (§20.8).
+- `TestRateLimit`: the 6th attempt from one source → 429 with
+  `Retry-After` and **no** hash computed (counted through the KDF hook);
+  a token comes back after 60 s (fake clock); the global bucket across
+  sources; success refills the source; `SetPassword` refills both.
+- `TestSetupToken`: format and normalisation; a wrong token → error and
+  rate charge; the right one sets the password and voids the token;
+  after `SetPassword` the token is gone and `/setup` redirects; a new
+  `Server` with no password makes a different token; the token is logged
+  exactly once (captured slog) and appears in no URL, header or other
+  log line.
+- `TestFirstRunStates`: S0..S3 redirects; the wizard order, resume after
+  a "restart" (new `Server`, same store), W2 skip calls `RecoveryInit`,
+  the import branch offered only with no key and no set, finish refused
+  before W3, `wizard=1` completing setup, a CLI-configured box (sets,
+  confirmed, partner) never sees the wizard.
+- `TestOneTimeSecretsNotInURLs`: the invite page, the sheet page and
+  the challenge page are POST answers with `no-store`; no `Location`
+  header and no link on any page contains the invite string, a sheet
+  word or a password.
+- `TestSecretFieldsNotRefilled` (passwords, token, invite, webhook, SMTP
+  password after a 400) and `TestImportRefill` (the 42 words are).
+- `TestWriteOnlyAlertSettings`: empty secret fields send no
+  `webhook_url` / `password` key in the PUT body (checked on the fake);
+  the checkboxes send `""`.
+- `TestSetFormFullRequest`: edit sends every field; unchecked boxes
+  false; `all_friends` drops `dest`.
+- `TestEscaping`: a partner named `<script>alert(1)</script>` and a set
+  label with quotes render escaped everywhere; `TestNoTrustedTypes`
+  greps the package for `template.HTML(` and the other conversions.
+- `TestTemplatesParse`, `TestEveryFormHasCSRFAndID` (parsing every
+  rendered page with `webtest`), `TestPagesWithoutJS` (every action is a
+  `<form method="post">` or a link; no `on*=` attribute; no inline
+  `<script>` or `style=`).
+- `TestBYOCommands`: the exact §20.10 text for an IPv4, an IPv6
+  (`[::1]`) and a wildcard bind; a display name with shell
+  metacharacters appears in no command.
+- `TestCertificate`: creation (files 0600, dir 0700, SANs, validity,
+  fingerprint format), reuse across restarts, renewal inside 30 days
+  (fake clock; fingerprint changes), a user certificate never replaced,
+  a mismatched bwf pair re-created; `TestPlainHTTPRedirect` (302 to
+  `https://<host>/`, 421 for a refused host, TLS still works on the same
+  port).
+- `TestSecretsNotLogged`: one full scripted session (setup, wizard,
+  invite, accept, sheet, confirm, password change, alerts with secrets)
+  with the log captured: no password, hash, cookie value, CSRF token,
+  invite string, sheet word, webhook URL or SMTP password in it; the
+  setup token exactly once.
+
+**`internal/web/webtest`** (the browser for tests; `golang.org/x/net/html`):
+
+```go
+type Browser struct{ /* http.Client with a cookiejar; TLS pinned to a SHA-256 fingerprint
+                        (InsecureSkipVerify + VerifyConnection comparing the leaf), as a user checks it;
+                        redirects followed; Base URL */ }
+func NewBrowser(t testing.TB, baseURL, certSHA256 string) *Browser
+func (b *Browser) Get(path string) *Page
+// Submit posts the form with this id from p: its hidden fields (csrf, challenge_id, …),
+// its defaults, then values overriding them; method and action from the form.
+func (b *Browser) Submit(p *Page, formID string, values url.Values) *Page
+// Until reloads p's URL (honouring its meta refresh delay, at most every 250 ms in tests)
+// until cond holds or timeout; fails the test with the last page's #flash/#form-error otherwise.
+func (b *Browser) Until(p *Page, timeout time.Duration, cond func(*Page) bool) *Page
+type Page struct {
+    Status int; URL string; Header http.Header; Body string
+}
+func (p *Page) ByID(id string) (text string, ok bool)   // text content; textarea value
+func (p *Page) Attr(selectorID, attr string) string     // e.g. Attr("connection", "data-state")
+func (p *Page) All(attr, value string) []map[string]string // elements with attr (= value if not ""): their attributes, plus "#tag" (element name) and "#text" (text content)
+func (p *Page) Forms() map[string]Form                  // by id
+func (p *Page) MetaRefresh() (seconds int, ok bool)
+```
+
+Go's `net/http/cookiejar` never sends a `Secure` cookie over plain
+HTTP; every test therefore runs over TLS (which is also the only
+transport the UI has), pinned by fingerprint.
+
+**Daemon and state:** `TestV3StateFileMigrates` and the other §20.12
+tests; `/v1/web` (status, token while unset and 409 after, password
+from the socket revoking sessions and voiding the token, logout-all,
+answers with `WebUI` false and with `off`); listen precedence (flag,
+env, config, state, default) and `listen_source`; a bind failure is
+retried and reported, not fatal; `PUT /v1/settings` `web` validation
+(table) and live `allowed_hosts`; `BoxStatus.DataDir`.
+
+**CLI** (`cmd/bwf/web_test.go`): `bwf web` and `--json`, `bwf web
+token` (and its 409), `bwf web password` reading only stdin (never an
+argument), `logout-all`, `bwf settings --web-listen/--web-allowed-hosts`.
+
+**End-to-end (`test/e2e/webui_*`, real restic 0.18.0, in-process
+daemons from the harness with `WebUI: true, WebAddr: "127.0.0.1:0"`,
+fingerprint and address from `localapi.Client.Web`):**
+
+- `TestWebUIDoneWhen` (the M6 acceptance): a loopback rendezvous and two
+  boxes. For each box, through the browser only: read the setup token
+  from that box's log line (as a user would) and check it equals
+  `bwf web token`'s; `/setup`; W1 name; W2 one folder of random files
+  (a `t.TempDir()`), all friends; W3 show the sheet, read the words
+  from `span.word[data-key-pos]`, confirm through `challenge-form` /
+  `confirm-form`. Box A: W4 `invite-form` → `#invite-string`. Box B: W4
+  `accept-form` with it → the friend page, `Until` `#connection`
+  `data-state` is `connected` (following the meta refresh); both pages
+  show the same `#verification-phrase`. Box A: the set page `run-form`;
+  `Until` `#run-state` is `idle` with a `#last-success`, and the
+  `[data-mirror-partner=<B>]` element has `data-newest-snapshot` equal
+  to the newest local snapshot (from `/sets/{id}/snapshots?from=local`).
+  Then `/sets/{id}/snapshots?from=<B>` lists that snapshot, and
+  `restore-form` with `from=<B>`, `snapshot=latest` and an empty target
+  → `Until` `#restore-state` is `done`; the target tree equals the
+  source (names, sizes, contents, modes). Apart from the harness's
+  per-box set-up (rendezvous, forwarder bind addresses, §19.15), the test
+  makes no local API call except `Web` (address, fingerprint) and
+  `WebSetupToken` (the cross-check).
+- `TestWebUIBringYourOwnCommands`: on box B's friend page for A, take
+  the text of every `pre[data-run]` in page order
+  (`byo-env`, `byo-init`, `byo-backup`, `byo-restore`), replace only
+  `/path/to/data` and `/path/to/restore` with temporary directories,
+  and run the result with `sh -ec` (`HOME` a temporary directory,
+  `PATH` with restic's directory); the restore equals the data; the
+  password file exists with mode 0600; `byo-cron` parses as five time
+  fields and a command that contains `RESTIC_REPOSITORY='<repo_url>'`.
+  Running `byo-env` and `byo-init` a second time stops at `restic init`
+  (the repository exists) and leaves the password file unchanged.
+- `TestWebUISecretsNotLogged`: after the two tests' flows, neither box's
+  log contains the admin password, a cookie value, a CSRF token, the
+  invite string, a sheet word (with the key word list), or the setup
+  token except in its one line.
+- `TestWebUIHostAndTLS`: against a real daemon: `Host: evil.example` →
+  421; plain HTTP → 302 to https; the served certificate's fingerprint
+  equals `WebStatus.CertSHA256`; a restart keeps the fingerprint.
+
+Each test process binds in its own `127.<a>.<b>.0/24` as §19.15 says.
+`WebUI` is false by default, so tests that embed the daemon start no
+web server and need no change for it. Tests that do change: the state
+migration tests (they now expect v4) and any test that compares exact
+`Settings` or `BoxStatus` JSON (new `web` and `data_dir` keys).
+`cmd/bwfd` tests that start a daemon through `run` must pass `--web
+off` (or `127.0.0.1:0`), since `cmd/bwfd` always sets `WebUI`.
+
+### 20.16 Departures and additions (for `DECISIONS.md`)
+
+1. **HTTPS only, with a self-signed certificate made by bwfd** (§20.2);
+   fingerprint in the log, `bwf web` and Settings; no plain-HTTP mode,
+   no HSTS; a user may supply their own certificate. Plan §12.1 says
+   "secure cookies" and does not name the transport. **For the owner.**
+2. **Default listen address `:8420` on every address** (§20.3), safe
+   before setup because only the setup page answers and it needs the
+   token from the log. **For the owner.**
+3. `daemon.Config.WebUI` (default false) departs from "zero values mean
+   production" so that embedding programs and tests never open port
+   8420 (§20.3).
+4. **Argon2id** (64 MiB, t=3, p=4, RFC 9106 second recommended option)
+   from `golang.org/x/crypto/argon2`, a new package of an existing
+   module; one hash at a time; parameters stored in a PHC string
+   (§20.5).
+5. Password at least 12 characters, no composition rules, no Unicode
+   normalisation (§20.5). **For the owner** (provisional).
+6. Rate limits: 5 attempts per source (refill 1/min) and 20 in total
+   (refill 1 per 30 s), delays rather than lockout; `bwf web password`
+   over the socket is the reset path (§20.5).
+7. Sessions in memory only (a restart signs everyone out); idle 30 min,
+   absolute 12 h; the recovery sheet always needs the password again,
+   except in the wizard within 5 min of entering it (§20.6). **For the
+   owner** (the exemption).
+8. CSRF: per-session synchronizer token plus the standard library's
+   `http.CrossOriginProtection` plus a Referer check; anonymous sessions
+   for the login and setup forms (§20.4, §20.6).
+9. Host allow-list (any IP literal, `localhost`, the host name, `.local`,
+   `settings.web.allowed_hosts`), ports never compared (§20.4).
+10. Setup token in memory only, a new one at every start until a
+    password is set, logged once (the plan's requirement) and readable
+    with `bwf web token` (§20.7).
+11. **Wizard** of product-model §3 A with stored markers
+    `wizard_named_at` and `wizard_done_at`; the sheet step cannot be
+    skipped; "all friends" checked by default for the first set; the
+    "store only for a friend" choice still creates and confirms a
+    household key (§20.7). **For the owner.**
+12. **State schema v4** (`settings.web`, `web_admin`); **M7 uses v5**
+    (supersedes §17.4, §18.7, §19.3.1, §19.17 item 12 and the two
+    `DECISIONS.md` lines) (§20.12).
+13. The UI calls the local API over the unix socket with the CLI's
+    client (§20.13); new `/v1/web` endpoints and `bwf web` commands for
+    the token, the password and sessions (§20.11); `BoxStatus.DataDir`.
+14. One-time secrets (invite string, sheet, challenge) are rendered in
+    the POST answer with `no-store`, never fetched by a GET or put in a
+    URL (§20.8).
+15. The 42 words of a recovery import are re-filled after an error,
+    unlike every other secret field (§20.8). **For the owner.**
+16. Bring-your-own commands use the user's own password in
+    `~/.config/bwf-restic/<id8>.password` (not on the recovery sheet,
+    said on the page) and interpolate only local values (§20.10).
+17. No folder browser in M6: paths are typed and checked by the API
+    (§20.9).
+18. Colours from the public site plus one error red (§20.9).
+19. The certificate and its key are PEM files in `<data>/web/`, outside
+    `state.json` (plan §13 says one JSON file for state), so a user can
+    replace them with their own (§20.2).
+20. The bwf-made certificate is valid 397 days and renewed 30 days
+    before it ends, so its fingerprint changes about once a year and the
+    browser warns again then (§20.2). **For the owner.**
+
+**Builder's changes to this section** (made while implementing; each
+is also noted where it applies):
+
+21. The package is `internal/web` (this contract and plan §13), not
+    `internal/webui` as the M6 task text said.
+22. `parsePHC` accepts parameters equal to the server's own `KDFParams`
+    even outside the 8 MiB..256 MiB bound, so the 64 KiB test hook
+    verifies (§20.5).
+23. `web.Config.ListenSource`, and `daemon.Config.WebHostname` /
+    `WebKDF` (test hooks passed through to `web.Config`; `WebKDF` also
+    hashes `POST /v1/web/password` while the UI is off) (§20.3, §20.13).
+24. The confirm form carries hidden `positions` and `from` besides
+    `challenge_id` (§20.9); `webtest.Page.All` maps also hold `#tag` and
+    `#text` (§20.15).
+25. The Settings UDP port stays editable with "this run uses port N"
+    when the port in use differs (§20.9); with `all_friends` checked the
+    set form leaves `destinations` out (§20.9).
+26. `POST /setup` checks the password policy before charging an attempt
+    (only the token check is charged) (§20.5); an `Origin` that
+    disagrees with `Sec-Fetch-Site: same-origin` is refused (§20.4);
+    POSTs get the session and token `403` before any gate redirect
+    (§20.4); `/static/<unknown>` is `404` in every state (§20.8).
+27. The file layout of §20.1 (pages.go, pages_auth.go, pages_welcome.go;
+    no pages_home.go or pages_diag.go). The 10 s wait for the hash slot
+    is a package variable so that a test can shorten it.
+
+M6 changes no item of plan §15 and no "decided" item: §15.9 is met
+(authentication, CSRF, binding only where configured), §15.10 holds
+(the setup token's one log line is plan §12.1's own requirement), and
+nothing touches storage policy, pairing or keys.
