@@ -314,6 +314,10 @@ func (s *Server) recoveryConfirmPost(w http.ResponseWriter, r *http.Request, c *
 	s.redirect(w, r, "/recovery")
 }
 
+// afterImport says what a box with an imported key can and cannot do in
+// this version (replace device is M7).
+const afterImport = "Your friends' boxes still know your old box: connecting this box to them again (\"replace device\") comes in a later version. Do not pair again with the same friend to get your old data back; a new pairing starts empty."
+
 // expiredWords is the message when the confirmation words can no longer
 // be used.
 const expiredWords = "These words can no longer be used: they are valid for 30 minutes and for 5 tries, and newer words replace them. Ask for new words below."
@@ -350,10 +354,11 @@ func (s *Server) renderImport(w http.ResponseWriter, r *http.Request, c *reqCtx,
 
 func (s *Server) recoveryImportPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 	text := r.PostFormValue("words")
-	words := strings.Fields(text)
+	words := sheetTokens(text)
 	if len(words) != sheetWords {
 		s.renderImport(w, r, c, http.StatusBadRequest,
-			fmt.Sprintf("Type all %d words of the sheet (8 rows of 5 words, then the 2 check words); you typed %d.", sheetWords, len(words)), text)
+			fmt.Sprintf("Type all %d words of the sheet: the 8 rows of 4 key words and a check word, then the 2 check words at the end. Numbers and the headings Row, Key words and Check may be typed or left out. This has %s.",
+				sheetWords, plural(len(words), "word")), text)
 		return
 	}
 	ctx, cancel := apiCtx(r, apiSlow)
@@ -361,13 +366,17 @@ func (s *Server) recoveryImportPost(w http.ResponseWriter, r *http.Request, c *r
 	rec, err := s.api.RecoveryImport(ctx, words)
 	if err != nil {
 		status, msg := apiMessage(err)
+		if status == http.StatusBadRequest {
+			msg = explainSheetError(msg)
+		}
 		s.renderImport(w, r, c, status, msg, text)
 		return
 	}
 	msg := "The household key was brought back from your sheet."
-	if len(rec.Miscopied) > 0 && rec.Notice != "" {
-		msg += " " + rec.Notice
+	if n := importNotice(rec.Miscopied, rec.Notice); n != "" {
+		msg += " " + n
 	}
+	msg += " " + afterImport
 	s.flash(c, msg)
 	s.redirect(w, r, "/recovery")
 }

@@ -2,7 +2,7 @@
 <p>Your backups are encrypted with a household key. The recovery sheet holds it as 42 words: with it and a friend's copy you can get your data back if this box is lost.</p>
 {{with .Recovery}}
 <dl>
-<dt>Household key</dt><dd>{{if .Initialized}}made {{template "time" .CreatedAt}}{{else}}none yet (it is made with your first backup set){{end}}</dd>
+<dt>Household key</dt><dd>{{if .Initialized}}on this box since {{template "time" .CreatedAt}}{{else}}none yet (it is made with your first backup set){{end}}</dd>
 {{if .Initialized}}<dt>Sheet last shown</dt><dd>{{template "time" .SheetShownAt}}</dd>
 <dt>Sheet confirmed</dt><dd>{{if .Confirmed}}✓ {{template "time" .ConfirmedAt}}{{else}}! not yet{{end}}</dd>{{end}}
 </dl>

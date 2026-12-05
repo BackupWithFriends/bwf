@@ -153,7 +153,7 @@ func TestImportRefill(t *testing.T) {
 	if !strings.HasSuffix(p.URL, "/recovery") || strings.Contains(p.Body, sheetWordList[0]) {
 		t.Errorf("import: %s", p.URL)
 	}
-	if msg, _ := p.ByID("flash"); !strings.Contains(msg, "word 5") {
+	if msg, _ := p.ByID("flash"); !strings.Contains(msg, "the check word of row 1") {
 		t.Errorf("miscopied notice not shown: %q", msg)
 	}
 }

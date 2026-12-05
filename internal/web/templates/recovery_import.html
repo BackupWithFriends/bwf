@@ -1,6 +1,6 @@
 {{define "content"}}{{with .Data}}
 {{if .Offered}}
-<p>Type the 42 words of your recovery sheet: the 8 rows of 5 words, then the 2 check words, in order. Spaces and new lines between the words do not matter.</p>
+<p>Type the 42 words of your recovery sheet in order: each of the 8 rows (4 key words, then the row's check word), then the 2 check words at the end. Spaces and new lines between the words do not matter, and the sheet's numbers and headings may be typed or left out.</p>
 <form id="import-form" method="post" action="/recovery/import"{{if $.Error}} aria-describedby="form-error"{{end}}>
 {{template "csrf" $}}
 <p><label for="words">The 42 words</label><br>

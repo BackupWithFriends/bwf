@@ -80,6 +80,8 @@ type fakeAPI struct {
 	lastSettingsPut string
 	// restoreState is the state GET /v1/restores/{id} reports.
 	restoreState string
+	// importResult, when set, is the answer of POST /v1/recovery/import.
+	importResult *localapi.RecoveryStatus
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -328,9 +330,17 @@ func (f *fakeAPI) handler() http.Handler {
 	})
 	h("POST /v1/recovery/import", func(w http.ResponseWriter, r *http.Request, _ string) {
 		f.status.Recovery.Initialized = true
+		if f.importResult != nil {
+			f.reply(w, *f.importResult)
+			return
+		}
 		f.reply(w, localapi.RecoveryStatus{Initialized: true, Miscopied: []int{5}, Notice: "check word 5 was copied wrong"})
 	})
 	h("GET /v1/recovery/remote-sets", func(w http.ResponseWriter, r *http.Request, _ string) {
+		if len(f.status.Partners) == 0 {
+			f.reply(w, localapi.RemoteSets{Partners: []localapi.RemotePartnerSets{}})
+			return
+		}
 		f.reply(w, localapi.RemoteSets{Partners: []localapi.RemotePartnerSets{{PartnerID: partnerID, Partner: xssName,
 			Sets: []localapi.RemoteSet{{ID: setID, Label: xssLabel, Snapshots: 2, NewestSnapshotAt: time.Now()}}}}})
 	})
