@@ -366,3 +366,16 @@ func TestSheetCheckWordLabelled(t *testing.T) {
 		t.Error("the rows' check words are not labelled")
 	}
 }
+
+// A restore from a friend names the friend (the job's From is the name).
+func TestRestoreFromFriendNamed(t *testing.T) {
+	e := newEnv(t, envOpts{})
+	e.api.mu.Lock()
+	e.api.restoreFrom = "Bob"
+	e.api.mu.Unlock()
+	b := e.browser()
+	e.login(b)
+	if p := b.Get("/restores/" + jobID); !strings.Contains(p.Body, "<dd>Bob&#39;s box</dd>") {
+		t.Error("the restore page does not name the friend")
+	}
+}

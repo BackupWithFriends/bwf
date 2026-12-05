@@ -649,19 +649,13 @@ func (s *Server) restoreJobPage(w http.ResponseWriter, r *http.Request, c *reqCt
 	if job.State == localapi.RestoreRunning {
 		s.autoRefresh(p, r, refreshRestore)
 	}
+	// From is "local" or the friend's name (bwfd's partnerName).
 	d := restoreJobData{RestoreJob: job, FromName: "this box"}
+	if job.From != "local" {
+		d.FromName = job.From + "'s box"
+	}
 	if set, err := s.api.Set(ctx, job.SetID); err == nil {
 		d.Sources = set.Sources
-		if job.From != "local" {
-			d.FromName = "a friend's box"
-			for _, dst := range set.Destinations {
-				if dst.PartnerID == job.From {
-					d.FromName = dst.Partner + "'s box"
-				}
-			}
-		}
-	} else if job.From != "local" {
-		d.FromName = "a friend's box"
 	}
 	p.Data = d
 	s.render(w, http.StatusOK, "restore_job.html", p)

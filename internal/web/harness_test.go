@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -80,6 +81,7 @@ type fakeAPI struct {
 	lastSettingsPut string
 	// restoreState is the state GET /v1/restores/{id} reports.
 	restoreState string
+	restoreFrom  string // the job's From; empty: "local"
 	// importResult, when set, is the answer of POST /v1/recovery/import.
 	importResult *localapi.RecoveryStatus
 }
@@ -290,7 +292,8 @@ func (f *fakeAPI) handler() http.Handler {
 		f.reply(w, localapi.RestoreJob{ID: jobID, SetID: setID, State: "running"})
 	})
 	h("GET /v1/restores/{id}", func(w http.ResponseWriter, r *http.Request, _ string) {
-		job := localapi.RestoreJob{ID: r.PathValue("id"), SetID: setID, From: "local", Snapshot: "latest", Target: xssPath,
+		from := cmp.Or(f.restoreFrom, "local")
+		job := localapi.RestoreJob{ID: r.PathValue("id"), SetID: setID, From: from, Snapshot: "latest", Target: xssPath,
 			State: f.restoreState, StartedAt: time.Now(), Warnings: []string{xssAlert}}
 		if job.State != "running" {
 			job.EndedAt = time.Now()
