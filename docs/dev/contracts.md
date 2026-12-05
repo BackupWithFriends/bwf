@@ -14,7 +14,8 @@ from this file, and this file wins where the two differ.
 
 **Status (M6):** §20 adds the web UI (HTTPS with a self-signed
 certificate, admin password, sessions and CSRF, the first-run wizard, the
-pages) and state schema v4. M7 now uses schema v5.
+pages) and state schema v4. M7 now uses schema v5 (*S3:* superseded by
+§21.9: S3 takes v5, **M7 uses v6**).
 
 **Status (M5b):** §19 adds backup sets, the household key and recovery
 sheet, multi-set storage (state schema v3), and the slice 2 contracts for
@@ -3574,7 +3575,7 @@ No schema change: schema v1 already has `settings.forwarder_bind` and
 `pairings[].forwarder_port` (§9.2: allocated when the pairing is stored,
 the smallest free port ≥ 8431, never changed). `quota_offered_bytes` is
 the storage quota. The append-only toggle and the used bytes are not
-stored. M7's prune window and grace fields will be schema v4 (M5 took v2, §18.7; M5b takes v3, §19.3). (Superseded by §20.12: M6 takes v4, M7 uses v5.)
+stored. M7's prune window and grace fields will be schema v4 (M5 took v2, §18.7; M5b takes v3, §19.3). (Superseded by §20.12: M6 takes v4, M7 uses v5; and by §21.9: M5b slice 3 takes v5, **M7 uses v6**. The prune window is replaced by the delete hold, §21.)
 
 ### 17.5 Local API and CLI
 
@@ -4115,7 +4116,7 @@ and `bwf diagnose` print it.
 
 ### 18.7 State schema v2
 
-`state.SchemaVersion` becomes 2. M7 (unpair, grace) will be v4 (M5b takes v3, §19.3; superseded by §20.12: M6 takes v4, M7 uses v5). Added:
+`state.SchemaVersion` becomes 2. M7 (unpair, grace) will be v4 (M5b takes v3, §19.3; superseded by §20.12: M6 takes v4, M7 uses v5; and by §21.9: S3 takes v5, **M7 uses v6**). Added:
 
 ```json
 "settings": {
@@ -4528,7 +4529,8 @@ func CheckKeyWords(k Key, positions []int, typed []string) (wrong []int)
   release v3 is frozen. **M7 must use schema v4** (this replaces the "M7
   must use v3" notes in §17.4, §18.7 and `DECISIONS.md`; the S1 builder
   updates the `DECISIONS.md` line). *(M6:)* superseded by §20.12: M6
-  takes v4 and M7 uses v5.
+  takes v4 and M7 uses v5. *(S3:)* superseded by §21.9: S3 takes v5,
+  **M7 uses v6**.
 
 #### 19.3.2 Go types (`internal/state`)
 
@@ -5676,6 +5678,9 @@ while `tunnelUp`). No password is involved.
 
 ### 19.13 Delayed deletion, hold and freeze [S3: reserved]
 
+**Superseded by §21** (owner confirmed the shape on 2026-12-05). The
+paragraph below describes S1 and S2 only.
+
 Not built and not specified until the owner confirms the shape in
 product-model §11.2. Until then every repository on a storing box, sets
 included, stays **append-only** exactly as M4 (plan §8.1, §15.5;
@@ -5877,7 +5882,7 @@ Additions and choices made here:
     file).
 11. Control status gains `total` and `max_sets`; control version stays 1.
 12. Schema v3 grows additively within M5b; M7 uses v4 (§19.3.1).
-    (Superseded by §20.12: M6 takes v4, M7 uses v5.)
+    (Superseded by §20.12: M6 takes v4, M7 uses v5; and by §21.9: S3 takes v5, M7 uses v6.)
 13. Provisional values for the owner: default retention 7/4/12/3, the
     daily schedule between 01:00 and 05:00, minimum restic 0.18.0 (S2; was 0.16.0), scrub
     rate and interval, the 30-day quarantine (if approved).
@@ -6987,7 +6992,7 @@ unknown fields (§9.3), and a bump gives an older bwfd the clean
 bwfd fail on an unknown field with no backup. v4 grows additively only
 within M6 (its review rounds) and is frozen when M6 is done. **The next
 change to persisted state takes v5: M7 (unpair, grace, replace) uses
-v5**, and S3 (§19.13), if built after M6, takes the next free number.
+v5**, and S3 (§19.13), if built after M6, takes the next free number. *(S3:)* S3 takes v5 and **M7 uses v6** (§21.9).
 This supersedes "M7 uses v4" in §17.4, §18.7, §19.3.1 and §19.17
 item 12, and the two `DECISIONS.md` lines that say so (M5, M5b S1).
 
@@ -7391,7 +7396,7 @@ and the wider `assertNoSheetWords`.
     skipped; "all friends" checked by default for the first set; the
     "store only for a friend" choice still creates and confirms a
     household key (§20.7). **For the owner.**
-12. **State schema v4** (`settings.web`, `web_admin`); **M7 uses v5**
+12. **State schema v4** (`settings.web`, `web_admin`); **M7 uses v5** (*S3:* v6, §21.9)
     (supersedes §17.4, §18.7, §19.3.1, §19.17 item 12 and the two
     `DECISIONS.md` lines) (§20.12).
 13. The UI calls the local API over the unix socket with the CLI's
@@ -7505,3 +7510,1974 @@ sections above and listed here for `DECISIONS.md` (numbers continue
 42. On a phone the sheet stays a table and each row's check word is
     labelled for screen readers; a wrong word on the confirm form is
     marked inside its label (`aria-invalid`, `aria-describedby`).
+
+---
+
+## 21. M5b slice 3: delayed deletion, freeze, delete propagation; web UI Let's Encrypt
+
+Owner decisions: `DECISIONS.md` "Owner decisions after M6 (2026-12-05)"
+and `docs/design/product-model.md` §5 and §11.2. Deletion protection is
+option (a): it **replaces** the plan's manual 24-hour prune window
+(plan §9.1) and changes plan §15.5 (the replacement text is §21.15).
+Web UI certificates: self-signed stays the default, Let's Encrypt is an
+option for a box with a public DNS name. This section replaces the
+reservation in §19.13. **No other item of plan §15 changes**; §21.15
+lists every plan sentence this slice makes obsolete.
+
+**Owner of the slice:** the S3 builder (`internal/storage`,
+`internal/mirror`, `internal/scrub`, `internal/control`,
+`internal/state` (schema v5), `internal/daemon`, `internal/localapi`,
+`internal/alert`, `internal/web`, `cmd/bwf`, `cmd/bwfd`). End-to-end
+tests: `test/e2e/hold_*` and `test/e2e/webacme_*` (another engineer),
+plus the updates of existing e2e tests listed in §21.14.
+
+**Out of scope:** unpair, grace periods and replace device (M7); the bwf
+app and roaming laptops (own milestone, approved); devices; a box-wide
+default hold setting (every pairing starts at the default, §21.2).
+
+**Dependencies.** No new Go module. New packages of modules already
+required: `golang.org/x/crypto/acme` and `golang.org/x/crypto/acme/autocert`
+(module `golang.org/x/crypto` v0.59.0), and through autocert
+`golang.org/x/net/idna` (module `golang.org/x/net` v0.62.0, already
+direct) with `golang.org/x/text/...` (already required, indirect).
+`go.sum` already holds both modules (checked: `go list -deps
+golang.org/x/crypto/acme/autocert` resolves offline). There is no
+`vendor/` directory. One `DECISIONS.md` line records the new packages.
+
+**Import rules (§0.2):** unchanged between bwf packages. `internal/web`
+gains the modules column entries `golang.org/x/crypto/acme`,
+`golang.org/x/crypto/acme/autocert`. `internal/storage` still imports no
+bwf package, `internal/mirror` none, `internal/control` none.
+
+### 21.1 Names
+
+| Name | Meaning |
+|---|---|
+| **owner** | The box whose data a repository holds (the caller of storage and control requests on the storing box) |
+| **storer** | The box that stores it (the friend) |
+| **hold setting** | A value per side per pairing: `days` (7..365) or `until_approved`. A box's own setting for a pairing (`mine`) asks how long the friend must hold deletes of *my* data there, and is also the floor it applies to the friend's data *here* |
+| **effective hold** | What a storer applies to one owner's area: the longer of the two in-force settings (§21.2). It is computed **by the storer** and is the same for every repository of the area (`default` and the sets) |
+| **held file** | An object a partner deleted, kept in the holding area of its area until it is purged |
+| **holding area** | `<area>/.bwf-hold/`, outside every served repository tree (§21.4) |
+| **purge** | Removing a held file for good (§21.5) |
+| **approval** | The storer's owner releasing everything held for one partner at that moment (§21.5.2) |
+| **freeze** | A flag that stops every purge of one area. Two independent flags per area: set by the storer locally, or by the owner over control (§21.5.3) |
+| **put back** | Moving held files back into the served tree, only while frozen (§21.5.4) |
+| **propagation** | The owner's mirror deleting on a friend the objects that a local prune removed (§21.8) |
+| **set purge** | The owner deleting a whole set's copy on a friend after the set's definition is gone, so that the friend's slot is freed (§21.6) |
+
+### 21.2 Hold settings: values, in force, pending, exact rules
+
+**Values.** `HoldValue` is exactly one of `days: n` with
+`MinHoldDays` (7) ≤ n ≤ `MaxHoldDays` (365, provisional) or
+`until_approved: true`. Order: `days a` < `days b` iff a < b; every
+`days` value < `until_approved`. `longer(a, b)` is the larger.
+`DefaultHoldDays` is 30. One hold "day" is `Timing.HoldDay` (24 h;
+tests shorten it, §21.13).
+
+**Records.** Each box keeps, per pairing, two records:
+
+- `mine`: this box's own setting for the pairing;
+- `theirs`: the partner's setting **as this box learned it** from the
+  partner's `POST /v1/hold` (§21.3). `known` is false until the first
+  push arrives; until then `theirs` is `days 30` (the default, the
+  conservative assumption for an older partner, which never pushes).
+
+Each record is `{value, since, pending}` where `pending` is null or
+`{value, recorded_at, effective_at}`; `effective_at` is null when the
+pending change waits for an approval (below). Times are always **this
+box's own clock**; a time sent by the partner is never used for any rule.
+
+**Definitions** (rec is a record, t a time on this box):
+
+```
+target(rec)      = rec.pending.value if rec.pending != null, else rec.value
+
+promote(rec, t):           # applied before every read and every change
+  if rec.pending != null and
+     ( (rec.pending.effective_at != null and t >= rec.pending.effective_at) or
+       (rec.pending.effective_at == null and approved_at >= rec.pending.recorded_at) ):
+      rec.since = rec.pending.effective_at, or approved_at for an approval
+      rec.value = rec.pending.value
+      rec.pending = null
+  # approved_at: the time of the latest approval on THIS box for this
+  # pairing (pairings[].hold.approved_through, §21.5.2), or never.
+
+change(rec, v, t):         # t = when this box records the change
+  promote(rec, t)
+  if v == target(rec):           return               # (C1) a re-send changes nothing
+  if v >= rec.value:                                  # (C2) lengthening or equal: at once
+      rec.value, rec.since, rec.pending = v, t, null  #      (also cancels a pending shortening)
+  else:                                               # (C3) shortening: delayed
+      rec.pending = { value: v, recorded_at: t,
+                      effective_at: t + D * HoldDay   if rec.value == days D
+                                    null              if rec.value == until_approved }
+
+in_force(rec, t) = (promote(rec, t); rec.value)
+
+effective(t) on the storer, for the partner's area
+             = longer(in_force(mine, t), in_force(theirs, t))
+```
+
+- (C3) replaces a pending change that was already there; its delay
+  counts from t and from the value **in force** (not from the earlier
+  pending value). Example: in force 60, pending 30 recorded at t1; at t2
+  the user picks 7: pending 7, effective at t2 + 60 days.
+- Leaving `until_approved` (its old period is unbounded) is a
+  shortening that takes effect at the **first approval on the box that
+  applies it**, recorded at or after the change (`effective_at` null).
+  On the storer that is the storer's owner approving (§21.5.2); for a
+  box's own `mine` record applied to the partner's data on that box it
+  is that box's own approval.
+- Before the first push `theirs` is `days 30, known: false`; the first
+  value learned is an ordinary `change` at its arrival time, so a
+  partner's 7 days applies on this box 30 days after it was first
+  learned (**for the owner**, §21.16).
+- `mine` starts at `days 30` when a pairing is stored (and at the v5
+  migration, §21.9). The user changes it with `PUT
+  /v1/partners/{ref}/hold` (§21.10): `change(mine, v, now)`.
+- A box **pushes** `target(mine)`, never its pending times; the
+  partner runs its own `change(theirs, v, arrival)`.
+- The daemon promotes due pending changes in its hold loop (§21.5.1) and
+  stores the result (`store.Update`, event `hold`).
+
+**Guarantees** (each has a unit test, §21.14):
+
+- G1: every held file is kept at least `MinHoldDays` (the effective hold
+  is never shorter), unless the storer's owner approves (§21.5.2).
+- G2: a shortening of either side's setting, recorded at t on the box
+  that applies it, takes effect there no earlier than t plus that side's
+  old in-force period, or at the next approval there when the old value
+  was `until_approved`. Neither box alone, so no single compromised
+  box, can shorten what the other box applies faster than that.
+- G3: re-sending the same value never restarts, extends or shortens a
+  delay (C1); pushes are idempotent.
+- G4: lengthening applies at once, also to files already held (the purge
+  rule reads the effective hold at purge time, §21.5.1).
+- G5: no time sent by a partner enters any formula.
+
+A file deleted while a shortening is pending is purged at the earliest
+when the shortening has taken effect and its own new period has run out;
+the storer's owner has had the old period's notice (the
+`hold_shortening` alert, §21.7).
+
+### 21.3 Control API additions (control version 1)
+
+Everything is additive: readers ignore unknown fields (§18.1) and the
+control version stays **1**. A storer with S3 adds a `hold` object to its
+`GET /v1/status` answer; **its presence is the capability** (like
+`max_sets`, §19.6). An older storer has no `hold` and answers the new
+endpoints `404 unknown_api`; the owner never calls them then (§21.3.4).
+
+#### 21.3.1 `GET /v1/status` additions
+
+Top level (about the caller's area on the answering box; the caller is
+the owner, the answering box the storer):
+
+```json
+"hold": {
+  "storer":    {"value": {"days": 30}, "since": "2026-12-05T10:00:00Z", "pending": null},
+  "owner":     {"known": true, "value": {"days": 30}, "since": "2026-12-05T10:05:00Z",
+                "pending": {"value": {"days": 7}, "recorded_at": "2026-12-06T09:00:00Z",
+                            "effective_at": "2027-01-05T09:00:00Z"}},
+  "effective": {"days": 30},
+  "frozen_by_owner": false,
+  "frozen_by_owner_at": null,
+  "frozen_by_storer": false,
+  "frozen_by_storer_at": null,
+  "approved_through": null,
+  "held_bytes": 0,
+  "held_files": 0,
+  "oldest_held_at": null,
+  "next_purge_at": null,
+  "window_s": 86400,
+  "moved_bytes": 0,
+  "moved_snapshots": 0
+}
+```
+
+*(Review:)* each `repositories[]` entry also carries `"moved_keys": n`,
+the key files moved to the hold within the window (§21.7).
+
+- `storer`: the answering box's own setting for this pairing (its
+  `mine`), `owner`: the caller's setting as the answering box recorded
+  it (its `theirs`), both after `promote`. `effective`: what it applies
+  now. `pending.effective_at` null: waits for the storer's approval.
+- `frozen_by_*`: the two freeze flags of this area (§21.5.3).
+  `approved_through`: the storer's latest approval for this area.
+- `held_*`, `oldest_held_at`, `next_purge_at`: the area's holding area
+  (`next_purge_at` null when frozen, empty, or `until_approved`).
+- `window_s`, `moved_bytes`, `moved_snapshots`: what moved to hold in
+  the last `window_s` seconds (`Timing.HoldBurstWindow`, 24 h), for the
+  owner's burst alert (§21.7).
+
+Each `repositories[]` entry gains:
+
+```json
+"held_bytes": 0, "held_files": 0,
+"moved_bytes": 0, "moved_snapshots": 0,
+"snapshot_files": 12,
+"scrub": {"last_pass_at": "...", "checked_files": 411, "corrupt_files": 1,
+          "corrupt_objects": ["data/9f2c...64 hex"]}
+```
+
+- `used_bytes` and `files` stay the repository's **served** files;
+  `held_*` are its files in the holding area. `total.used_bytes` and
+  `total.files` include held files (the quota and the file allowance
+  limit both, §21.4.5).
+- `snapshot_files`: served files in its `snapshots/` (the burst
+  denominator, §21.7).
+- `scrub.corrupt_objects`: up to `control.MaxCorruptObjects` (16) object
+  names (`<type>/<64 hex>`, no fan-out directory) of `corrupt_files`,
+  sorted; the owner repairs them (§21.8.4). Omitted when empty.
+- `append_only` is **false** from an S3 storer (deletes are accepted
+  into the hold); `prune_window_until` stays `null` for ever (the window
+  is replaced); `grace_until` stays M7's.
+- Size: 16 entries with 16 names each stay below 30 KiB, inside the
+  64 KiB limit. The client additionally refuses (`ResponseError`) a
+  `corrupt_objects` list longer than 16 or a name that does not match
+  `^(data|index|keys|snapshots)/[0-9a-f]{64}$`.
+
+#### 21.3.2 `POST /v1/hold` (owner → storer)
+
+A **full-state, idempotent** put of the caller's wishes for its own area.
+Body at most 4 KiB, `Content-Type: application/json`, unknown fields
+ignored:
+
+```json
+{"setting": {"days": 30}, "freeze": false}
+```
+
+- Both fields are required (`400 bad_request` otherwise, or for a value
+  outside §21.2).
+- `setting`: `change(theirs, setting, arrival)` on the storer (C1 makes
+  a re-send a no-op; `known` becomes true).
+- `freeze`: sets or clears **only** `frozen_by_owner` (the storer's own
+  flag is untouched; §21.5.3). Setting an already set flag keeps its
+  `frozen_by_owner_at`.
+- `200`: the `hold` object of §21.3.1 after the change.
+- Errors: `403 unknown_peer`, `405`, `503 unavailable` (the area is not
+  served yet; state is not changed then).
+- The storer records an event `hold` for a change it did not have
+  before ("Bob's box asks to hold deletes for 7 days instead of 30; this
+  takes effect here on 2027-01-05 (after the old 30 days)."; "Bob froze
+  his data on this box."), never for a no-op.
+
+#### 21.3.3 `POST /v1/hold/put-back` (owner → storer)
+
+```json
+{"repositories": ["default", "0d3c5e7a9b1f2d4c6e8a0b2d4f6a8c0e"]}
+```
+
+Puts the caller's held files of the listed repositories (empty list:
+all) back (§21.5.4). `409 not_frozen` unless the area is frozen (either
+flag). `200`: `{"put_back": n, "put_back_bytes": n, "already_there": n,
+"damaged": n, "failed": n, "remaining": n}` (*review:* `failed` counts
+held files that could not be moved back, an I/O error on the storer;
+they stay held and are not in `remaining`); each call works at most 20 s
+(`storage.PutBackBudget`) and the owner calls again while `remaining` >
+0. Unknown repository ids are ignored. Client timeout 2 min.
+
+#### 21.3.4 Client, push schedule and older partners
+
+```go
+package control
+
+const MaxCorruptObjects = 16
+
+type HoldValue struct {
+    Days          int  `json:"days,omitempty"`
+    UntilApproved bool `json:"until_approved,omitempty"`
+}
+type HoldPending struct {
+    Value       HoldValue  `json:"value"`
+    RecordedAt  time.Time  `json:"recorded_at"`
+    EffectiveAt *time.Time `json:"effective_at"`
+}
+type HoldSetting struct {
+    Known   bool         `json:"known,omitempty"` // owner record only
+    Value   HoldValue    `json:"value"`
+    Since   time.Time    `json:"since"`
+    Pending *HoldPending `json:"pending"`
+}
+type HoldReport struct { /* the fields of §21.3.1, json names as shown */ }
+type HoldRequest struct {
+    Setting *HoldValue `json:"setting"`
+    Freeze  *bool      `json:"freeze"`
+}
+type PutBackResult struct {
+    PutBack, PutBackBytes, AlreadyThere, Damaged, Remaining int64 // json: put_back, put_back_bytes, already_there, damaged, remaining
+}
+// StatusResponse gains  Hold *HoldReport `json:"hold,omitempty"`  (nil: an older storer)
+// RepoStatus gains      HeldBytes, HeldFiles, MovedBytes, MovedSnapshots, SnapshotFiles int64
+// ScrubStatus gains     CorruptObjects []string `json:"corrupt_objects,omitempty"`
+// ServerConfig gains    Hold    func(pairingID string, req HoldRequest) (HoldReport, error)
+//                       PutBack func(ctx context.Context, pairingID string, repos []string) (PutBackResult, error)
+// (nil: 404 unknown_api; an error wrapping ErrNotFrozen: 409 not_frozen; other errors: 503)
+// (builder) an error wrapping ErrBadHold (a setting outside 7..365 days): 400 bad_request
+// (builder) func ValidObjectName(s string) bool: "<type>/<64 hex>", for corrupt_objects
+func (c *Client) Hold(ctx context.Context, partner netip.Addr, version int, req HoldRequest) (HoldReport, error)
+func (c *Client) PutBack(ctx context.Context, partner netip.Addr, version int, repos []string) (PutBackResult, error)
+```
+
+`HoldValue` validation is in `control` (`Valid() bool`) and repeated in
+`state` (no import between them, §0.2).
+
+**Push (each pairing manager, as owner):** while connected and the
+partner's last report has `hold`, the manager sends `POST /v1/hold` with
+`target(mine)` and its `freeze_there` flag when any of these holds:
+
+1. the report's `hold.owner` differs from what this box wants (`known`
+   false, or `target(report.owner) != target(mine)`), or
+   `frozen_by_owner != freeze_there`;
+2. the user just changed `mine` or `freeze_there`;
+3. the first report after connecting.
+
+The answer replaces the cached report's `hold`. A failure is retried
+after 30 s, doubling to `Timing.StatusPoll`, and shown as
+`Partner.Hold.PushError`. While the partner is not connected the wish is
+only stored (state), and sent on connect. A partner without `hold` in its
+report is never sent hold calls; it shows `hold_unsupported` (§21.7).
+
+**Trust.** The storer identifies the caller by its tunnel address as for
+every control call; a caller can change only its own `theirs` record and
+its own `frozen_by_owner` flag, and put back only its own area. It
+cannot approve anything, cannot clear the storer's freeze and cannot
+make anything happen sooner than §21.2 allows.
+
+### 21.4 Storage: deletes go to the holding area
+
+#### 21.4.1 What restic sends (measured with restic 0.18.0)
+
+Against a rest-server with deletes allowed and every request logged
+(scratch measurement, 2026-12-05): `forget` sends `DELETE
+/snapshots/<id>` per removed snapshot; `prune` first uploads the new
+index (`POST /index/<new>`), then `DELETE /index/<old>` for every
+replaced index file, then `DELETE /data/<id>` for every removed pack;
+`key remove` sends `DELETE /keys/<id>`; every command ends with `DELETE
+/locks/<id>`; `unlock` deletes only `locks/`. restic never deletes
+`config`. Afterwards `restic check` passed. So restic's own order is
+snapshots → index → data, the order §21.8 uses.
+
+#### 21.4.2 DELETE per path type (every repository of an area: `/` and `/sets/<sid>/`)
+
+The rest-server handlers are now **always** built with `AppendOnly:
+true`, so rest-server itself never removes anything but lock files.
+Every other delete is bwf's wrapper (`Repo.serveRepo`), before
+rest-server:
+
+| Request (inner path) | Answer |
+|---|---|
+| `DELETE /locks/<64 hex>` | rest-server, removed at once (`200`; missing: `200`). Locks are not data: restic writes and deletes one per command and lists `locks/` to find other clients |
+| `DELETE /{data,index,keys,snapshots}/<64 hex>`, object served | moved to the holding area (§21.4.4), `200` |
+| the same, object not served (absent, or already held) | `200`, nothing changes (idempotent, as rest-server; restic retries deletes) |
+| `DELETE /config` | `403`, `text/plain`, "bwf: a repository config is never deleted"; always (it was `200` outside append-only before) |
+| any other `DELETE` | rest-server's answer (`404`/`405`), nothing touched |
+| a `DELETE` for a set that is not served | `404` before anything is touched (§19.5.2) |
+
+`HEAD`, `GET` and listings never show held files: they are outside the
+served tree, so after a `200` restic sees the object gone, exactly as
+with a real delete. An upload of an object whose name is held is an
+ordinary upload (§21.4.6).
+
+Plan §15.4 is unchanged: the holding area is not reachable by any URL
+(rest-server routes only `/`, `/config` and the five type directories,
+bwf only `/sets/<32 hex>/...`), and it is per area.
+
+#### 21.4.3 Holding area layout and naming
+
+```
+<area>/.bwf-hold/                               one per area (pairing); 0700, made on first use
+<area>/.bwf-hold/<repo_id>/                     repo_id: "default" or a set id
+<area>/.bwf-hold/<repo_id>/snapshots/<64 hex>
+<area>/.bwf-hold/<repo_id>/index/<64 hex>
+<area>/.bwf-hold/<repo_id>/keys/<64 hex>
+<area>/.bwf-hold/<repo_id>/data/<2 hex>/<64 hex> data keeps restic's fan-out (a large prune holds many packs)
+<area>/.bwf-hold/<repo_id>/<type>/[<2 hex>/]<64 hex>.pending   a move in progress (§21.4.4)
+```
+
+- **Inside the area, outside every served tree**: the same file system
+  as the served file for sure (an atomic `rename`, also when
+  `<data>/repos` is a separate mount), and removed together with the
+  area (M7's grace period). A set's repository directory
+  (`sets/<sid>/`) never contains it. The area root **is** the `default`
+  repository's root, so `.bwf-hold/` sits there beside `sets/` (as
+  `sets/` already does); it cannot collide with restic's root entries
+  (`config`, `data`, `index`, `keys`, `locks`, `snapshots`). restic
+  0.18.0 ignored a stray *file* in the root (§19.10); the builder
+  measures `restic check` and `restore` on a copied area directory with
+  `.bwf-hold/` and `sets/` present and records the result.
+- **Named by the object's hash**, one file per (repository, type, id):
+  a held copy can be found with one `stat`. A second hold of the same
+  id (re-uploaded, then deleted again) replaces the first (§21.4.4).
+- **Held since = the file's mtime**, which bwf sets when it moves the
+  file (the upload time is lost; nothing needs it). No index file: the
+  purge walks the directory (§21.5.1), so memory does not grow with the
+  number of held files.
+
+#### 21.4.4 The move, and crash safety (fails towards a longer hold)
+
+Under the area's `holdMu` (one mutex per area; deletes, purges, put-back
+and the drop of §21.4.6 take it; uploads do not):
+
+1. `Lstat` the served path; not a regular file → `200`, done.
+2. `MkdirAll` the hold directory (0700).
+3. `rename(served, held + ".pending")`. From here on the object is not
+   served.
+4. Open the `.pending` file, `Chtimes(now, now)`, `Sync`, close.
+5. If `held` exists (an earlier hold of the same id), subtract its charge
+   from the held count (ledger, §21.4.5).
+6. `rename(held + ".pending", held)` and sync the hold directory and the
+   served directory.
+7. Ledger: the charge moves from the repository's served count to its
+   held count (the area total is unchanged); record the move in the
+   burst window (§21.7); call `Hooks.OnHold(repoID, "<type>/<id>")`
+   (the daemon's scrub list, §21.8.4). Answer `200`.
+
+A failure in steps 2..6 answers `500` after undoing what it can (a
+`.pending` file is renamed back if step 6 was not reached); restic
+retries.
+
+**Crash recovery, at `Add`** (the walk that measures the area, §17.2):
+every `*.pending` file under `.bwf-hold` gets `Chtimes(now)` (the time of
+the walk, later than the real hold time), `Sync`, and is renamed to its
+final name, replacing one that exists. A crash can therefore only make a
+hold **longer**. A rescan (not `Add`) counts `.pending` files as held
+and leaves them.
+
+**Clock floor.** A held file whose mtime is earlier than
+`HoldRule.NotBefore` (the pairing's `created_at`, passed by the daemon)
+cannot be right (a box that booted with its clock at 1970 before NTP).
+The purge resets such a file's mtime to now (Warn log once per pass,
+event `hold`) instead of purging it. A clock that is wrong by a smaller
+amount is not detected (known gap, §21.16).
+
+#### 21.4.5 Accounting (quota and file allowance)
+
+The ledger (§19.5.4) keeps, per repository, a **served** count (charge,
+files) and a **held** count; the area total is their sum over every
+repository plus anything else in the area.
+
+- Quota and `MaxFiles` are checked against the area total, so **held
+  files count against both** (product-model §5). A partner that fills
+  its quota and then deletes does not gain room until the purge.
+- Moves: served → held. Purge and the drop of §21.4.6: held → gone.
+  Put back: held → served. Each bumps the generation (§17.2).
+- `scanArea`: a regular file under `.bwf-hold/<repo_id>/` counts as held
+  for that repository when `repo_id` is `default` or a served set;
+  anything else under `.bwf-hold` (a hand edit, a set not served) counts
+  in the total only and is logged once. Upload temporary files are not
+  removed there (there are none).
+- `Status` (§19.5.4) gains per repository `HeldBytes`, `HeldFiles`,
+  `MovedBytes`, `MovedSnapshots`, `SnapshotFiles`, and on `AreaStatus`
+  `HeldBytes`, `HeldFiles`, `OldestHeldAt`, `NextPurgeAt`, `MovedBytes`,
+  `MovedSnapshots`. `UsedBytes`/`Files` of a repository are its served
+  files only; the area's include held files.
+- The 4 KiB charge rule is unchanged (a held file costs what it cost
+  served).
+
+#### 21.4.6 An upload of a held object; races
+
+- **Re-upload (decision).** An upload of `<type>/<id>` while that id is
+  held in the same repository is written normally by rest-server (which
+  verifies that the body's SHA-256 is the name). When rest-server has
+  answered `200`, the wrapper (under `holdMu`) removes the held copy, if
+  any, and subtracts it (held → gone). The served copy is verified, so
+  the held one was either identical or damaged; nothing is lost. There
+  is **no cheap restore** from the hold on upload: restoring without
+  reading the body would trust the held bytes, and an owner that
+  re-uploads (a repair, §21.8.4) sends the body anyway. The upload needs
+  room for one more copy while it runs (no reservation credit): in a
+  completely full area a repair answers `507` like any upload. An upload
+  that fails (bad hash, `507`, cut off) leaves the held copy alone, so
+  an upload attempt can never remove a held file.
+- **Upload and delete of the same id at once:** the delete either finds
+  nothing served yet (`200`, no-op; the upload then lands served) or
+  moves the finished file; both are outcomes rest-server could produce.
+- **Two deletes at once:** serialised by `holdMu`; the second finds
+  nothing served (`200`).
+- *(Builder:)* **Two uploads of the same id at once** are serialised per
+  object (a per-name lock in the wrapper, held from before rest-server's
+  existence check until the ledger is updated). Before, both could pass
+  rest-server's check and both were counted, so the ledger drifted
+  upwards (a pre-existing race since M4, found by the delete/re-upload
+  race test). The drop of the held copy after a re-upload also requires
+  the served file to exist when `holdMu` is taken.
+
+#### 21.4.7 Go API changes (`internal/storage`)
+
+```go
+const HoldDir = ".bwf-hold"
+
+// Policy loses AppendOnly: handlers are always append-only for
+// rest-server, and object deletes go to the hold (plan §15.5 as replaced).
+// Repo.SetAppendOnly is deleted (the prune window it served is replaced).
+type Policy struct {
+    QuotaBytes uint64
+    // RefuseDeletes answers every object delete 403 as M4..M6 did
+    // (locks still go). Only daemon.Config.HoldUnsupported sets it, so
+    // that tests can play an older storer (§21.13).
+    RefuseDeletes bool
+}
+
+// HoldRule is how the daemon wants an area's held files treated
+// (§21.2, §21.5). The repository keeps the last one set.
+type HoldRule struct {
+    Frozen          bool          // either flag: nothing is purged
+    UntilApproved   bool          // effective hold is until_approved
+    Hold            time.Duration // effective days * Timing.HoldDay (when !UntilApproved)
+    ApprovedThrough time.Time     // files held at or before this are released
+    NotBefore       time.Time     // the clock floor (§21.4.4)
+    Window          time.Duration // burst window (Timing.HoldBurstWindow)
+}
+type Hooks struct {
+    OnHold func(repoID, object string) // after a move to the hold ("data/<id>")
+    Now    func() time.Time            // the area's clock (nil: time.Now); *(builder)* the daemon passes its own, tests a fake
+}
+type PurgeResult struct {
+    Purged, PurgedBytes int64
+    Released            []string  // set ids whose slot was released (§21.6.1)
+    NextPurgeAt         time.Time // zero: nothing due later (frozen, empty, until approved)
+    FloorReset          int64     // *(builder)* held files whose time was before NotBefore; their hold restarted (§21.4.4), for the event
+}
+type PutBackResult struct{ PutBack, PutBackBytes, AlreadyThere, Damaged, Remaining int64 }
+
+const PutBackBudget = 20 * time.Second
+var MinPurgeHold = 24 * time.Hour // a rule with a shorter numeric hold purges nothing (tests lower it)
+
+var ErrNotFrozen = errors.New("storage: put back needs the area to be frozen")
+
+func (s *Service) Add(ctx context.Context, id string, partner netip.Addr, p Policy, rule HoldRule, h Hooks) (*Repo, error)
+func (r *Repo) SetHoldRule(rule HoldRule)
+func (r *Repo) Purge(ctx context.Context, now time.Time) (PurgeResult, error)
+func (r *Repo) PutBack(ctx context.Context, repoIDs []string) (PutBackResult, error) // ErrNotFrozen
+```
+
+`storage.Status.AppendOnly` stays (always false) so the control and
+local fields keep their meaning "deletes are refused outright".
+
+### 21.5 Purge, approval, freeze, put back
+
+#### 21.5.1 Purge algorithm and timing
+
+A held file with mtime h is **due** at time t when
+
+```
+not rule.Frozen  and  ( h <= rule.ApprovedThrough
+                        or (not rule.UntilApproved and t >= h + rule.Hold) )
+```
+
+**A rule that would purge without a hold is treated as frozen:**
+`!UntilApproved && Hold < 24 h` (a zero `HoldRule`, a repository that was
+never given one, a zero `Timing.HoldDay` slipping through) purges
+nothing at all (approvals included), `NextPurgeAt` is zero, and a Warn
+is logged once. (The daemon never builds one in production: `HoldDay` zero means the
+default, §21.13.) The floor is `storage.MinPurgeHold`, a variable that
+tests with a short `HoldDay` lower (bwfd sets it from
+`BWF_TEST_HOLD_DAY` × 7; *integration:* the in-process e2e boxes share
+one variable, so `test/e2e`'s `TestMain` lowers it once before any test,
+never while a box runs). Test: a zero rule purges nothing.
+
+`Repo.Purge(now)` (under `holdMu`, in batches so uploads are not held
+up; cancellable): walks `.bwf-hold/*/`, skips `.pending`, applies the
+clock floor, removes every due file (`os.Remove`; the ledger subtracts
+it only when the remove succeeded), computes `NextPurgeAt` = the
+smallest `h + Hold` of the files not due (zero when frozen, empty or
+until approved), removes empty type and fan-out directories (never
+`.bwf-hold/<repo_id>/` itself: §21.6.1 needs it), then runs the slot
+release check (§21.6.1).
+
+**Timing (daemon `holdLoop`, one per box):** for every served area, at
+start right after `Add`, every `Timing.HoldPurge` (1 h), and at once
+after an approval, an unfreeze, or a pending change taking effect. The
+loop first promotes due pending changes (§21.2) and gives every served
+area its current `HoldRule` (`SetHoldRule`), then purges. A purge that
+removed files records one event `hold` per area and pass ("Purged 12
+files (48 MB) that Bob deleted more than 30 days ago."). Purge is
+precise to `Timing.HoldPurge`: a file is removed at the earliest when
+due, at the latest one interval later.
+
+The effective hold always reads the **current** settings (G4): a
+lengthening keeps files already held longer, an approval or a shortening
+that took effect releases them on the next pass.
+
+#### 21.5.2 Approval ("hold until approved"; also "delete held files now")
+
+**Interpretation (for `DECISIONS.md`, for the owner):** approval is given
+**on the storer by its owner** (local API, CLI, web UI), per partner. It
+matches the plan's manual prune window, which the storing friend opened
+to protect against a compromised source box: if the owner's own box
+could approve, a compromised owner box could approve the purge of its
+own off-site copy. So an owner who picks "hold until approved" for its
+data asks **the friend** to approve; the friend's UI shows what waits
+(warning `hold_waiting_approval`, §21.7), and the owner's box shows that
+it waits for the friend.
+
+- `POST /v1/partners/{ref}/hold/approve` on the storer sets
+  `pairings[].hold.approved_through = now` (persisted, event `hold`),
+  which releases every file **held at or before now**; files deleted
+  later are not covered. The hold loop purges them at once.
+  *(Review: bound to what the user saw.)* The body is
+  `{"through": "<time>", "confirm_burst": bool}`. `through` is required
+  (`400` without it): it is the `as_of` of the hold view
+  (`Partner.Hold.as_of`, this box's clock read **before** the held
+  counts) that the page or the prompt showed, and
+  `approved_through = max(approved_through, min(through, now))`. So
+  files the partner deleted after the page or prompt was shown stay
+  held (the answer's `still_held_files` counts what is still held, and
+  its message says so), and a pending shortening recorded after it is
+  not completed. While the `hold_burst_their_data` alert is on for the
+  partner (`Partner.Hold.burst_here`), an approval without
+  `confirm_burst: true` is refused (`409`): the approve page shows the
+  warning and a checkbox, `bwf hold FRIEND approve` shows it in the
+  prompt (the answer confirms it) and refuses `--yes`. Both name the
+  pending shortenings the approval completes.
+  *(Builder:)* the handler runs that purge itself before it answers, so
+  the answer's counts (`released_files`, `released_bytes`) are real,
+  and then kicks the hold loop.
+- The same approval completes every pending change of that pairing that
+  waits for an approval (`effective_at` null, recorded at or before now),
+  in both records (§21.2).
+- **Allowed in `days` mode too** ("Delete held files now", for example
+  when the partner asks to get its quota back): the storer could always
+  delete its own disk's files; the protection is against a compromised
+  owner, which cannot approve.
+- **Refused while frozen** (`409 conflict`, "Bob's data on this box is
+  frozen (by you / by Bob); unfreeze it first."), by either flag.
+- No control endpoint can approve.
+
+#### 21.5.3 Freeze
+
+Per area (the partner's data on a storer) two flags, each with its time:
+
+| Flag (storer's state) | Set and cleared by | How |
+|---|---|---|
+| `frozen_here` | the storer's owner | local API/CLI/UI: freeze `here` |
+| `frozen_by_partner` | the owner | its `freeze_there` wish, pushed by `POST /v1/hold` (§21.3.2) |
+
+**Unfreeze only by the side that froze:** the storer cannot clear
+`frozen_by_partner`, and the owner's push cannot clear `frozen_here`.
+The area is frozen while either flag is set; both are persisted and
+shown on both boxes (the storer's `Partner.Hold.Here`, the owner's
+`Partner.Hold.There` from the report).
+
+While frozen:
+
+- nothing in the area is purged (and `next_purge_at` is null);
+- approvals are refused (§21.5.2);
+- the owner's box sends **no deletes** to that area: no propagation, no
+  set purge and no repair deletes (§21.8), so that a put back stays;
+  this holds when the report says frozen or this box's own
+  `freeze_there` wish is set (before the push arrived);
+- deletes from the partner still go to the hold (bring-your-own restic
+  keeps working; nothing is lost);
+- put back is allowed (§21.5.4).
+
+An owner that froze and then vanished leaves its held files on the
+friend, counted in its quota, until M7's unpair (**for the owner**).
+
+#### 21.5.4 Put back (addition)
+
+Without it, held data would be recoverable only by hand. `Repo.PutBack`
+(under `holdMu`, only while frozen, `ErrNotFrozen` otherwise), for each
+held file of the chosen repositories:
+
+- the served path exists → the held copy is removed (the served copy was
+  verified on upload; counted `already_there`). *(Review:)* the served
+  path is looked at again **under `holdMu`** before the removal: a
+  delete may have moved the served copy into the hold since the first
+  look (replacing the held copy), and then the held copy is the only
+  one and stays;
+- otherwise its SHA-256 is compared with its name **outside** `holdMu`;
+  then, under `holdMu`, if the held file is unchanged (same size and
+  mtime) and the served path is still absent: equal → it is renamed
+  back to the served path (fan-out directory made 0700 if needed), held
+  → served, and then the served file's mtime is set to
+  `HoldRule.NotBefore` (the pairing's creation, never newer than the
+  original upload, whose time the hold did not keep); different or
+  unreadable → left held, counted `damaged`. *(Review:)* the rename
+  comes first so that a held file's time (its held-since time) is never
+  changed while it is held: a failed rename, or a stop between the two
+  steps, leaves the held file with its own time (counted `failed`, not
+  `remaining`, logged) or a served file, never a backdated held file
+  that the next purge would take at once.
+
+So a restored snapshot file never makes `last_snapshot_at` look recent
+(which could hold off the `snapshot_old` alert); restored snapshots
+count as old.
+
+**Bounded calls.** One `PutBack` call works for at most
+`storage.PutBackBudget` (20 s) and returns `remaining` (held files of the
+chosen repositories not yet handled); a later call continues. The local
+API answer and the control answer carry `remaining`; `bwf hold put-back`
+repeats the call until `remaining` is 0, printing progress; the web UI
+shows "N files left" with a Continue button; for `where: "there"` the
+owner's daemon repeats `POST /v1/hold/put-back` itself until done (an
+event at the end).
+
+Started by the storer's owner (`POST /v1/partners/{ref}/hold/put-back`
+with `where: "here"`) or by the owner (`where: "there"`, which calls
+`POST /v1/hold/put-back`). Event `hold` on both boxes. Restoring through restic is
+then the ordinary friend restore (§19.12).
+
+### 21.6 Deleted sets: set purge (owner) and slot release (storer)
+
+#### 21.6.1 Slot release on the storer
+
+A partner can never delete a `config`, and a slot lasts as long as the
+set directory (§19.5.3). Rule: **a set repository is released** when
+
+- its served tree holds **no object file** (no regular file named by 64
+  hex under `data/`, `index/`, `keys/`, `snapshots/`; `config`, `locks/`
+  and empty directories do not count), **and**
+- `.bwf-hold/<sid>/` **exists and holds no file**.
+
+The directory `.bwf-hold/<sid>/` exists only after something of that set
+was held, and the purge keeps it (empty) when its last file goes, so the
+rule means "everything of this set was deleted and every held file has
+left the hold". A new set (config and keys, nothing held) is never
+released; a set with put-back files is not released; a crash between
+the last purge and the release is caught at the next `Add` (the check
+also runs there, before the area is served).
+
+**The empty-set removal at `Add` (§19.5.2 step 4) yields to the
+hold:** a set directory that holds no file is removed at `Add` only when
+`.bwf-hold/<sid>/` holds no file either. (A set made by `?create=true`
+whose objects were all deleted before it got a config has files only in
+the hold; it stays registered and keeps its slot, its held files can be
+put back, and once they are purged the rule above releases it.) Held
+files of an id that is not a served set (a hand edit) are purged by the
+same rule as any other and their directory is removed when empty.
+
+*(Review:)* no set is released while the area is frozen (the rule is
+read again under the locks): nothing leaves a frozen area, its
+`config` included.
+
+Release (under the area's `mu` and `holdMu`): unregister the set (later
+requests for it are `404`, or create a new set), close nothing (the
+partner's other requests keep their connections), remove
+`sets/<sid>/` recursively (its config, locks, empty directories) and
+`.bwf-hold/<sid>/`, drop its ledger sub-counts, log, event `hold` ("Bob
+deleted backup set 0d3c5e7a; it has left the hold and its slot is
+free."). Its scrub record, `initialized_seen` entry and alerts go by the
+"ids that stop being known" rule (§19.7). The `default` repository is
+never released.
+
+#### 21.6.2 Set purge on the owner
+
+The definition of a deleted set is gone, so the owner keeps a **purge
+record** per (set id, friend) in state (`set_purges`, §21.9):
+
+- `DELETE /v1/sets/{ref}?purge_friends=true` (CLI `bwf set delete REF
+  --purge-friends`, UI checkbox) removes the definition as before and
+  records a purge for every friend that holds the set: its effective
+  destinations plus every friend whose last report lists the id.
+- `POST /v1/set-purges` `{"set_id": "<32 hex>", "partners": [refs]}`
+  (empty: every friend whose last report lists it) purges an **orphan**
+  (a set deleted before S3, or without the flag). `409` when a set with
+  that id is defined and goes to that friend ("remove Bob from the set's
+  friends first"); `400` for a bad id.
+- `DELETE /v1/set-purges/{set_id}?partner=REF` cancels (no partner: all
+  of that id). Files already held there stay held (and can be put back).
+- `POST /v1/recovery/adopt` of an id with a purge record is `409`
+  ("cancel the deletion from friends first").
+
+**The purge round** (in the friend's mirror worker, after the rounds of
+defined sets): only while connected, the report has `hold`, and the area
+there is not frozen (§21.5.3). It lists the remote set (`GET
+/sets/<sid>/<type>/` v2, the four object types) and deletes everything
+listed, in the order snapshots → index → data → keys, a stage starting
+only when the previous one has no failed delete, at most
+`mirror.MaxDeletesPerRound` per round; never `config`, never `locks/`.
+A `404` for the set means it is already gone. When a listing finds no
+object left, `objects_gone_at` is set (event `hold`). The record is
+removed when the friend's report no longer lists the set id (the slot
+was released after the hold, §21.6.1), or with the pairing
+(`RemovePairing`). *(Integration:)* only a report whose request was sent
+after the record's `requested_at` counts: an older one may predate the
+set's arrival on the friend (`purgeRecordDone`). Purge rounds use the mirror's back-off on errors.
+
+While a record exists the id still counts in the per-friend cap (it is
+in the report, §19.5.3). `my_data` shows the entry as `orphan` with
+`purge` progress (§21.10). Friends without `hold` keep the record
+waiting ("Bob's bwf cannot delete yet (older version)").
+
+The local repository `<data>/sets/<id>/` is **not** deleted by any of
+this (unchanged from §19.4.1); the answer says where it is.
+
+### 21.7 Alerts and warnings
+
+**Settings:** `settings.alerts.hold_burst_percent` (default 20, 0 =
+off, else 1..100), local API `alerts.hold_burst_percent`, CLI
+`--alert-hold-burst N`. Constants (daemon): `holdBurstMinBytes` 16 MiB,
+`holdBurstMinSnapshots` 3.
+
+**Burst window.** The storer counts, per repository, what moved to the
+hold in the last `Timing.HoldBurstWindow` (24 h): bytes (charges) and
+snapshot files, in 24 buckets. At `Add` the window is rebuilt from the
+held files' mtimes, so it **survives a restart** (files approved and
+purged within the window drop out of it: a smaller count, never a false
+alert).
+
+**Condition** for one repository r (`repository` = its id) and for the
+whole area (`repository` ""), with p = the evaluating box's
+`hold_burst_percent`:
+
+```
+moved_b = bytes moved in the window      base_b = served bytes now + moved_b
+moved_s = snapshot files moved           base_s = served snapshot files now + moved_s
+on  when  p > 0  and  ( (moved_b >= holdBurstMinBytes     and moved_b * 100 > p * base_b)
+                     or (moved_s >= holdBurstMinSnapshots and moved_s * 100 > p * base_s) )
+```
+
+The snapshot criterion catches `forget` without `prune`, which moves
+only a few kilobytes. For the area, base and moved are the sums over its
+repositories.
+
+*(Review:)* **any key file** moved within the window (`moved_k >= 1`)
+also turns it on (while p > 0). Deleting only `keys/` makes a copy
+unreadable after the hold, yet moves a few KiB and no snapshot; bwf
+itself never deletes a key (only `restic key remove` or `restic key
+passwd` by the owner, whose change the mirror then propagates), so this
+raises no alert in normal use. The storer counts key files per
+repository in the burst window like snapshot files; the report carries
+`moved_keys` per repository, and the messages name the key files.
+
+**Known gaps (review, recorded for the owner):** (1) *dilution*: the
+storer cannot tell real objects from junk (any content named by its
+SHA-256 is accepted), so an owner box that first uploads junk snapshot
+files and packs inflates the base and can then delete all real data
+within one window below p; (2) *pacing*: deleting less than p per
+window, or less than the minimums, is never alerted. The hold itself
+still holds in both cases (nothing is purged before the effective hold
+or an approval); only the early warning is missing. An absolute
+threshold (for example N snapshot files or X GiB per window whatever
+the percentage) or a slower cumulative window would narrow both, but
+changes the owner's "more than 20 %" rule and raises alerts on large
+legitimate prunes, so it is left to the owner (§21.16).
+
+| `condition` | Box | repository | On when | Unknown when |
+|---|---|---|---|---|
+| `hold_burst_their_data` | storer | id or "" | the condition, from its own counts | the area is not served |
+| `hold_burst_my_data` | owner | id or "" (known ids only, §18.5) | the condition, from the report's `moved_*`, `used_bytes`, `snapshot_files` with **the owner's own** p | no report, or a report without `hold` |
+| `hold_shortening` | storer | "" | a pending shortening of the partner's setting (`theirs.pending` set) | never |
+
+Edges are persisted and delivered exactly as §18.5 (started once,
+cleared once). Messages: "Bob's box deleted 35 % of backup set 0d3c5e7a
+on this box within 24 hours (420 MB, 4 snapshots). The files are held
+until 2027-01-04 at the earliest. If Bob did not mean this, freeze his
+data: bwf freeze Bob --here." / owner: "Your backup set "Photos" lost 35
+% of its copy on Bob's box within 24 hours. ... freeze it: bwf freeze
+Bob --there." / "Bob's box asks to shorten the delete hold for its data
+here from 30 to 7 days; this takes effect on 2027-01-05." A threshold of
+0 clears active burst alerts.
+
+**Warnings** (`Partner.Warnings`, repository ""):
+
+| `code` | side | Shown when |
+|---|---|---|
+| `hold_frozen` | both | the area is frozen; message names who froze it and when |
+| `hold_waiting_approval` | both | their_data: held files of an `until_approved` area wait for **your** approval; my_data: yours wait for the partner's |
+| `hold_pending_change` | both | a shorter setting is pending on that storer, with its date or "at the next approval" |
+| `hold_unsupported` | my_data | the partner's report has no `hold`: "Bob's bwf cannot delete yet (it runs an older version): your copies there only grow." |
+| `hold_push_failed` | my_data | the last `POST /v1/hold` failed (with the error) |
+
+The `prune_window_open` code is never produced any more (the constant
+stays for older clients reading old output).
+
+**Set warnings:** `mirrors_grow` (§19.9.1) is now shown only for
+destinations whose friend has no `hold` *(integration: a report without
+`hold` was received; with no report yet, nothing is claimed, as for
+`hold_unsupported`)*; the set page note "copies only
+grow" goes with it (§21.11). New `mirror_extra_objects` (per set, with
+the friend's name): the friend holds objects that are not in the local
+repository and no local prune explains them, so nothing was deleted
+there (§21.8.1 P5); "run a check of this set".
+
+### 21.8 Mirror: delete propagation and repair
+
+#### 21.8.1 Preconditions (all must hold in a round, else no delete is sent)
+
+- **P1** The friend's last report has `hold` (capability).
+- **P2** The area there is not frozen (report flags) and this box's own
+  `freeze_there` wish is not set.
+- **P3** The round's upload stages ended without an error, with nothing
+  behind (`FilesBehind == 0`), nothing local found corrupt or vanished,
+  and the remote config byte-identical to the local one. *(Review:)*
+  and no object damaged on the friend left unrepaired in this round:
+  none in `RemoteDamaged` (another size, or a `403` + `HEAD` mismatch
+  beyond the repair budget) and none of the right size found or
+  suspected damaged (reported by the friend's scrub, or known from an
+  earlier round) that the round did not repair (repair off, or the
+  budget of 64 spent). Otherwise `delete_skipped` is "not complete";
+  this keeps R ⊇ L of §21.8.2 true for the content, not only the
+  names.
+- **P4** The local listing has at least one snapshot.
+- **P5** A successful local `forget --prune` ended after the last
+  completed propagation to this friend: `run.last_prune_at >
+  mirrors[friend].last_propagated_at` (a zero `last_propagated_at`
+  counts as before any prune). **Local loss is never propagated:**
+  objects missing locally with no prune since (a lost disk, a hand
+  deletion, a restore of an older local copy) are counted as
+  `extra_remote`, deleted nowhere, and shown as the
+  `mirror_extra_objects` warning.
+- **P6** The set is defined here and still goes to that friend (a set
+  being purged uses §21.6.2 instead).
+
+When P1..P6 hold, the deletion set is `remote ∖ local` per type, taken
+from this round's listings (local listings under the set's shared lock,
+after the prune that held the exclusive lock, §19.10).
+
+#### 21.8.2 Order, bound, and what is never deleted
+
+After the copy stages (`keys` → `data` → `index` → `snapshots`, §19.10)
+and before the spot-check:
+
+1. `snapshots/` objects in the deletion set,
+2. then `index/`,
+3. then `data/`,
+4. then `keys/`.
+
+A stage starts only when every delete of the earlier stage answered
+`200` **and the earlier type has nothing left to delete**; any other
+answer, or no answer, ends the round (the usual back-off, §19.10.1).
+`config` is never deleted; `locks/` is never listed or deleted. At most
+`mirror.MaxDeletesPerRound` (50 000) deletes per round. When the cap is
+reached, or a type's listing held more names than were kept, the round
+ends **after the current stage** and no later stage starts; the next
+round lists again and continues (so old snapshots are always gone before
+any index is deleted, and so on). `last_propagated_at` is set only by a
+round whose four delete stages finished with nothing left. The remote listing now
+also keeps names that are not local, at most `MaxDeletesPerRound` per
+type (more are only counted), so a friend's listing still cannot make
+this box use unbounded memory. Deadlines: each `DELETE` has the request
+timeout (2 min, `mirror.Timeouts`). At most `DefaultUploads` (2)
+requests at once.
+
+**Invariant:** let L be the local repository (valid) and R the friend's
+copy when the delete stages start; by P3, R ⊇ L. During stage 1 every
+remaining snapshot is in L, or an old one whose index files and packs
+are all still there; during stage 2 every remaining snapshot is in L
+and L's index files (present) name only L's packs (present); old index
+files left over name only packs still present; during stage 3 no
+remaining index names a pack being deleted (unindexed packs are
+harmless: `restic check` reports them, exit 0, §19.10.1); during stage
+4 L's keys are present. So **the friend's copy is a valid restic
+repository after every single delete**. Proven with real restic
+(§21.14): random stopping points inside every delete stage, `restic
+check` after each stop.
+
+The first complete round after updating to S3 deletes everything
+earlier prunes left on the friend while mirrors were add-only (S2): a
+zero `last_propagated_at` counts as before any prune, and an S2 box has
+pruned (P5; a set that never pruned waits for its first prune). That can
+raise the burst alert once on both boxes (**for the owner**).
+
+#### 21.8.3 State and results
+
+`mirror.Config` gains `Delete bool` (P1..P6 checked by the daemon,
+except P3, which the round checks itself), `Repair []string`,
+`MaxDeletes int` (0: `MaxDeletesPerRound`) and the test hook
+`afterDelete func(rel string)`. *(Builder:)* also `AllowRepair bool`:
+a repair (§21.8.4) needs only P1 and P2, not the propagation's P5/P6,
+so the daemon passes that check separately from `Delete`; without it a
+damaged copy is only reported. `PurgeResult` (of `PurgeRound`) is
+`{Listed, Deleted int; DeletedBytes int64; Gone, Missing bool}`: `Gone`
+when the listing found nothing left, `Missing` when the set does not
+exist there at all. `mirror.Result` gains `Deleted`,
+`DeletedBytes`, `ExtraRemote` (remote objects not local, counted always),
+`DeleteSkipped string` (why no delete was sent: "frozen", "not complete",
+"no prune since the last propagation", ...), `Propagated bool` (the
+delete stages finished with nothing left), and `Repaired` now also counts
+§21.8.4. New `mirror.PurgeRound(ctx, PurgeConfig) (PurgeResult, error)`
+for §21.6.2 (remote URL, client, timeouts, max deletes, `afterDelete`).
+
+Per destination: `run.mirrors[].last_propagated_at` (persisted, v5);
+`MirrorState` gains `deleted_files` (last round), `extra_remote`,
+`delete_skipped`, `last_propagated_at`. Events `mirror` for a round
+that deleted something ("Deleted 37 objects (210 MB) from the copy on
+Bob's box after the local prune; Bob's box holds them for 30 days.").
+
+#### 21.8.4 Repair
+
+Names to repair, per set and friend, at the start of a round:
+
+- `damagedNames` (the spot-check and the size mismatches of earlier
+  rounds, §19.10.1),
+- size mismatches found by this round's listing,
+- the friend's report: `scrub.corrupt_objects` of that set.
+
+For each name that is in the local listing **and** whose local file
+hashes to its name, the repair happens **inside the copy stage of its
+type**: `DELETE` on the friend (it goes to the hold there) immediately
+followed by the upload of the local file, so an interrupted round
+leaves at most the objects being repaired at that moment missing; it
+counts in `repaired_files`, with an event `mirror`. A name taken only
+from the friend's report is first read back from the friend and hashed
+(as the spot-check does); one that turns out intact is not repaired. A name not in the
+local listing is left to propagation (P5); a name whose local file is
+damaged too is left alone (the `local_corrupt` alert already says so).
+Repairs need P1 and P2 (not P5), at most `mirror.MaxRepairsPerRound`
+(64) per round. The `403` + `HEAD` size-mismatch path of an upload
+(§19.10.1) now repairs the same way instead of only reporting.
+
+**On the storer**, `Hooks.OnHold` removes a held object from its
+repository's `health.scrub[].corrupt_objects` and decrements
+`corrupt_files` (persisted at once). When `corrupt_files` reaches 0 the
+`scrub_corrupt_their_data` alert clears, and the owner's
+`scrub_corrupt_my_data` with the next report: **the scrub report
+clears**. When the list empties while `corrupt_files` is still above 0
+(more damage than listed), that repository's `last_pass_at` is reset so
+the next scrub loop passes it again and lists the rest. Scrub keeps up to
+`state.MaxScrubCorruptObjects` (64) names per repository; the report
+shows the first 16.
+
+### 21.9 State schema v5
+
+**Decision: S3 bumps the schema to v5** (§20.12 left S3 the next free
+number). **M7 (unpair, grace, replace) uses v6.** This supersedes "M7
+uses v5" in §20.12 and the notes that point to it (§17.4, §18.7,
+§19.3.1). v5 grows additively only within this slice (its review
+rounds) and is frozen when the slice is done.
+
+On disk, added:
+
+```json
+"settings": {
+  "...": "as v4",
+  "alerts": {"...": "as v4", "hold_burst_percent": 20},
+  "web": {"...": "as v4",
+          "acme": {"domain": "", "email": "", "challenge": "tls-alpn-01",
+                   "directory_url": "", "terms_accepted_at": "2026-12-06T10:00:00Z"}}
+},
+"pairings": [{
+  "...": "as v4",
+  "hold": {
+    "mine":   {"value": {"days": 30}, "since": "2026-12-06T10:00:00Z", "pending": null},
+    "theirs": {"known": false, "value": {"days": 30}, "since": "2026-12-06T10:00:00Z",
+               "pending": {"value": {"days": 7}, "recorded_at": "...", "effective_at": "..."}},
+    "frozen_here_at": "2026-12-07T08:00:00Z",
+    "frozen_by_partner_at": "2026-12-07T08:01:00Z",
+    "freeze_there_at": "2026-12-07T08:02:00Z",
+    "approved_through": "2026-12-08T09:00:00Z"
+  },
+  "health": {"...": "as v4",
+             "scrub": [{"...": "as v3", "corrupt_objects": ["data/<64 hex>"]}]}
+}],
+"sets": [{"...": "as v4", "run": {"...": "as v4",
+          "mirrors": [{"...": "as v4", "last_propagated_at": "..."}]}}],
+"set_purges": [
+  {"set_id": "<32 hex>", "pairing_id": "<32 hex>", "requested_at": "...", "objects_gone_at": "..."}
+]
+```
+
+- A freeze flag is "set" when its `*_at` time is present (omitted while
+  not set). `approved_through`, `terms_accepted_at`,
+  `last_propagated_at`, `objects_gone_at` are omitted while zero.
+  `pending` is always present (`null` when there is none), and so is
+  `pending.effective_at` (`null` while waiting for an approval). Empty
+  lists `[]`.
+- Go: `state.HoldValue{Days int; UntilApproved bool}`,
+  `state.HoldPending{Value HoldValue; RecordedAt, EffectiveAt time.Time}`
+  (zero `EffectiveAt`: waits for an approval), `state.HoldRecord{Known
+  bool; Value HoldValue; Since time.Time; Pending *HoldPending}`,
+  `state.Hold{Mine, Theirs HoldRecord; FrozenHereAt, FrozenByPartnerAt,
+  FreezeThereAt, ApprovedThrough time.Time}` as `Pairing.Hold`;
+  `state.SetPurge{SetID, PairingID string; RequestedAt, ObjectsGoneAt
+  time.Time}` as `State.SetPurges`; `AlertSettings.HoldBurstPercent
+  int`; `WebSettings.ACME ACMESettings{Domain, Email, Challenge,
+  DirectoryURL string; TermsAcceptedAt time.Time}`;
+  `ScrubRecord.CorruptObjects []string`; `MirrorRun.LastPropagatedAt`.
+  The rules of §21.2 live in `internal/state` (`(*HoldRecord).Promote`,
+  `Change`, `InForce`, `Longer`), pure functions with the approval time
+  passed in, so the daemon and the tests use the same code.
+- Constants: `SchemaVersion = 5`, `DefaultHoldDays = 30`, `MinHoldDays =
+  7`, `MaxHoldDays = 365`, `DefaultHoldBurstPercent = 20`,
+  `MaxSetPurgesPerPairing = 16`, `MaxScrubCorruptObjects = 64`,
+  `ACMEChallengeTLSALPN = "tls-alpn-01"`, `ACMEChallengeHTTP =
+  "http-01"`.
+- **Validate adds:** every `HoldValue` valid (§21.2); `since` set;
+  `pending.value` strictly shorter than `value`; `pending.effective_at`
+  zero exactly when `value` is `until_approved`, and after
+  `recorded_at` otherwise; `known` only on `theirs`;
+  `hold_burst_percent` 0..100; `set_purges` entries with valid ids, an
+  existing pairing, unique (set id, pairing), at most
+  `MaxSetPurgesPerPairing` per pairing; `corrupt_objects` at most 64,
+  each `^(data|index|keys|snapshots)/[0-9a-f]{64}$`; `acme` as §21.12.5.
+  `RemovePairing` also removes the pairing's `set_purges`. `Clone`
+  copies the new slices and pointers.
+- **Migration v4→v5** (`migrations[3]`, `migrateV4toV5`): each pairing
+  gets `hold` with `mine` and `theirs` = `days 30`, `since` = the time of
+  the migration (UTC, whole seconds), `theirs.known` false, no pending,
+  no flags, no approval; `settings.alerts.hold_burst_percent` = 20;
+  `"set_purges": []`. Nothing else changes. *(Builder:)*
+  `settings.web.acme` is **not** written by the migration: a v5 file
+  without it decodes to the defaults (ACME off, challenge
+  `tls-alpn-01`), which keeps the migration independent of the ACME
+  part; the fixture test checks the decoded defaults. The v4 file is kept as `state.json.v4.bak` (§9.4, written
+  atomically, never replaced). Older files migrate through every step
+  and keep only the backup of their own version.
+- **Rollback to M6:** put `state.json.v4.bak` back. Lost: hold settings,
+  freezes, approvals, set purges, the ACME setting (the `<data>/web/acme`
+  cache stays, unused). The M6 storage service is append-only again; any
+  `<area>/.bwf-hold/` stays on disk, is counted by M6's walk as part of
+  the `default` repository (so it counts against the quota) and is never
+  purged; remove it by hand if needed.
+- **Fixture from a real M6 bwfd** (made once by the builder, as
+  §20.12): build `bwfd`, `bwf` and `bwf-rendezvous` from the current
+  `HEAD` (M6 and its review, commit `31606e6` or later on `main` before
+  any S3 code) in a temporary `git worktree` outside the repository; run
+  a loopback rendezvous and two daemons (own `--data`, `--udp-port 0`,
+  `BWF_TEST_FAST_TIMERS=1`, `--web 127.0.0.1:0` on box A); pair them;
+  create a set with a household key on A going to B; run a backup with
+  restic 0.18.0 so that `sets[].run` and `run.mirrors` are written; set
+  an alert webhook and an SMTP password; set the web admin password
+  (`bwf web password`) and an allowed host; stop everything; copy A's
+  `state.json` to `internal/state/testdata/state-v4-m6.json`; remove the
+  worktree and every process started. `TestV4StateFileMigrates`: loads
+  as v5; the backup is byte-identical (0600); keys, pairings, sets,
+  runs, mirrors, the household key, the web admin hash and both alert
+  secrets (compared with `Reveal`) are unchanged; `hold`, `set_purges`,
+  `hold_burst_percent` and `web.acme` have the defaults; written back as
+  v5; a second open makes no new backup. The v1, v2 and v3 fixture tests
+  now expect v5; the §9.4 framework test pretends schema 6.
+
+### 21.10 Local API and CLI
+
+#### 21.10.1 Types (`internal/localapi`)
+
+```go
+type HoldValue struct { // exactly one field set
+    Days          int  `json:"days,omitempty"`
+    UntilApproved bool `json:"until_approved,omitempty"`
+}
+type HoldPending struct {
+    Value       HoldValue  `json:"value"`
+    RecordedAt  time.Time  `json:"recorded_at"`
+    EffectiveAt *time.Time `json:"effective_at"` // null: at the next approval on the storing box
+}
+type HoldSetting struct {
+    Known   bool         `json:"known"`   // false: the partner never sent it (the default is assumed)
+    Value   HoldValue    `json:"value"`   // in force
+    Since   time.Time    `json:"since"`
+    Pending *HoldPending `json:"pending"`
+}
+// HoldArea is one direction: the partner's data on this box ("here"),
+// or this box's data on the partner's box ("there", from its report).
+type HoldArea struct {
+    Supported        bool        `json:"supported"`         // there: the partner's report has hold; here: true
+    Effective        HoldValue   `json:"effective"`
+    StorerSetting    HoldSetting `json:"storer_setting"`    // as the storing box applies it
+    OwnerSetting     HoldSetting `json:"owner_setting"`
+    FrozenByOwner    bool        `json:"frozen_by_owner"`
+    FrozenByOwnerAt  time.Time   `json:"frozen_by_owner_at,omitzero"`
+    FrozenByStorer   bool        `json:"frozen_by_storer"`
+    FrozenByStorerAt time.Time   `json:"frozen_by_storer_at,omitzero"`
+    ApprovedThrough  time.Time   `json:"approved_through,omitzero"`
+    HeldBytes        int64       `json:"held_bytes"`
+    HeldFiles        int64       `json:"held_files"`
+    OldestHeldAt     time.Time   `json:"oldest_held_at,omitzero"`
+    NextPurgeAt      time.Time   `json:"next_purge_at,omitzero"`
+    WaitingApproval  bool        `json:"waiting_approval"`  // until_approved and something held
+    MovedBytes       int64       `json:"moved_bytes"`       // in the burst window
+    MovedSnapshots   int64       `json:"moved_snapshots"`
+    WindowS          int64       `json:"window_s"`
+}
+type HoldView struct { // Partner.Hold
+    Mine            HoldSetting `json:"mine"`             // this box's setting for this pairing, as applied here
+    Theirs          HoldSetting `json:"theirs"`           // the partner's, as learned here
+    Here            HoldArea    `json:"here"`
+    There           HoldArea    `json:"there"`
+    FreezeRequested bool        `json:"freeze_requested"` // this box asks the partner to freeze my data there
+    PushError       string      `json:"push_error,omitempty"`
+    AsOf            time.Time   `json:"as_of"`      // (review) this box's clock, read before Here's counts: an approval's through
+    BurstHere       bool        `json:"burst_here"` // (review) hold_burst_their_data is on: an approval needs confirm_burst
+}
+type HoldApprove struct { // (review) body of POST /v1/partners/{ref}/hold/approve
+    Through      time.Time `json:"through"`                 // required: the as_of of the view shown to the user
+    ConfirmBurst bool      `json:"confirm_burst,omitempty"` // required while burst_here
+}
+type HoldActionResult struct {
+    Released      int64    `json:"released_files,omitempty"` // approve
+    ReleasedBytes int64    `json:"released_bytes,omitempty"`
+    StillHeld     int64    `json:"still_held_files,omitempty"` // (review) not covered by this approval
+    Message       string   `json:"message"`
+    Hold          HoldView `json:"hold"`
+}
+type PutBackResult struct {
+    PutBack      int64    `json:"put_back"`
+    PutBackBytes int64    `json:"put_back_bytes"`
+    AlreadyThere int64    `json:"already_there"`
+    Damaged      int64    `json:"damaged"`
+    Failed       int64    `json:"failed"`    // (review) could not be moved back (I/O error); stay held, not in Remaining
+    Remaining    int64    `json:"remaining"` // call again while > 0 (each call works at most 20 s)
+    Message      string   `json:"message"`
+    Hold         HoldView `json:"hold"`
+}
+type SetPurge struct {
+    SetID         string    `json:"set_id"`
+    PartnerID     string    `json:"partner_id"`
+    Partner       string    `json:"partner"`
+    RequestedAt   time.Time `json:"requested_at"`
+    ObjectsGoneAt time.Time `json:"objects_gone_at,omitzero"`
+    State         string    `json:"state"` // "waiting" | "deleting" | "held" (gone there, waiting for its hold) | "unsupported" | "frozen"
+    FilesLeft     int64     `json:"files_left"`  // from the last purge round's listing
+    HeldBytes     int64     `json:"held_bytes"`  // the set's held bytes from the partner's report
+    NextPurgeAt   time.Time `json:"next_purge_at,omitzero"`
+    LastError     string    `json:"last_error,omitempty"`
+}
+type SetPurgeList struct { Purges []SetPurge `json:"purges"` } // never null
+```
+
+- `Partner` gains `Hold HoldView \`json:"hold"\`` (the §18.4 key-name
+  invariant holds: no new top-level key contains `liveness`, `my_data`
+  or `their_data`). `StorageAppendOnly` stays, always false.
+- `RepoStatus` (both sides) gains `held_bytes`, `held_files`,
+  `moved_bytes`, `moved_snapshots`, *(review)* `moved_keys` and, my_data only, `purge *SetPurge`
+  (`omitempty`) for an orphan being purged.
+- `MirrorState` gains `deleted_files`, `extra_remote`, `delete_skipped`,
+  `last_propagated_at`.
+- `AlertSettings` gains `HoldBurstPercent *int \`json:"hold_burst_percent,omitempty"\``.
+- `WebSettings` gains `ACME *ACMESettings` and `WebStatus` gains `ACME`
+  (§21.12.4).
+- Warning codes of §21.7 become `localapi` constants.
+
+#### 21.10.2 Endpoints
+
+| Method and path | Request | Response |
+|---|---|---|
+| `GET /v1/hold` | none | `{"partners": [{"partner_id", "partner", "hold": HoldView}]}` |
+| `PUT /v1/partners/{ref}/hold` | `HoldValue` (`{"days": 14}` or `{"until_approved": true}`) | `HoldView`; `400` outside §21.2. `change(mine, v, now)`, pushed at once when connected |
+| `POST /v1/partners/{ref}/hold/approve` | `HoldApprove` (*review:* `{"through": as_of, "confirm_burst": bool}`, §21.5.2) | `HoldActionResult`; `400` without `through`; `409` while frozen, or while `burst_here` without `confirm_burst` |
+| `POST /v1/partners/{ref}/hold/freeze` | `{"where": "here"\|"there"\|"both"}` | `HoldView`. `there` stores the wish and pushes it (also when not connected: sent on connect) |
+| `POST /v1/partners/{ref}/hold/unfreeze` | same | `HoldView`; clears only this box's own flags (`here`: `frozen_here`; `there`: the wish) |
+| `POST /v1/partners/{ref}/hold/put-back` | `{"where": "here"\|"there", "repositories": [ids]}` | `PutBackResult`; `409` not frozen; `there`: `409` when the partner is not connected or has no hold, `502` when its call fails. `here`: one bounded call (`remaining`); `there`: the daemon makes the repeated calls in the background and answers with the first call's result |
+| `DELETE /v1/sets/{ref}?purge_friends=true` | none | `{"set": Set, "purges": [SetPurge]}` (without the parameter: `Set`, as before) |
+| `GET /v1/set-purges` | none | `SetPurgeList` |
+| `POST /v1/set-purges` | `{"set_id", "partners": [refs]}` | `SetPurgeList`; `409`/`400` as §21.6.2 |
+| `DELETE /v1/set-purges/{set_id}?partner=REF` | none | `SetPurgeList`; `404` when there is none |
+| `POST /v1/partners/{ref}/allow-prune` | | `400 bad_request`: "allow-prune was replaced by the delete hold: see bwf hold (deletes are held on the storing box)". `replace` and `unpair` stay `501` (M7) |
+
+Unknown keys in hold requests are refused (`400`), as set requests
+(§19.4.1). `GET /v1/settings` and `PUT /v1/settings` carry
+`alerts.hold_burst_percent` and `web.acme`. Events of the new kind
+**`hold`**: own or partner setting changed or taking effect, freeze and
+unfreeze (by whom), approval (counts), a purge pass that removed
+something, put back, a slot released, set purge progress, the clock
+floor. `Status.Warnings` (box-wide) gains `web_certificate` (§21.12.4).
+
+`localapi.Client` gains `Hold`, `SetHold`, `ApproveHold`, `FreezeHold`,
+`UnfreezeHold`, `PutBack`, `DeleteSetPurgingFriends`, `SetPurges`,
+`PurgeSet`, `CancelSetPurge`, `SetACME` (a `PUT /v1/settings` with only
+`web.acme`).
+
+#### 21.10.3 CLI (`cmd/bwf`)
+
+| Command | Behaviour |
+|---|---|
+| `bwf hold [--json]` | per friend: my setting, theirs, effective here and there, pending changes with dates, held here/there (size, files, next purge), frozen flags, "waiting for your approval" |
+| `bwf hold FRIEND [--json]` | one friend in detail (`GET /v1/partners/{ref}` → `hold`) |
+| `bwf hold FRIEND set DAYS\|until-approved` | `DAYS`: `n` or `nd`, 7..365; prints when it takes effect here and that the friend applies its own delay |
+| `bwf hold FRIEND approve [--yes]` | without `--yes` prints what would be released and asks "Delete N held files (X) of FRIEND now? [y/N]" on stderr, reading the answer from stdin; exit 1 when frozen |
+| `bwf hold FRIEND put-back [--there] [--set SET_ID]...` | default `here`; needs a freeze |
+| `bwf freeze FRIEND [--here\|--there]` | default both |
+| `bwf unfreeze FRIEND [--here\|--there]` | default both of this box's own flags; prints a flag it cannot clear ("Bob froze his data here; only Bob can unfreeze it") |
+| `bwf set delete REF --purge-friends [--json]` | deletes the definition and the copies on friends through their hold; prints per friend what happens |
+| `bwf set purge SET_ID [--from FRIEND]... [--json]` / `bwf set purge SET_ID --cancel [--from FRIEND]` | orphans |
+| `bwf set purges [--json]` | the list |
+| `bwf settings --alert-hold-burst N` | 0 = off |
+| `bwf partner REF allow-prune` | prints the replacement message (exit 1) |
+
+`bwf status` adds per partner one line when anything is held or frozen
+("Bob: 1.2 GB held here until 2027-01-04; frozen by Bob"). `bwf partner
+REF` adds a "Delete protection" block (the `bwf hold FRIEND` text).
+Usage text: `partner REF replace|unpair` (allow-prune removed from the
+list, the action still answers with the message).
+
+### 21.11 Web UI: delete protection
+
+Routes (§20.8 rules: POST/redirect/GET, CSRF on every POST, ids are 32
+hex):
+
+| Method | Path | Auth | Calls | Result |
+|---|---|---|---|---|
+| POST | `/friends/{id}/hold` | admin | `SetHold` (`mode` = `days` with `days`, or `until_approved`) | → `/friends/{id}#hold` |
+| GET | `/friends/{id}/hold/approve` | admin | `Partner` | `hold_approve.html`: what is released, a password field |
+| POST | `/friends/{id}/hold/approve` | admin+pw | `ApproveHold` | → `/friends/{id}#hold` (flash with the counts; 409 shown) |
+| POST | `/friends/{id}/hold/freeze` | admin | `FreezeHold{where}` (`here`, `there`) | → `/friends/{id}#hold` |
+| POST | `/friends/{id}/hold/unfreeze` | admin | `UnfreezeHold{where}` | → `/friends/{id}#hold` |
+| POST | `/friends/{id}/hold/put-back` | admin+pw | `PutBack{where}` | → `/friends/{id}#hold` (flash with the counts) |
+| POST | `/friends/{id}/sets/{set_id}/purge` | admin+pw | `PurgeSet` (orphan, this friend) | → `/friends/{id}` |
+| POST | `/friends/{id}/sets/{set_id}/purge/cancel` | admin | `CancelSetPurge` | → `/friends/{id}` |
+| POST | `/sets/{id}/delete` | admin | `DeleteSet`, or `DeleteSetPurgingFriends` when the checkbox `purge_friends` is on | → `/sets` (flash: kept or being deleted) |
+| POST | `/settings/alerts` | admin | adds `hold_burst_percent` | as §20.8 |
+| POST | `/settings/web/acme` | admin | `SetACME` (§21.12) | → `/settings#acme` |
+
+Pages:
+
+- **Friend page**, new section `Delete protection` (`id="hold"`,
+  between "What you store for them" and the warnings): your setting
+  (form: number of days, or "Hold until <friend> approves"), their
+  setting, what applies to your data there and to theirs here, pending
+  changes with dates; "Held for them here" (size, files, oldest, next
+  deletion, frozen by whom) with Freeze/Unfreeze, "Delete held files
+  now" (or "Approve deletions" when waiting for approval) and, while
+  frozen, "Put back"; "Held for you there" from their report, with
+  Freeze/Unfreeze and, while frozen, "Ask to put back". For an older
+  friend: "Their bwf cannot delete yet; your copies there only grow."
+  Orphan set cards gain "Delete from <friend>" (a confirm form with the
+  password) and, while purging, the progress and "Stop".
+- **Set delete page:** a checkbox "Also delete its copies on friends'
+  boxes. They are held there for the delete protection period (N days
+  with <friend>) and then removed." Unchecked: the §19.4.1 text.
+- **Set page:** the "copies only grow" note (§20.17 item 37) is shown
+  only for destinations without hold, naming them; a destination line
+  shows "N old objects deleted there after the last prune" and the
+  `mirror_extra_objects` warning.
+- **Home:** burst alerts and freezes appear through the existing alert
+  and warning partials; a frozen friend card says "Deletes frozen".
+- **Settings:** the alerts form gains "Alert when more than [20] % of a
+  backup is deleted within a day (0 turns it off)"; Web UI gains the
+  Let's Encrypt form (§21.12.5).
+
+No secret is involved in any of these forms. GET handlers call only GET
+endpoints (§20.4 item 5).
+
+### 21.12 Web UI: Let's Encrypt (ACME)
+
+Self-signed (§20.2) stays the default and is always kept: it is served
+to every name other than the configured one, and whenever no Let's
+Encrypt certificate is available. Let's Encrypt is opt-in, for a box
+with a public DNS name.
+
+#### 21.12.1 Requirements and challenges (decision)
+
+- A **public DNS name** (A and/or AAAA record, dynamic DNS is fine) that
+  resolves, from the internet, to the home's public address.
+- Let's Encrypt validates only on the standard ports **443** (TLS-ALPN-01)
+  or **80** (HTTP-01), never on 8420. Both are supported, chosen in the
+  setting `challenge`:
+  - **`tls-alpn-01` (default):** forward public TCP 443 to the box's
+    port 8420 (or run the UI on 443: `--web :443`, which needs the
+    privilege to bind a low port; Docker: map host 443 to 8420). The
+    web UI's own TLS listener answers the challenge; nothing else is
+    opened.
+  - **`http-01`:** forward public TCP 80 to the box's port 8420. The
+    plain-HTTP path on the TLS port (§20.2, the first-byte peek) serves
+    `GET /.well-known/acme-challenge/<token>` for the configured name;
+    every other plain-HTTP request is answered as before (302 or 421).
+    No new listener, so "binds only where configured" (plan §15.9) is
+    unchanged. autocert always tries TLS-ALPN-01 first (read in
+    autocert v0.59.0, `verifyRFC`); with only port 80 forwarded that
+    costs one failed validation per issuance; Let's Encrypt limits failed
+    validations per account and name per hour (5 at the time of
+    writing), which bwf's back-off (§21.12.3) stays under.
+- The forward exposes the web UI's sign-in page to the internet for as
+  long as it stays, and renewal (about every 60 days) needs it to stay.
+  Authentication, CSRF, rate limits and the Host check (plan §15.9,
+  §20.4..§20.6) are the protection. **For the owner.**
+- Inside the home the name must reach the box (the router's hairpin NAT,
+  or a local DNS entry); otherwise use the box's address and the
+  self-signed certificate as before.
+
+#### 21.12.2 Serving (never blocks a handshake)
+
+`tls.Config.GetCertificate(hello)`:
+
+1. ACME on and `hello.SupportedProtos` is exactly `["acme-tls/1"]` →
+   the autocert manager's `GetCertificate` (it returns the challenge's
+   token certificate, or an error; it never starts an issuance for such
+   a hello).
+2. ACME on, the server name (lowercased, one trailing dot removed)
+   equals the configured name, and bwf holds a Let's Encrypt
+   certificate that is valid now → that certificate.
+3. Otherwise → the self-signed or own certificate (§20.2).
+
+So a handshake never waits for the CA: issuance runs only in the
+background obtainer (§21.12.3), not through step 2 (autocert's own
+`GetCertificate` would issue inline for up to 5 minutes and fail the
+handshake on error). **As built:** step 1 is `tls.Config.GetConfigForClient`:
+for a hello whose only ALPN protocol is `acme-tls/1`, while ACME is on and
+the obtainer's current Manager was made for the configured name and CA, it
+returns a separate configuration that offers only `acme-tls/1` and
+answers with the Manager's token certificate (no token: the handshake
+fails); with ACME off such a hello fails. Every other hello keeps the
+normal configuration, whose `NextProtos` do **not** gain `acme-tls/1`
+(net/http clones the configuration at `Run`, so a global list could not
+follow the setting; a normal client offering `acme-tls/1` among others
+never negotiates it). net/http (Go 1.27) closes a connection whose
+negotiated protocol it does not serve right after the handshake, so an
+`acme-tls/1` connection never reaches the HTTP handlers (tested). Step 2
+serves the certificate only while the setting still names the
+certificate's name **and** directory (§21.12.3 "Changes") and while it is
+valid by the server's clock. The configured name is added to the
+effective Host allow-list (§20.4 item 2; shown in
+`WebStatus.allowed_hosts`) while ACME is on. Still **no HSTS** (the
+self-signed certificate may be served again after a failure).
+
+#### 21.12.3 The obtainer
+
+- `autocert.Manager{Prompt: (terms accepted), Cache:
+  autocert.DirCache(web.ACMECacheDir(<data>/web, directory_url)), HostPolicy:
+  autocert.HostWhitelist(name), Email: email, Client: &acme.Client{
+  DirectoryURL: directory_url or Let's Encrypt's production directory,
+  HTTPClient: (test hook)}, RenewBefore: (test hook)}`.
+  `HTTPHandler` is called only with `challenge` `http-01` (it turns
+  HTTP-01 on in autocert).
+- Started by `Server.Run` once the listener accepts connections (the
+  TLS-ALPN-01 challenge needs it); `web.New` never contacts the CA, so
+  **startup is never blocked**. The cache directory is created (and
+  chmod) 0700 before the first attempt.
+- **As built, one Manager per attempt until the first certificate:** a
+  failed autocert Manager keeps its failed state for a minute
+  (`createCertRetryAfter`) and runs no renewal timer, so each attempt
+  before the first success uses a fresh Manager with the current setting
+  (the account key is reused from the cache; autocert's registration of
+  an existing account is one extra request). The Manager that obtains a
+  certificate is kept for the rest of the run. Exception: an attempt
+  abandoned for a new setting (below) keeps running in the background
+  until autocert ends it; if it still completes (a CA that validates
+  through the shared token cache), its Manager runs its own renewal timer
+  until bwfd restarts. Cost: at most one extra certificate and a
+  duplicate renewal per such change; the certificate is not served
+  unless it matches the setting.
+- autocert's calls cannot be cancelled (it uses its own 5-minute
+  context), so an attempt runs in its own goroutine and the obtainer
+  never waits for it when `Run` ends; every request to the CA goes
+  through a transport that `Run`'s context cancels, so a hanging CA or a
+  renewal stops with bwfd. Requests time out after 1 min waiting for
+  headers (2 min in all).
+- An attempt calls the manager's `GetCertificate` with a synthetic
+  hello (`ServerName` = the name, ECDSA P-256 signature scheme, curve
+  and cipher suite), so autocert makes an ECDSA P-256 key and
+  certificate, within autocert's own 5-minute limit. Success: the
+  certificate is kept (atomic pointer), state `ok`, Info log and event
+  `web` with its fingerprint and expiry. Then every
+  `ACMERecheck` (12 h) the same call picks up autocert's own renewal
+  (autocert renews 30 days before expiry by itself) and swaps the
+  pointer when it changed.
+- Failure: state `failed`, the error (at most 500 bytes; it names the
+  CA's problem, never a key), Warn log and event `web` once per
+  distinct error, the box warning `web_certificate`, the self-signed
+  certificate served meanwhile, next attempt after 30 min, doubling to
+  24 h (`ACMERetry`, `ACMERetryMax`), with ±10 % jitter.
+- **Changes (as built):** turning ACME on starts the obtainer at once
+  (no restart). **Before the first certificate** of the run a changed
+  setting is used at once (the next attempt makes a Manager with it; an
+  attempt in flight under an older setting is abandoned, and the
+  back-off starts again). **After a certificate was obtained**, autocert
+  offers no way to stop that Manager's renewal timers, so a new name,
+  e-mail, challenge or directory is used for issuance only from the next
+  start: `WebStatus.acme.state` is `restart_needed` until then (the
+  obtainer makes no attempt meanwhile), and the Settings page and
+  `bwf web` say so. Serving follows the setting at once: the certificate
+  stops being served when the **name or the directory** changes or ACME
+  is turned off; a new e-mail address or challenge keeps serving it
+  (the certificate is still valid for the name; departure from the
+  first draft, which stopped serving on any change). Turning the same
+  setting back on serves it again without a restart.
+- **Files:** `<data>/web/acme/<16 hex>/` (*review:* one directory per
+  ACME directory URL, the first 16 hex digits of its SHA-256, "" counted
+  as Let's Encrypt's production URL; both levels 0700; autocert writes
+  its files 0600 through a temporary file and rename): the ACME account
+  key, the certificate and key per name, token certificates during a
+  challenge. autocert names a cached certificate by the domain only and
+  keeps one account key, so one shared cache served the first CA's
+  certificate after a switch (staging, then production, as the docs
+  advise) with state `ok` until its renewal; per-CA directories make a
+  switch order from the new CA after the restart it needs.
+  All are secrets: never logged, never in an API answer. Removing the
+  directory forces a new account and certificate (Let's Encrypt limits
+  identical certificates per week; 5 at the time of writing).
+
+#### 21.12.4 Status
+
+`WebStatus` keeps its `cert_*` fields for the self-signed or own
+certificate and gains:
+
+```go
+ACME *ACMEStatus `json:"acme,omitempty"` // nil while off (but see "As built" below)
+type ACMEStatus struct {
+    Domain        string    `json:"domain"`
+    Email         string    `json:"email,omitempty"`
+    Challenge     string    `json:"challenge"`            // "tls-alpn-01" | "http-01"
+    Directory     string    `json:"directory"`            // the directory URL in use
+    State         string    `json:"state"`                // "starting" | "obtaining" | "ok" | "failed" | "restart_needed"
+    Error         string    `json:"error,omitempty"`
+    LastAttemptAt time.Time `json:"last_attempt_at,omitzero"`
+    NextAttemptAt time.Time `json:"next_attempt_at,omitzero"`
+    CertSHA256    string    `json:"cert_sha256,omitempty"`
+    CertNotAfter  time.Time `json:"cert_not_after,omitzero"`
+    CertIssuer    string    `json:"cert_issuer,omitempty"`
+}
+```
+
+`web.Info` gains the same (`*localapi.ACMEStatus`; the states are
+`localapi.ACMEState*`, and `localapi.LetsEncryptDirectory` is a copy of
+autocert's default, checked by a test, so that `bwf` needs no web
+import). **As built:** `ACME` is nil while off, except after a
+certificate was obtained in this run: then it stays non-nil with
+`domain` "", `challenge` and `directory` "" and state `restart_needed`
+(the old Manager still renews until bwfd restarts). The `cert_*` fields
+of `ACMEStatus` are filled only while the certificate is served (§21.12.2
+step 2). Box-wide warning `web_certificate` (`localapi.WarnWebCertificate`,
+in `Status.Warnings`) while ACME is on, the state is not
+`restart_needed`, and the state is `failed`: "The web UI could not get a
+certificate for NAME from Let's Encrypt: <error>. It uses its
+self-signed certificate meanwhile."; or `ok` with less than 14 days
+left: "The web UI's Let's Encrypt certificate for NAME ends on DATE and
+has not been renewed yet. Check that the port forward for the challenge
+still works."
+
+#### 21.12.5 Settings, UI, CLI and flags
+
+- State `settings.web.acme` (§21.9). Local API `WebSettings.ACME
+  *ACMESettings{Domain, Email, Challenge, DirectoryURL *string;
+  AcceptTerms *bool (write-only); TermsAcceptedAt time.Time (GET only,
+  omitzero); Overridden []string (GET only: "domain", "email",
+  "challenge" set by a bwfd flag or variable; GET shows those fields as
+  in force)}`; a PUT with `terms_accepted_at` or `overridden` is `400`.
+  As for `listen`, a PUT may change the stored value of an overridden
+  field; it applies once the flag is gone. **State as built (S3 part B):**
+  the `acme` object is optional when read (a v4 file without it is
+  off), always written; `challenge` "" is valid and means
+  `tls-alpn-01`; `terms_accepted_at` must be set while `domain` is set
+  (Validate). Validation, before anything changes: `domain` "" (off)
+  or a DNS name by the §20.11 rule with at least two labels, not an IP
+  literal, not `localhost`, not ending in `.local`; `email` "" or one
+  address (`net/mail`); `challenge` one of the two; `directory_url` ""
+  or an `https` URL of at most 2048 bytes without user information.
+  Turning it on needs `accept_terms: true` in the same request unless
+  terms were accepted before (sets `terms_accepted_at`); otherwise `400`
+  "accept_terms: the certificate authority's subscriber agreement must
+  be accepted". Event `web` for each change.
+- Web UI: Settings → Web UI gains a form `id="acme"`, `POST
+  /settings/web/acme`: the name, an optional e-mail address, the
+  challenge as two radio buttons each with its port-forward sentence, a
+  checkbox "I accept Let's Encrypt's subscriber agreement" with a plain
+  link to `https://letsencrypt.org/repository/` (a link, no external
+  resource), Save, and "Turn off". The section shows the state, the
+  error, the Let's Encrypt certificate's fingerprint and expiry, and the
+  self-signed fingerprint (still used for other names).
+- CLI: `bwf web acme NAME [--email A] [--challenge tls-alpn-01|http-01]
+  [--directory URL] --accept-terms`, `bwf web acme off`; `bwf web`
+  prints the ACME block.
+- `bwf web acme` without a name prints the Let's Encrypt block
+  (`--json`: the `ACMEStatus`, `null` while off); flags without a name
+  are a usage error (exit 2). The client helper is
+  `localapi.Client.SetACME`.
+- `bwfd` flags (and variables), precedence as §20.3 (flag, variable,
+  state; they do not write state; checked by
+  `daemon.WebACMEOverride.Normalize`, since `cmd/bwfd` imports no
+  `internal/state`): `--web-acme NAME|off`
+  (`BWF_WEB_ACME`; giving a name accepts the certificate authority's
+  terms, the help text says so), `--web-acme-email A`
+  (`BWF_WEB_ACME_EMAIL`), `--web-acme-challenge C`
+  (`BWF_WEB_ACME_CHALLENGE`). Fields overridden by a flag or variable
+  are read-only on the Settings page (as `listen`).
+
+#### 21.12.6 Go API (`internal/web`)
+
+```go
+type ACMEConfig struct {
+    Domain, Email, Challenge, DirectoryURL string // Domain "" = off
+    TermsAccepted bool
+}
+// Config gains:
+//   ACME func() ACMEConfig // the resolved setting, read at start and on SetACME
+//   Test hooks (zero = production):
+//   ACMEHTTPClient  *http.Client  // the acme.Client's HTTP client (trusts a fake directory)
+//   ACMERetry, ACMERetryMax, ACMERecheck, ACMERenewBefore time.Duration
+func (s *Server) SetACME(c ACMEConfig) // the daemon calls it after PUT /v1/settings
+func (s *Server) ACMEWarning() string  // the web_certificate text, or ""
+```
+
+As built: the cache is `<Config.CertDir>/acme` (no separate field);
+`ACMEConfig` with `TermsAccepted` false counts as off; the HTTP-01 answer
+is built on the plain-HTTP path (`servePlainHTTP`) from autocert's
+`HTTPHandler` for GET and HEAD of `/.well-known/acme-challenge/` with the
+configured name as Host (any case, port and one trailing dot removed),
+only while the challenge setting is `http-01`; every other plain request
+is answered as before (302 or 421).
+
+`daemon.Config` gains `WebACMEOverride` (flags; `struct{Domain, Email,
+Challenge *string}`) and the test hooks `ACMEDirectoryURL string`,
+`ACMERoots *x509.CertPool` (bwfd: `BWF_TEST_ACME_DIRECTORY`,
+`BWF_TEST_ACME_ROOTS` = a PEM file; a Warn is logged when either is
+set). The daemon code is in `internal/daemon/web_acme.go`; `api.go`
+(settings GET/PUT), `web.go` (web.Config, `WebStatus.ACME`) and
+`setalerts.go` (the warning) have one hook each.
+
+#### 21.12.7 Tests of the ACME part
+
+- `golang.org/x/crypto/acme/autocert/internal/acmetest` is internal to
+  x/crypto and **cannot be imported**. The builder writes a fake ACME
+  directory as a test helper (built as `webtest.ACMECA` in
+  `internal/web/webtest/acme.go`, integration round 2: a non-test
+  package, like the rest of `webtest`, so that `internal/web`'s tests
+  and `test/e2e` share one fake; bwfd never links it, checked by
+  `TestDepsOfBwfd`): an
+  `httptest.NewTLSServer` serving the RFC 8555 subset autocert uses
+  (directory, new nonce, new account, new order, authorization,
+  challenge, finalize, order, certificate); JWS bodies decoded but not
+  verified; its own test CA signs the CSR. It validates like a CA:
+  TLS-ALPN-01 by dialling the web listener with SNI = the name and ALPN
+  `acme-tls/1` and checking the `id-pe-acmeIdentifier` extension
+  against the key authorization's SHA-256; HTTP-01 by a plain-HTTP GET
+  of `/.well-known/acme-challenge/<token>` with `Host: <name>` to the
+  listener. Per test it can offer one challenge type only, refuse, or
+  hang.
+- Tests: issuance over TLS-ALPN-01, and over HTTP-01 through the peek
+  path; the ACME certificate for the matching name (any case, trailing
+  dot), the self-signed one for an IP literal, `localhost` and another
+  name; the name in the allow-list; `web.New` returns and pages answer
+  while the fake hangs; a failure gives state `failed`, the warning, the
+  fallback, and the retry schedule on a fake clock, with one log line
+  per distinct error; renewal with short-lived certificates and
+  `ACMERenewBefore`; a restart reuses the cache (no new order); off
+  stops serving the ACME certificate at once and asks for a restart;
+  `accept_terms` missing → `400`; account and certificate keys absent
+  from logs, events and every API answer; a token request for another
+  name gets no certificate.
+- **As built** (`internal/web/acme_test.go`, run with `-race`): the list
+  above, plus: an `acme-tls/1` connection gets no HTTP answer; a normal
+  client offering `acme-tls/1` among others does not negotiate it; an
+  expired certificate is not served; with `tls-alpn-01` the plain
+  challenge path gets the usual 302; the cache directory is 0700 and its
+  files 0600; a changed setting before the first certificate applies
+  without waiting for the back-off; `Run` stops promptly while the CA
+  hangs; the Settings form (fixed fields not sent, terms checkbox only
+  until accepted, "Turn off"). `internal/daemon/web_acme_test.go`: the
+  PUT checks and the `400`, the change reaching the running UI without a
+  restart, `web_certificate` in `Status.Warnings` and gone after off,
+  the events, flags overriding without reaching `state.json`.
+  `cmd/bwf/web_acme_test.go`, `cmd/bwfd/acme_test.go`,
+  `internal/state/acme_test.go`. Mutants checked once: serving any name,
+  serving an expired certificate, no token configuration, the HTTP-01
+  host check, one log line per error, attempting after a certificate
+  under a changed setting; each fails a test. Two do not, by design: the
+  HTTP-01 challenge check is redundant with the handler existing only
+  for `http-01`, and not waiting for an attempt at shutdown is also
+  ensured by the cancelling transport.
+- **End to end** (`test/e2e/webacme_test.go`, integration round 2):
+  `TestWebACMEIssueTLSALPN` (turned on from the Settings page, terms
+  required, TLS-ALPN-01 issuance without a restart, a browser that
+  trusts only the fake's CA opens the UI under the name with full chain
+  and name verification, the self-signed certificate for no SNI and
+  another name, no `web_certificate` warning, a restart serves the
+  cached certificate with no new order, "Turn off" goes back to the
+  self-signed certificate at once, no key in the log, cache 0700/0600);
+  `TestWebACMEHTTP01Fallback` (over the local API with HTTP-01: a
+  refusing CA gives state `failed`, the reason, a next attempt, the
+  warning and the self-signed certificate for every name while the UI
+  answers; once the CA works a changed e-mail is tried at once and the
+  certificate arrives, the warning clears, a challenge path for another
+  Host is not answered with `200`); `TestWebACMEThroughBwfd` (the real `bwfd`
+  binary with `--web-acme NAME` and `BWF_TEST_ACME_DIRECTORY` /
+  `BWF_TEST_ACME_ROOTS` gets and serves the certificate, warns about the
+  test CA, shows `overridden`, and does not write the name into
+  `state.json`). Mutant checked once: never serving the Let's Encrypt
+  certificate fails all three.
+- *(Review round:)* `TestACMECacheIsPerCA` (internal/web: a certificate
+  from CA A, then a restart with CA B and the same `CertDir` orders from
+  B and serves a certificate that chains to B; killed by a shared cache
+  directory) and `TestWebACMEBwfdStartsWithFailingCA` (test/e2e: the real
+  `bwfd` with `--web-acme` and a CA that refuses every order answers the
+  local API within 20 s of its start, serves the self-signed certificate
+  for the name, shows state `failed` with a reason and the
+  `web_certificate` warning; killed by a `startWeb` that waits for the
+  first attempt).
+- **Not testable without a public name** (to record in `DECISIONS.md`):
+  issuance by the real Let's Encrypt, its challenge ordering and rate
+  limits in production, public DNS, a router's port forward and hairpin
+  NAT, and browser trust of the real chain. The owner can try it once on
+  a box with a public name, first against Let's Encrypt's staging
+  directory (`bwf web acme NAME --directory
+  https://acme-staging-v02.api.letsencrypt.org/directory --accept-terms`).
+
+### 21.13 Configuration, constants and test hooks
+
+- **`daemon.Timing`** (zero = default):
+
+  | Field | Default | FastTiming | Meaning |
+  |---|---|---|---|
+  | `HoldDay` | 24 h | 24 h | one "day" of a hold setting (tests shrink it) |
+  | `HoldPurge` | 1 h | 1 min | purge pass interval |
+  | `HoldBurstWindow` | 24 h | 24 h | the burst window |
+  | `HoldPushRetry` | 30 s | 3 s | first retry of a failed push |
+
+  bwfd test variables (no flags; Warn logged): `BWF_TEST_HOLD_DAY`,
+  `BWF_TEST_HOLD_PURGE`, `BWF_TEST_HOLD_WINDOW` (Go durations),
+  `BWF_TEST_ACME_DIRECTORY`, `BWF_TEST_ACME_ROOTS`
+  (`BWF_TEST_HOLD_DAY` also lowers `storage.MinPurgeHold` to 7 such
+  days, §21.5.1). Suggested e2e:
+  `HoldDay` 2 s (so 7 days = 14 s), `HoldPurge` 1 s, window 30 s.
+- **`daemon.Config.HoldUnsupported`** (tests only): the control server
+  omits `hold` and answers the hold endpoints `404 unknown_api`, and
+  the storage service refuses object deletes with `403`
+  (`storage.Policy.RefuseDeletes`), as an M6 box does; so "older partner" behaviour is tested without an old binary.
+- **Constants:** `state.DefaultHoldDays` 30, `MinHoldDays` 7,
+  `MaxHoldDays` 365, `DefaultHoldBurstPercent` 20,
+  `MaxSetPurgesPerPairing` 16, `MaxScrubCorruptObjects` 64;
+  `control.MaxCorruptObjects` 16; `storage.HoldDir` `.bwf-hold`;
+  `mirror.MaxDeletesPerRound` 50 000, `mirror.MaxRepairsPerRound` 64;
+  daemon (unexported) `holdBurstMinBytes` 16 MiB,
+  `holdBurstMinSnapshots` 3; web ACME retry 30 min to 24 h, recheck
+  12 h, error text 500 bytes, `web_certificate` 14 days.
+- `mirror.Config.afterDelete` (unexported test hook, like
+  `afterUpload`).
+
+### 21.14 Tests
+
+Each unit test below must fail when the rule it names is broken (check by
+applying the mutant once, as in the S2 and M6 reviews).
+
+- **`internal/state`:** the §21.2 rules as a table (C1 re-send, C2
+  lengthening and equal, C3 shortening from days and from
+  `until_approved`, a chained change while one is pending, promotion at
+  the exact `effective_at` and by an approval at or after
+  `recorded_at`, an approval before it not counting, unknown `theirs` =
+  30 days, the first push treated as a change); G1..G5 as properties
+  over random change sequences; every new `Validate` rule;
+  `TestV4StateFileMigrates` (§21.9); `RemovePairing` drops
+  `set_purges`.
+- **`internal/storage`:** the §21.4.2 table for `/` and a set (locks at
+  once, objects to hold, missing and already held `200`, `config`
+  `403`, other paths untouched); held files not listed and `HEAD`/`GET`
+  `404`; no URL reaches `.bwf-hold` (path tricks `404`, disk
+  untouched); another partner's area unaffected; quota and file
+  allowance include held files (`507` while held files fill the quota,
+  accepted after a purge); the move's crash points (a `.pending` file at
+  `Add` gets the walk time, never an older one); the clock floor; the
+  purge rule at its boundaries (`h + Hold` exactly, `approved_through`
+  equal to h, frozen, until approved); re-upload of a held id drops the
+  held copy only after `200` (a bad-hash, cut-off or `507` upload keeps
+  it); a delete racing an upload; rescans exact with held files and
+  `.pending` files; slot release (a new set never, all deleted and
+  purged released, put back not released, the crash between caught at
+  `Add`, `default` never); put back (only frozen; damaged stays;
+  already-there dropped); the burst window rebuilt at `Add`.
+- **`internal/control`:** exact wire format of `hold` and the new entry
+  fields; `POST /v1/hold` validation, idempotence (same answer, no
+  state change on a re-send), `503`; put-back `409 not_frozen`; a
+  status without `hold` gives `Hold == nil`; the client refuses a bad
+  `corrupt_objects` list.
+- **`internal/mirror` (real restic 0.18.0):** propagation after a local
+  `forget --prune` that repacks: **random stopping points inside every
+  delete stage**, `restic check` of the friend's copy after each stop
+  (as `TestRoundDuringBackupStoppedAtRandom`); after the full round
+  `check --read-data` and a restore of the newest snapshot from the
+  friend match the source; each of P3, P4, P5 blocking alone (a pack
+  removed locally by hand without a prune: nothing deleted,
+  `ExtraRemote` counted); repair from `KnownDamaged`, from a size
+  mismatch and from `Repair` names (deleted to hold, uploaded, check
+  passes); `PurgeRound` order, never `config`; a friend flooding its
+  listing stays within `MaxDeletes`; the random-stop test also runs with
+  a small `MaxDeletes` (for example 3), so that rounds end inside every
+  stage and no later stage ever starts while an earlier type has names
+  left.
+- **`internal/daemon`** (two daemons, short `HoldDay`): settings pushed
+  and learned both ways, re-sends without effect; a shortening delayed
+  by the old period on the other box (G2) and lengthening at once;
+  `until_approved` released only by the storer's approval (no
+  endpoint on the owner can do it); freeze from either side stops
+  purges, approval refused while frozen, each side clears only its own
+  flag, both boxes show both flags; propagation stops while frozen;
+  put back here and there; burst alerts on both boxes (bytes and
+  snapshot criteria, the owner's own threshold, started and cleared
+  once, surviving a restart); `hold_shortening`; `set delete
+  --purge-friends` and an orphan purge free the slot after the hold (a
+  16th set is accepted afterwards); a friend's scrub corrupt object
+  repaired and the scrub alert cleared on both boxes; an older partner
+  (`HoldUnsupported`): no push, `hold_unsupported`, `mirrors_grow`, no
+  deletes, deletes refused there.
+- **`internal/web`:** the §21.11 routes (CSRF, password on approve, put
+  back and orphan purge, GET calls only GET endpoints), the friend
+  page's hold section in each state, the set page note per destination,
+  templates parse; ACME (§21.12.7).
+- **`cmd/bwf`:** argument parsing of `hold`, `freeze`, `unfreeze`, `set
+  delete --purge-friends`, `set purge`, `web acme`; the approve prompt
+  (answer from stdin; `--yes`); the `allow-prune` message.
+- **End to end** (`test/e2e/hold_*`, `webacme_*`, another engineer):
+  bring-your-own restic `forget --prune` through the forwarder (the
+  listing loses the objects, the quota does not drop until the purge,
+  purge after 7 short days); burst alert webhooks on both boxes; freeze,
+  put back, restore; set propagation with `restic check` of the friend's
+  directory; set purge and slot release; ACME against the fake
+  directory. **Existing tests to update** (they assert M4's `403` or
+  schema 4): `test/e2e/storage_policy_test.go`,
+  `test/e2e/sets_storage_test.go`, the `append_only` expectations in
+  `test/e2e/health_*`, `TestM5StateUpgrade` and the household tests
+  (schema 5), and the storage unit tests of append-only.
+
+- **Review round (adversarial review of the slice):** regression tests,
+  each mutation-checked (the mutant named fails the test):
+  `internal/storage/hold_review_test.go` — `TestPutBackDeleteInGap`
+  (a delete in put back's gap, through the `putBackGap` test hook; mutant:
+  no second look under `holdMu`), `TestPutBackRaceStress` (the same race
+  through HTTP requests only, 3 s; same mutant),
+  `TestPutBackFailedRenameKeepsHoldTime` (a rename that fails leaves the
+  held time and counts `failed`; mutant: backdating before the rename),
+  `TestNoReleaseWhileFrozen` (mutant: no freeze check in the release),
+  `TestHeldFilesCountAgainstFileAllowance` (mutant: held files left out
+  of the file allowance), `TestApprovalWhileFrozen` (mutant: an approval
+  releasing while frozen); `internal/mirror`
+  `TestPropagationWaitsForRemoteDamage` (mutants: `RemoteDamaged`
+  ignored; same-size known damage beyond repair ignored);
+  `internal/daemon/hold_review_test.go` — `TestApproveBoundToShownView`
+  (mutant: `through` ignored), `TestApproveNeedsBurstConfirm` (mutant:
+  no burst check), `TestBurstOn` (table: 19/20/21 % at 20, 49/51 % at
+  50, the minimums, keys, 0; mutant: every threshold treated as 20),
+  `TestHoldBurstThreshold` (75 % alerts at 20 %, clears at 90 %; same
+  mutant), `TestHoldBurstKeys` (one key file; mutants: no key criterion,
+  keys not counted by the storer); `cmd/bwf` `TestCLIApproveBound` and
+  `internal/web` `TestHoldApproveBound` (the as_of sent back, the burst
+  warning and its confirmation, the completed shortenings named, a form
+  without `through` refused without an API call).
+
+### 21.15 Plan text replaced, legacy names, notes superseded
+
+**Plan text** (owner-approved replacement of §9.1 and §15.5; the other
+lines follow from it):
+
+- §15.5 becomes: "A partner's deletes on storage go to a holding area.
+  Nothing a partner deletes is removed before the effective hold period
+  has passed (the longer of both sides' settings, at least 7 days, or
+  until the storing box's owner approves), and nothing is removed while
+  either side has frozen it. A partner can never delete a repository's
+  config."
+- §9.1 is replaced by §21.2 and §21.5 (no prune window, no
+  `allow-prune`).
+- §8.1 "Append-only by default. Deletes are rejected." becomes "Deletes
+  go to the holding area (§15.5)."
+- §8.2: `append_only` is false on a box with the hold, `prune_window_until`
+  is always null, and a `hold` object is added (§21.3).
+- §10: the warning "prune window open" is replaced by the hold warnings
+  (§21.7).
+- §12.2: `bwf partner <name> allow-prune` is replaced by `bwf hold`,
+  `bwf freeze`, `bwf unfreeze`.
+- §13 layout gains `<data>/repos/<pairing_id>/.bwf-hold/` and
+  `<data>/web/acme/`.
+- §16 policy tests become: "a delete moves the object to the hold and
+  the listing no longer shows it; a held object is purged only after the
+  effective period, never while frozen, and in until-approved mode only
+  after the storing owner's approval; a config delete is refused; a
+  write over the quota is rejected, held objects included;
+  grace-period deletion (M7)."
+
+**Legacy names:** `storage.Policy.AppendOnly`, `Repo.SetAppendOnly` and
+`daemon.setAppendOnly` are deleted; `append_only` (control) and
+`storage_append_only` (local) stay in the JSON, always false from an S3
+box; `prune_window_until` stays, always null; `prune_window_open` is
+never produced; `allow-prune` answers the replacement message (§21.10);
+the self-healing quarantine proposed in §19.11 is not built: repair goes
+through the owner's delete and the hold (§21.8.4), and scrub still only
+reports.
+
+**Earlier notes superseded by this section:** §17.4, §18.7, §19.3.1 and
+§20.12 ("M7 uses v5"): **M7 uses v6**; §19.13 (reserved) is this
+section; §19.4.1 "delete removes the definition only (in every slice
+before S3)" gains `--purge-friends` (§21.6.2); §19.5.3 "until S3 a
+friend stores at most 15 set ids over the pairing's life" ends: slots
+are released (§21.6.1); §19.10 "No deletes are propagated until S3" and
+§19.10.1's "cannot be repaired until S3": §21.8; §20's out-of-scope
+"deletion hold and freeze" and the §20.8 row: §21.11.
+
+### 21.16 Departures and additions (for `DECISIONS.md`) and for the owner
+
+1. **Delayed deletion replaces the prune window** (owner-approved;
+   plan §9.1, §15.5, with the consequential §8.1, §8.2, §10, §12.2,
+   §13, §16 lines of §21.15). Plan §15 is otherwise unchanged; §15.4
+   (isolation) and §15.6 (quota, held files included) hold.
+2. **One setting per side per pairing** serves both directions (what
+   each asks for its data there and the floor it applies here), so the
+   effective hold is the longer of the two in both directions, each
+   computed by the storer with its own clock (§21.2).
+3. **Shortening formula:** delayed by the side's old in-force period
+   from when the applying box recorded it; leaving "until approved"
+   waits for the next approval on the applying box; a newer change
+   replaces a pending one and counts its delay again (§21.2).
+4. **Approval is the storer's** (interpretation of "hold until I
+   approve"), allowed in days mode as "delete held files now", refused
+   while frozen; no control call can approve (§21.5.2). **For the
+   owner.**
+5. **An unknown partner setting counts as 30 days**, and the first value
+   learned is a normal change: a new pairing where both sides choose 7
+   days applies 7 days only after 30 days. **For the owner.**
+6. **Holding area** inside the area (`.bwf-hold`), named by hash,
+   held-since in the mtime, a crash-safe two-step move that can only
+   lengthen a hold, a clock floor at the pairing's creation (§21.4).
+7. **No cheap restore from the hold on upload** (decision asked for):
+   a re-upload is written and verified normally and then drops the held
+   copy (§21.4.6).
+8. **Put back** (addition beyond the task's list, only while frozen, by
+   either side) so that held data is recoverable without hand work;
+   bounded, resumable calls; restored files get the pairing's creation
+   time as mtime, so they never look like new snapshots (§21.5.4).
+   **For the owner.**
+9. **Freeze stops the owner's own deletes too** (propagation, set
+   purges, repairs), so a put back stays; an owner's freeze can be lifted
+   only by the owner, also if that box is gone (until M7's unpair).
+   **For the owner.**
+10. **Burst alert** on bytes **or** snapshot files moved within 24 h,
+    with floors 16 MiB and 3 snapshots, per repository and per pairing,
+    the owner using its own threshold on the storer's numbers; plus the
+    storer-side `hold_shortening` alert (addition). The first
+    propagation after updating may raise the burst alert once (§21.8.2).
+    **For the owner.**
+11. **Propagation only after a local prune** (P5): local loss is never
+    propagated; the safe order snapshots → index → data → keys matches
+    restic's own prune (measured, §21.4.1).
+12. **Repair** of damaged copies through delete-to-hold and re-upload,
+    from the spot-check and from the friend's scrub report, which now
+    names up to 16 objects per repository (§21.8.4).
+13. **Slot release** when everything of a set was deleted and has left
+    the hold; set purges for deleted and orphan sets (§21.6). The local
+    repository is still never deleted.
+14. **`config` is never deletable** by a partner (it was deletable
+    outside append-only in M4).
+15. **`MaxHoldDays` 365** (provisional). **For the owner.**
+16. **Schema v5** for S3; **M7 uses v6** (§21.9).
+17. **Let's Encrypt:** TLS-ALPN-01 (default, public 443 → 8420) or
+    HTTP-01 (public 80 → 8420 through the existing plain-HTTP peek); no
+    new listener; background issuance with the self-signed fallback;
+    ECDSA P-256; a changed setting applies at once until the first
+    certificate of a run, and after that at the next start
+    (`restart_needed`; serving stops at once when the name or the CA
+    changes or it is turned off); the
+    terms must be accepted explicitly (or by the `--web-acme` flag).
+    New packages `golang.org/x/crypto/acme`, `.../acme/autocert` and
+    `golang.org/x/net/idna` (no new module). **For the owner:** the
+    forward exposes the sign-in page to the internet.
+18. **What could not be tested** without a public name (§21.12.7).
+19. *(Builder, part A; small API additions marked "builder" above:)*
+    `storage.Hooks.Now`, `storage.PurgeResult.FloorReset`,
+    `mirror.Config.AllowRepair`, the fields of `mirror.PurgeResult`,
+    `control.ErrBadHold` and `control.ValidObjectName`,
+    `state.ValidID`; same-object uploads serialised (fixes a ledger
+    double count present since M4, §21.4.6); the approval handler purges
+    before it answers (§21.5.2); the migration leaves `web.acme` out
+    (§21.9). Plan §15 is unchanged apart from item 1.
+20. *(Builder, part B; Let's Encrypt, §21.12:)* `acme-tls/1` is
+    offered only to challenge hellos through `GetConfigForClient`; an
+    abandoned attempt under an older setting can still finish until
+    restart (at most one extra certificate); a new e-mail or challenge
+    keeps serving the current certificate; `ACMESettings.Overridden`
+    (GET only); the `ACMEState*`, `LetsEncryptDirectory` and
+    `WarnWebCertificate` constants live in `localapi`; `cmd/bwfd` checks
+    the flags through `daemon` helpers.
+21. *(Review round, adversarial review of the slice; fixes in §21.5.2,
+    §21.5.4, §21.6.1, §21.7, §21.8.1, §21.12.3, tests in §21.14:)*
+    put back looks at the served copy again under `holdMu` before it
+    drops a held copy (a race of re-upload, delete and put back could
+    destroy an object at once), renames before it changes a time (never
+    a backdated held file) and reports `failed`; no slot is released
+    while frozen; an approval is bound to the `as_of` of the view the
+    user saw (`through`, required) and needs `confirm_burst` while the
+    burst alert is on; any key file moved within the window is a burst;
+    deletes wait for damage on the friend that the round left
+    unrepaired; the ACME cache is one directory per ACME directory URL.
+    **For the owner:** the burst alert's remaining gaps (dilution by junk
+    objects, pacing below the threshold) and whether an absolute
+    threshold is wanted (§21.7); `bwf hold FRIEND approve --yes` is
+    refused while the burst alert is on.

@@ -395,8 +395,10 @@ whole pairing:
  "repositories":[
   {"id":"default","used_bytes":123904,"quota_bytes":500000000000,
    "files":57,"max_files":7629394,"repo_initialized":true,
-   "last_snapshot_at":"2026-12-04T10:00:00Z","append_only":true,
-   "prune_window_until":null,"grace_until":null},
+   "last_snapshot_at":"2026-12-04T10:00:00Z","append_only":false,
+   "prune_window_until":null,"grace_until":null,
+   "held_bytes":8192,"held_files":2,"moved_bytes":8192,"moved_snapshots":1,
+   "moved_keys":0,"snapshot_files":12},
   {"id":"0d3c5e7a9b1f2d4c6e8a0b2d4f6a8c0e","used_bytes":2097152,"files":411,"...":"as above"}]}
 ```
 
@@ -425,6 +427,43 @@ whole pairing:
   example during the size walk at start). Readers ignore unknown fields.
 - Each box asks every 5 minutes while connected, to show "my data on
   their box" and to raise alerts.
+- **The delete hold** (section 9.2). A box that holds deletes adds a
+  top-level `hold` object to the answer; its presence tells the caller
+  that deletes are possible there (an older box has none, and the
+  caller then never sends the calls below). It holds the answering
+  box's own hold setting for this pairing (`storer`), the caller's as
+  the answering box recorded it (`owner`, with `known`), each with its
+  value (`{"days": n}` from 7 to 365, or `{"until_approved": true}`),
+  `since` and an optional `pending` shortening (`value`, `recorded_at`,
+  `effective_at`, null while it waits for the answering box's
+  approval); the `effective` hold (the longer of the two); the two
+  freeze flags (`frozen_by_owner`, `frozen_by_storer`, with times);
+  `approved_through`; the caller's held files (`held_bytes`,
+  `held_files`, `oldest_held_at`, `next_purge_at`); and what moved into
+  the hold within the last `window_s` seconds (`moved_bytes`,
+  `moved_snapshots`). Each repository entry adds `held_bytes`,
+  `held_files` (its files in the hold; `used_bytes` and `files` are its
+  served files, while `total` includes held files), `moved_bytes`,
+  `moved_snapshots`, `moved_keys` and `snapshot_files`; `scrub` adds
+  `corrupt_objects`, up to 16 damaged object names
+  (`<type>/<64 hex>`).
+- `POST /v1/hold` with `{"setting": {"days": 30}, "freeze": false}`
+  (both required) puts the caller's wishes for its own data on the
+  answering box: its hold setting and its own freeze flag. It is
+  idempotent; it answers the `hold` object. A shorter setting takes
+  effect on the answering box only after the old period has passed
+  there (or, from "until approved", at that box's next approval); a
+  longer one at once. The caller can neither clear the answering box's
+  own freeze nor approve anything: approvals exist only on the storing
+  box, by its owner.
+- `POST /v1/hold/put-back` with `{"repositories": ["default", ...]}`
+  (empty: all) moves the caller's held files back into its
+  repositories, only while its area is frozen (`409 not_frozen`
+  otherwise): `{"put_back", "put_back_bytes", "already_there",
+  "damaged", "failed", "remaining"}`. Each call works at most 20
+  seconds; the caller calls again while `remaining` is above 0.
+  `failed` files could not be moved (an error on the answering box)
+  and stay held.
 - `POST /v1/unpair` comes in a later milestone (501 until then).
 
 ### 9.2 Storage (port 8000)
@@ -455,9 +494,21 @@ area's, for all of the partner's repositories together.
   own sets. A set id is exactly 32 lowercase hex characters (anything
   else under `/sets/` is `404` and touches nothing), so it cannot leave
   `sets/`.
-- **Append-only.** Deletes are refused with `403`, except of lock files,
-  which restic removes after every operation. A later prune window (M7)
-  lifts this for a limited time.
+- **Deletes are held.** A `DELETE` of a lock file deletes it at once
+  (locks are not data). A `DELETE` of a `data`, `index`, `keys` or
+  `snapshots` object answers `200` and moves the object, by a rename on
+  the same file system, into the area's holding area
+  (`<data>/repos/<pairing_id>/.bwf-hold/<repository>/<type>/...`, which
+  no URL reaches): restic's next listing no longer shows it, so
+  `forget --prune` works, but the file stays on the disk and keeps
+  counting against the quota and the file allowance. It is deleted only
+  after the delete hold has passed (by default 30 days; the longer of
+  the two boxes' settings for the pairing, or "until approved" by the
+  storing box's owner), and never while either side has frozen the
+  area. A `DELETE` of something absent or already held answers `200`. A
+  `config` is never deleted (`403`). An upload of an object that is
+  held is stored and verified as any upload, and then the held copy is
+  dropped.
 - **Quota.** Every upload must declare its size (`411` otherwise). It is
   accepted only if it fits in the space the box offered the partner;
   otherwise the answer is `507 Insufficient Storage` before anything is
@@ -479,9 +530,10 @@ area's, for all of the partner's repositories together.
   (`403` when the partner already has 15 sets, `411`, `413`, `507`, or a
   body cut short) creates nothing either; `create=true` needs at least
   4 KiB of the quota free. A set directory that holds no file is removed
-  when the box starts. Until deletion exists, a set keeps its place among
-  the 15 for as long as its directory exists, also after its owner
-  deleted it.
+  when the box starts. A set keeps its place among the 15 until every
+  object of it was deleted and every held file of it has left the hold
+  (and the area is not frozen); then its directory, config included, is
+  removed and the place is free.
 
 ### 9.3 Local forwarder
 
@@ -522,14 +574,24 @@ tunnel:
 - Version 2 listings of `snapshots`, `index`, `data`, `keys` (in that
   order), then uploads of what the friend lacks in the order config,
   keys, data, index, snapshots, each file hashed first, so the copy is a
-  valid restic repository at every moment. Nothing is ever deleted on
-  the friend: the copy only grows.
+  valid restic repository at every moment.
+- After a local `forget --prune`, and only then (local loss is never
+  copied), the owner deletes on the friend the objects its local
+  repository no longer has, once every upload of the round is done and
+  no object on the friend is left damaged: snapshots first, then index,
+  then data, then keys, never config, at most 50 000 per round. The
+  copy stays a valid restic repository after every single delete. The
+  friend holds what was deleted (section 9.2). No delete is sent while
+  either side has frozen the area there.
+- A damaged object on the friend (found by the spot-check below, by a
+  size mismatch, or named in the friend's scrub report) is deleted
+  there, which moves it into the hold, and uploaded again from the
+  local copy, at most 64 per round.
 - At the end of each round, `GET` of a few objects the friend lists (its
   newest snapshot, two random small objects, once a day one pack, and
   every object found damaged before), compared with their SHA-256 names.
   A friend that lists files it does not hold, or holds them damaged, is
-  found this way; the owner is alerted. Such a file cannot be replaced
-  while the storage is append-only.
+  found this way; the owner is alerted, and the next round repairs it.
 - Every request has a deadline (2 minutes, 15 for a listing, plus the
   size at 16 KiB/s for a transfer), and a round stops when the tunnel
   goes down, so a friend that stops answering does not hold the owner's
@@ -538,7 +600,9 @@ tunnel:
 The storing box re-hashes every object file of its partners' areas in
 the background (at most every 30 days per repository, rate-limited) and
 reports the result in the control status (`scrub`, section 9.1). It
-reports damage only: it never moves or deletes a partner's file.
+reports damage only: it never moves or deletes a partner's file. When
+the owner repairs a reported object (its delete moves the damaged copy
+into the hold), the report drops it.
 
 A restore or snapshot list from a friend runs restic against the
 friend's copy through the forwarder (section 9.3) with `--no-lock` and
@@ -696,7 +760,12 @@ consequences are:
 - **Storage abuse.** A partner can fill the quota it was offered and no
   more, counted in 4 KiB blocks per file and capped in number of files,
   so tiny files cannot use more disk or inodes than the quota allows. It
-  cannot delete or overwrite stored objects while append-only. It can
+  cannot overwrite stored objects, and its deletes only move objects
+  into the hold, from where they are deleted after the hold period, or
+  by the storing box's owner's approval, and never while frozen. A
+  partner that deletes a large share of its data within 24 hours (more
+  than 20 % by default, or any key file) raises an alert on both boxes.
+  It can
   hold at most 32 connections, and an upload that stalls for 2 minutes is
   dropped. It can read back only its own repository, which restic
   encrypts.

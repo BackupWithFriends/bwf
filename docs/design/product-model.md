@@ -215,6 +215,17 @@ small as possible, option 3.
    - Shortening a setting takes effect only after the old hold period has
      passed. Lengthening it takes effect at once.
    - Burst-delete alerts and freeze stay as in §5.
+   - **As built (M5b slice 3; contracts §21, DECISIONS):** "hold until
+     approved" is approved on the **storing** box, by its owner, per
+     friend (a compromised source box must not be able to approve the
+     purge of its own off-site copy). An approval covers only what the
+     page or prompt showed, and asks for a second confirmation while the
+     burst alert is on. Either side can freeze; only the side that froze
+     can unfreeze; while frozen, held files can be put back. The burst
+     alert fires above 20 % (configurable) of a repository's or the
+     pairing's bytes or snapshot files within 24 hours, or on any key
+     file deleted. The owner's box propagates deletes to its mirrors
+     only after its own prune, and repairs damaged copies on friends.
 3. **Laptops get a bwf app** (option 2 in §7), not a copy-paste installer.
    It is planned as its own milestone after the web UI (§12).
 4. **Each backup set has its own destination list** (any subset of
