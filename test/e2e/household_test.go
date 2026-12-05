@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -370,12 +371,25 @@ func TestHouseholdKeyNeverLeaks(t *testing.T) {
 	r.must(time.Minute, "init")
 	r.must(time.Minute, "backup", src)
 
+	// A third box creates its key by an explicit "bwf recovery init"
+	// rather than with a first set: the other creation path, checked the
+	// same way (its logs are in w.logs too).
+	c := w.startHealthBox("carol-box", 4)
+	c.mustCLI("", "recovery", "init")
+	keyC := c.householdKey()
+	secrets = append(secrets, keyForms(keyC)...)
+
 	a.mustAPI(http.MethodPost, "/v1/recovery/sheet", struct{}{})
 	ch := a.mustAPI(http.MethodPost, "/v1/recovery/challenge", struct{}{})
 	var typed []string
 	for _, p := range intList(ch["positions"]) {
 		typed = append(typed, keyWord(t, key, p))
 	}
+	// One wrong attempt first (three right words), then the right words:
+	// neither attempt's event or log line may hold a typed word.
+	wrongTyped := slices.Clone(typed)
+	wrongTyped[0] = otherWord(t, wrongTyped[0])
+	a.mustAPI(http.MethodPost, "/v1/recovery/confirm", map[string]any{"challenge_id": ch["challenge_id"], "words": wrongTyped})
 	a.mustAPI(http.MethodPost, "/v1/recovery/confirm", map[string]any{"challenge_id": ch["challenge_id"], "words": typed})
 	a.mustCLI("", "status")
 	a.mustCLI("", "set", "list")
@@ -392,6 +406,7 @@ func TestHouseholdKeyNeverLeaks(t *testing.T) {
 		{a, "/v1/partners/" + b.name},
 		{b, "/v1/status"}, {b, "/v1/settings"}, {b, "/v1/events"}, {b, "/v1/alerts"}, {b, "/v1/diagnose"},
 		{b, "/v1/partners/" + a.name},
+		{c, "/v1/status"}, {c, "/v1/events"}, {c, "/v1/recovery"}, {c, "/v1/diagnose"},
 	} {
 		code, text := c.box.apiText(http.MethodGet, strings.ReplaceAll(c.path, " ", "%20"), nil)
 		if code/100 != 2 {
@@ -413,6 +428,18 @@ func TestHouseholdKeyNeverLeaks(t *testing.T) {
 		for _, s := range secrets {
 			if strings.Contains(text, s) {
 				t.Errorf("a secret (%d chars) appears in %s", len(s), where)
+			}
+		}
+	}
+	// The typed confirmation words are key words: no answer, event or log
+	// holds them as a list (the unit test TestRecoveryFlow checks the
+	// failed attempt's event text exactly).
+	for where, text := range answers {
+		for _, list := range [][]string{typed, wrongTyped} {
+			for _, f := range []string{strings.Join(list, " "), strings.Join(list, ","), `"` + strings.Join(list, `","`) + `"`} {
+				if strings.Contains(text, f) {
+					t.Errorf("the typed confirmation words appear in %s", where)
+				}
 			}
 		}
 	}

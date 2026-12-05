@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
@@ -407,14 +408,19 @@ func TestPerFriendCap(t *testing.T) {
 
 // TestRecoveryFlow: init, the sheet (the only answer with the key),
 // challenge and confirm (wrong positions, 5 attempts, expiry, restart),
-// and the warning.
+// and the warning. The key, created here by recovery init, appears in no
+// log line, and a failed confirmation's event names no word or position.
 func TestRecoveryFlow(t *testing.T) {
 	w := newTestWorld(t)
 	var mu sync.Mutex
 	now := time.Now()
 	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
 	advance := func(d time.Duration) { mu.Lock(); now = now.Add(d); mu.Unlock() }
-	a := w.newBox("Alice", func(c *Config) { c.Now = clock })
+	logs := &syncBuffer{}
+	a := w.newBox("Alice", func(c *Config) {
+		c.Now = clock
+		c.Logger = slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	})
 	ctx := context.Background()
 
 	if _, err := a.api.RecoverySheet(ctx); !hasCode(err, 409) {
@@ -504,6 +510,22 @@ func TestRecoveryFlow(t *testing.T) {
 	if _, err := a.api.RecoveryConfirm(ctx, localapi.RecoveryConfirmRequest{ChallengeID: ch.ID, Words: right}); !hasCode(err, 409) {
 		t.Fatalf("after 5 failures: %v", err)
 	}
+	// The five failures each recorded an event that gives only how many
+	// words were wrong: no word (three of the four typed were right key
+	// words) and no position (contracts §19.2.4). Events live in memory,
+	// so this is checked before the restart below.
+	failed := 0
+	for _, e := range eventsOf(t, a, evRecovery) {
+		if strings.Contains(e.Message, "confirmation failed") {
+			failed++
+			if want := "A recovery sheet confirmation failed (1 of 4 words wrong)."; e.Message != want {
+				t.Errorf("failed confirmation event %q, want exactly %q", e.Message, want)
+			}
+		}
+	}
+	if failed != 5 {
+		t.Fatalf("%d failed confirmation events, want 5", failed)
+	}
 	// Expiry after 30 minutes.
 	ch, _ = a.api.RecoveryChallenge(ctx)
 	advance(31 * time.Minute)
@@ -549,6 +571,28 @@ func TestRecoveryFlow(t *testing.T) {
 			if len(wd) > 3 && strings.Contains(e.Message, " "+wd+" ") {
 				t.Errorf("event shows a sheet word: %q", e.Message)
 			}
+		}
+	}
+	// No log line, from the key's creation by recovery init to here,
+	// holds the key in any encoding or a row of its words.
+	text := logs.String()
+	if !strings.Contains(text, "household key created") {
+		t.Fatal("the logs were not captured")
+	}
+	forms := []string{
+		stored.Secret().Reveal(),
+		base64.RawURLEncoding.EncodeToString(stored[:]),
+		base64.RawStdEncoding.EncodeToString(stored[:]),
+		hex.EncodeToString(stored[:]),
+		fmt.Sprintf("%v", stored[:]),
+		fmt.Sprintf("%x", stored[:16]),
+	}
+	for _, r := range sheet.Rows {
+		forms = append(forms, strings.Join(r[:household.WordsPerRow], " "))
+	}
+	for _, f := range forms {
+		if strings.Contains(text, f) {
+			t.Errorf("the logs contain the household key as %q", f)
 		}
 	}
 }
