@@ -1,0 +1,627 @@
+// Package restic runs the restic binary for the box's own backup sets
+// (contracts §19.9). restic is an external program (BSD-2-Clause); bwf
+// never imports it as a Go module.
+//
+// Secrets: a set's restic password is handed to restic on its standard
+// input (the password and a newline, then standard input is closed).
+// restic reads the password there when standard input is not a terminal.
+// The password is never in argv, in the environment or in a file. The
+// child's environment is built from scratch (PATH, HOME, TMPDIR and
+// RESTIC_CACHE_DIR only), so no RESTIC_* variable of bwfd's own
+// environment (RESTIC_PASSWORD, RESTIC_REPOSITORY, ...) reaches it. No
+// restic command that reads anything else from standard input is used.
+//
+// Cancellation: when the context of an operation ends, restic gets
+// SIGINT, on which it removes its lock and exits; if it is still running
+// after StopGrace it is killed. A killed restic can leave a stale lock;
+// Unlock (a plain "restic unlock", which removes only stale locks)
+// clears it, and the runner calls it before each operation on a local
+// repository.
+//
+// This package imports internal/state only for state.SecretString.
+package restic
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/bwf/bwf/internal/state"
+)
+
+// MinVersion is the oldest restic bwf runs. Only 0.18.0 has been measured
+// (password on standard input for every command over the local and rest:
+// backends, --group-by ”, the exit codes and messages parsed here), so
+// that is the minimum until an older version is measured (contracts
+// §19.9; the contract's provisional 0.16.0 could not be checked).
+var MinVersion = Version{0, 18, 0}
+
+// StopGrace is how long restic may take to stop after SIGINT before it is
+// killed. A variable so that tests can shorten it.
+var StopGrace = 10 * time.Second
+
+// versionTimeout bounds "restic version".
+const versionTimeout = 15 * time.Second
+
+// maxErrBytes bounds how much of restic's standard error is kept for an
+// error message; maxJSONBytes bounds a JSON answer (snapshots).
+const (
+	maxErrBytes  = 64 << 10
+	maxJSONBytes = 64 << 20
+)
+
+// Exit codes of restic 0.18 (restic(1), "EXIT STATUS").
+const (
+	ExitOK          = 0
+	ExitFatal       = 1
+	ExitPartial     = 3  // backup: some source files could not be read; the snapshot was written
+	ExitNoRepo      = 10 // the repository does not exist
+	ExitLocked      = 11 // the repository is already locked
+	ExitBadPassword = 12 // wrong password (or no key)
+)
+
+// Version is a restic release number.
+type Version struct{ Major, Minor, Patch int }
+
+func (v Version) String() string { return fmt.Sprintf("%d.%d.%d", v.Major, v.Minor, v.Patch) }
+
+// Less reports whether v is older than o.
+func (v Version) Less(o Version) bool {
+	if v.Major != o.Major {
+		return v.Major < o.Major
+	}
+	if v.Minor != o.Minor {
+		return v.Minor < o.Minor
+	}
+	return v.Patch < o.Patch
+}
+
+// versionRE matches the first line of "restic version":
+// "restic 0.18.0 compiled with go1.24.1 on linux/amd64" (development
+// builds add a suffix: "restic 0.18.0-dev (compiled manually) ...").
+var versionRE = regexp.MustCompile(`^restic (\d+)\.(\d+)\.(\d+)`)
+
+// ParseVersion reads the output of "restic version".
+func ParseVersion(out string) (Version, error) {
+	line, _, _ := strings.Cut(strings.TrimSpace(out), "\n")
+	m := versionRE.FindStringSubmatch(strings.TrimSpace(line))
+	if m == nil {
+		return Version{}, fmt.Errorf("unexpected output of \"restic version\": %q", truncate(line, 80))
+	}
+	var v Version
+	v.Major, _ = strconv.Atoi(m[1])
+	v.Minor, _ = strconv.Atoi(m[2])
+	v.Patch, _ = strconv.Atoi(m[3])
+	return v, nil
+}
+
+// Locate finds the restic binary (contracts §19.9): explicit (bwfd's
+// --restic flag) if set, else the BWF_RESTIC environment variable, else
+// "restic" on PATH. It returns the path and where it came from ("flag",
+// "env" or "path").
+func Locate(explicit string, getenv func(string) string) (path, source string, err error) {
+	switch {
+	case explicit != "":
+		path, source = explicit, "flag"
+	case getenv != nil && getenv("BWF_RESTIC") != "":
+		path, source = getenv("BWF_RESTIC"), "env"
+	default:
+		p, err := exec.LookPath("restic")
+		if err != nil {
+			return "", "path", errors.New("restic was not found on PATH; install restic " + MinVersion.String() + " or newer, or point bwfd at it with --restic or BWF_RESTIC")
+		}
+		return p, "path", nil
+	}
+	if !filepath.IsAbs(path) {
+		if abs, err := filepath.Abs(path); err == nil {
+			path = abs
+		}
+	}
+	fi, err := os.Stat(path)
+	switch {
+	case err != nil:
+		return path, source, fmt.Errorf("restic was not found at %s (from %s): %v", path, sourceName(source), errors.Unwrap(err))
+	case fi.IsDir() || fi.Mode()&0o111 == 0:
+		return path, source, fmt.Errorf("%s (from %s) is not an executable program", path, sourceName(source))
+	}
+	return path, source, nil
+}
+
+func sourceName(source string) string {
+	switch source {
+	case "flag":
+		return "--restic"
+	case "env":
+		return "BWF_RESTIC"
+	}
+	return "PATH"
+}
+
+// Env is the environment restic runs in. It is built from scratch for
+// every child: only these values (and PATH) are passed.
+type Env struct {
+	// CacheDir is RESTIC_CACHE_DIR (<data>/cache/restic).
+	CacheDir string
+	// TempDir is TMPDIR; "" means os.TempDir().
+	TempDir string
+	// Home is HOME; "" means the data directory's parent is not used and
+	// os.UserHomeDir (or "/") is passed.
+	Home string
+	// Path is PATH; "" means bwfd's own PATH.
+	Path string
+}
+
+// environ returns the child's environment.
+func (e Env) environ() []string {
+	path := e.Path
+	if path == "" {
+		path = os.Getenv("PATH")
+	}
+	home := e.Home
+	if home == "" {
+		if h, err := os.UserHomeDir(); err == nil {
+			home = h
+		} else {
+			home = "/"
+		}
+	}
+	tmp := e.TempDir
+	if tmp == "" {
+		tmp = os.TempDir()
+	}
+	env := []string{"PATH=" + path, "HOME=" + home, "TMPDIR=" + tmp}
+	if e.CacheDir != "" {
+		env = append(env, "RESTIC_CACHE_DIR="+e.CacheDir)
+	}
+	return env
+}
+
+// Restic runs one restic binary. It is safe for concurrent use; keeping
+// operations on one repository apart is the caller's job (the runner's
+// per-set lock).
+type Restic struct {
+	Path    string
+	Version Version
+	Env     Env
+}
+
+// Probe runs "restic version" at path and returns a Restic for it, or an
+// error that says why it cannot be used (not found, not runnable, older
+// than MinVersion). The error message is meant for the user.
+func Probe(ctx context.Context, path string, env Env) (*Restic, error) {
+	ctx, cancel := context.WithTimeout(ctx, versionTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, "version")
+	cmd.Env = env.environ()
+	cmd.Stdin = nil // /dev/null
+	var out, errb limitedBuffer
+	out.limit, errb.limit = 4096, 4096
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(errb.String())
+		if msg == "" {
+			msg = err.Error()
+		}
+		return nil, fmt.Errorf("cannot run restic at %s: %s", path, truncate(msg, 200))
+	}
+	v, err := ParseVersion(out.String())
+	if err != nil {
+		return nil, fmt.Errorf("%s does not look like restic: %v", path, err)
+	}
+	if v.Less(MinVersion) {
+		return nil, fmt.Errorf("restic %s at %s is too old: bwf needs restic %s or newer", v, path, MinVersion)
+	}
+	return &Restic{Path: path, Version: v, Env: env}, nil
+}
+
+// Error is a failed restic run. Message is restic's own message (its
+// "Fatal: ..." line or its JSON exit_error message), never a password.
+type Error struct {
+	Op       string // "backup", "init", ...
+	ExitCode int    // -1 if restic did not exit by itself (killed, not started)
+	Message  string
+}
+
+func (e *Error) Error() string {
+	if e.Message == "" {
+		return fmt.Sprintf("restic %s failed (exit code %d)", e.Op, e.ExitCode)
+	}
+	return fmt.Sprintf("restic %s: %s", e.Op, e.Message)
+}
+
+// IsLocked reports whether err says the repository is locked by another
+// restic (exit code 11, or the message of older versions).
+func IsLocked(err error) bool {
+	var re *Error
+	return errors.As(err, &re) && (re.ExitCode == ExitLocked || strings.Contains(re.Message, "already locked"))
+}
+
+// IsNoRepo reports whether err says there is no repository at the URL.
+func IsNoRepo(err error) bool {
+	var re *Error
+	if !errors.As(err, &re) {
+		return false
+	}
+	m := strings.ToLower(re.Message)
+	return re.ExitCode == ExitNoRepo || strings.Contains(m, "repository does not exist") ||
+		strings.Contains(m, "unable to open config file")
+}
+
+// IsBadPassword reports whether err says the password opens no key.
+func IsBadPassword(err error) bool {
+	var re *Error
+	return errors.As(err, &re) && (re.ExitCode == ExitBadPassword || strings.Contains(re.Message, "wrong password"))
+}
+
+// Repo names one repository and the password that opens it.
+type Repo struct {
+	// URL is a local path or a restic URL ("rest:http://...").
+	URL string
+	// Password is the set's derived password (household.SetPassword). It
+	// goes to restic's standard input only.
+	Password state.SecretString
+	// NoLock adds --no-lock: restic writes nothing to the repository
+	// (used for reading a friend's mirror, which bwf only reads).
+	NoLock bool
+}
+
+// command builds the exec.Cmd for one restic operation on repo. args
+// follow "-r URL" (and --no-lock). The password is the child's standard
+// input; argv and the environment never contain it. Exported to tests in
+// this package through buildCmd.
+func (r *Restic) command(ctx context.Context, repo Repo, args ...string) *exec.Cmd {
+	argv := []string{"-r", repo.URL}
+	if repo.NoLock {
+		argv = append(argv, "--no-lock")
+	}
+	argv = append(argv, args...)
+	cmd := exec.CommandContext(ctx, r.Path, argv...)
+	cmd.Env = r.Env.environ()
+	// A strings.Reader is not an *os.File, so os/exec makes a pipe and
+	// copies the password into it, then closes it: restic sees a pipe
+	// (not a terminal), reads the password line, and later reads get EOF.
+	cmd.Stdin = strings.NewReader(repo.Password.Reveal() + "\n")
+	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
+	cmd.WaitDelay = StopGrace
+	return cmd
+}
+
+// run runs one restic operation. Each line of standard output is passed
+// to onLine (nil: ignored). On failure it returns an *Error with restic's
+// message, or the context's error if the operation was cancelled.
+func (r *Restic) run(ctx context.Context, op string, repo Repo, onLine func([]byte), args ...string) (exitCode int, err error) {
+	cmd := r.command(ctx, repo, args...)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return -1, &Error{Op: op, ExitCode: -1, Message: err.Error()}
+	}
+	stderr := &errCollector{}
+	cmd.Stderr = stderr
+	if err := cmd.Start(); err != nil {
+		return -1, &Error{Op: op, ExitCode: -1, Message: "cannot start restic: " + err.Error()}
+	}
+	sc := bufio.NewScanner(stdout)
+	sc.Buffer(make([]byte, 64<<10), 16<<20)
+	for sc.Scan() {
+		if onLine != nil {
+			onLine(sc.Bytes())
+		}
+	}
+	io.Copy(io.Discard, stdout) // a line beyond the buffer: drain the rest
+	werr := cmd.Wait()
+	if ctx.Err() != nil {
+		return -1, fmt.Errorf("restic %s stopped: %w", op, context.Cause(ctx))
+	}
+	if werr == nil {
+		return 0, nil
+	}
+	code := -1
+	var ee *exec.ExitError
+	if errors.As(werr, &ee) {
+		code = ee.ExitCode()
+	}
+	msg := stderr.message()
+	if msg == "" {
+		msg = werr.Error()
+	}
+	return code, &Error{Op: op, ExitCode: code, Message: msg}
+}
+
+// Init creates a repository (format 2) at repo.URL.
+func (r *Restic) Init(ctx context.Context, repo Repo) error {
+	_, err := r.run(ctx, "init", repo, nil, "init", "--repository-version", "2")
+	return err
+}
+
+// Unlock removes stale locks (those of restic processes that no longer
+// run on this host, or older than 30 minutes). It never removes the lock
+// of a running restic.
+func (r *Restic) Unlock(ctx context.Context, repo Repo) error {
+	_, err := r.run(ctx, "unlock", repo, nil, "unlock")
+	return err
+}
+
+// BackupOptions are a backup's arguments (contracts §19.9).
+type BackupOptions struct {
+	Host     string   // --host (bwf: fixed "bwf")
+	Tags     []string // --tag each
+	Excludes []string // --exclude each (patterns, as restic takes them)
+	Sources  []string // after "--"
+}
+
+// BackupResult is what a backup reported.
+type BackupResult struct {
+	SnapshotID string
+	// Partial: restic exit code 3, some source files could not be read;
+	// the snapshot was written without them.
+	Partial bool
+	// Warnings counts restic's per-file error messages, and FirstWarning
+	// is the first of them ("" if none).
+	Warnings     int
+	FirstWarning string
+	FilesNew     int64
+	DataAdded    int64
+}
+
+// Backup runs "restic backup --json". Exit code 3 (some files could not be
+// read, the snapshot was written) is a success with Partial set; any other
+// non-zero exit is an error.
+func (r *Restic) Backup(ctx context.Context, repo Repo, o BackupOptions) (BackupResult, error) {
+	args := []string{"backup", "--json"}
+	if o.Host != "" {
+		args = append(args, "--host", o.Host)
+	}
+	for _, t := range o.Tags {
+		args = append(args, "--tag", t)
+	}
+	for _, x := range o.Excludes {
+		args = append(args, "--exclude="+x)
+	}
+	args = append(args, "--")
+	args = append(args, o.Sources...)
+	var res BackupResult
+	onLine := func(line []byte) {
+		var m struct {
+			MessageType string `json:"message_type"`
+			SnapshotID  string `json:"snapshot_id"`
+			FilesNew    int64  `json:"files_new"`
+			DataAdded   int64  `json:"data_added"`
+		}
+		if json.Unmarshal(line, &m) != nil {
+			return
+		}
+		if m.MessageType == "summary" {
+			res.SnapshotID, res.FilesNew, res.DataAdded = m.SnapshotID, m.FilesNew, m.DataAdded
+		}
+	}
+	code, err := r.run(ctx, "backup", repo, onLine, args...)
+	var re *Error
+	if errors.As(err, &re) && code == ExitPartial {
+		res.Partial, err = true, nil
+	}
+	return res, err
+}
+
+// Retention is the forget policy; zero counts are left out.
+type Retention struct {
+	KeepDaily, KeepWeekly, KeepMonthly, KeepYearly int
+}
+
+// ForgetPrune runs "restic forget --prune --group-by ”" with the
+// retention (contracts §19.9). One repository holds one set, so all its
+// snapshots form one group whatever their host, paths or tags.
+func (r *Restic) ForgetPrune(ctx context.Context, repo Repo, k Retention) error {
+	args := []string{"forget", "--prune", "--group-by", ""}
+	for _, f := range []struct {
+		flag string
+		n    int
+	}{{"--keep-daily", k.KeepDaily}, {"--keep-weekly", k.KeepWeekly}, {"--keep-monthly", k.KeepMonthly}, {"--keep-yearly", k.KeepYearly}} {
+		if f.n > 0 {
+			args = append(args, f.flag, strconv.Itoa(f.n))
+		}
+	}
+	_, err := r.run(ctx, "forget", repo, nil, args...)
+	return err
+}
+
+// Check runs "restic check", with --read-data-subset=readSubset unless
+// readSubset is "".
+func (r *Restic) Check(ctx context.Context, repo Repo, readSubset string) error {
+	args := []string{"check"}
+	if readSubset != "" {
+		args = append(args, "--read-data-subset="+readSubset)
+	}
+	_, err := r.run(ctx, "check", repo, nil, args...)
+	return err
+}
+
+// Snapshot is one entry of "restic snapshots --json".
+type Snapshot struct {
+	ID       string    `json:"id"`
+	ShortID  string    `json:"short_id"`
+	Time     time.Time `json:"time"`
+	Paths    []string  `json:"paths"`
+	Tags     []string  `json:"tags"`
+	Hostname string    `json:"hostname"`
+}
+
+// Snapshots lists the repository's snapshots, oldest first (restic's
+// order).
+func (r *Restic) Snapshots(ctx context.Context, repo Repo) ([]Snapshot, error) {
+	var buf bytes.Buffer
+	over := false
+	onLine := func(line []byte) {
+		if buf.Len()+len(line) > maxJSONBytes {
+			over = true
+			return
+		}
+		buf.Write(line)
+		buf.WriteByte('\n')
+	}
+	if _, err := r.run(ctx, "snapshots", repo, onLine, "snapshots", "--json"); err != nil {
+		return nil, err
+	}
+	if over {
+		return nil, &Error{Op: "snapshots", Message: "the snapshot list is too large"}
+	}
+	var out []Snapshot
+	if err := json.Unmarshal(bytes.TrimSpace(buf.Bytes()), &out); err != nil {
+		return nil, &Error{Op: "snapshots", Message: "unexpected output: " + err.Error()}
+	}
+	return out, nil
+}
+
+// Restore restores snapshot (an id or "latest") into target, only the
+// paths in includes if any.
+func (r *Restic) Restore(ctx context.Context, repo Repo, snapshot, target string, includes []string) error {
+	args := []string{"restore", snapshot, "--target", target}
+	for _, p := range includes {
+		args = append(args, "--include", p)
+	}
+	_, err := r.run(ctx, "restore", repo, nil, args...)
+	return err
+}
+
+// errCollector keeps the end of restic's standard error and the messages
+// worth showing: the JSON exit_error message, or a "Fatal: " line.
+type errCollector struct {
+	mu      sync.Mutex
+	partial []byte // an unfinished line
+	tail    []string
+	size    int
+	fatal   string
+}
+
+func (c *errCollector) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	data := append(c.partial, p...)
+	for {
+		i := bytes.IndexByte(data, '\n')
+		if i < 0 {
+			break
+		}
+		c.line(string(data[:i]))
+		data = data[i+1:]
+	}
+	if len(data) > maxErrBytes {
+		data = data[len(data)-maxErrBytes:]
+	}
+	c.partial = append([]byte(nil), data...)
+	return len(p), nil
+}
+
+// line records one line of standard error.
+func (c *errCollector) line(s string) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return
+	}
+	if strings.HasPrefix(s, "{") {
+		var m struct {
+			MessageType string `json:"message_type"`
+			Message     string `json:"message"`
+			Error       struct {
+				Message string `json:"message"`
+			} `json:"error"`
+			Item string `json:"item"`
+		}
+		if json.Unmarshal([]byte(s), &m) == nil {
+			switch m.MessageType {
+			case "exit_error":
+				c.fatal = strings.TrimPrefix(m.Message, "Fatal: ")
+				return
+			case "error":
+				s = m.Error.Message
+				if m.Item != "" && !strings.Contains(s, m.Item) {
+					s = m.Item + ": " + s
+				}
+			}
+		}
+	}
+	if f, ok := strings.CutPrefix(s, "Fatal: "); ok && c.fatal == "" {
+		c.fatal = f
+	}
+	c.tail = append(c.tail, s)
+	c.size += len(s)
+	for c.size > maxErrBytes && len(c.tail) > 1 {
+		c.size -= len(c.tail[0])
+		c.tail = c.tail[1:]
+	}
+}
+
+// message is the error message to show: the fatal message, else the last
+// line of standard error.
+func (c *errCollector) message() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.partial) > 0 {
+		c.line(string(c.partial))
+		c.partial = nil
+	}
+	if c.fatal != "" {
+		return truncate(c.fatal, 500)
+	}
+	if len(c.tail) > 0 {
+		return truncate(c.tail[len(c.tail)-1], 500)
+	}
+	return ""
+}
+
+// limitedBuffer is a bytes.Buffer that keeps at most limit bytes.
+type limitedBuffer struct {
+	bytes.Buffer
+	limit int
+}
+
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	if room := b.limit - b.Len(); room > 0 {
+		if len(p) > room {
+			b.Buffer.Write(p[:room])
+		} else {
+			b.Buffer.Write(p)
+		}
+	}
+	return len(p), nil
+}
+
+// truncate shortens s to at most n bytes (on a rune boundary), adding
+// "..." when it cut.
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !isRuneStart(s[n]) {
+		n--
+	}
+	return s[:n] + "..."
+}
+
+func isRuneStart(b byte) bool { return b&0xC0 != 0x80 }
+
+// EscapePattern escapes the characters that restic's exclude patterns
+// treat specially (filepath.Match syntax), so that a literal path (the
+// data directory) is excluded as itself.
+func EscapePattern(p string) string {
+	var b strings.Builder
+	for _, r := range p {
+		switch r {
+		case '*', '?', '[', ']', '\\':
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
