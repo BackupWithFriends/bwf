@@ -75,6 +75,11 @@ const (
 	GraceEndingMyData        = "grace_ending_my_data"
 	ReplaceWaiting           = "replace_waiting"
 	RecoveryIdentityConflict = "recovery_identity_conflict"
+
+	// RemovedMyData is the condition name of a notice (contracts
+	// §23.12): the partner's owner removed this box's data on the
+	// partner's box. It has no on/off state; nothing clears it.
+	RemovedMyData = "removed_my_data"
 )
 
 // Notification states and events.
@@ -84,6 +89,10 @@ const (
 
 	EventAlert = "alert"
 	EventTest  = "test"
+	// EventNotice and Notice: a one-off notification (contracts §23.12),
+	// sent exactly once, with event and state "notice".
+	EventNotice = "notice"
+	Notice      = "notice"
 )
 
 // Key identifies one alert condition of one pairing: the condition and,
@@ -178,14 +187,14 @@ func clearedMessage(started string) string {
 // and as the content of an email (contracts §18.5).
 type Notification struct {
 	Schema     int       `json:"schema"` // 1
-	Event      string    `json:"event"`  // EventAlert or EventTest
+	Event      string    `json:"event"`  // EventAlert, EventNotice or EventTest
 	ID         string    `json:"id"`     // the same on every attempt
 	Box        string    `json:"box"`    // this box's display name
 	Partner    string    `json:"partner"`
 	PartnerID  string    `json:"partner_id"`
 	Condition  string    `json:"condition"`
 	Repository string    `json:"repository"`
-	State      string    `json:"state"` // Started, Cleared, or "test"
+	State      string    `json:"state"` // Started, Cleared, Notice, or "test"
 	Since      time.Time `json:"since,omitzero"`
 	Time       time.Time `json:"time"`
 	Message    string    `json:"message"`
@@ -210,6 +219,9 @@ func (n *Notification) Fill() {
 	n.Schema = 1
 	if n.Event == "" {
 		n.Event = EventAlert
+		if n.State == Notice {
+			n.Event = EventNotice
+		}
 	}
 	n.Since, n.Time = n.Since.UTC(), n.Time.UTC()
 	n.Text = textFor(n.Box, n.Message)

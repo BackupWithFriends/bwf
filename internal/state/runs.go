@@ -25,8 +25,13 @@ const (
 	// today).
 	MaxSetAlerts = 8
 	// MaxScrubRecords bounds a pairing's scrub records: one per
-	// repository of its area (default and at most 15 sets).
-	MaxScrubRecords = 16
+	// repository of its area (default and at most MaxSetsPerFriendCeiling
+	// sets, contracts §23.5.5).
+	MaxScrubRecords = 1 + MaxSetsPerFriendCeiling
+	// MaxScrubCorruptObjectsPerPairing bounds the damaged object names kept
+	// in all of a pairing's scrub records together (contracts §23.5.5);
+	// beyond it scrub keeps counts only.
+	MaxScrubCorruptObjectsPerPairing = 1024
 )
 
 // SetRun is what the runner and the mirror remember about a set across
@@ -173,7 +178,11 @@ func validateScrub(recs []ScrubRecord) error {
 		return fmt.Errorf("health: %d scrub records, at most %d", len(recs), MaxScrubRecords)
 	}
 	seen := map[string]bool{}
+	names := 0
 	for _, r := range recs {
+		if names += len(r.CorruptObjects); names > MaxScrubCorruptObjectsPerPairing {
+			return fmt.Errorf("health: scrub records list more than %d damaged objects", MaxScrubCorruptObjectsPerPairing)
+		}
 		if r.Repository == "" || seen[r.Repository] {
 			return errors.New("health: a scrub record has no repository, or one listed twice")
 		}

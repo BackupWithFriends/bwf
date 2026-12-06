@@ -42,6 +42,9 @@ type Status struct {
 	MovedSnapshots int64
 	MovedKeys      int64
 	SnapshotFiles  int64
+	// WeekMovedBytes is what moved into the hold within the week window
+	// (contracts §23.3.4).
+	WeekMovedBytes int64
 }
 
 // snapshotRecheck bounds how long a cached snapshot time is trusted when
@@ -81,6 +84,7 @@ type AreaStatus struct {
 	MovedBytes     int64
 	MovedSnapshots int64
 	MovedKeys      int64
+	WeekMovedBytes int64 // within the week window (contracts §23.3.4)
 }
 
 // Status returns the area's current status with every repository's. For
@@ -110,6 +114,7 @@ func (r *Repo) Status() AreaStatus {
 		as.MovedBytes += rs.MovedBytes
 		as.MovedSnapshots += rs.MovedSnapshots
 		as.MovedKeys += rs.MovedKeys
+		as.WeekMovedBytes += rs.WeekMovedBytes
 	}
 	r.hold.statMu.Lock()
 	as.OldestHeldAt, as.NextPurgeAt = r.hold.oldest, r.hold.next
@@ -137,6 +142,7 @@ func (r *Repo) repoStatus(p Policy, sub *subRepo) Status {
 	st.HeldBytes, st.HeldFiles = r.ledger.heldUsage(sub.id)
 	st.HeldBytes, st.HeldFiles = max(st.HeldBytes, 0), max(st.HeldFiles, 0)
 	st.MovedBytes, st.MovedSnapshots, st.MovedKeys = r.hold.burst.sum(sub.id, r.now(), r.window())
+	st.WeekMovedBytes, _, _ = r.hold.week.sum(sub.id, r.now(), r.weekWindow())
 	if fi, err := os.Stat(filepath.Join(sub.dir, "config")); err == nil && fi.Mode().IsRegular() {
 		st.Initialized = true
 	}

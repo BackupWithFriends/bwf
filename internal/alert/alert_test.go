@@ -91,3 +91,18 @@ func TestNotificationText(t *testing.T) {
 		t.Fatalf("test notification %+v", tn)
 	}
 }
+
+// TestNoticeFill: a notification in state "notice" is an EventNotice
+// (contracts §23.12); every other one stays an alert.
+func TestNoticeFill(t *testing.T) {
+	n := Notification{State: Notice, Condition: RemovedMyData, Box: "b", Message: "m"}
+	n.Fill()
+	if n.Event != EventNotice || n.Schema != 1 || n.Text != "bwf on b: m" {
+		t.Fatalf("%+v", n)
+	}
+	a := Notification{State: Started}
+	a.Fill()
+	if a.Event != EventAlert {
+		t.Fatalf("%+v", a)
+	}
+}

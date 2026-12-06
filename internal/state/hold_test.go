@@ -354,7 +354,7 @@ func validState(t *testing.T) *State {
 		s.Pairings = append(s.Pairings, Pairing{
 			ID: id, Kind: KindPair, Slot: SlotA, Rendezvous: "r",
 			PartnerPublicKey: pubKey(t), PairSecret: PairSecret{1},
-			ForwarderPort: s.NextForwarderPort(), Status: StatusActive,
+			ForwarderPort: s.NextForwarderPort(0, 0), Status: StatusActive,
 			CreatedAt: t0, Hold: NewHold(t0),
 		})
 		return nil
@@ -379,7 +379,7 @@ func TestHoldRoundTrip(t *testing.T) {
 		s.Pairings = append(s.Pairings, Pairing{
 			ID: id, Kind: KindPair, Slot: SlotA, Rendezvous: "r",
 			PartnerPublicKey: pubKey(t), PairSecret: PairSecret{1},
-			ForwarderPort: s.NextForwarderPort(), Status: StatusActive, CreatedAt: t0, Hold: h,
+			ForwarderPort: s.NextForwarderPort(0, 0), Status: StatusActive, CreatedAt: t0, Hold: h,
 		})
 		sid, _ := NewID()
 		s.SetPurges = []SetPurge{{SetID: sid, PairingID: id, RequestedAt: t0, ObjectsGoneAt: t0.Add(day)}}
@@ -526,6 +526,7 @@ func TestV4StateFileMigrates(t *testing.T) {
 // (contracts §22.10.1), so that a test of an older migration can compare
 // the rest with its fixture.
 func stripV6(doc map[string]any) {
+	stripV7(doc)
 	delete(doc["settings"].(map[string]any), "unpair_grace_days")
 	delete(doc, "retired_blobs")
 	for _, p := range doc["pairings"].([]any) {

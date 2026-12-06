@@ -50,6 +50,10 @@ type HoldArea struct {
 	MovedBytes      int64 `json:"moved_bytes"` // in the burst window
 	MovedSnapshots  int64 `json:"moved_snapshots"`
 	WindowS         int64 `json:"window_s"`
+	// WeekMovedBytes is what moved within the week window, WeekWindowS
+	// (contracts §23.3.4); 0 from an older storer.
+	WeekMovedBytes int64 `json:"week_moved_bytes"`
+	WeekWindowS    int64 `json:"week_window_s"`
 }
 
 // Frozen reports whether either flag is set.
@@ -82,6 +86,9 @@ type HoldApprove struct {
 	// ConfirmBurst: the user was shown that the burst alert is on and
 	// approves anyway (required while it is on).
 	ConfirmBurst bool `json:"confirm_burst,omitempty"`
+	// OverrideFreeze: delete the held files although the data is frozen
+	// (contracts §23.2.2); refused with 409 while frozen without it.
+	OverrideFreeze bool `json:"override_freeze,omitempty"`
 }
 
 // HoldActionResult is the answer of an approval.
@@ -93,6 +100,9 @@ type HoldActionResult struct {
 	StillHeld int64    `json:"still_held_files,omitempty"`
 	Message   string   `json:"message"`
 	Hold      HoldView `json:"hold"`
+	// Overrode lists what the deletion went over ("owner_freeze",
+	// "storer_freeze", "hold"); empty when it overrode nothing.
+	Overrode []string `json:"overrode,omitempty"`
 }
 
 // HoldPartner is one entry of GET /v1/hold.

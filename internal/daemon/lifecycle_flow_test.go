@@ -168,7 +168,7 @@ func TestUnpairFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = b.api.DeleteNow(ctx, alice, localapi.DeleteNowRequest{Through: ptr(time.Now())})
-	if code, msg := apiMsg(err); code != 409 || !strings.Contains(msg, "unfreeze it first") {
+	if code, msg := apiMsg(err); code != 409 || !strings.Contains(msg, "delete anyway with --override-freeze") {
 		t.Errorf("frozen: %v", err)
 	}
 	if _, err := b.api.UnfreezeHold(ctx, alice, localapi.WhereHere); err != nil {

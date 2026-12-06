@@ -82,6 +82,9 @@ type fakeAPI struct {
 	errStatus map[string]int
 	// lastSettingsPut is the raw body of the last PUT /v1/settings.
 	lastSettingsPut string
+	// deleteNow204 makes unpair/delete answer 204 (a never-connected
+	// pairing removed at once, contracts §23.2.4).
+	deleteNow204 bool
 	// restoreState is the state GET /v1/restores/{id} reports.
 	restoreState string
 	restoreFrom  string // the job's From; empty: "local"
@@ -441,8 +444,17 @@ func (f *fakeAPI) handler() http.Handler {
 		return *p
 	})
 	lc("POST /v1/partners/{ref}/unpair/cancel", func(p *localapi.Partner, _ string) any { return *p })
-	lc("POST /v1/partners/{ref}/unpair/delete", func(p *localapi.Partner, _ string) any {
-		return localapi.DeleteNowResult{DeletedBytes: 1000, Partner: *p}
+	h("POST /v1/partners/{ref}/unpair/delete", func(w http.ResponseWriter, r *http.Request, _ string) {
+		p := partnerOf(r.PathValue("ref"))
+		switch {
+		case p == nil:
+			w.WriteHeader(404)
+			json.NewEncoder(w).Encode(localapi.ErrorBody{Error: "not_found", Message: "no partner matches"})
+		case f.deleteNow204:
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			f.reply(w, localapi.DeleteNowResult{DeletedBytes: 1000, Partner: *p})
+		}
 	})
 	lc("POST /v1/partners/{ref}/replace", func(p *localapi.Partner, _ string) any {
 		return localapi.InviteInfo{ID: inviteID, Invite: secretInvite, Kind: "replace", ExpiresAt: time.Now().Add(24 * time.Hour), State: "waiting", Replaces: p.ID}
@@ -450,6 +462,12 @@ func (f *fakeAPI) handler() http.Handler {
 	lc("POST /v1/partners/{ref}/replace/confirm", func(p *localapi.Partner, _ string) any { p.Replace = nil; return *p })
 	lc("POST /v1/partners/{ref}/replace/decline", func(p *localapi.Partner, _ string) any { p.Replace = nil; return *p })
 	h("POST /v1/partners/{ref}/forget", func(w http.ResponseWriter, r *http.Request, _ string) { w.WriteHeader(204) })
+	lc("POST /v1/partners/{ref}/removal/dismiss", func(p *localapi.Partner, _ string) any {
+		if p.RemovedByPartner != nil {
+			p.RemovedByPartner.DismissedAt = time.Now()
+		}
+		return *p
+	})
 	lc("POST /v1/partners/{ref}/block", func(p *localapi.Partner, _ string) any { p.BlockedAt = time.Now(); return *p })
 	lc("POST /v1/partners/{ref}/unblock", func(p *localapi.Partner, _ string) any { p.BlockedAt = time.Time{}; return *p })
 	h("POST /v1/sets/{ref}/fetch", func(w http.ResponseWriter, r *http.Request, _ string) {

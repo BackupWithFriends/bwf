@@ -14,6 +14,11 @@ func DefaultAlertSettings() AlertSettings {
 		SnapshotMaxAge:   DefaultSnapshotMaxAge,
 		QuotaPercent:     DefaultQuotaPercent,
 		HoldBurstPercent: DefaultHoldBurstPercent,
+		// Schema v7 (contracts §23.3.1, §23.6.2).
+		HoldBurstBytes:       DefaultHoldBurstBytes,
+		HoldBurstSnapshots:   DefaultHoldBurstSnapshots,
+		HoldBurstWeekPercent: DefaultHoldBurstWeekPercent,
+		GraceEndingLeadDays:  DefaultGraceEndingLeadDays,
 	}
 }
 

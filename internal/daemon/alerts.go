@@ -130,7 +130,7 @@ func (d *Daemon) evaluateAlerts() {
 	}
 	setObs := make(map[string][]alert.Observation, len(st.Sets))
 	for _, b := range st.Sets {
-		setObs[b.ID] = setObservations(st.Settings.Alerts, b, now)
+		setObs[b.ID] = setObservations(d.alertSettings(st), b, now)
 	}
 
 	type recorded struct {
@@ -331,7 +331,7 @@ func storedActive(as []alert.Active) []state.ActiveAlert {
 // An alert on a repository that stops being known reads off, with a
 // message that says why, and its initialized_seen entry is forgotten.
 func (d *Daemon) observe(st *state.State, p state.Pairing, now time.Time) pairingObservation {
-	cfg := st.Settings.Alerts
+	cfg := d.alertSettings(st) // the overrides applied (contracts §23.6.3)
 	po := pairingObservation{gone: map[alert.Key]string{}}
 	if p.Unpair != nil {
 		return d.observeEnded(st, p, now)
@@ -404,7 +404,7 @@ func (d *Daemon) observe(st *state.State, p state.Pairing, now time.Time) pairin
 		po.obs = append(po.obs, d.theirBurstObservations(cfg, p, area, now)...)
 	}
 	po.obs = append(po.obs, holdShorteningObservation(p, now))
-	po.obs = append(po.obs, d.lifecycleObservations(p, now)...)
+	po.obs = append(po.obs, d.lifecycleObservations(st, p, now)...)
 	if m != nil {
 		if report, _, _ := m.reportSnapshot(); report != nil {
 			po.obs = append(po.obs, myBurstObservations(cfg, st, p, report, knownMine)...)
@@ -601,7 +601,7 @@ func disabled(cfg state.AlertSettings, condition string) bool {
 	case alert.QuotaMyData, alert.QuotaTheirData:
 		return cfg.QuotaPercent <= 0
 	case alert.HoldBurstMyData, alert.HoldBurstTheirData:
-		return cfg.HoldBurstPercent <= 0
+		return cfg.BurstOff() // all four burst settings 0 (contracts §23.3.2)
 	}
 	return false
 }
@@ -1056,6 +1056,7 @@ func alertSettingsOf(a state.AlertSettings) *localapi.AlertSettings {
 	snap := int64(a.SnapshotMaxAge / time.Second)
 	pct := a.QuotaPercent
 	burst := a.HoldBurstPercent
+	burstBytes, burstSnaps, burstWeek, lead := a.HoldBurstBytes, a.HoldBurstSnapshots, a.HoldBurstWeekPercent, a.GraceLeadDays()
 	port := int(a.SMTP.Port)
 	if port == 0 {
 		port = state.DefaultSMTPPort
@@ -1071,6 +1072,11 @@ func alertSettingsOf(a state.AlertSettings) *localapi.AlertSettings {
 		SnapshotMaxAgeS:   &snap,
 		QuotaPercent:      &pct,
 		HoldBurstPercent:  &burst,
+
+		HoldBurstBytes:       &burstBytes,
+		HoldBurstSnapshots:   &burstSnaps,
+		HoldBurstWeekPercent: &burstWeek,
+		GraceEndingLeadDays:  &lead,
 	}
 }
 
@@ -1115,6 +1121,31 @@ func applyAlertSettings(cur state.AlertSettings, req *localapi.AlertSettings) (s
 			return cur, badRequest("hold_burst_percent must be from 0 (off) to 100")
 		}
 		next.HoldBurstPercent = *req.HoldBurstPercent
+	}
+	// The burst additions and the grace lead (contracts §23.3.1, §23.6.2).
+	if b := req.HoldBurstBytes; b != nil {
+		if *b != 0 && (*b < state.MinHoldBurstBytes || *b > state.MaxHoldBurstBytes) {
+			return cur, badRequest(fmt.Sprintf("hold_burst_bytes must be 0 (off) or from %d (1 MiB) to %d", state.MinHoldBurstBytes, int64(state.MaxHoldBurstBytes)))
+		}
+		next.HoldBurstBytes = *b
+	}
+	if n := req.HoldBurstSnapshots; n != nil {
+		if *n < 0 || *n > state.MaxHoldBurstSnapshots {
+			return cur, badRequest(fmt.Sprintf("hold_burst_snapshots must be from 0 (off) to %d", state.MaxHoldBurstSnapshots))
+		}
+		next.HoldBurstSnapshots = *n
+	}
+	if w := req.HoldBurstWeekPercent; w != nil {
+		if *w < 0 || *w > 100 {
+			return cur, badRequest("hold_burst_week_percent must be from 0 (off) to 100")
+		}
+		next.HoldBurstWeekPercent = *w
+	}
+	if g := req.GraceEndingLeadDays; g != nil {
+		if *g < state.MinGraceEndingLeadDays || *g > state.MaxGraceEndingLeadDays {
+			return cur, badRequest(fmt.Sprintf("grace_ending_lead_days must be from %d to %d", state.MinGraceEndingLeadDays, state.MaxGraceEndingLeadDays))
+		}
+		next.GraceEndingLeadDays = *g
 	}
 	if r := req.SMTP; r != nil {
 		sm := &next.SMTP
@@ -1173,8 +1204,8 @@ func applyAlertSettings(cur state.AlertSettings, req *localapi.AlertSettings) (s
 // only the lifecycle alerts and the two hold burst alerts.
 func (d *Daemon) observeEnded(st *state.State, p state.Pairing, now time.Time) pairingObservation {
 	po := pairingObservation{gone: map[alert.Key]string{}}
-	cfg := st.Settings.Alerts
-	po.obs = d.lifecycleObservations(p, now)
+	cfg := d.alertSettings(st) // the overrides applied (contracts §23.6.3)
+	po.obs = d.lifecycleObservations(st, p, now)
 	if d.storage != nil {
 		if r := d.storage.Repo(p.ID); r != nil {
 			as := r.Status()

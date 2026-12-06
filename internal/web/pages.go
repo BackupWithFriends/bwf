@@ -107,6 +107,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	h("POST /settings/box", accessAdmin, s.settingsBoxPost)
 	h("POST /settings/network", accessAdmin, s.settingsNetworkPost)
 	h("POST /settings/forwarder", accessAdmin, s.settingsForwarderPost)
+	h("POST /settings/storing", accessAdmin, s.settingsStoringPost)
 	h("POST /settings/alerts", accessAdmin, s.settingsAlertsPost)
 	h("POST /settings/alerts/test", accessAdmin, s.settingsAlertTestPost)
 	h("POST /settings/web", accessAdmin, s.settingsWebPost)

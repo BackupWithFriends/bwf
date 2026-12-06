@@ -41,24 +41,31 @@ const lastSeenPersist = time.Hour
 // controlStatus answers a partner's GET /v1/status: every repository it
 // has on this box, default first, then its sets, by id only (the storing
 // box never knows a label), with the pairing's totals
-// (control.ServerConfig.Status, contracts §19.6).
-func (d *Daemon) controlStatus(pairingID string) (control.StatusResponse, error) {
+// (control.ServerConfig.Status, contracts §19.6). maxRepositories is the
+// request's max_repositories (0 when absent): the caller's callerMax is
+// recorded first, so that L and the area's policy follow it before the
+// answer (contracts §23.5.2); the listing has at most callerMax entries.
+func (d *Daemon) controlStatus(pairingID string, maxRepositories int) (control.StatusResponse, error) {
 	if d.storage == nil {
 		return control.StatusResponse{}, errors.New("storage is not running")
 	}
+	d.noteStatusRequest(pairingID, maxRepositories)
 	now := d.now()
-	p, ok := d.store.Get().Pairing(pairingID)
+	st := d.store.Get()
+	p, ok := st.Pairing(pairingID)
 	if !ok {
 		return control.StatusResponse{}, errors.New("no such pairing")
 	}
+	limit, _ := d.setLimit(st, pairingID)
 	if p.Unpair != nil && !p.Unpair.DeletedAt.IsZero() {
 		// After the deletion: nothing stored, and the report says so
 		// (contracts §22.3.5).
 		resp := control.StatusResponse{
-			Total: &control.StatusTotal{QuotaBytes: p.QuotaOfferedBytes}, MaxSets: storage.MaxSetsPerPartner,
+			Total: &control.StatusTotal{QuotaBytes: p.QuotaOfferedBytes}, MaxSets: limit,
 			Repositories: []control.RepoStatus{},
 		}
 		d.lifecycleStatus(*p, now, &resp)
+		resp.Removals = d.removalNotices(*p)
 		return resp, nil
 	}
 	r := d.storage.Repo(pairingID)
@@ -70,12 +77,21 @@ func (d *Daemon) controlStatus(pairingID string) (control.StatusResponse, error)
 		Total: &control.StatusTotal{
 			UsedBytes: as.UsedBytes, QuotaBytes: as.QuotaBytes, Files: as.Files, MaxFiles: as.MaxFiles,
 		},
-		MaxSets:      storage.MaxSetsPerPartner,
+		MaxSets:      limit,
 		Repositories: make([]control.RepoStatus, 0, len(as.Repositories)),
 	}
-	for _, st := range as.Repositories {
-		cr := controlRepo(st)
-		cr.Scrub = d.scrubStatus(pairingID, st.ID)
+	callerMax, _ := d.callerMax(pairingID)
+	for i, rs := range as.Repositories {
+		if i == callerMax {
+			// Only after a rollback or a partner downgrade (§23.5.2).
+			d.warnCut(*p, len(as.Repositories), callerMax)
+			break
+		}
+		cr := controlRepo(rs)
+		cr.Scrub = d.scrubStatus(pairingID, rs.ID)
+		if d.cfg.M7Wire {
+			cr.WeekMovedBytes = 0
+		}
 		resp.Repositories = append(resp.Repositories, cr)
 	}
 	// The hold object is the capability (contracts §21.3.1); a box playing
@@ -84,6 +100,7 @@ func (d *Daemon) controlStatus(pairingID string) (control.StatusResponse, error)
 		resp.Hold = d.holdReport(*p)
 	}
 	d.lifecycleStatus(*p, now, &resp)
+	resp.Removals = d.removalNotices(*p)
 	return resp, nil
 }
 
@@ -104,6 +121,7 @@ func controlRepo(st storage.Status) control.RepoStatus {
 		MovedSnapshots: st.MovedSnapshots,
 		MovedKeys:      st.MovedKeys,
 		SnapshotFiles:  st.SnapshotFiles,
+		WeekMovedBytes: st.WeekMovedBytes,
 	}
 	if !st.LastSnapshotAt.IsZero() {
 		t := st.LastSnapshotAt.UTC()
@@ -129,10 +147,12 @@ func (m *manager) statusLoop(ctx context.Context) {
 			m.identityForce = true
 			m.mu.Unlock()
 			m.kickLifecycle()
+			m.kickRemoval()
 		}
 		if connected && (!wasConnected || !time.Now().Before(next)) {
 			if m.fetchStatus(ctx) {
-				m.afterReport() // lifecycle_manager.go
+				m.afterReport()         // lifecycle_manager.go
+				m.afterReportRemovals() // removal.go
 				m.kickHoldPush()
 				next = time.Now().Add(jitter(t.StatusPoll))
 			} else {
@@ -296,7 +316,7 @@ func (d *Daemon) healthInfo(st *state.State, p state.Pairing, info *localapi.Par
 			info.TheirData.UsedBytes, info.TheirData.Files, info.TheirData.MaxFiles = as.UsedBytes, as.Files, as.MaxFiles
 		}
 	}
-	percent := st.Settings.Alerts.QuotaPercent
+	percent := d.alertSettings(st).QuotaPercent
 	if percent <= 0 {
 		percent = state.DefaultQuotaPercent
 	}
@@ -399,7 +419,7 @@ func localRepo(r control.RepoStatus) localapi.RepoStatus {
 		LastSnapshotAt: r.LastSnapshotAt, AppendOnly: r.AppendOnly,
 		PruneWindowUntil: r.PruneWindowUntil, GraceUntil: r.GraceUntil,
 		HeldBytes: r.HeldBytes, HeldFiles: r.HeldFiles, MovedBytes: r.MovedBytes, MovedSnapshots: r.MovedSnapshots,
-		MovedKeys: r.MovedKeys,
+		MovedKeys: r.MovedKeys, WeekMovedBytes: r.WeekMovedBytes,
 	}
 	if r.Scrub != nil {
 		out.Scrub = &localapi.ScrubStatus{LastPassAt: r.Scrub.LastPassAt, CheckedFiles: r.Scrub.CheckedFiles, CorruptFiles: r.Scrub.CorruptFiles}

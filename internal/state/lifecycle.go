@@ -94,6 +94,10 @@ type Unpair struct {
 	CancelError       string
 	// ApprovedAt: this box's owner chose "delete now".
 	ApprovedAt time.Time
+	// OverrideFreeze (schema v7, contracts §23.2.3): the approval was
+	// given over a freeze; the area is deleted although it is frozen.
+	// Only together with ApprovedAt.
+	OverrideFreeze bool
 	// DeletedAt: the partner's area on this box is gone.
 	DeletedAt time.Time
 	// PartnerDeletedAt: our data on the partner's box is gone, as the
@@ -332,6 +336,7 @@ type diskUnpair struct {
 	ApprovedAt        string   `json:"approved_at,omitempty"`
 	DeletedAt         string   `json:"deleted_at,omitempty"`
 	PartnerDeletedAt  string   `json:"partner_deleted_at,omitempty"`
+	OverrideFreeze    bool     `json:"override_freeze"` // schema v7
 }
 
 type diskIdentity struct {
@@ -374,6 +379,7 @@ func encodeUnpair(u *Unpair) *diskUnpair {
 		ApprovedAt:        formatOptTime(u.ApprovedAt),
 		DeletedAt:         formatOptTime(u.DeletedAt),
 		PartnerDeletedAt:  formatOptTime(u.PartnerDeletedAt),
+		OverrideFreeze:    u.OverrideFreeze,
 	}
 }
 
@@ -381,7 +387,8 @@ func decodeUnpair(d *diskUnpair) (*Unpair, error) {
 	if d == nil {
 		return nil, nil
 	}
-	u := &Unpair{By: d.By, Reason: d.Reason, GraceDays: d.GraceDays, Notify: d.Notify, CancelError: d.CancelError}
+	u := &Unpair{By: d.By, Reason: d.Reason, GraceDays: d.GraceDays, Notify: d.Notify, CancelError: d.CancelError,
+		OverrideFreeze: d.OverrideFreeze}
 	if len(d.DroppedSets) > 0 {
 		u.DroppedSets = d.DroppedSets
 	}

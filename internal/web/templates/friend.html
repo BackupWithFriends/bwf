@@ -116,7 +116,7 @@
 {{if .MyDataDeleted}}Your data on {{$friend}}'s box is gone.{{else if .MyDataDeleteAt}}Your data on {{$friend}}'s box is kept until {{template "time" (ptrTime .MyDataDeleteAt)}}, as {{$friend}}'s box reports: restore what you need before then.{{end}}</p>
 {{if .CanUndo}}<form id="unpair-undo-form" method="post" action="/friends/{{$fid}}/unpair/undo">{{template "csrf" $page}}<p><button type="submit">Undo: resume the pairing</button></p></form>{{end}}
 {{if .CanDeleteNow}}<p><a class="button danger" href="/friends/{{$fid}}/unpair/delete">Delete {{$friend}}'s data now</a></p>{{end}}
-{{if .CanForget}}<form id="forget-form" method="post" action="/friends/{{$fid}}/forget">{{template "csrf" $page}}<p><button type="submit" class="secondary">Remove this ended pairing</button></p></form>{{end}}
+{{if .CanForget}}<form id="forget-form" method="post" action="/friends/{{$fid}}/forget">{{template "csrf" $page}}{{if pendingRemoval $page.Data.P}}<p class="warning-text"><label><input type="checkbox" name="confirm_untold" value="yes" required> {{$friend}} has not been told yet that you removed their data; remove the pairing anyway</label></p>{{end}}<p><button type="submit" class="secondary">Remove this ended pairing</button></p></form>{{end}}
 {{else}}
 <p id="lifecycle-state" data-state="active">{{if not (isZero .BlockedAt)}}<strong>Blocked</strong> since {{template "time" .BlockedAt}}: {{$friend}}'s box cannot connect; its data here is kept.{{else}}The pairing is active.{{end}}</p>
 {{end}}
@@ -129,8 +129,10 @@
 <p id="identity-here">{{if .RecoveryIdentity.Here}}{{$friend}}'s box registered its recovery identity on {{template "time" .RecoveryIdentity.RegisteredAt}}.{{else}}{{$friend}}'s box has not registered a recovery identity.{{end}}</p>
 <div class="buttons">
 {{if or (not .Unpair) (and (eq .Unpair.By "partner") (not .Unpair.TheirDataDeleted))}}<p><a class="button secondary" href="/friends/{{$fid}}/replace">Replace {{$friend}}'s box</a></p>{{end}}
-{{if not .Unpair}}<p><a class="button danger" href="/friends/{{$fid}}/unpair">End the pairing</a></p>{{end}}
+{{if not .Unpair}}<p><a class="button danger" href="/friends/{{$fid}}/unpair">End the pairing</a></p>
+<p><a class="button danger" id="remove-data" href="/friends/{{$fid}}/unpair/delete">Remove {{$friend}}'s data from this box…</a></p>{{end}}
 </div>
+{{range .Removals}}<p class="removal-record">You removed {{if eq .Kind "area"}}all of {{$friend}}'s data{{else}}{{.Files}} held files of {{$friend}}'s data{{end}} ({{ubytes .Bytes}}) on {{template "time" .At}}; {{if eq .Notified "yes"}}{{$friend}} was told.{{else if eq .Notified "unsupported"}}{{$friend}}'s bwf cannot be told (older version); tell {{$friend}} yourself.{{else}}{{$friend}} has not been told yet.{{end}}</p>{{end}}
 {{if not .Unpair}}{{if isZero .BlockedAt}}
 <details><summary>Block {{$friend}}'s box (lost or stolen)</summary>
 <form id="block-form" method="post" action="/friends/{{$fid}}/block">{{template "csrf" $page}}
@@ -143,7 +145,7 @@
 </section>
 {{end}}{{end}}
 
-{{define "hold"}}{{$page := .Page}}{{with .P}}{{$friend := .Name}}{{$fid := .ID}}{{with .Hold}}
+{{define "hold"}}{{$page := .Page}}{{with .P}}{{$friend := .Name}}{{$fid := .ID}}{{$removed := .RemovedByPartner}}{{with .Hold}}
 <section id="hold" aria-labelledby="h-hold">
 <h2 id="h-hold">Delete protection</h2>
 <p>What one of you deletes on the other's box is held there for a while and can be put back.</p>
@@ -171,7 +173,7 @@
 <form id="hold-unfreeze-here" method="post" action="/friends/{{$fid}}/hold/unfreeze">{{template "csrf" $page}}<input type="hidden" name="where" value="here">
 <p><button type="submit" class="secondary"{{if not .FrozenByStorer}} disabled{{end}}>Unfreeze</button></p></form>
 </div>
-{{if and .HeldFiles (not .FrozenByOwner) (not .FrozenByStorer)}}<p><a class="button" href="/friends/{{$fid}}/hold/approve">{{if .WaitingApproval}}Approve deletions{{else}}Delete held files now{{end}}</a></p>{{end}}
+{{if .HeldFiles}}<p><a class="button{{if .Frozen}} danger{{end}}" href="/friends/{{$fid}}/hold/approve">{{if .Frozen}}Delete held files now (although frozen)…{{else if .WaitingApproval}}Approve deletions{{else}}Delete held files now{{end}}</a></p>{{end}}
 {{if and .HeldFiles (or .FrozenByOwner .FrozenByStorer)}}
 <form id="hold-putback-here" method="post" action="/friends/{{$fid}}/hold/put-back">{{template "csrf" $page}}<input type="hidden" name="where" value="here">
 <p><label for="putback-here-pw">Your admin password</label><br><input id="putback-here-pw" name="password" type="password" autocomplete="current-password" required></p>
@@ -179,6 +181,8 @@
 {{end}}
 
 <h3>Held for you there</h3>
+{{with $removed}}{{if isZero .DismissedAt}}<div id="removed-by-partner" class="warning-text"><p>{{.Message}}</p>
+<form id="removal-dismiss" method="post" action="/friends/{{$fid}}/removal/dismiss">{{template "csrf" $page}}<p><button type="submit" class="secondary">Dismiss</button></p></form></div>{{end}}{{end}}
 {{with .There}}{{if not .Supported}}<p id="hold-there">Their bwf cannot delete yet; your copies there only grow.</p>{{else}}
 <p id="hold-there">Applies: {{holdValue .Effective}}. {{if .HeldFiles}}{{ubytes .HeldBytes}} in {{.HeldFiles}} files{{if and (not .FrozenByOwner) (not .FrozenByStorer) (not (isZero .NextPurgeAt))}}; next deletion {{template "time" .NextPurgeAt}}{{end}}{{if .WaitingApproval}}; waiting for {{$friend}}'s approval{{end}}.{{else}}Nothing held.{{end}}</p>
 {{if .FrozenByOwner}}<p><strong>Frozen by you</strong> since {{template "time" .FrozenByOwnerAt}}.</p>{{end}}

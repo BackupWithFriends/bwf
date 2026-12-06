@@ -35,9 +35,10 @@ import (
 // (contracts §1).
 const Port = 8000
 
-// Multi-set storage (contracts §19.5). A partner's area holds its
-// "default" repository (M4, served at /) and up to MaxSetsPerPartner set
-// repositories under sets/<set_id>/ (served at /sets/<set_id>/).
+// Multi-set storage (contracts §19.5, §23.5). A partner's area holds its
+// "default" repository (M4, served at /) and up to MaxSetsCeiling set
+// repositories under sets/<set_id>/ (served at /sets/<set_id>/); it may
+// create a new one while it has fewer than its Policy.MaxSets.
 const (
 	// DefaultRepoID is the id of the repository at the area's root.
 	DefaultRepoID = "default"
@@ -46,12 +47,18 @@ const (
 	// restic's repository root holds only "config" and the five type
 	// directories, and rest-server's router accepts no other path.
 	SetsDir = "sets"
-	// MaxSetsPerPartner is the most set repositories one partner may
-	// keep on this box: control.MaxRepositories (16) minus "default", so
-	// that a status report always fits. Until deletion exists (M5b slice
-	// 3), a set keeps its slot for as long as its directory exists.
-	MaxSetsPerPartner = 15
+	// LegacyMaxSets is what an M5b..M7 box accepts per partner, and
+	// Policy.MaxSets when it is 0 (contracts §23.5.1).
+	LegacyMaxSets = 15
 )
+
+// MaxSetsCeiling is the most set repositories an area serves (contracts
+// §23.5.3): sets beyond it, which only a hand edit can make, are logged
+// and not served. control.MaxRepositoriesCeiling is 1 + it. It is a
+// variable only so that tests can lower it (to test the ceiling without
+// 1024 directories); set it before any area is added, never while a box
+// runs.
+var MaxSetsCeiling = 1024
 
 // ValidSetID reports whether id is a set id: exactly 32 lowercase hex
 // characters. The id becomes a directory name, so this is what keeps a

@@ -21,7 +21,7 @@ func TestStatusRoutedByCaller(t *testing.T) {
 	snap := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 	var asked []string
 	srv := newTestServer(t, ServerConfig{
-		Status: func(id string) (StatusResponse, error) {
+		Status: func(id string, _ int) (StatusResponse, error) {
 			asked = append(asked, id)
 			return StatusResponse{Repositories: []RepoStatus{{
 				ID: "default", UsedBytes: 8192, QuotaBytes: 1000000, Files: 2, MaxFiles: 100000,
@@ -52,7 +52,7 @@ func TestStatusRoutedByCaller(t *testing.T) {
 // the nulls.
 func TestStatusWireFormat(t *testing.T) {
 	srv := newTestServer(t, ServerConfig{
-		Status: func(string) (StatusResponse, error) {
+		Status: func(string, int) (StatusResponse, error) {
 			return StatusResponse{Repositories: []RepoStatus{{ID: "default", QuotaBytes: 5}}}, nil
 		},
 	})
@@ -77,7 +77,7 @@ func TestStatusWireFormat(t *testing.T) {
 // an answer.
 func TestStatusUnavailable(t *testing.T) {
 	srv := newTestServer(t, ServerConfig{
-		Status: func(string) (StatusResponse, error) { return StatusResponse{}, errors.New("walk running") },
+		Status: func(string, int) (StatusResponse, error) { return StatusResponse{}, errors.New("walk running") },
 	})
 	c := clientFor(t, srv, nil)
 	_, err := c.Status(context.Background(), partnerAddr, 1)
@@ -196,8 +196,8 @@ func TestAnswered(t *testing.T) {
 
 // TestStatusRefusesBadLists: a partner's report with an id twice (which
 // would make the alerts start and clear on every evaluation) or with more
-// than MaxRepositories entries (which would grow the state without bound)
-// is refused as a whole.
+// than MaxRepositoriesCeiling entries (which would grow the state without
+// bound) is refused as a whole (contracts §23.5.5).
 func TestStatusRefusesBadLists(t *testing.T) {
 	var body string
 	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -218,13 +218,23 @@ func TestStatusRefusesBadLists(t *testing.T) {
 		}
 		return `{"repositories":[` + strings.Join(parts, ",") + `]}`
 	}
-	body = list(MaxRepositories)
-	if sr, err := c.Status(context.Background(), partnerAddr, 1); err != nil || len(sr.Repositories) != MaxRepositories {
-		t.Fatalf("%d repositories: %d, %v", MaxRepositories, len(sr.Repositories), err)
+	body = list(MaxRepositoriesCeiling)
+	if sr, err := c.Status(context.Background(), partnerAddr, 1); err != nil || len(sr.Repositories) != MaxRepositoriesCeiling {
+		t.Fatalf("%d repositories: %d, %v", MaxRepositoriesCeiling, len(sr.Repositories), err)
 	}
-	body = list(MaxRepositories + 1)
-	if _, err := c.Status(context.Background(), partnerAddr, 1); err == nil || !strings.Contains(err.Error(), "more than 16 repositories") {
-		t.Fatalf("%d repositories: %v", MaxRepositories+1, err)
+	body = list(MaxRepositoriesCeiling + 1)
+	if _, err := c.Status(context.Background(), partnerAddr, 1); err == nil || !strings.Contains(err.Error(), "more than 1025 repositories") {
+		t.Fatalf("%d repositories: %v", MaxRepositoriesCeiling+1, err)
+	}
+	// A legacy (M7) client accepts 16 and refuses 17.
+	legacy := legacyClientFor(t, hs)
+	body = list(LegacyMaxRepositories)
+	if _, err := legacy.Status(context.Background(), partnerAddr, 1); err != nil {
+		t.Fatalf("legacy, 16: %v", err)
+	}
+	body = list(LegacyMaxRepositories + 1)
+	if _, err := legacy.Status(context.Background(), partnerAddr, 1); err == nil || !strings.Contains(err.Error(), "more than 16 repositories") {
+		t.Fatalf("legacy, 17: %v", err)
 	}
 }
 
@@ -234,7 +244,7 @@ func TestStatusRefusesBadLists(t *testing.T) {
 func TestStatusTotalsWireFormat(t *testing.T) {
 	set := strings.Repeat("0d", 16)
 	srv := newTestServer(t, ServerConfig{
-		Status: func(string) (StatusResponse, error) {
+		Status: func(string, int) (StatusResponse, error) {
 			return StatusResponse{
 				Total:   &StatusTotal{UsedBytes: 12288, QuotaBytes: 5, Files: 3, MaxFiles: 7},
 				MaxSets: 15,

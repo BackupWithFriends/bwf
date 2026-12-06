@@ -108,7 +108,7 @@ func (m *manager) storageLoop(ctx context.Context) {
 			<-ctx.Done()
 			return
 		}
-		_, err := d.storage.Add(ctx, p.ID, m.addr, d.storagePolicy(*p, d.now()), d.holdRule(*p, d.now()), d.holdHooks(p.ID))
+		_, err := d.storage.Add(ctx, p.ID, m.addr, d.storagePolicy(st, *p, d.now()), d.holdRule(*p, d.now()), d.holdHooks(p.ID))
 		if err == nil {
 			d.kickHold()
 			m.setStorageError("")

@@ -44,7 +44,7 @@ func TestV5StateFileMigrates(t *testing.T) {
 	if err := json.Unmarshal(after, &got); err != nil {
 		t.Fatal(err)
 	}
-	if got["schema_version"].(float64) != 6 {
+	if got["schema_version"].(float64) != SchemaVersion {
 		t.Fatalf("schema %v", got["schema_version"])
 	}
 	if g := got["settings"].(map[string]any)["unpair_grace_days"]; g != float64(DefaultUnpairGraceDays) {
@@ -158,7 +158,7 @@ func lifecycleState(t *testing.T) (*State, string, string) {
 	s.Pairings = append(s.Pairings, Pairing{
 		ID: id2, Kind: KindPair, Slot: SlotB, Rendezvous: "r",
 		PartnerPublicKey: pubKey(t), PairSecret: PairSecret{2},
-		ForwarderPort: s.NextForwarderPort(), Status: StatusActive,
+		ForwarderPort: s.NextForwarderPort(0, 0), Status: StatusActive,
 		CreatedAt: t0, Hold: NewHold(t0),
 	})
 	s.Recovery = Recovery{HouseholdKey: testHouseholdKey, CreatedAt: t0}

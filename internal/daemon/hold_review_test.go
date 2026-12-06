@@ -14,6 +14,7 @@ import (
 
 	"github.com/bwf/bwf/internal/alert"
 	"github.com/bwf/bwf/internal/localapi"
+	"github.com/bwf/bwf/internal/state"
 )
 
 // approveShown approves on bx what its hold view for ref shows now, as
@@ -159,7 +160,11 @@ func TestBurstOn(t *testing.T) {
 		{"one key file at 100", 100, 0, 0, 0, 0, 1, true},
 		{"off", 0, 100 * MiB, 0, 100, 0, 5, false},
 	} {
-		if got := burstOn(c.p, c.movedB, c.servedB, c.movedS, c.servedS, c.movK); got != c.want {
+		// Only the percentage: the other criteria off (contracts §23.3.2;
+		// TestBurstCriteria covers them).
+		cfg := state.AlertSettings{HoldBurstPercent: c.p}
+		cnt := burstCounts{movedB: c.movedB, servedB: c.servedB, movedS: c.movedS, servedS: c.servedS, movedK: c.movK, repo: true}
+		if got := burstOn(cfg, cnt); got != c.want {
 			t.Errorf("%s: burstOn = %v, want %v", c.name, got, c.want)
 		}
 	}

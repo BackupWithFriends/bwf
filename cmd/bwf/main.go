@@ -20,6 +20,7 @@ import (
 	"io"
 	"net/netip"
 	"os"
+	"reflect"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -43,10 +44,15 @@ Commands:
                                      friend's box cannot check it)
   partner REF [--json]               details, verification phrase, restic commands
   partner REF replace|unpair         the same as bwf replace|unpair REF
+  partner REF dismiss-removal        hide the notice that the friend removed
+                                     your data on their box
   unpair FRIEND [--yes]              end the pairing (the data on both boxes is
                                      kept read-only for a grace period)
   unpair FRIEND --undo               resume a pairing you ended
-  unpair FRIEND --delete-now [--yes] delete the friend's data here now
+  unpair FRIEND --delete-now [--override-freeze] [--confirm-name NAME]
+                                     delete the friend's data here now; an
+                                     active pairing ends first; asks for the
+                                     friend's name; the friend's box is told
   unpair FRIEND --forget             remove an ended pairing after the deletion
   replace FRIEND [--without-proof]   make an invite for the friend's new box
   replace FRIEND --confirm|--decline confirm (after the six words) or decline
@@ -60,7 +66,11 @@ Commands:
                                      theirs), what is held, frozen, pending
   hold FRIEND set DAYS|until-approved
                                      your setting for FRIEND (7 to 365 days)
-  hold FRIEND approve [--yes]        delete what is held for FRIEND here now
+  hold FRIEND approve [--override-freeze] [--confirm-name NAME]
+                                     delete what is held for FRIEND here now
+                                     (also over a freeze with --override-freeze);
+                                     asks for the friend's name; the friend's
+                                     box is told
   hold FRIEND put-back [--there] [--set SET_ID]...
                                      put held files back (needs a freeze)
   freeze FRIEND [--here|--there]     stop every deletion of held files (default
@@ -69,7 +79,8 @@ Commands:
   settings [--display-name S] [--manual-endpoint HOST:PORT]
            [--forwarder-bind IP] [--rendezvous ADDR] [--udp-port N]
            [--web-listen ADDR|off] [--web-allowed-hosts a,b]
-           [--unpair-grace DAYS] [alert flags, see below] [--test-alert]
+           [--unpair-grace DAYS] [--sets-per-friend N] [--forwarder-port N]
+           [alert flags, see below] [--test-alert]
   alerts [--json]                    active alerts and alert delivery
   set create --label L --source P [--source P]... [--exclude PAT]...
              [--to FRIEND]... [--all-friends] [--every D] [--at HH:MM]
@@ -154,6 +165,14 @@ Alert flags of settings (alerts go to a webhook, by email, or both):
                                      (default 90)
   --alert-hold-burst N               more than N% of a backup deleted within a
                                      day (default 20; 0 = off)
+  --alert-hold-burst-size SIZE       also more than SIZE of a backup deleted
+                                     within a day (default 10GiB; 0 = off)
+  --alert-hold-burst-snapshots N     also N snapshot files of one backup
+                                     deleted within a day (default 100; 0 = off)
+  --alert-hold-burst-week N          also more than N% of a backup deleted
+                                     within 7 days (default 20; 0 = off)
+  --alert-grace-lead DAYS            warn DAYS before an ended pairing's data
+                                     is deleted (1 to 365, default 7)
   D is a duration such as 3d, 36h or 90m; 0 turns that alert off.
   --test-alert                       send a test alert to every destination
 
@@ -689,7 +708,7 @@ func (c *cli) partner(g globals, args []string) error {
 		return err
 	}
 	if len(pos) == 0 || len(pos) > 2 {
-		return usagef("usage: bwf partner REF [replace|unpair]")
+		return usagef("usage: bwf partner REF [replace|unpair|dismiss-removal]")
 	}
 	if err := c.connect(g); err != nil {
 		return err
@@ -703,9 +722,11 @@ func (c *cli) partner(g globals, args []string) error {
 			return c.unpair(g, pos[:1])
 		case "replace":
 			return c.replace(g, pos[:1])
+		case "dismiss-removal":
+			return c.dismissRemoval(cx, pos[0], *asJSON)
 		case "allow-prune":
 		default:
-			return usagef("unknown partner action %q; use replace or unpair", action)
+			return usagef("unknown partner action %q; use replace, unpair or dismiss-removal", action)
 		}
 		raw, err := c.api.PartnerAction(cx, pos[0], action, nil)
 		if err != nil {
@@ -728,6 +749,9 @@ func (c *cli) partner(g globals, args []string) error {
 	fmt.Fprintf(c.out, "  id                   %s\n", p.ID)
 	if l := lifecycleLine(p); l != "" {
 		fmt.Fprintf(c.out, "  pairing              %s\n", l)
+	}
+	for _, l := range removalLines(p) {
+		fmt.Fprintf(c.out, "  removal              %s\n", l)
 	}
 	fmt.Fprintf(c.out, "  connection           %s\n", p.Connection)
 	if !p.LastHandshakeAt.IsZero() {
@@ -820,6 +844,23 @@ func (c *cli) settings(g globals, args []string) error {
 		s.UnpairGraceDays = &n
 		return nil
 	})
+	fs.Func("sets-per-friend", "backup sets you accept from each friend (1 to 1024)", func(v string) error {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 1024 {
+			return errors.New("use a number from 1 to 1024")
+		}
+		s.MaxSetsPerFriend = &n
+		return nil
+	})
+	fs.Func("forwarder-port", "first forwarder port for new friends (1024 to 65535)", func(v string) error {
+		n, err := strconv.ParseUint(v, 10, 16)
+		if err != nil || n < 1024 {
+			return errors.New("use a port from 1024 to 65535")
+		}
+		p := uint16(n)
+		s.ForwarderFirstPort = &p
+		return nil
+	})
 	fs.Func("web-listen", "web UI listen address: host:port, off, or \"\" for the default (next start)", func(v string) error {
 		if s.Web == nil {
 			s.Web = &localapi.WebSettings{}
@@ -867,7 +908,7 @@ func (c *cli) settings(g globals, args []string) error {
 	cx, cancel := ctx()
 	defer cancel()
 	var cur localapi.Settings
-	if s == (localapi.Settings{}) {
+	if reflect.ValueOf(s).IsZero() {
 		cur, err = c.api.Settings(cx)
 	} else {
 		cur, err = c.api.UpdateSettings(cx, s)
@@ -895,6 +936,19 @@ func (c *cli) settings(g globals, args []string) error {
 	if cur.UnpairGraceDays != nil {
 		fmt.Fprintf(c.out, "unpair grace     %d days\n", *cur.UnpairGraceDays)
 	}
+	if cur.MaxSetsPerFriend != nil {
+		fmt.Fprintf(c.out, "sets per friend  %d\n", *cur.MaxSetsPerFriend)
+	}
+	if cur.ForwarderFirstPort != nil {
+		fmt.Fprintf(c.out, "forwarder port   %d (first port for new friends)%s\n", *cur.ForwarderFirstPort, overrideNote(cur.Overridden, "forwarder_first_port"))
+	}
+	if s.ForwarderFirstPort != nil {
+		fmt.Fprintf(c.out, "New friends get ports from %d; existing friends keep theirs.\n", *s.ForwarderFirstPort)
+	}
+	// A stored value that an override hides (contracts §23.6.3).
+	for _, path := range storedOverridden(s, cur.Overridden) {
+		fmt.Fprintf(c.out, "%s: stored; bwfd's %s applies until it is removed.\n", path, overrideFlags[path])
+	}
 	if s.ForwarderBind != nil && !isLoopback(deref(cur.ForwarderBind)) {
 		// Plan §8.3: the forwarders carry no password of their own.
 		fmt.Fprintln(c.out, "Warning: the restic forwarders now accept connections from other machines.")
@@ -917,7 +971,7 @@ func (c *cli) settings(g globals, args []string) error {
 	if s.Web != nil && s.Web.Listen != nil {
 		fmt.Fprintln(c.out, "The new web UI address takes effect when bwfd restarts.")
 	}
-	c.printAlertSettings(cur.Alerts)
+	c.printAlertSettings(cur.Alerts, cur.Overridden)
 	if *testAlert {
 		res, err := c.api.TestAlert(cx)
 		if err != nil {
@@ -938,6 +992,23 @@ func (c *cli) settings(g globals, args []string) error {
 		}
 	}
 	return nil
+}
+
+// storedOverridden lists the overridden settings the request set.
+func storedOverridden(req localapi.Settings, overridden []string) []string {
+	var out []string
+	set := map[string]bool{"forwarder_first_port": req.ForwarderFirstPort != nil}
+	if a := req.Alerts; a != nil {
+		set["alerts.unreachable_after_s"] = a.UnreachableAfterS != nil
+		set["alerts.snapshot_max_age_s"] = a.SnapshotMaxAgeS != nil
+		set["alerts.grace_ending_lead_days"] = a.GraceEndingLeadDays != nil
+	}
+	for _, p := range overridden {
+		if set[p] {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // isLoopback reports whether s is a loopback IP address.

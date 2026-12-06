@@ -23,6 +23,7 @@ func (s *Server) lifecycleRoutes(h func(string, access, handlerFunc)) {
 	h("GET /friends/{id}/unpair/delete", accessAdmin, s.deleteNowPage)
 	h("POST /friends/{id}/unpair/delete", accessAdmin, s.deleteNowPost)
 	h("POST /friends/{id}/forget", accessAdmin, s.forgetPost)
+	h("POST /friends/{id}/removal/dismiss", accessAdmin, s.removalDismissPost)
 	h("GET /friends/{id}/replace", accessAdmin, s.replacePage)
 	h("POST /friends/{id}/replace", accessAdmin, s.replacePost)
 	h("GET /friends/{id}/replace/confirm", accessAdmin, s.replaceConfirmPage)
@@ -45,6 +46,8 @@ type lifecycleData struct {
 	GraceDays       int
 	// Through is the hold view's as_of (delete now page).
 	Through string
+	// Warnings are contracts §23.2.8's texts (delete now page).
+	Warnings []string
 }
 
 // loadPartner fetches the friend of the page or answers the error.
@@ -89,19 +92,7 @@ func (s *Server) renderUnpair(w http.ResponseWriter, r *http.Request, c *reqCtx,
 		d.GraceDays = *set.UnpairGraceDays
 	}
 	if sets, err := s.api.Sets(ctx); err == nil {
-		for _, b := range sets.Sets {
-			if b.AllFriends {
-				continue // goes on to the other friends
-			}
-			for _, dst := range b.Destinations {
-				if dst.PartnerID == pt.ID {
-					d.Sets = append(d.Sets, b.Label)
-					if len(b.Destinations) == 1 {
-						d.NoOffsite = append(d.NoOffsite, b.Label)
-					}
-				}
-			}
-		}
+		d.Sets, d.NoOffsite = setsLosing(sets, pt.ID)
 	}
 	p := s.newPage(c, "End the pairing with "+pt.Name, "friends")
 	p.Error = msg
@@ -163,10 +154,41 @@ func (s *Server) renderDeleteNow(w http.ResponseWriter, r *http.Request, c *reqC
 	if !ok {
 		return
 	}
-	p := s.newPage(c, "Delete "+pt.Name+"'s data now", "friends")
+	d := lifecycleData{P: pt, Through: pt.Hold.AsOf.UTC().Format(time.RFC3339Nano)}
+	title := "Delete " + pt.Name + "'s data now"
+	if pt.Unpair == nil {
+		// An active pairing: end and delete (contracts §23.2.4).
+		title = "Remove " + pt.Name + "'s data from this box"
+		ctx, cancel := apiCtx(r, apiDefault)
+		defer cancel()
+		if sets, err := s.api.Sets(ctx); err == nil {
+			d.Sets, d.NoOffsite = setsLosing(sets, pt.ID)
+		}
+	}
+	d.Warnings = areaWarnings(pt, d.Sets, d.NoOffsite)
+	p := s.newPage(c, title, "friends")
 	p.Error = msg
-	p.Data = lifecycleData{P: pt, Through: pt.Hold.AsOf.UTC().Format(time.RFC3339Nano)}
+	p.Data = d
 	s.render(w, status, "unpair_delete.html", p)
+}
+
+// setsLosing are the labels of this box's sets that go to friend id (not
+// all_friends ones) and of those left without a friend if it goes.
+func setsLosing(sets localapi.SetList, id string) (lose, alone []string) {
+	for _, b := range sets.Sets {
+		if b.AllFriends {
+			continue // goes on to the other friends
+		}
+		for _, dst := range b.Destinations {
+			if dst.PartnerID == id {
+				lose = append(lose, b.Label)
+				if len(b.Destinations) == 1 {
+					alone = append(alone, b.Label)
+				}
+			}
+		}
+	}
+	return lose, alone
 }
 
 func (s *Server) deleteNowPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
@@ -175,8 +197,8 @@ func (s *Server) deleteNowPost(w http.ResponseWriter, r *http.Request, c *reqCtx
 		return
 	}
 	fail := func(status int, msg string) { s.renderDeleteNow(w, r, c, status, msg) }
-	if strings.TrimSpace(r.PostFormValue("name")) != pt.Name {
-		fail(http.StatusBadRequest, "Type the friend's name exactly as shown to confirm.")
+	if msg := removalGuard(pt, r); msg != "" {
+		fail(http.StatusBadRequest, msg)
 		return
 	}
 	if !s.reauth(w, r, c, "password", fail) {
@@ -189,12 +211,20 @@ func (s *Server) deleteNowPost(w http.ResponseWriter, r *http.Request, c *reqCtx
 	}
 	ctx, cancel := apiCtx(r, apiSlow)
 	defer cancel()
-	res, err := s.api.DeleteNow(ctx, pt.ID, localapi.DeleteNowRequest{Through: &through, ConfirmBurst: r.PostFormValue("confirm_burst") == "yes"})
+	res, err := s.api.DeleteNow(ctx, pt.ID, localapi.DeleteNowRequest{Through: &through, ConfirmBurst: r.PostFormValue("confirm_burst") == "yes",
+		OverrideFreeze: r.PostFormValue("override_freeze") == "yes"})
 	if err != nil {
 		fail(apiMessage(err))
 		return
 	}
-	s.backToFriend(w, r, c, pt.ID, "Deleted "+localapi.FormatQuota(uint64(res.DeletedBytes))+" of "+pt.Name+"'s data on this box.")
+	if res.Partner.ID == "" {
+		// 204: a pairing that never connected and stored nothing is
+		// removed at once (contracts §23.2.4).
+		s.flash(c, "The pairing with "+pt.Name+" never connected and stored nothing; it is removed.")
+		s.redirect(w, r, "/friends")
+		return
+	}
+	s.backToFriend(w, r, c, pt.ID, "Deleted "+localapi.FormatQuota(uint64(res.DeletedBytes))+" of "+pt.Name+"'s data on this box; "+pt.Name+"'s box is being told.")
 }
 
 func (s *Server) forgetPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
@@ -204,6 +234,12 @@ func (s *Server) forgetPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 	}
 	ctx, cancel := apiCtx(r, apiDefault)
 	defer cancel()
+	// A removal the friend has not been told about yet: forgetting stops
+	// the telling, so it needs its own confirmation (contracts §23.2.5).
+	if pt, err := s.api.Partner(ctx, id); err == nil && pendingRemoval(pt) && r.PostFormValue("confirm_untold") != "yes" {
+		s.renderFriend(w, r, c, id, http.StatusBadRequest, pt.Name+" has not been told yet that you removed their data. Tick the box to remove the pairing anyway.")
+		return
+	}
 	if err := s.api.Forget(ctx, id); err != nil {
 		s.apiError(w, r, c, err, "/friends/"+id)
 		return

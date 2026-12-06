@@ -148,6 +148,13 @@ type Partner struct {
 	Replace          *ReplaceView         `json:"replace,omitempty"`
 	BlockedAt        time.Time            `json:"blocked_at,omitzero"`
 	RecoveryIdentity RecoveryIdentityView `json:"recovery_identity"`
+
+	// Removals (storer side) are this box's removal records for the
+	// partner's data (contracts §23.2.5); never null.
+	Removals []RemovalView `json:"removals"`
+	// RemovedByPartner (owner side) is the partner's last removal of this
+	// box's data there, as it told this box; nil if none.
+	RemovedByPartner *PartnerRemovalView `json:"removed_by_partner,omitempty"`
 }
 
 // DataView is one direction of a pairing's storage: a list of
@@ -164,10 +171,14 @@ type DataView struct {
 	// Files and MaxFiles are the pairing's stored files and allowance.
 	Files    int64 `json:"files"`
 	MaxFiles int64 `json:"max_files"`
-	// MaxSets (my_data only) is how many backup sets the partner's box
-	// stores for this box, from its report; 0 for an older partner that
-	// stores none.
+	// MaxSets is how many backup sets the storing box accepts from the
+	// owner: for my_data from the partner's report (0 for a partner too
+	// old to store any); for their_data this box's limit L for the
+	// partner (contracts §23.5.2).
 	MaxSets int `json:"max_sets,omitempty"`
+	// MaxSetsReason (their_data only) is "older_partner" when L is 15
+	// because the partner's bwf is older; "" otherwise.
+	MaxSetsReason string `json:"max_sets_reason,omitempty"`
 	// Repositories is never null; my_data is empty until the partner's
 	// first report.
 	Repositories []RepoStatus `json:"repositories"`
@@ -223,6 +234,9 @@ type RepoStatus struct {
 	MovedBytes     int64 `json:"moved_bytes"`
 	MovedSnapshots int64 `json:"moved_snapshots"`
 	MovedKeys      int64 `json:"moved_keys"`
+	// WeekMovedBytes: bytes moved into the hold within the week window
+	// (contracts §23.3.4); 0 from an older storer.
+	WeekMovedBytes int64 `json:"week_moved_bytes"`
 	// Purge (my_data only) is the deletion of an orphan set's copy there
 	// (contracts §21.6.2); nil when none is asked for.
 	Purge *SetPurge `json:"purge,omitempty"`
@@ -244,6 +258,17 @@ const (
 	// WarnSetsUnsupported: this box sends backup sets to a partner whose
 	// bwf is too old to store them (its report has no max_sets).
 	WarnSetsUnsupported = "sets_unsupported"
+	// The follow-ups after M7 (contracts §23.12).
+	WarnRemovedByPartner      = "removed_by_partner"
+	WarnRemovalNotTold        = "removal_not_told"
+	WarnRemovalUnsupported    = "removal_unsupported"
+	WarnSetsOverLimit         = "sets_over_limit"
+	WarnSetsLimitOlderPartner = "sets_limit_older_partner"
+
+	// MaxSetsReasonOlderPartner (DataView.MaxSetsReason): this box's
+	// limit for the partner is 15 because the partner's bwf cannot see
+	// more.
+	MaxSetsReasonOlderPartner = "older_partner"
 
 	SideMyData    = "my_data"
 	SideTheirData = "their_data"
@@ -315,6 +340,18 @@ type Settings struct {
 	// UnpairGraceDays is how long an ended pairing's data is kept
 	// (contracts §22.2), 7 to 365.
 	UnpairGraceDays *int `json:"unpair_grace_days,omitempty"`
+	// MaxSetsPerFriend is how many backup sets this box accepts from each
+	// friend (contracts §23.5), 1 to 1024.
+	MaxSetsPerFriend *int `json:"max_sets_per_friend,omitempty"`
+	// ForwarderFirstPort is the first forwarder port given to a new
+	// friend (contracts §23.6), 1024 to 65535.
+	ForwarderFirstPort *uint16 `json:"forwarder_first_port,omitempty"`
+	// Overridden (GET only) lists the settings a bwfd flag or environment
+	// variable overrides for this run, as JSON paths
+	// ("forwarder_first_port", "alerts.unreachable_after_s", ...): the
+	// value shown is the one in force; a PUT stores the setting, which
+	// applies once the override is removed (contracts §23.6.3).
+	Overridden []string `json:"overridden,omitempty"`
 }
 
 // AlertSettings is the alert part of Settings. In a PUT, fields present
@@ -334,6 +371,19 @@ type AlertSettings struct {
 	// repository moved into the hold within the burst window (contracts
 	// §21.7); 0 turns it off.
 	HoldBurstPercent *int `json:"hold_burst_percent,omitempty"`
+	// HoldBurstBytes: also alert when at least this many bytes of one
+	// repository moved into the hold within the burst window; 0 turns it
+	// off (contracts §23.3.1).
+	HoldBurstBytes *int64 `json:"hold_burst_bytes,omitempty"`
+	// HoldBurstSnapshots: also alert when at least this many snapshot
+	// files of one repository moved within the burst window; 0 off.
+	HoldBurstSnapshots *int64 `json:"hold_burst_snapshots,omitempty"`
+	// HoldBurstWeekPercent: also alert when more than this percentage of
+	// a repository's bytes moved within 7 days; 0 off.
+	HoldBurstWeekPercent *int `json:"hold_burst_week_percent,omitempty"`
+	// GraceEndingLeadDays: the grace_ending alerts start this many days
+	// before an ended pairing's data is deleted, 1 to 365.
+	GraceEndingLeadDays *int `json:"grace_ending_lead_days,omitempty"`
 }
 
 // SMTPSettings is the email part of AlertSettings. Email is on when host,

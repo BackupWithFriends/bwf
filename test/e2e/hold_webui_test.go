@@ -200,7 +200,7 @@ func TestHoldWebUI(t *testing.T) {
 	if ap.Status != 200 {
 		t.Fatalf("approve page while frozen: %d %s", ap.Status, ap.notice())
 	}
-	ap.submit(formAt(t, ap, friend+"/hold/approve", ""), url.Values{"password": {webTestPassword}})
+	ap.submit(formAt(t, ap, friend+"/hold/approve", ""), url.Values{"password": {webTestPassword}, "confirm_name": {a.name}})
 	if h := b.holdArea(a.name, "here"); !asTime(h["approved_through"]).IsZero() || len(heldNames(area, "default")) != len(held) {
 		t.Errorf("an approval went through while frozen: %s", dump(h))
 	}
@@ -219,7 +219,14 @@ func TestHoldWebUI(t *testing.T) {
 	ap = br.get(friend + "/hold/approve")
 	// (confirm_burst: the page shows its checkbox only while the burst
 	// alert is on; the deletes of this test may have started it.)
-	ok := ap.submit(formAt(t, ap, friend+"/hold/approve", ""), url.Values{"password": {webTestPassword}, "confirm_burst": {"yes"}})
+	// The friend's name typed (contracts §23.2.8): a wrong one deletes
+	// nothing.
+	ap.submit(formAt(t, ap, friend+"/hold/approve", ""), url.Values{"password": {webTestPassword}, "confirm_burst": {"yes"}, "confirm_name": {"somebody else"}})
+	if h := b.holdArea(a.name, "here"); !asTime(h["approved_through"]).IsZero() || len(heldNames(area, "default")) != len(held) {
+		t.Errorf("a wrong typed name approved: %s", dump(h))
+	}
+	ap = br.get(friend + "/hold/approve")
+	ok := ap.submit(formAt(t, ap, friend+"/hold/approve", ""), url.Values{"password": {webTestPassword}, "confirm_burst": {"yes"}, "confirm_name": {a.name}})
 	if ok.Status != 200 || !strings.Contains(ok.URL, friend) {
 		t.Errorf("approval ended at %s (%d) %s", ok.URL, ok.Status, ok.notice())
 	}

@@ -14,14 +14,45 @@ import (
 	"time"
 )
 
-// maxStatusBody is the largest status response accepted. One repository
-// takes about 300 bytes, so this leaves room for many (contracts §18.1).
-const maxStatusBody = 64 << 10
+// maxStatusBody is the largest status response accepted (contracts
+// §23.5.2): the worst-case entry is about 1.9 KB, so 1025 entries fit in
+// about 1.9 MiB. legacyMaxStatusBody is what an M5..M7 client accepts.
+const (
+	maxStatusBody       = 4 << 20
+	legacyMaxStatusBody = 64 << 10
+)
 
-// MaxRepositories is the most repositories a status response may list:
-// "default" and up to 15 backup sets (contracts §18.1, §19.5.3). It
-// bounds what a partner can make this box show and keep.
-const MaxRepositories = 16
+// maxPostBody is the largest answer accepted to a POST (hold, put back,
+// unpair, removal): each is a small fixed object.
+const maxPostBody = 64 << 10
+
+// Repository counts of a status answer (contracts §23.5).
+const (
+	// LegacyMaxRepositories is what an M5..M7 client accepts in a status
+	// answer ("default" and 15 sets), and what the storer lists for a
+	// caller that does not send max_repositories.
+	LegacyMaxRepositories = 16
+	// MaxRepositoriesCeiling is the most entries a status answer may
+	// list: 1 + storage.MaxSetsCeiling (copied; a test compares). A new
+	// client asks for it with ?max_repositories=.
+	MaxRepositoriesCeiling = 1025
+	// MaxPutBackRepositories bounds a put-back request's list (it must
+	// fit the 4 KiB body); the owner sends a longer selection in
+	// batches.
+	MaxPutBackRepositories = 16
+)
+
+// ClampMaxRepositories turns the max_repositories query of a status
+// request into the caller's limit (contracts §23.5.2): absent or
+// malformed means LegacyMaxRepositories; the value is clamped to
+// LegacyMaxRepositories..MaxRepositoriesCeiling.
+func ClampMaxRepositories(q string) int {
+	n, err := strconv.Atoi(q)
+	if err != nil {
+		return LegacyMaxRepositories
+	}
+	return min(max(n, LegacyMaxRepositories), MaxRepositoriesCeiling)
+}
 
 // RepoStatus describes one of the caller's repositories on the answering
 // box (plan §8.2, contracts §18.1, §19.6): "default" (the repository at
@@ -70,6 +101,9 @@ type RepoStatus struct {
 	MovedSnapshots int64 `json:"moved_snapshots"`
 	MovedKeys      int64 `json:"moved_keys"`
 	SnapshotFiles  int64 `json:"snapshot_files"`
+	// WeekMovedBytes is what moved into the hold within the week window
+	// (contracts §23.3.4); absent from an M7 or older storer.
+	WeekMovedBytes int64 `json:"week_moved_bytes,omitempty"`
 }
 
 // ScrubStatus is the result of the last scrub pass over a repository:
@@ -117,6 +151,10 @@ type StatusResponse struct {
 	// RecoveryIdentity is what the caller registered on the answering box
 	// (contracts §22.4.2); nil when nothing is registered.
 	RecoveryIdentity *IdentityReport `json:"recovery_identity,omitempty"`
+	// Removals are the answering box's current removal records about the
+	// caller's data there, newest last, at most MaxRemovals (contracts
+	// §23.2.5): the fallback of POST /v1/removal.
+	Removals []RemovalNotice `json:"removals,omitempty"`
 }
 
 // Totals returns Total or, for a partner older than M5b, the sum of the
@@ -180,11 +218,20 @@ func Answered(err error) bool {
 
 // Status calls GET http://[partner]:8001/v{version}/status, where version
 // is the control API version agreed by hello. ctx bounds the whole call.
+// It asks for up to MaxRepositoriesCeiling entries (contracts §23.5.2)
+// and accepts up to 4 MiB; with ClientConfig.Legacy it behaves as an M7
+// client (no query, 64 KiB, 16 entries, removals ignored).
 func (c *Client) Status(ctx context.Context, partner netip.Addr, version int) (StatusResponse, error) {
 	if version < 1 {
 		version = 1
 	}
 	u := "http://" + net.JoinHostPort(partner.String(), strconv.Itoa(Port)) + "/v" + strconv.Itoa(version) + "/status"
+	limit, maxRepos := maxStatusBody, MaxRepositoriesCeiling
+	if c.cfg.Legacy {
+		limit, maxRepos = legacyMaxStatusBody, LegacyMaxRepositories
+	} else {
+		u += "?max_repositories=" + strconv.Itoa(MaxRepositoriesCeiling)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return StatusResponse{}, fmt.Errorf("control: build status request: %w", err)
@@ -198,13 +245,13 @@ func (c *Client) Status(ctx context.Context, partner netip.Addr, version int) (S
 		return StatusResponse{}, fmt.Errorf("control status to %s: %w", partner, err)
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxStatusBody+1))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
 	if err != nil {
 		return StatusResponse{}, fmt.Errorf("control status to %s: read response: %w", partner, err)
 	}
-	if len(body) > maxStatusBody {
+	if len(body) > limit {
 		return StatusResponse{}, &ResponseError{Op: "status", Partner: partner, Status: resp.StatusCode,
-			reason: fmt.Sprintf("response larger than %d bytes", maxStatusBody)}
+			reason: fmt.Sprintf("response larger than %d bytes", limit)}
 	}
 	if resp.StatusCode != http.StatusOK {
 		return StatusResponse{}, responseError("status", partner, resp.StatusCode, body)
@@ -213,7 +260,11 @@ func (c *Client) Status(ctx context.Context, partner netip.Addr, version int) (S
 	if err := json.Unmarshal(body, &sr); err != nil {
 		return StatusResponse{}, &ResponseError{Op: "status", Partner: partner, Status: resp.StatusCode, reason: "malformed response"}
 	}
-	if err := checkRepositories(sr.Repositories); err != "" {
+	if c.cfg.Legacy {
+		sr.Removals = nil // an M7 box does not know them
+		sr.dropWeek()
+	}
+	if err := checkRepositories(sr.Repositories, maxRepos); err != "" {
 		return StatusResponse{}, &ResponseError{Op: "status", Partner: partner, Status: resp.StatusCode, reason: err}
 	}
 	if sr.Hold != nil {
@@ -231,6 +282,10 @@ func (c *Client) Status(ctx context.Context, partner netip.Addr, version int) (S
 			return StatusResponse{}, &ResponseError{Op: "status", Partner: partner, Status: resp.StatusCode, reason: err}
 		}
 	}
+	var msg string
+	if sr.Removals, msg = checkRemovals(sr.Removals); msg != "" {
+		return StatusResponse{}, &ResponseError{Op: "status", Partner: partner, Status: resp.StatusCode, reason: msg}
+	}
 	return sr, nil
 }
 
@@ -246,12 +301,12 @@ func responseError(op string, partner netip.Addr, status int, body []byte) *Resp
 	return re
 }
 
-// checkRepositories checks a partner's repository list: at most
-// MaxRepositories entries, each with a valid id, no id twice. It returns
-// what is wrong, or "".
-func checkRepositories(rs []RepoStatus) string {
-	if len(rs) > MaxRepositories {
-		return fmt.Sprintf("more than %d repositories in response", MaxRepositories)
+// checkRepositories checks a partner's repository list: at most max
+// entries, each with a valid id, no id twice, no negative week count. It
+// returns what is wrong, or "".
+func checkRepositories(rs []RepoStatus, max int) string {
+	if len(rs) > max {
+		return fmt.Sprintf("more than %d repositories in response", max)
 	}
 	seen := make(map[string]bool, len(rs))
 	for _, r := range rs {
@@ -262,6 +317,9 @@ func checkRepositories(rs []RepoStatus) string {
 			return "duplicate repository id in response"
 		}
 		seen[r.ID] = true
+		if r.WeekMovedBytes < 0 {
+			return "negative week count in response"
+		}
 		if r.Scrub != nil {
 			if len(r.Scrub.CorruptObjects) > MaxCorruptObjects {
 				return fmt.Sprintf("more than %d corrupt objects in response", MaxCorruptObjects)

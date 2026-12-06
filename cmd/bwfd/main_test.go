@@ -143,3 +143,75 @@ func TestHoldTestVariables(t *testing.T) {
 		}
 	}
 }
+
+// TestParseOverrides: the flags and variables of contracts §23.6.3: a flag
+// wins over its variable, the source is recorded, nothing is set when
+// neither is given, and an invalid value is a usage error naming the flag
+// or the variable and the range.
+func TestParseOverrides(t *testing.T) {
+	e := env(map[string]string{
+		"BWF_DATA":               "/d",
+		"BWF_FORWARDER_PORT":     "9000",
+		"BWF_ALERT_UNREACHABLE":  "36h",
+		"BWF_ALERT_SNAPSHOT_AGE": "0",
+		"BWF_ALERT_GRACE_LEAD":   "14",
+	})
+	cfg, _, err := parseConfig(nil, e, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := cfg.AlertOverrides
+	if cfg.ForwarderFirstPort == nil || *cfg.ForwarderFirstPort != 9000 || cfg.ForwarderFirstPortSource != "env" ||
+		o.UnreachableAfter == nil || *o.UnreachableAfter != 36*time.Hour || o.UnreachableSource != "env" ||
+		o.SnapshotMaxAge == nil || *o.SnapshotMaxAge != 0 || o.GraceLeadDays == nil || *o.GraceLeadDays != 14 {
+		t.Fatalf("env: %+v %+v", cfg, o)
+	}
+	cfg, _, err = parseConfig([]string{"--forwarder-port", "10000", "--alert-unreachable", "2d", "--alert-snapshot-age", "1.5d", "--alert-grace-lead", "3"}, e, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o = cfg.AlertOverrides
+	if *cfg.ForwarderFirstPort != 10000 || cfg.ForwarderFirstPortSource != "flag" || *o.UnreachableAfter != 48*time.Hour ||
+		o.UnreachableSource != "flag" || *o.SnapshotMaxAge != 36*time.Hour || *o.GraceLeadDays != 3 || o.GraceLeadSource != "flag" {
+		t.Fatalf("flags: %+v %+v", cfg, o)
+	}
+	cfg, _, err = parseConfig(nil, env(map[string]string{"BWF_DATA": "/d"}), io.Discard)
+	if err != nil || cfg.ForwarderFirstPort != nil || cfg.AlertOverrides != (daemon.AlertOverrides{}) {
+		t.Fatalf("none: %+v %v", cfg, err)
+	}
+	for _, tc := range []struct {
+		args []string
+		env  map[string]string
+		want string
+	}{
+		{[]string{"--forwarder-port", "1023"}, nil, "--forwarder-port: invalid port \"1023\": use 1024 to 65535"},
+		{[]string{"--forwarder-port", "70000"}, nil, "--forwarder-port"},
+		{nil, map[string]string{"BWF_FORWARDER_PORT": "x"}, "BWF_FORWARDER_PORT (env)"},
+		{[]string{"--alert-unreachable", "-1h"}, nil, "--alert-unreachable"},
+		{[]string{"--alert-snapshot-age", "4000d"}, nil, "up to 3650d"},
+		{[]string{"--alert-grace-lead", "0"}, nil, "--alert-grace-lead: invalid number of days \"0\": use 1 to 365"},
+		{nil, map[string]string{"BWF_ALERT_GRACE_LEAD": "366"}, "BWF_ALERT_GRACE_LEAD (env)"},
+	} {
+		m := map[string]string{"BWF_DATA": "/d"}
+		for k, v := range tc.env {
+			m[k] = v
+		}
+		_, _, err := parseConfig(tc.args, env(m), io.Discard)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%v %v: %v, want %q", tc.args, tc.env, err, tc.want)
+		}
+		var b strings.Builder
+		if code := run(tc.args, env(m), &b); code != 2 {
+			t.Errorf("%v %v: exit %d, want 2", tc.args, tc.env, code)
+		}
+	}
+}
+
+// TestWeekWindowVariable: BWF_TEST_HOLD_WEEK_WINDOW sets the burst week
+// window (contracts §23.14).
+func TestWeekWindowVariable(t *testing.T) {
+	cfg, _, err := parseConfig(nil, env(map[string]string{"BWF_DATA": "/d", "BWF_TEST_HOLD_WEEK_WINDOW": "90s"}), io.Discard)
+	if err != nil || cfg.Timing == nil || cfg.Timing.HoldBurstWeekWindow != 90*time.Second {
+		t.Fatalf("%+v %v", cfg.Timing, err)
+	}
+}

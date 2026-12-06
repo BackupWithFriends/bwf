@@ -86,6 +86,19 @@ type Policy struct {
 	// deletes it). Refused requests never reach the hold or the quota.
 	ReadOnly      bool
 	ReadOnlyUntil time.Time
+	// MaxSets is the effective set limit L for the partner (contracts
+	// §23.5.2): the area may create a new set repository while it has
+	// fewer. 0 means LegacyMaxSets. It gates creation only: every set
+	// that exists is served (up to MaxSetsCeiling), also above it.
+	MaxSets int
+}
+
+// maxSets is p.MaxSets in force.
+func (p Policy) maxSets() int {
+	if p.MaxSets <= 0 {
+		return LegacyMaxSets
+	}
+	return p.MaxSets
 }
 
 // Repo is one partner's area on this box (contracts §19.1, §19.5): the
@@ -164,7 +177,7 @@ type served struct {
 type serving struct {
 	policy Policy
 	def    served
-	sets   map[string]served // by set id; at most MaxSetsPerPartner
+	sets   map[string]served // by set id; at most MaxSetsCeiling
 }
 
 // newRepo creates the area directory if needed, finds the set
@@ -209,11 +222,14 @@ func newRepo(ctx context.Context, id, dir string, partner netip.Addr, p Policy, 
 	}
 	// The burst window is rebuilt from the held files' times, so it
 	// survives a restart (contracts §21.7).
-	now, window := r.now(), r.window()
+	now, window, week := r.now(), r.window(), r.weekWindow()
 	var oldest time.Time
 	counts, err := scanArea(ctx, dir, setIDs, true, func(f heldFile) {
 		if f.repo != "" && now.Sub(f.mtime) < window {
 			r.hold.burst.record(f.repo, f.mtime, f.charge, f.typ, window)
+		}
+		if f.repo != "" && now.Sub(f.mtime) < week {
+			r.hold.week.record(f.repo, f.mtime, f.charge, f.typ, week)
 		}
 		if oldest.IsZero() || f.mtime.Before(oldest) {
 			oldest = f.mtime
@@ -245,7 +261,7 @@ func newRepo(ctx context.Context, id, dir string, partner netip.Addr, p Policy, 
 }
 
 // findSets lists the set repositories of an area: the directories under
-// sets/ whose names are valid set ids, sorted, at most MaxSetsPerPartner.
+// sets/ whose names are valid set ids, sorted, at most MaxSetsCeiling.
 // More than that can only come from a hand edit: those are logged and not
 // served (their files still count against the quota). Entries with other
 // names are ignored and logged.
@@ -296,10 +312,10 @@ func findSets(dir string, log *slog.Logger) ([]string, error) {
 	if ignored > 0 {
 		log.Warn("ignoring entries in the partner's sets directory that are not backup sets", "entries", ignored)
 	}
-	if len(ids) > MaxSetsPerPartner {
-		log.Warn("the partner's area holds more backup sets than allowed; serving only the first ones",
-			"sets", len(ids), "served", MaxSetsPerPartner, "not_served", ids[MaxSetsPerPartner:])
-		ids = ids[:MaxSetsPerPartner]
+	if len(ids) > MaxSetsCeiling {
+		log.Warn("the partner's area holds more backup sets than any area serves; serving only the first ones",
+			"sets", len(ids), "served", MaxSetsCeiling, "not_served", ids[MaxSetsCeiling:])
+		ids = ids[:MaxSetsCeiling]
 	}
 	return ids, nil
 }
@@ -420,6 +436,7 @@ func (r *Repo) SetPolicy(p Policy) {
 	next.policy.RefuseDeletes = p.RefuseDeletes
 	next.policy.ReadOnly = p.ReadOnly
 	next.policy.ReadOnlyUntil = p.ReadOnlyUntil
+	next.policy.MaxSets = p.MaxSets
 	r.cur.Store(next)
 	if old.policy.ReadOnly != p.ReadOnly {
 		r.log.Info("the partner's area changed policy", "read_only", p.ReadOnly)
@@ -478,7 +495,8 @@ func (sv *serving) clone() *serving {
 	return &c
 }
 
-// errSetLimit: the area already has MaxSetsPerPartner sets.
+// errSetLimit: the area already has as many sets as its policy's MaxSets
+// (or MaxSetsCeiling).
 var errSetLimit = errors.New("storage: the partner already has the most backup sets allowed")
 
 // addSet registers set sid, creating its directory (0700), and returns
@@ -493,7 +511,7 @@ func (r *Repo) addSet(sid string) (*serving, error) {
 	if _, ok := old.sets[sid]; ok {
 		return old, nil
 	}
-	if len(old.sets) >= MaxSetsPerPartner {
+	if len(old.sets) >= old.policy.maxSets() || len(old.sets) >= MaxSetsCeiling {
 		return nil, errSetLimit
 	}
 	if err := os.Mkdir(filepath.Join(r.dir, SetsDir), 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
@@ -643,8 +661,8 @@ func (r *Repo) createSet(sv *serving, sid string, w http.ResponseWriter, req *ht
 	case !isInit && !isConfig:
 		httpError(w, http.StatusNotFound)
 		return
-	case len(sv.sets) >= MaxSetsPerPartner: // addSet checks again under r.mu
-		setLimitError(w)
+	case len(sv.sets) >= sv.policy.maxSets() || len(sv.sets) >= MaxSetsCeiling: // addSet checks again under r.mu
+		setLimitError(w, sv.policy.maxSets())
 		return
 	}
 
@@ -664,7 +682,7 @@ func (r *Repo) createSet(sv *serving, sid string, w http.ResponseWriter, req *ht
 	next, err := r.addSet(sid)
 	switch {
 	case errors.Is(err, errSetLimit):
-		setLimitError(w)
+		setLimitError(w, r.cur.Load().policy.maxSets())
 		return
 	case err != nil:
 		r.log.Error("could not create a backup set repository", "set_id", sid, "err", err)
@@ -679,13 +697,13 @@ func (r *Repo) createSet(sv *serving, sid string, w http.ResponseWriter, req *ht
 	r.serveRepo(next.policy, s, w, req)
 }
 
-// setLimitError answers a request that would create a set beyond
-// MaxSetsPerPartner.
-func setLimitError(w http.ResponseWriter) {
+// setLimitError answers a request that would create a set beyond the
+// area's limit n (contracts §23.5.2).
+func setLimitError(w http.ResponseWriter, n int) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusForbidden)
-	fmt.Fprintf(w, "bwf: this box already stores %d backup sets for you, the most it allows\n", MaxSetsPerPartner)
+	fmt.Fprintf(w, "bwf: this box already stores %d backup sets for you, the most it accepts\n", n)
 }
 
 // withPath returns a shallow copy of req whose URL path is path, as

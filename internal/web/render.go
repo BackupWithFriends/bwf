@@ -162,6 +162,9 @@ func (s *Server) funcs() template.FuncMap {
 		"lines":  func(l []string) string { return strings.Join(l, "\n") },
 		"add":    func(a, b int) int { return a + b },
 		"isZero": func(t time.Time) bool { return t.IsZero() },
+		// pendingRemoval: a removal record not yet told to the friend
+		// (contracts §23.2.5).
+		"pendingRemoval": pendingRemoval,
 		"ptrTime": func(t *time.Time) time.Time {
 			if t == nil {
 				return time.Time{}

@@ -168,6 +168,23 @@ type Config struct {
 	// /v1/unpair and 404 on the other lifecycle endpoints, and no
 	// recovery identity push.
 	LifecycleUnsupported bool
+	// M7Wire plays an M7 box on the wire (tests only, contracts §23.14):
+	// no POST /v1/removal (404), the status answer without removals and
+	// week fields and with at most 16 entries, a status client that sends
+	// no max_repositories and accepts M7's limits, a cap of 15 sets per
+	// friend, partner removals in reports ignored and none pushed, and a
+	// partner's first hold value learned through Change.
+	M7Wire bool
+
+	// ForwarderFirstPort overrides settings.forwarder_first_port for this
+	// run (bwfd --forwarder-port, BWF_FORWARDER_PORT); nil means the
+	// setting. It is never written to state.json; a port chosen with it
+	// is persisted with its pairing (contracts §23.6.3).
+	ForwarderFirstPort       *uint16
+	ForwarderFirstPortSource string // "flag" or "env"
+	// AlertOverrides are the alert thresholds bwfd's flags or variables
+	// set for this run (followups.go).
+	AlertOverrides AlertOverrides
 
 	// hooks are crash-injection points, set only by tests in this package.
 	hooks testHooks
@@ -187,6 +204,10 @@ type testHooks struct {
 	// upWindow, if set, replaces TunnelUpWindow, so that a test can see a
 	// tunnel go down in seconds.
 	upWindow time.Duration
+	// refuseRemovalPush makes this box answer every POST /v1/removal with
+	// 503, so that a test sees the notice arrive through the status
+	// report instead (contracts §23.2.5).
+	refuseRemovalPush bool
 }
 
 // upWindow is TunnelUpWindow, or a test's replacement.
@@ -228,6 +249,8 @@ type Daemon struct {
 	identityWarned  map[string]bool   // pairings whose identity conflict was logged in this run
 	restores        restoreState      // restore jobs (restore.go)
 	web             webState          // the web UI (web.go)
+	limits          setLimits         // the partners' status requests (followups.go)
+	removals        removalState      // the partners' removal notices (removal.go)
 	// upWindowNow, if positive, replaces the up window while the daemon
 	// runs; set only by tests in this package (see testHooks.upWindow).
 	upWindowNow atomic.Int64
@@ -297,6 +320,8 @@ func New(cfg Config) (*Daemon, error) {
 		holdKick:        make(chan struct{}, 1),
 		retiredKick:     make(chan struct{}, 1),
 		identityWarned:  make(map[string]bool),
+		limits:          newSetLimits(),
+		removals:        newRemovalState(),
 	}
 	if d.log == nil {
 		d.log = slog.New(slog.DiscardHandler)
@@ -321,6 +346,9 @@ func New(cfg Config) (*Daemon, error) {
 	}
 	if d.now == nil {
 		d.now = time.Now
+	}
+	if err := checkOverrides(cfg); err != nil {
+		return nil, err
 	}
 	if cfg.Rendezvous != "" {
 		if _, err := rendezvous.ParseAddress(cfg.Rendezvous); err != nil {
@@ -431,6 +459,8 @@ func (d *Daemon) Run(ctx context.Context) (err error) {
 			}
 			return d.hookConn(c, true), nil
 		},
+		// A box playing M7 asks as M7 did (contracts §23.14).
+		Legacy: d.cfg.M7Wire,
 	})
 	// From here on, everything started is stopped in reverse order.
 	defer tun.Close()
@@ -469,8 +499,12 @@ func (d *Daemon) Run(ctx context.Context) (err error) {
 			Identify: d.identifyPartner,
 			OnHello:  d.onHello,
 			Status:   d.controlStatus,
-			Hold:     d.controlHoldFunc(),
-			PutBack:  d.controlPutBackFunc(),
+			// A box playing M7 ignores max_repositories and has no
+			// POST /v1/removal (contracts §23.14).
+			LegacyStatus: d.cfg.M7Wire,
+			Removal:      d.controlRemovalFunc(),
+			Hold:         d.controlHoldFunc(),
+			PutBack:      d.controlPutBackFunc(),
 			// The lifecycle endpoints (contracts §22.7.4); nil plays an
 			// older box.
 			Unpair:           d.lifecycleFunc(d.controlUnpair),

@@ -99,6 +99,10 @@ type HoldReport struct {
 	WindowS          int64       `json:"window_s"`
 	MovedBytes       int64       `json:"moved_bytes"`
 	MovedSnapshots   int64       `json:"moved_snapshots"`
+	// The week window (contracts §23.3.4); WeekWindowS above 0 is the
+	// capability: absent (0) from an M7 or older storer.
+	WeekWindowS    int64 `json:"week_window_s,omitempty"`
+	WeekMovedBytes int64 `json:"week_moved_bytes,omitempty"`
 }
 
 // Frozen reports whether either freeze flag is set.
@@ -116,7 +120,8 @@ func (h HoldReport) check() string {
 			return "invalid pending hold setting in response"
 		}
 	}
-	if h.HeldBytes < 0 || h.HeldFiles < 0 || h.WindowS < 0 || h.MovedBytes < 0 || h.MovedSnapshots < 0 {
+	if h.HeldBytes < 0 || h.HeldFiles < 0 || h.WindowS < 0 || h.MovedBytes < 0 || h.MovedSnapshots < 0 ||
+		h.WeekWindowS < 0 || h.WeekMovedBytes < 0 {
 		return "negative hold counts in response"
 	}
 	return ""
@@ -205,7 +210,7 @@ func (s *server) putBack(w http.ResponseWriter, r *http.Request, pairingID strin
 			return
 		}
 	}
-	if len(req.Repositories) > MaxRepositories {
+	if len(req.Repositories) > MaxPutBackRepositories {
 		writeError(w, http.StatusBadRequest, "bad_request", "too many repositories")
 		return
 	}
@@ -258,7 +263,7 @@ func (c *Client) PutBack(ctx context.Context, partner netip.Addr, version int, r
 }
 
 // post sends a JSON POST to the partner's control API and decodes a 200
-// answer of at most maxStatusBody bytes into out.
+// answer of at most maxPostBody bytes into out.
 func (c *Client) post(ctx context.Context, op string, partner netip.Addr, version int, path string, in, out any) error {
 	if version < 1 {
 		version = 1
@@ -282,13 +287,13 @@ func (c *Client) post(ctx context.Context, op string, partner netip.Addr, versio
 		return fmt.Errorf("control %s to %s: %w", op, partner, err)
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxStatusBody+1))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxPostBody+1))
 	if err != nil {
 		return fmt.Errorf("control %s to %s: read response: %w", op, partner, err)
 	}
-	if len(body) > maxStatusBody {
+	if len(body) > maxPostBody {
 		return &ResponseError{Op: op, Partner: partner, Status: resp.StatusCode,
-			reason: fmt.Sprintf("response larger than %d bytes", maxStatusBody)}
+			reason: fmt.Sprintf("response larger than %d bytes", maxPostBody)}
 	}
 	if resp.StatusCode != http.StatusOK {
 		return responseError(op, partner, resp.StatusCode, body)

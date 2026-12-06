@@ -117,14 +117,19 @@ func TestCLIHold(t *testing.T) {
 	if code, _, errs := runCLI(t, env, "", "hold", "Bob", "set", "6"); code != 2 || !strings.Contains(errs, "7 to 365") {
 		t.Fatalf("hold set 6: %d %q", code, errs)
 	}
-	// approve asks on stderr and reads the answer from stdin.
-	code, _, errs = runCLI(t, env, "n\n", "hold", "Bob", "approve")
-	if code != 1 || !strings.Contains(errs, "Delete 3 held files") || !strings.Contains(errs, "not approved") {
-		t.Fatalf("approve, answered no: %d %q", code, errs)
+	// approve warns on stderr and reads the friend's typed name from
+	// stdin (contracts §23.2.8): a wrong name, and --yes alone, are not
+	// enough; --confirm-name is, trimmed and ignoring case.
+	code, _, errs = runCLI(t, env, "Alice\n", "hold", "Bob", "approve")
+	if code != 1 || !strings.Contains(errs, "This deletes 3 held files") || !strings.Contains(errs, "Type Bob's name to confirm:") || !strings.Contains(errs, "not confirmed") {
+		t.Fatalf("approve, wrong name: %d %q", code, errs)
 	}
-	code, out, _ = runCLI(t, env, "", "hold", "Bob", "approve", "--yes")
+	if code, _, errs := runCLI(t, env, "", "hold", "Bob", "approve", "--yes"); code != 1 || !strings.Contains(errs, "not confirmed") {
+		t.Fatalf("approve --yes without the name: %d %q", code, errs)
+	}
+	code, out, _ = runCLI(t, env, "", "hold", "Bob", "approve", "--confirm-name", " bob ")
 	if code != 0 || !strings.Contains(out, "Approved: 3") {
-		t.Fatalf("approve --yes: %d %q", code, out)
+		t.Fatalf("approve --confirm-name: %d %q", code, out)
 	}
 	// put-back here repeats until nothing is left.
 	code, out, errs = runCLI(t, env, "", "hold", "Bob", "put-back", "--set", strings.Repeat("b", 32))
@@ -159,6 +164,7 @@ func TestCLIHold(t *testing.T) {
 	want := []string{
 		"GET /v1/hold",
 		`PUT /v1/partners/Bob/hold {"days":7}`,
+		"GET /v1/partners/Bob",
 		"GET /v1/partners/Bob",
 		"GET /v1/partners/Bob",
 		`POST /v1/partners/Bob/hold/approve {"through":"2026-12-05T10:00:00Z"}`,
@@ -196,15 +202,15 @@ func TestCLIApproveBound(t *testing.T) {
 	socket, reqs := holdDaemon(t, view)
 	env := map[string]string{"BWF_SOCKET": socket}
 	code, _, errs := runCLI(t, env, "", "hold", "Bob", "approve", "--yes")
-	if code != 1 || !strings.Contains(errs, "burst alert is on") {
+	if code != 1 || !strings.Contains(errs, "burst alert is on") || !strings.Contains(errs, "not confirmed") {
 		t.Fatalf("approve --yes during a burst: %d %q", code, errs)
 	}
-	code, out, errs := runCLI(t, env, "y\n", "hold", "Bob", "approve")
+	code, out, errs := runCLI(t, env, "Bob\n", "hold", "Bob", "approve")
 	if code != 0 || !strings.Contains(out, "Approved") {
 		t.Fatalf("approve: %d %q %q", code, out, errs)
 	}
 	for _, want := range []string{"Warning: Bob's box deleted much", "bwf freeze Bob --here",
-		"Bob's shorter delete hold (14 days) take effect", "your shorter delete hold for Bob (7 days) take effect", "Delete 1 held files"} {
+		"Bob's shorter delete hold (14 days) take effect", "your shorter delete hold for Bob (7 days) take effect", "This deletes 1 held files"} {
 		if !strings.Contains(errs, want) {
 			t.Errorf("the prompt lacks %q: %q", want, errs)
 		}
@@ -213,6 +219,41 @@ func TestCLIApproveBound(t *testing.T) {
 		"GET /v1/partners/Bob",
 		"GET /v1/partners/Bob",
 		`POST /v1/partners/Bob/hold/approve {"through":"2026-12-05T11:30:00Z","confirm_burst":true}`,
+	}
+	if got := reqs(); !slices.Equal(got, want) {
+		t.Fatalf("requests:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// TestCLIApproveFrozen: while frozen, approve needs --override-freeze
+// (and names it), and then sends override_freeze with the typed name
+// checked first (contracts §23.2.2, §23.10).
+func TestCLIApproveFrozen(t *testing.T) {
+	asOf := time.Date(2026, 12, 5, 11, 30, 0, 0, time.UTC)
+	view := localapi.HoldView{
+		Here: localapi.HoldArea{Supported: true, Effective: localapi.HoldValue{Days: 30}, HeldFiles: 2, HeldBytes: 8192,
+			FrozenByOwner: true, FrozenByOwnerAt: asOf.Add(-time.Hour)},
+		AsOf: asOf,
+	}
+	socket, reqs := holdDaemon(t, view)
+	env := map[string]string{"BWF_SOCKET": socket}
+	code, _, errs := runCLI(t, env, "Bob\n", "hold", "Bob", "approve")
+	if code != 1 || !strings.Contains(errs, "bwf hold Bob approve --override-freeze") {
+		t.Fatalf("approve while frozen: %d %q", code, errs)
+	}
+	code, _, errs = runCLI(t, env, "Bobby\n", "hold", "Bob", "approve", "--override-freeze")
+	if code != 1 || !strings.Contains(errs, "Bob froze their data on this box") || !strings.Contains(errs, "not confirmed") {
+		t.Fatalf("override, wrong name: %d %q", code, errs)
+	}
+	code, out, errs := runCLI(t, env, "BOB\n", "hold", "Bob", "approve", "--override-freeze")
+	if code != 0 || !strings.Contains(out, "Approved") {
+		t.Fatalf("override: %d %q %q", code, out, errs)
+	}
+	want := []string{
+		"GET /v1/partners/Bob",
+		"GET /v1/partners/Bob",
+		"GET /v1/partners/Bob",
+		`POST /v1/partners/Bob/hold/approve {"through":"2026-12-05T11:30:00Z","override_freeze":true}`,
 	}
 	if got := reqs(); !slices.Equal(got, want) {
 		t.Fatalf("requests:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

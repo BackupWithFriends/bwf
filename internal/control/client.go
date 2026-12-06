@@ -27,6 +27,11 @@ type ClientConfig struct {
 	// func(ctx, ap) { return tnet.DialContextTCPAddrPort(ctx, ap) }.
 	// Required.
 	Dial func(ctx context.Context, addr netip.AddrPort) (net.Conn, error)
+	// Legacy makes the status call behave as an M7 client's (a test
+	// hook, daemon.Config.M7Wire, contracts §23.14): no max_repositories
+	// query, at most 64 KiB and 16 entries, removals and the week fields
+	// ignored.
+	Legacy bool
 }
 
 // Client calls a partner's control API through the tunnel.

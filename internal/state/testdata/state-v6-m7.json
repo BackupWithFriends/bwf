@@ -1,0 +1,241 @@
+{
+  "schema_version": 6,
+  "private_key": "cNrL+vZgTZNdq0TtNZvQYF/0tgK+AQz0xw1E7fCjfE4=",
+  "display_name": "Box A",
+  "settings": {
+    "rendezvous": "rv.backupwithfriends.com",
+    "udp_port": 41820,
+    "manual_endpoint": "",
+    "forwarder_bind": "127.0.0.1",
+    "alerts": {
+      "webhook_url": "https://hooks.example.invalid/bwf",
+      "smtp": {
+        "host": "smtp.example.invalid",
+        "port": 587,
+        "username": "bwf",
+        "password": "smtp-secret-0123",
+        "from": "box-a@example.invalid",
+        "to": "owner@example.invalid",
+        "insecure": false
+      },
+      "unreachable_after_s": 259200,
+      "snapshot_max_age_s": 604800,
+      "quota_percent": 90,
+      "hold_burst_percent": 20
+    },
+    "web": {
+      "listen": "",
+      "allowed_hosts": [],
+      "acme": {
+        "domain": "",
+        "email": "",
+        "challenge": "",
+        "directory_url": ""
+      }
+    },
+    "unpair_grace_days": 30
+  },
+  "pairings": [
+    {
+      "id": "3fcc844494bb076bc5d8c8862b23928d",
+      "kind": "pair",
+      "slot": "a",
+      "rendezvous": "http://127.0.0.1:47001",
+      "partner_public_key": "MgKGSXaR2njNFzAX9IzfDhcuu5nq6VkMzvaTY0mMoAk=",
+      "partner_display_name": "Box B",
+      "partner_software": "bwf/0.0.0-dev",
+      "alias": "",
+      "pair_secret": "WRoKNriq9cb5ADhVTUXIfu3jzoNF100pP9PeoAPVh64=",
+      "proto_version": 1,
+      "quota_offered_bytes": 2000000000,
+      "quota_received_bytes": 2000000000,
+      "forwarder_port": 8431,
+      "status": "active",
+      "created_at": "2026-12-06T14:50:08.552096914Z",
+      "first_connected_at": "2026-12-06T14:50:09.555884209Z",
+      "partner_blob_counter": 1796568608552,
+      "our_blob_counter": 1796568629714,
+      "setup": null,
+      "health": {
+        "last_seen_at": "2026-12-06T14:50:09.556092596Z",
+        "initialized_seen": [],
+        "active_alerts": [
+          {
+            "condition": "hold_shortening",
+            "repository": "",
+            "since": "2026-12-06T14:50:16.623880244Z",
+            "message": "Box B's box asks to shorten the delete hold for its data here from 30 days to 14 days; this takes effect on 2027-01-05."
+          }
+        ]
+      },
+      "hold": {
+        "mine": {
+          "value": {
+            "days": 60
+          },
+          "since": "2026-12-06T14:50:16.626294575Z",
+          "pending": null
+        },
+        "theirs": {
+          "known": true,
+          "value": {
+            "days": 30
+          },
+          "since": "2026-12-06T14:50:08.552096954Z",
+          "pending": {
+            "value": {
+              "days": 14
+            },
+            "recorded_at": "2026-12-06T14:50:16.623513216Z",
+            "effective_at": "2027-01-05T14:50:16.623513216Z"
+          }
+        },
+        "freeze_there_at": "2026-12-06T14:50:21.631139204Z"
+      },
+      "unpair": null,
+      "partner_identity": null,
+      "identity_push": "registered",
+      "replace_candidate": null
+    },
+    {
+      "id": "2e990dd38c0a21c0e7ee577801a04868",
+      "kind": "pair",
+      "slot": "a",
+      "rendezvous": "http://127.0.0.1:47001",
+      "partner_public_key": "fscAgctx1fMIU5b5o/vdErWtJeNQJ35khbgkl31yt0w=",
+      "partner_display_name": "Box C",
+      "partner_software": "bwf/0.0.0-dev",
+      "alias": "",
+      "pair_secret": "P8loOMmrpUmFLHO9Oh33Z8+Qur8pT26VWJFOrFPWjjI=",
+      "proto_version": 1,
+      "quota_offered_bytes": 2000000000,
+      "quota_received_bytes": 2000000000,
+      "forwarder_port": 8432,
+      "status": "unpaired",
+      "created_at": "2026-12-06T14:50:10.565145283Z",
+      "first_connected_at": "2026-12-06T14:50:11.819823398Z",
+      "partner_blob_counter": 1796568610565,
+      "our_blob_counter": 1796568629714,
+      "setup": null,
+      "health": {
+        "last_seen_at": "2026-12-06T14:50:11.820044368Z",
+        "initialized_seen": [],
+        "active_alerts": [
+          {
+            "condition": "unpaired",
+            "repository": "",
+            "since": "2026-12-06T14:50:21.708050159Z",
+            "message": "You ended the pairing with Box C on 2026-12-06 08:50. Box C's data on this box will be deleted on 2027-01-05 08:50."
+          }
+        ]
+      },
+      "hold": {
+        "mine": {
+          "value": {
+            "days": 30
+          },
+          "since": "2026-12-06T14:50:10.565145333Z",
+          "pending": null
+        },
+        "theirs": {
+          "known": true,
+          "value": {
+            "days": 30
+          },
+          "since": "2026-12-06T14:50:10.565145333Z",
+          "pending": null
+        }
+      },
+      "unpair": {
+        "at": "2026-12-06T14:50:21.708050159Z",
+        "by": "me",
+        "reason": "unpaired",
+        "grace_days": 30,
+        "dropped_sets": [],
+        "notified_at": "2026-12-06T14:50:21.710011489Z",
+        "notify": "",
+        "cancel_error": ""
+      },
+      "partner_identity": null,
+      "identity_push": "registered",
+      "replace_candidate": null
+    }
+  ],
+  "pending_invites": [],
+  "alert_outbox": [
+    {
+      "id": "44d5107f480e4ca869831486e0a54c6a",
+      "partner_id": "2e990dd38c0a21c0e7ee577801a04868",
+      "partner": "Box C",
+      "condition": "unpaired",
+      "repository": "",
+      "state": "started",
+      "since": "2026-12-06T14:50:21.708050159Z",
+      "time": "2026-12-06T14:50:21.708050159Z",
+      "message": "You ended the pairing with Box C on 2026-12-06 08:50. Box C's data on this box will be deleted on 2027-01-05 08:50.",
+      "pending": [
+        "webhook",
+        "email"
+      ]
+    }
+  ],
+  "recovery": {
+    "household_key": "0g9NJNiDLfmXiNNlkW1jctMz17mtRRvVGkm4rPL90Vs=",
+    "created_at": "2026-12-06T14:50:12.576204841Z",
+    "sheet_shown_at": "2026-12-06T14:50:12.576759265Z"
+  },
+  "sets": [
+    {
+      "id": "f98c9abf6915acb9b6dfb5252c7d0857",
+      "label": "docs",
+      "sources": [
+        "/tmp/bwf-fixture/src"
+      ],
+      "excludes": [],
+      "destinations": [
+        {
+          "pairing_id": "3fcc844494bb076bc5d8c8862b23928d",
+          "added_at": "2026-12-06T14:50:12.580550364Z"
+        }
+      ],
+      "all_friends": false,
+      "schedule": {
+        "interval_s": 86400,
+        "at": "01:42",
+        "jitter_s": 1800
+      },
+      "retention": {
+        "keep_daily": 7,
+        "keep_weekly": 4,
+        "keep_monthly": 12,
+        "keep_yearly": 3
+      },
+      "created_at": "2026-12-06T14:50:12.580550364Z",
+      "paused": false,
+      "run": {
+        "last_run_at": "2026-12-06T14:50:12.588312355Z",
+        "last_success_at": "2026-12-06T14:50:16.289178928Z",
+        "snapshots": 1,
+        "size_bytes": 1003581,
+        "mirrors": [
+          {
+            "pairing_id": "3fcc844494bb076bc5d8c8862b23928d",
+            "last_mirrored_at": "2026-12-06T14:50:16.313540134Z",
+            "newest_snapshot_mirrored_at": "2026-12-06T14:50:16.28583939Z",
+            "newest_snapshot_mirrored": "49c3ffd2cfd2c37fb646d402d3f16df3fc56c81f6e730d5660a6a0b3ce6a015c"
+          }
+        ],
+        "active_alerts": []
+      },
+      "fetch_needed": false,
+      "fetched_from": "",
+      "merge_pending": []
+    }
+  ],
+  "web_admin": {
+    "password_hash": "$argon2id$v=19$m=65536,t=3,p=4$7BPuqnVdlYk6189Mr29sZA$RSQqCJawJ74CoNuq2tlqyo2g+rsI92FrOaW8CTGqGho",
+    "password_set_at": "2026-12-06T14:50:21.699070433Z"
+  },
+  "set_purges": [],
+  "retired_blobs": []
+}

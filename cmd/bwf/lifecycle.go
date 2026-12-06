@@ -72,10 +72,15 @@ func lifecycleLine(p localapi.Partner) string {
 // ---- unpair
 
 // unpair is "bwf unpair FRIEND [--undo|--delete-now|--forget] [--yes]".
+// --delete-now on an active pairing ends it and deletes at once
+// (contracts §23.2.4); it always needs the friend's typed name.
 func (c *cli) unpair(g globals, args []string) error {
 	fs := c.newFlagSet("unpair", &g)
 	undo := fs.Bool("undo", false, "resume a pairing you ended")
-	deleteNow := fs.Bool("delete-now", false, "delete the friend's data on this box now")
+	deleteNow := fs.Bool("delete-now", false, "delete the friend's data on this box now (an active pairing ends first)")
+	overrideFreeze := fs.Bool("override-freeze", false, "with --delete-now: delete although the data is frozen")
+	var confirmName *string
+	fs.Func("confirm-name", "with --delete-now: the friend's name, instead of typing it", func(v string) error { confirmName = &v; return nil })
 	forget := fs.Bool("forget", false, "remove an ended pairing after its data was deleted")
 	yes := fs.Bool("yes", false, "do not ask")
 	asJSON := fs.Bool("json", false, "print JSON")
@@ -84,7 +89,7 @@ func (c *cli) unpair(g globals, args []string) error {
 		return err
 	}
 	if len(pos) != 1 {
-		return usagef("usage: bwf unpair FRIEND [--undo|--delete-now|--forget] [--yes]")
+		return usagef("usage: bwf unpair FRIEND [--undo|--delete-now [--override-freeze] [--confirm-name NAME]|--forget] [--yes]")
 	}
 	n := 0
 	for _, b := range []bool{*undo, *deleteNow, *forget} {
@@ -118,34 +123,52 @@ func (c *cli) unpair(g globals, args []string) error {
 		fmt.Fprintf(c.out, "Asked %s's box to resume the pairing; bwf tells you when it answers (bwf partner %s).\n", p.Name, p.Name)
 		return nil
 	case *forget:
+		if pendingRemoval(p) && !*yes {
+			fmt.Fprintf(c.errw, "%s has not been told yet that you removed their data; after this, bwf stops trying.\n", p.Name)
+			if !c.askYes(in, fmt.Sprintf("Remove the pairing with %s anyway?", p.Name)) {
+				return errors.New("not removed")
+			}
+		}
 		if err := c.api.Forget(cx, p.ID); err != nil {
 			return err
 		}
 		fmt.Fprintf(c.out, "The pairing with %s is removed.\n", p.Name)
 		return nil
 	case *deleteNow:
-		req := localapi.DeleteNowRequest{Through: &p.Hold.AsOf}
-		if !*yes {
-			if p.Hold.BurstHere {
-				fmt.Fprintf(c.errw, "Warning: %s's box deleted much of its data on this box recently (the burst alert is on).\n", p.Name)
-				req.ConfirmBurst = true // shown above
-			}
-			if !c.askYes(in, fmt.Sprintf("Delete %s of %s's data on this box now? This cannot be undone.",
-				localapi.FormatQuota(p.StorageUsedBytes), p.Name)) {
-				return errors.New("nothing deleted")
-			}
-		} else if p.Hold.BurstHere {
-			return fmt.Errorf("%s's box deleted much of its data on this box recently (the burst alert is on); run without --yes to see it and confirm", p.Name)
+		if p.Hold.Here.Frozen() && !*overrideFreeze {
+			return needOverride(p, "bwf unpair "+p.Name+" --delete-now")
 		}
+		var sets []localapi.Set
+		if p.Unpair == nil {
+			list, err := c.api.Sets(cx)
+			if err != nil {
+				return err
+			}
+			sets = list.Sets
+		}
+		if p.Unpair == nil {
+			fmt.Fprintf(c.errw, "Ending the pairing with %s and deleting %s's data on this box:\n", p.Name, p.Name)
+		}
+		for _, l := range areaWarnings(p, sets) {
+			fmt.Fprintln(c.errw, l)
+		}
+		if err := c.confirmName(in, p, confirmName); err != nil {
+			return err
+		}
+		req := localapi.DeleteNowRequest{Through: &p.Hold.AsOf, OverrideFreeze: *overrideFreeze, ConfirmBurst: p.Hold.BurstHere}
 		res, err := c.api.DeleteNow(cx, p.ID, req)
 		if err != nil {
 			return err
 		}
+		if res.Partner.ID == "" { // 204: a pairing that never connected is removed at once
+			fmt.Fprintf(c.out, "The pairing with %s never connected and stored nothing; it is removed.\n", p.Name)
+			return nil
+		}
 		if *asJSON {
 			return printJSON(c.out, res)
 		}
-		fmt.Fprintf(c.out, "Deleted %s of %s's data on this box. Remove the pairing with: bwf unpair %s --forget\n",
-			localapi.FormatQuota(uint64(res.DeletedBytes)), p.Name, p.Name)
+		fmt.Fprintf(c.out, "Deleted %s of %s's data on this box; %s's box is being told. Remove the pairing with: bwf unpair %s --forget\n",
+			localapi.FormatQuota(uint64(res.DeletedBytes)), p.Name, p.Name, p.Name)
 		return nil
 	}
 	// The unpair itself: say what happens, then ask.

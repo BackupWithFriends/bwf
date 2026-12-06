@@ -112,7 +112,7 @@ func TestHoldStatusValidation(t *testing.T) {
 		h := *good.Hold
 		sr.Hold = &h
 		mod(&sr)
-		srv := newTestServer(t, ServerConfig{Status: func(string) (StatusResponse, error) { return sr, nil }})
+		srv := newTestServer(t, ServerConfig{Status: func(string, int) (StatusResponse, error) { return sr, nil }})
 		got, err := clientFor(t, srv, nil).Status(context.Background(), partnerAddr, 1)
 		if name == "good" {
 			if err != nil || got.Hold == nil || len(got.Repositories[0].Scrub.CorruptObjects) != 1 {

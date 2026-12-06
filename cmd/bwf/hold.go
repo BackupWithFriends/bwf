@@ -5,10 +5,10 @@ package main
 
 import (
 	"bufio"
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/bwf/bwf/internal/localapi"
 )
@@ -98,6 +98,22 @@ func heldText(a localapi.HoldArea) string {
 	return s
 }
 
+// windowText shows a window in seconds: "7 days", "24 hours".
+func windowText(s int64) string {
+	d := time.Duration(s) * time.Second
+	switch {
+	case d%(24*time.Hour) == 0:
+		n := int64(d / (24 * time.Hour))
+		if n == 1 {
+			return "1 day"
+		}
+		return fmt.Sprintf("%d days", n)
+	case d%time.Hour == 0:
+		return fmt.Sprintf("%d hours", int64(d/time.Hour))
+	}
+	return d.String()
+}
+
 // printHold prints one friend's "Delete protection" block.
 func (c *cli) printHold(name string, h localapi.HoldView, indent string) {
 	w := func(label, format string, args ...any) {
@@ -107,6 +123,9 @@ func (c *cli) printHold(name string, h localapi.HoldView, indent string) {
 	w(name+"'s setting", "%s", settingText(h.Theirs))
 	w("their data here", "held %s (applies %s)", heldText(h.Here), holdText(h.Here.Effective))
 	w("  frozen", "%s", frozenText(h.Here, name, "you"))
+	if h.Here.WeekWindowS > 0 {
+		w("  week", "%s deleted within %s", localapi.FormatQuota(uint64(h.Here.WeekMovedBytes)), windowText(h.Here.WeekWindowS))
+	}
 	if h.Here.WaitingApproval {
 		w("  waiting", "for your approval: bwf hold %s approve", name)
 	}
@@ -115,6 +134,9 @@ func (c *cli) printHold(name string, h localapi.HoldView, indent string) {
 	} else {
 		w("your data there", "held %s (applies %s)", heldText(h.There), holdText(h.There.Effective))
 		w("  frozen", "%s", frozenText(h.There, "you", name))
+		if h.There.WeekWindowS > 0 {
+			w("  week", "%s deleted within %s", localapi.FormatQuota(uint64(h.There.WeekMovedBytes)), windowText(h.There.WeekWindowS))
+		}
 		if p := h.There.OwnerSetting.Pending; p != nil {
 			w("  pending there", "%s", settingText(h.There.OwnerSetting))
 		}
@@ -131,7 +153,12 @@ func (c *cli) printHold(name string, h localapi.HoldView, indent string) {
 func (c *cli) hold(g globals, args []string) error {
 	fs := c.newFlagSet("hold", &g)
 	asJSON := fs.Bool("json", false, "print JSON")
-	yes := fs.Bool("yes", false, "approve without asking")
+	// --yes is still accepted; it replaces no confirmation any more: the
+	// typed name is always needed (contracts §23.2.8).
+	_ = fs.Bool("yes", false, "accepted for scripts; the friend's name is still needed (--confirm-name)")
+	overrideFreeze := fs.Bool("override-freeze", false, "approve: delete the held files although the data is frozen")
+	var confirmName *string
+	fs.Func("confirm-name", "approve: the friend's name, instead of typing it", func(v string) error { confirmName = &v; return nil })
 	there := fs.Bool("there", false, "put back on the friend's box")
 	var sets stringList
 	fs.Var(&sets, "set", "a backup set id to put back (repeatable)")
@@ -206,37 +233,29 @@ func (c *cli) hold(g globals, args []string) error {
 		return nil
 	case "approve":
 		if len(pos) != 2 {
-			return usagef("usage: bwf hold FRIEND approve [--yes]")
+			return usagef("usage: bwf hold FRIEND approve [--override-freeze] [--confirm-name NAME]")
 		}
 		p, err := c.api.Partner(cx, ref)
 		if err != nil {
 			return err
 		}
-		if p.Hold.Here.Frozen() {
-			return fmt.Errorf("%s's data on this box is frozen (%s); unfreeze it first", p.Name, frozenText(p.Hold.Here, p.Name, "you"))
+		if p.Hold.Here.Frozen() && !*overrideFreeze {
+			return needOverride(p, "bwf hold "+p.Name+" approve")
 		}
 		// The approval covers what this prompt shows: the files held at
 		// AsOf (later deletes stay held), and the pending shortenings
 		// recorded by then (contracts §21.5.2).
-		req := localapi.HoldApprove{Through: p.Hold.AsOf}
-		if !*yes {
-			if p.Hold.BurstHere {
-				fmt.Fprintf(c.errw, "Warning: %s's box deleted much of its data on this box recently (the burst alert is on).\n"+
-					"If %s did not mean this, do not approve: freeze it instead with bwf freeze %s --here.\n", p.Name, p.Name, p.Name)
-			}
-			for _, l := range approvalPromotes(p.Hold, p.Name) {
-				fmt.Fprintln(c.errw, l)
-			}
-			fmt.Fprintf(c.errw, "Delete %d held files (%s) of %s now? [y/N] ", p.Hold.Here.HeldFiles,
-				localapi.FormatQuota(uint64(p.Hold.Here.HeldBytes)), p.Name)
-			line, _ := bufio.NewReader(c.stdin).ReadString('\n')
-			if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
-				return errors.New("not approved")
-			}
-			req.ConfirmBurst = p.Hold.BurstHere // it was shown above
-		} else if p.Hold.BurstHere {
-			return fmt.Errorf("%s's box deleted much of its data on this box recently (the burst alert is on); run bwf hold %s approve without --yes to see it and confirm", p.Name, ref)
+		req := localapi.HoldApprove{Through: p.Hold.AsOf, OverrideFreeze: *overrideFreeze}
+		for _, l := range heldWarnings(p) {
+			fmt.Fprintln(c.errw, l)
 		}
+		for _, l := range approvalPromotes(p.Hold, p.Name) {
+			fmt.Fprintln(c.errw, l)
+		}
+		if err := c.confirmName(bufio.NewReader(c.stdin), p, confirmName); err != nil {
+			return err
+		}
+		req.ConfirmBurst = p.Hold.BurstHere // it was shown above
 		res, err := c.api.ApproveHold(cx, ref, req)
 		if err != nil {
 			return err

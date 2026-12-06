@@ -88,6 +88,9 @@ type diskSettings struct {
 	Web            diskWebSettings   `json:"web"`    // schema v4
 	// UnpairGraceDays: schema v6; absent (0) in a file means the default.
 	UnpairGraceDays int `json:"unpair_grace_days"`
+	// Schema v7 (contracts §23.8.1).
+	MaxSetsPerFriend   int    `json:"max_sets_per_friend"`
+	ForwarderFirstPort uint16 `json:"forwarder_first_port"`
 }
 
 // diskAlertSettings: thresholds are whole seconds (contracts §18.7).
@@ -98,6 +101,11 @@ type diskAlertSettings struct {
 	SnapshotMaxAgeS   int64            `json:"snapshot_max_age_s"`
 	QuotaPercent      int              `json:"quota_percent"`
 	HoldBurstPercent  int              `json:"hold_burst_percent"` // schema v5
+	// Schema v7 (contracts §23.3.1, §23.6.2).
+	HoldBurstBytes       int64 `json:"hold_burst_bytes"`
+	HoldBurstSnapshots   int64 `json:"hold_burst_snapshots"`
+	HoldBurstWeekPercent int   `json:"hold_burst_week_percent"`
+	GraceEndingLeadDays  int   `json:"grace_ending_lead_days"`
 }
 
 type diskSMTPSettings struct {
@@ -167,6 +175,11 @@ type diskPairing struct {
 	PartnerReplacedAt string         `json:"partner_replaced_at,omitempty"`
 	BlockedAt         string         `json:"blocked_at,omitempty"`
 	HoldAdoptedAt     string         `json:"hold_adopted_at,omitempty"`
+	// Schema v7 (contracts §23.8.1).
+	PartnerMaxSets int                 `json:"partner_max_sets"`
+	RemovalSeq     int64               `json:"removal_seq"`
+	Removals       []diskRemoval       `json:"removals"`
+	PartnerRemoval *diskPartnerRemoval `json:"partner_removal"`
 }
 
 type diskSetup struct {
@@ -243,6 +256,10 @@ func encode(s *State, schema int) ([]byte, error) {
 			PartnerReplacedAt:  formatOptTime(p.PartnerReplacedAt),
 			BlockedAt:          formatOptTime(p.BlockedAt),
 			HoldAdoptedAt:      formatOptTime(p.HoldAdoptedAt),
+			PartnerMaxSets:     p.PartnerMaxSets,
+			RemovalSeq:         p.RemovalSeq,
+			Removals:           encodeRemovals(p.Removals),
+			PartnerRemoval:     encodePartnerRemoval(p.PartnerRemoval),
 		}
 		if !p.FirstConnectedAt.IsZero() {
 			dp.FirstConnectedAt = formatTime(p.FirstConnectedAt)
@@ -356,6 +373,13 @@ func decode(data []byte) (*State, error) {
 			return nil, fmt.Errorf("state.json is damaged: pairing %d replace_candidate: %w", i, err)
 		}
 		p.IdentityPush = dp.IdentityPush
+		p.PartnerMaxSets, p.RemovalSeq = dp.PartnerMaxSets, dp.RemovalSeq
+		if p.Removals, err = decodeRemovals(dp.Removals); err != nil {
+			return nil, fmt.Errorf("state.json is damaged: pairing %d: %w", i, err)
+		}
+		if p.PartnerRemoval, err = decodePartnerRemoval(dp.PartnerRemoval); err != nil {
+			return nil, fmt.Errorf("state.json is damaged: pairing %d partner_removal: %w", i, err)
+		}
 		for _, f := range []struct {
 			name string
 			in   string
@@ -581,13 +605,19 @@ func encodeSettings(s Settings) diskSettings {
 				Password: a.SMTP.Password.Reveal(),
 				From:     a.SMTP.From, To: a.SMTP.To, Insecure: a.SMTP.Insecure,
 			},
-			UnreachableAfterS: int64(a.UnreachableAfter / time.Second),
-			SnapshotMaxAgeS:   int64(a.SnapshotMaxAge / time.Second),
-			QuotaPercent:      a.QuotaPercent,
-			HoldBurstPercent:  a.HoldBurstPercent,
+			UnreachableAfterS:    int64(a.UnreachableAfter / time.Second),
+			SnapshotMaxAgeS:      int64(a.SnapshotMaxAge / time.Second),
+			QuotaPercent:         a.QuotaPercent,
+			HoldBurstPercent:     a.HoldBurstPercent,
+			HoldBurstBytes:       a.HoldBurstBytes,
+			HoldBurstSnapshots:   a.HoldBurstSnapshots,
+			HoldBurstWeekPercent: a.HoldBurstWeekPercent,
+			GraceEndingLeadDays:  a.GraceEndingLeadDays,
 		},
-		Web:             encodeWebSettings(s.Web),
-		UnpairGraceDays: s.UnpairGraceDays,
+		Web:                encodeWebSettings(s.Web),
+		UnpairGraceDays:    s.UnpairGraceDays,
+		MaxSetsPerFriend:   s.MaxSetsPerFriend,
+		ForwarderFirstPort: s.ForwarderFirstPort,
 	}
 }
 
@@ -603,13 +633,19 @@ func decodeSettings(d diskSettings) Settings {
 				Password: SecretString(a.SMTP.Password),
 				From:     a.SMTP.From, To: a.SMTP.To, Insecure: a.SMTP.Insecure,
 			},
-			UnreachableAfter: time.Duration(a.UnreachableAfterS) * time.Second,
-			SnapshotMaxAge:   time.Duration(a.SnapshotMaxAgeS) * time.Second,
-			QuotaPercent:     a.QuotaPercent,
-			HoldBurstPercent: a.HoldBurstPercent,
+			UnreachableAfter:     time.Duration(a.UnreachableAfterS) * time.Second,
+			SnapshotMaxAge:       time.Duration(a.SnapshotMaxAgeS) * time.Second,
+			QuotaPercent:         a.QuotaPercent,
+			HoldBurstPercent:     a.HoldBurstPercent,
+			HoldBurstBytes:       a.HoldBurstBytes,
+			HoldBurstSnapshots:   a.HoldBurstSnapshots,
+			HoldBurstWeekPercent: a.HoldBurstWeekPercent,
+			GraceEndingLeadDays:  a.GraceEndingLeadDays,
 		},
-		Web:             decodeWebSettings(d.Web),
-		UnpairGraceDays: d.UnpairGraceDays,
+		Web:                decodeWebSettings(d.Web),
+		UnpairGraceDays:    d.UnpairGraceDays,
+		MaxSetsPerFriend:   d.MaxSetsPerFriend,
+		ForwarderFirstPort: d.ForwarderFirstPort,
 	}
 }
 

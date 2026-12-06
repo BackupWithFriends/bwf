@@ -34,7 +34,6 @@ const (
 
 // Lifecycle constants, in hold days (Timing.HoldDay; contracts §22.2).
 const (
-	graceLeadDays       = 7  // grace_ending_* alerts start this long before the deletion
 	lingerDays          = 30 // a deleted pairing's record is removed at the latest this long after
 	replacedRecentlyDay = 30 // the replaced_recently warning lasts this long
 )
@@ -89,12 +88,19 @@ func (d *Daemon) grace(p state.Pairing, t time.Time) graceState {
 	}
 	h := promoted(p, t)
 	g := graceState{frozen: h.FrozenHere(), deleted: !u.DeletedAt.IsZero()}
-	if g.deleted || g.frozen {
+	if g.deleted {
 		return g
 	}
-	if !u.ApprovedAt.IsZero() {
-		g.due = true // the storer's owner chose "delete now"
+	// The storer's owner chose "delete now": due unless frozen, and also
+	// while frozen when the approval overrode the freeze (contracts
+	// §23.2.3). Checked before the freeze, so that the deletion's own
+	// re-check and the start-up reconciliation see an override as due.
+	if !u.ApprovedAt.IsZero() && (u.OverrideFreeze || !g.frozen) {
+		g.due = true
 		return g
+	}
+	if g.frozen {
+		return g // also an approval without the override: it waits
 	}
 	eff := h.Effective(t)
 	if eff.UntilApproved {
@@ -157,8 +163,10 @@ func (d *Daemon) afterCancelledInvites(invs []state.PendingInvite) {
 
 // storagePolicy is the storage policy of pairing p's area at t: read-only
 // while unpaired (contracts §22.3.4).
-func (d *Daemon) storagePolicy(p state.Pairing, t time.Time) storage.Policy {
+func (d *Daemon) storagePolicy(st *state.State, p state.Pairing, t time.Time) storage.Policy {
 	pol := storage.Policy{QuotaBytes: p.QuotaOfferedBytes, RefuseDeletes: d.cfg.HoldUnsupported}
+	// L, the sets the area may create (contracts §23.5.2).
+	pol.MaxSets, _ = d.setLimit(st, p.ID)
 	if p.Unpair != nil {
 		pol.ReadOnly = true
 		pol.ReadOnlyUntil = d.grace(p, t).deleteAt
@@ -171,12 +179,13 @@ func (d *Daemon) applyPolicy(id string) {
 	if d.storage == nil {
 		return
 	}
-	p, ok := d.store.Get().Pairing(id)
+	st := d.store.Get()
+	p, ok := st.Pairing(id)
 	r := d.storage.Repo(id)
 	if !ok || r == nil {
 		return
 	}
-	r.SetPolicy(d.storagePolicy(*p, d.now()))
+	r.SetPolicy(d.storagePolicy(st, *p, d.now()))
 }
 
 // ---- Alert edges written inside a lifecycle write
@@ -256,6 +265,9 @@ type unpairChange struct {
 	noOffsite     []string              // labels of sets left without a friend
 	cancelledInvs []state.PendingInvite // replace invites cancelled (local unpair only)
 	edges         []lcEdge
+	// deleting: the unpair is the first step of an end and delete
+	// (contracts §23.2.4); its "kept for N days" event is not given.
+	deleting bool
 }
 
 // unpairedMessage is the unpaired alert's text.
@@ -266,6 +278,10 @@ func (d *Daemon) unpairedMessage(p state.Pairing, now time.Time) string {
 	switch {
 	case g.deleted:
 		here = "was deleted"
+	case !p.Unpair.ApprovedAt.IsZero() && (p.Unpair.OverrideFreeze || !g.frozen):
+		// "Delete now", or end and delete (contracts §23.2.4); an
+		// approval frozen afterwards without the override waits.
+		here = "is being deleted now"
 	case !g.deleteAt.IsZero():
 		here = "will be deleted on " + fmtDate(g.deleteAt)
 	case g.frozen:
@@ -289,6 +305,13 @@ func (d *Daemon) unpairedMessage(p state.Pairing, now time.Time) string {
 // local is true for an unpair made on this box (only that cancels a
 // replace in progress, step 4).
 func (d *Daemon) markUnpaired(s *state.State, p *state.Pairing, by, reason string, now time.Time, local bool) (unpairChange, error) {
+	return d.markUnpairedAs(s, p, by, reason, now, local, false)
+}
+
+// markUnpairedAs is markUnpaired; approved records the owner's "delete
+// now" in the same write (end and delete, contracts §23.2.4), so that the
+// unpaired alert says the data is being deleted, not when it will be.
+func (d *Daemon) markUnpairedAs(s *state.State, p *state.Pairing, by, reason string, now time.Time, local, approved bool) (unpairChange, error) {
 	var ch unpairChange
 	// The clock floor (contracts §22.3.5): never before this box made the
 	// pairing or last heard from the partner, so that a clock that is
@@ -301,6 +324,9 @@ func (d *Daemon) markUnpaired(s *state.State, p *state.Pairing, by, reason strin
 	}
 	p.Status = state.StatusUnpaired
 	p.Unpair = &state.Unpair{At: at.UTC(), By: by, Reason: reason, GraceDays: s.Settings.GraceDays()}
+	if approved {
+		p.Unpair.ApprovedAt = now.UTC()
+	}
 	// 2. Sets drop the friend; all_friends sets need no change.
 	for i := range s.Sets {
 		b := &s.Sets[i]
@@ -355,6 +381,9 @@ func (d *Daemon) afterUnpair(p state.Pairing, ch unpairChange) {
 	d.applyPolicy(p.ID)
 	name := p.PartnerDisplayName
 	switch {
+	case ch.deleting:
+		// End and delete (contracts §23.2.4): the deletion's own event
+		// follows; nothing is kept.
 	case p.Unpair.By == state.UnpairByMe:
 		d.event(evUnpair, p.ID, name, "You ended the pairing with %s. Its data here is read-only and kept for at least %d days.", name, p.Unpair.GraceDays)
 	case p.Unpair.Reason == state.ReasonReplaced:
@@ -559,7 +588,9 @@ func (d *Daemon) resumePairing(s *state.State, p *state.Pairing, now time.Time, 
 		if b.AllFriends || slices.ContainsFunc(b.Destinations, func(x state.SetDestination) bool { return x.PairingID == p.ID }) {
 			continue
 		}
-		if len(s.SetsFor(p.ID)) >= state.MaxSetsPerPartner {
+		// The friend's limit as last persisted: no report is read inside
+		// a state write (contracts §23.5.4).
+		if len(s.SetsFor(p.ID)) >= friendLimit(*p, 0) {
 			refused = append(refused, b.Label)
 			continue
 		}
@@ -635,6 +666,7 @@ func (d *Daemon) resume(id string, byUs bool) ([]string, error) {
 // removal of finished records, the read-only policy's date, and the
 // expiry of replace candidates.
 func (d *Daemon) lifecyclePass(ctx context.Context, now time.Time) {
+	d.expireRemovals(now)
 	for _, p := range d.store.Get().Pairings {
 		if ctx.Err() != nil {
 			return
@@ -660,7 +692,10 @@ func (d *Daemon) lifecyclePass(ctx context.Context, now time.Time) {
 		if err := d.finishDeletion(p.ID); err != nil {
 			d.log.Warn("could not delete an ended pairing's data", "partner", p.PartnerDisplayName, "err", err)
 		}
-		if !u.PartnerDeletedAt.IsZero() || !now.Before(u.DeletedAt.Add(lingerDays*d.timing.HoldDay)) {
+		// The partner said its data is gone; but a removal record not yet
+		// delivered keeps the pairing (and its push) until the linger
+		// ends (contracts §23.2.5).
+		if (!u.PartnerDeletedAt.IsZero() && !p.UndeliveredRemoval()) || !now.Before(u.DeletedAt.Add(lingerDays*d.timing.HoldDay)) {
 			if err := d.removeEnded(p.ID); err != nil {
 				d.log.Warn("could not remove an ended pairing", "partner", p.PartnerDisplayName, "err", err)
 			}
@@ -682,11 +717,12 @@ func (d *Daemon) deleteArea(id string) (int64, error) {
 		return 0, nil
 	}
 	name := p.PartnerDisplayName
-	var size int64
+	var size, files, held int64
 	if d.storage != nil {
 		if r := d.storage.Repo(id); r != nil {
 			// UsedBytes counts held files already (storage.AreaStatus).
-			size = int64(r.Status().UsedBytes)
+			as := r.Status()
+			size, files, held = int64(as.UsedBytes), as.Files, as.HeldFiles
 		}
 	}
 	if size == 0 {
@@ -699,14 +735,28 @@ func (d *Daemon) deleteArea(id string) (int64, error) {
 		cancelled []state.PendingInvite
 		undone    bool
 		at        time.Time
+		record    *state.Removal
+		endedNow  bool // ended and approved in one write (end and delete)
 	)
 	err := d.store.Update(func(s *state.State) error {
+		record = nil
 		q, ok := s.Pairing(id)
 		if !ok || q.Unpair == nil || !q.Unpair.DeletedAt.IsZero() {
 			return errNoChange
 		}
 		if !d.grace(*q, now).due {
 			return errNotDue
+		}
+		// The storer's owner chose this deletion ("delete now", or end
+		// and delete): a removal record tells the friend (contracts
+		// §23.2.3), with what the deletion goes past at this moment. A
+		// deletion at the end of the grace period writes none.
+		if !q.Unpair.ApprovedAt.IsZero() {
+			r := state.Removal{At: now.UTC(), Kind: state.RemovalArea, Files: files, Bytes: size,
+				Overrode: overrodeOf(*q, now, held > 0, true), PairingEnded: true}
+			record = &r
+			endedNow = !q.Unpair.At.Before(q.Unpair.ApprovedAt)
+			d.addRemoval(q, r)
 		}
 		// The grace end itself is deferred while a replace invite is
 		// pending; "delete now" (approved) cancels it.
@@ -739,8 +789,20 @@ func (d *Daemon) deleteArea(id string) (int64, error) {
 		d.log.Warn("could not remove a deleted partner area yet; will retry", "partner", name, "err", err)
 	}
 	d.reportEdges(edges)
-	days := int(now.Sub(at) / d.timing.HoldDay)
-	d.event(evUnpair, id, name, "Deleted %s's data on this box (%s): the pairing ended %d days ago.", name, localapi.FormatQuota(uint64(size)), days)
+	if record != nil {
+		if endedNow {
+			// End and delete (contracts §23.2.4).
+			d.event(evUnpair, id, name, "You ended the pairing with %s and deleted %s's data on this box (%s)%s. %s's box is being told.",
+				name, name, localapi.FormatQuota(uint64(size)), overrodeText(name, record.Overrode), name)
+		} else {
+			d.event(evUnpair, id, name, "You deleted %s's data on this box now (%s)%s. %s's box is being told.",
+				name, localapi.FormatQuota(uint64(size)), overrodeText(name, record.Overrode), name)
+		}
+		d.kickRemovals(id)
+	} else {
+		days := int(now.Sub(at) / d.timing.HoldDay)
+		d.event(evUnpair, id, name, "Deleted %s's data on this box (%s): the pairing ended %d days ago.", name, localapi.FormatQuota(uint64(size)), days)
+	}
 	if undone {
 		d.event(evUnpair, id, name, "Your request to resume the pairing with %s is dropped: its data here was deleted.", name)
 	}

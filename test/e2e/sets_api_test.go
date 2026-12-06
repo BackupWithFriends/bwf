@@ -319,9 +319,11 @@ func TestSetsAllFriendsCoversFutureFriends(t *testing.T) {
 	})
 }
 
-// TestSetsPerFriendCap (§19.5.3): the owning box refuses a 16th set for
-// one friend with a message that names the friend and the limit; sets
-// for other friends and home-only sets are not affected.
+// TestSetsPerFriendCap (§19.5.3, as changed by contracts §23.5): the
+// owning box refuses a set beyond the friend's limit (Bob lowers his to
+// 3) with a message that names the friend and the limit; sets for other
+// friends and home-only sets are not affected; an all_friends set is
+// advisory per friend and not refused.
 func TestSetsPerFriendCap(t *testing.T) {
 	w := newWorld(t)
 	a := w.startStorageBox("Alice's NAS", 2)
@@ -329,30 +331,36 @@ func TestSetsPerFriendCap(t *testing.T) {
 	c := w.startStorageBox("Carol's Server", 4)
 	w.pair(b, a, 500_000_000, 500_000_000)
 	w.pair(c, a, 500_000_000, 500_000_000)
+	b.putSettings(map[string]any{"max_sets_per_friend": 3})
+	bob := a.partnerID(b.name)
+	a.waitPJ(bob, 150*time.Second, "Alice's box sees Bob's limit", func(p map[string]any) bool {
+		return asInt(jn(p, "my_data", "max_sets")) == 3
+	})
 	src := t.TempDir()
-	for i := 0; i < 15; i++ {
+	for i := 0; i < 3; i++ {
 		a.createSet(fmt.Sprintf("Set %02d", i), []string{src}, b.name)
 	}
-	code, text := a.apiText(http.MethodPost, "/v1/sets", map[string]any{"label": "Set 15", "sources": []string{src}, "destinations": []string{b.name}})
-	if code != http.StatusConflict || !strings.Contains(text, "Bob's Pi") || !strings.Contains(text, "15") {
-		t.Errorf("the 16th set for one friend: %d %s; want 409 naming the friend and 15", code, text)
+	code, text := a.apiText(http.MethodPost, "/v1/sets", map[string]any{"label": "Set 03", "sources": []string{src}, "destinations": []string{b.name}})
+	if code != http.StatusConflict || !strings.Contains(text, "Bob's Pi") || !strings.Contains(text, "at most 3") {
+		t.Errorf("the 4th set for one friend: %d %s; want 409 naming the friend and 3", code, text)
 	}
 	a.createSet("Home only", []string{src})        // no friend: fine
 	a.createSet("To Carol", []string{src}, c.name) // other friend: fine
 	a.createSet("To both", []string{src}, c.name)  // still fine for Carol
 	set := a.mustAPI(http.MethodGet, "/v1/sets", nil)["sets"].([]any)
-	if len(set) != 18 {
-		t.Errorf("%d sets, want 18", len(set))
+	if len(set) != 6 {
+		t.Errorf("%d sets, want 6", len(set))
 	}
 	// Adding Bob to a set through an edit hits the same limit.
 	code, _ = a.apiText(http.MethodPut, "/v1/sets/To%20Carol", map[string]any{"destinations": []string{b.name, c.name}})
 	if code != http.StatusConflict {
-		t.Errorf("PUT adding the 16th set to Bob = %d, want 409", code)
+		t.Errorf("PUT adding the 4th set to Bob = %d, want 409", code)
 	}
-	// all_friends counts for every friend: it would be Bob's 16th set too.
-	code, _ = a.apiText(http.MethodPost, "/v1/sets", map[string]any{"label": "Everyone", "sources": []string{src}, "all_friends": true})
-	if code != http.StatusConflict {
-		t.Errorf("an all_friends set when Bob is at the limit = %d, want 409", code)
+	// all_friends is advisory per friend (§23.5.4): accepted here; Bob's
+	// box refuses its copy (set_limit on that destination alone).
+	code, text = a.apiText(http.MethodPost, "/v1/sets", map[string]any{"label": "Everyone", "sources": []string{src}, "all_friends": true})
+	if code/100 != 2 {
+		t.Errorf("an all_friends set when Bob is at the limit = %d %s, want it accepted", code, text)
 	}
 	// 64 sets per box (state.MaxSets) is a separate limit; not filled here.
 }

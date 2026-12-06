@@ -34,6 +34,7 @@ var migrations = []func(doc map[string]json.RawMessage) error{
 	migrateV3toV4,
 	migrateV4toV5,
 	migrateV5toV6,
+	migrateV6toV7,
 }
 
 // afterTempWrite is a test hook, called after the temp file is written and
@@ -124,11 +125,13 @@ func newDefaultState() (*State, error) {
 		PrivateKey:  key,
 		DisplayName: name,
 		Settings: Settings{
-			Rendezvous:      DefaultRendezvous,
-			UDPPort:         DefaultUDPPort,
-			ForwarderBind:   DefaultForwarderBind,
-			Alerts:          DefaultAlertSettings(),
-			UnpairGraceDays: DefaultUnpairGraceDays,
+			Rendezvous:         DefaultRendezvous,
+			UDPPort:            DefaultUDPPort,
+			ForwarderBind:      DefaultForwarderBind,
+			Alerts:             DefaultAlertSettings(),
+			UnpairGraceDays:    DefaultUnpairGraceDays,
+			MaxSetsPerFriend:   DefaultMaxSetsPerFriend,
+			ForwarderFirstPort: DefaultForwarderFirstPort,
 		},
 	}, nil
 }

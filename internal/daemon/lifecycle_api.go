@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/bwf/bwf/internal/alert"
@@ -22,6 +23,7 @@ func (d *Daemon) lifecycleRoutes(handle func(string, func(http.ResponseWriter, *
 	handle("POST /v1/partners/{ref}/unpair/cancel", d.handleUndoUnpair)
 	handle("POST /v1/partners/{ref}/unpair/delete", d.handleDeleteNow)
 	handle("POST /v1/partners/{ref}/forget", d.handleForget)
+	handle("POST /v1/partners/{ref}/removal/dismiss", d.handleDismissRemoval)
 	handle("POST /v1/partners/{ref}/replace", d.handleReplace)
 	handle("POST /v1/partners/{ref}/replace/confirm", d.handleConfirmReplace)
 	handle("POST /v1/partners/{ref}/replace/decline", d.handleDeclineReplace)
@@ -108,7 +110,12 @@ func (d *Daemon) handleUndoUnpair(_ http.ResponseWriter, r *http.Request) (any, 
 	return d.partnerAfter(p.ID)
 }
 
-func (d *Daemon) handleDeleteNow(_ http.ResponseWriter, r *http.Request) (any, error) {
+// handleDeleteNow is POST /v1/partners/{ref}/unpair/delete: the storer's
+// owner deletes the partner's data here now (contracts §22.3.5, §23.2.3,
+// §23.2.4). On an ended pairing it approves the deletion; on an active one
+// it first ends the pairing, in the same write. While frozen it needs
+// override_freeze; while the burst alert is on, confirm_burst.
+func (d *Daemon) handleDeleteNow(w http.ResponseWriter, r *http.Request) (any, error) {
 	p, err := findPartner(d.store.Get(), r.PathValue("ref"))
 	if err != nil {
 		return nil, err
@@ -121,35 +128,59 @@ func (d *Daemon) handleDeleteNow(_ http.ResponseWriter, r *http.Request) (any, e
 		return nil, badRequest("through is required: the as_of time of the hold view shown to the user")
 	}
 	name := p.PartnerDisplayName
+	active := p.Unpair == nil
+	if active && p.FirstConnectedAt.IsZero() && d.areaEmpty(p.ID) {
+		// A pairing that never connected and stores nothing is removed
+		// at once, with no record and no notice (contracts §22.3.8,
+		// §23.2.4).
+		// If it connected meanwhile, unpairLocal ended it instead: the
+		// deletion below goes on (through is still not checked).
+		if removed, err := d.unpairLocal(p.ID); err != nil || removed {
+			return nil, err
+		}
+	}
 	now := d.now().UTC()
 	var (
 		cancelled []state.PendingInvite
 		edges     []lcEdge
+		ch        unpairChange
+		ended     *state.Pairing
 	)
 	err = d.store.Update(func(s *state.State) error {
+		ended = nil
 		q, ok := s.Pairing(p.ID)
 		if !ok {
 			return notFound("the partner was removed")
 		}
-		u := q.Unpair
+		verb := "bwf unpair " + partnerName(*q) + " --delete-now"
 		switch {
-		case u == nil:
-			return conflict(fmt.Sprintf("the pairing with %s is active; end it first", name))
-		case !u.DeletedAt.IsZero():
+		case q.Unpair != nil && !q.Unpair.DeletedAt.IsZero():
 			return conflict(fmt.Sprintf("%s's data here was already deleted", name))
-		case !q.Hold.FrozenByPartnerAt.IsZero():
-			return conflict(fmt.Sprintf("%s froze its data on this box; only %s can unfreeze it", name, name))
-		case !q.Hold.FrozenHereAt.IsZero():
-			return conflict("you froze it; unfreeze it first")
-		case req.Through.Before(u.At):
+		case q.Hold.FrozenHere() && !req.OverrideFreeze:
+			return frozenOverrideConflict(*q, verb)
+		case !active && req.Through.Before(q.Unpair.At):
 			// Nothing enters the hold after the unpair (the area is
-			// read-only), so a view from after it is current.
+			// read-only), so a view from after it is current. An active
+			// pairing's request is not checked: the whole area goes,
+			// whatever it holds (contracts §23.2.4).
 			return conflict(fmt.Sprintf("%s's data changed since you looked; look again", name))
 		case burstActive(*q) && !req.ConfirmBurst:
 			return conflict(fmt.Sprintf("%s's box deleted much of its data here recently (the burst alert is on). Look at it first; "+
 				"delete again confirming the alert, or freeze the data: bwf freeze %s --here.", name, name))
 		}
+		if q.Unpair == nil {
+			// (c): the local unpair first (contracts §22.3.1 steps 1 to 5).
+			var err error
+			if ch, err = d.markUnpairedAs(s, q, state.UnpairByMe, state.ReasonUnpaired, now, true, true); err != nil {
+				return err
+			}
+			e := *q
+			ended = &e
+		}
+		u := q.Unpair
 		u.ApprovedAt = now
+		// The override is decided here, from the flags in this write.
+		u.OverrideFreeze = req.OverrideFreeze && q.Hold.FrozenHere()
 		// The approval ends a waiting replacement and its invites (they
 		// would resume the pairing over deleted data; contracts
 		// §22.3.5); a pending undo ends with the deletion (markDeleted).
@@ -160,9 +191,15 @@ func (d *Daemon) handleDeleteNow(_ http.ResponseWriter, r *http.Request) (any, e
 	if err != nil {
 		return nil, err
 	}
+	if ended != nil {
+		ch.deleting = true
+		d.afterUnpair(*ended, ch)
+	}
 	d.afterCancelledInvites(cancelled)
 	d.reportEdges(edges)
-	d.event(evUnpair, p.ID, name, "You chose to delete %s's data on this box now.", name)
+	if ended == nil {
+		d.event(evUnpair, p.ID, name, "You chose to delete %s's data on this box now.", name)
+	}
 	size, err := d.deleteArea(p.ID)
 	if errors.Is(err, errNotDue) {
 		return nil, conflict(fmt.Sprintf("%s's data here was frozen meanwhile; look again", name))
@@ -170,11 +207,20 @@ func (d *Daemon) handleDeleteNow(_ http.ResponseWriter, r *http.Request) (any, e
 	if err != nil {
 		return nil, err
 	}
+	var overrode []string
+	if q, ok := d.store.Get().Pairing(p.ID); ok && len(q.Removals) > 0 {
+		if last := q.Removals[len(q.Removals)-1]; last.Kind == state.RemovalArea && !last.At.Before(now) {
+			overrode = slices.Clone(last.Overrode)
+			// The lifecycle pass may have run the deletion first (the
+			// write above wakes it): the record has the size then.
+			size = max(size, last.Bytes)
+		}
+	}
 	info, err := d.partnerAfter(p.ID)
 	if err != nil {
 		return nil, err
 	}
-	return localapi.DeleteNowResult{DeletedBytes: size, Partner: info.(localapi.Partner)}, nil
+	return localapi.DeleteNowResult{DeletedBytes: size, Partner: info.(localapi.Partner), Overrode: overrode}, nil
 }
 
 func (d *Daemon) handleForget(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -387,7 +433,9 @@ func (d *Daemon) lifecycleInfo(st *state.State, p state.Pairing, info *localapi.
 		uv.Notified = localapi.NotifiedPending
 	}
 	uv.CanUndo = u.By == state.UnpairByMe && u.ApprovedAt.IsZero() && u.DeletedAt.IsZero()
-	uv.CanDeleteNow = u.DeletedAt.IsZero() && !h.FrozenHere()
+	// Also while frozen: the UI then asks for the override (contracts
+	// §23.9.1).
+	uv.CanDeleteNow = u.DeletedAt.IsZero()
 	uv.CanForget = !u.DeletedAt.IsZero()
 	info.Unpair = uv
 
@@ -463,7 +511,7 @@ func (d *Daemon) copiesDone(st *state.State, p state.Pairing) (done, total int) 
 // ---- Alert observations of the lifecycle (contracts §22.9)
 
 // lifecycleObservations are the pairing-wide lifecycle conditions of p.
-func (d *Daemon) lifecycleObservations(p state.Pairing, now time.Time) []alert.Observation {
+func (d *Daemon) lifecycleObservations(st *state.State, p state.Pairing, now time.Time) []alert.Observation {
 	name := p.PartnerDisplayName
 	obs := []alert.Observation{
 		{Key: alert.Key{Condition: alert.Unpaired}, Reading: reading(p.Unpair != nil)},
@@ -480,7 +528,7 @@ func (d *Daemon) lifecycleObservations(p state.Pairing, now time.Time) []alert.O
 		obs[2].Message = fmt.Sprintf("%s's box holds a different recovery identity for your household: replacing this box at %s's will be refused. "+
 			"This happens when the household key changed after the first registration; to fix it, unpair from %s and pair again.", name, name, name)
 	}
-	lead := graceLeadDays * d.timing.HoldDay
+	lead := d.graceLead(st) // alerts.grace_ending_lead_days (contracts §23.6.2)
 	g := d.grace(p, now)
 	theirs := alert.Observation{Key: alert.Key{Condition: alert.GraceEndingTheirData}, Reading: reading(!g.deleteAt.IsZero() && g.deleteAt.Sub(now) <= lead)}
 	if theirs.Reading == alert.On {

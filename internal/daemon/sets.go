@@ -215,7 +215,7 @@ func (d *Daemon) handleCreateSet(_ http.ResponseWriter, r *http.Request) (any, e
 	if err != nil {
 		return nil, err
 	}
-	reported := d.reportedSets()
+	caps := d.friendCaps()
 	holdsRepo := d.setsDirHoldsRepo()
 	now := d.now().UTC()
 	m := rand.IntN(defaultSetHours * 60)
@@ -237,7 +237,7 @@ func (d *Daemon) handleCreateSet(_ http.ResponseWriter, r *http.Request) (any, e
 		if err := applySetRequest(s, &nb, req, now); err != nil {
 			return err
 		}
-		if err := checkPerFriendCap(s, nil, &nb, reported); err != nil {
+		if err := checkPerFriendCap(s, nil, &nb, caps); err != nil {
 			return err
 		}
 		if s.Recovery.HouseholdKey.IsZero() {
@@ -281,7 +281,7 @@ func (d *Daemon) handleUpdateSet(_ http.ResponseWriter, r *http.Request) (any, e
 		}
 		req.Sources = &sources
 	}
-	reported := d.reportedSets()
+	caps := d.friendCaps()
 	now := d.now().UTC()
 	var updated localapi.Set
 	err := d.store.Update(func(s *state.State) error {
@@ -294,7 +294,7 @@ func (d *Daemon) handleUpdateSet(_ http.ResponseWriter, r *http.Request) (any, e
 		if err := applySetRequest(s, cur, req, now); err != nil {
 			return err
 		}
-		if err := checkPerFriendCap(s, &old, cur, reported); err != nil {
+		if err := checkPerFriendCap(s, &old, cur, caps); err != nil {
 			return err
 		}
 		updated = d.setView(s, *cur)
@@ -516,77 +516,7 @@ func applyDestinations(s *state.State, b *state.BackupSet, req localapi.SetReque
 // status report (when one is in memory): what that friend's box holds of
 // this box's sets, deleted ones included.
 func (d *Daemon) reportedSets() map[string][]string {
-	out := map[string][]string{}
-	d.mu.Lock()
-	managers := make([]*manager, 0, len(d.managers))
-	for _, m := range d.managers {
-		managers = append(managers, m)
-	}
-	d.mu.Unlock()
-	for _, m := range managers {
-		report, _, _ := m.reportSnapshot()
-		if report == nil {
-			continue
-		}
-		ids := []string{}
-		for _, r := range report.Repositories {
-			if r.ID != defaultRepo {
-				ids = append(ids, r.ID)
-			}
-		}
-		out[m.id] = ids
-	}
-	return out
-}
-
-// checkPerFriendCap checks the per-friend limit for every pairing that set
-// b newly goes to (old is the set before the change, nil on create). A
-// friend's box stores at most state.MaxSetsPerPartner of this box's sets
-// over the pairing's life until deletion exists (contracts §19.5.3).
-//
-// For a friend named in b's destinations, the sets it already holds (its
-// last report, deleted sets included) count together with those that go
-// there: |SetsFor ∪ reported| ≤ 15. For an all_friends set only SetsFor
-// counts (Validate checks it too): one full friend must not block a
-// choice made for the whole household, and that friend's own 403 is the
-// final word, shown on that destination alone (S2's set_limit). Without
-// a report only SetsFor counts in either case.
-func checkPerFriendCap(s *state.State, old, b *state.BackupSet, reported map[string][]string) error {
-	for _, p := range s.Pairings {
-		if !b.GoesTo(&p) || (old != nil && old.GoesTo(&p)) {
-			continue
-		}
-		holds := map[string]bool{}
-		if !b.AllFriends {
-			for _, id := range reported[p.ID] {
-				holds[id] = true
-			}
-		}
-		for _, id := range s.SetsFor(p.ID) {
-			holds[id] = true
-		}
-		holds[b.ID] = true
-		if len(holds) > state.MaxSetsPerPartner {
-			return conflict(fmt.Sprintf("%s already holds %d of your backup sets (the most a box stores per friend; a deleted set counts until its copy there is purged: bwf set purge)",
-				partnerName(p), state.MaxSetsPerPartner))
-		}
-	}
-	if !b.AllFriends || (old != nil && old.AllFriends) {
-		return nil
-	}
-	// The all_friends sets on their own must fit, so that a new pairing
-	// never breaks the cap (Validate checks it too; this gives the
-	// message).
-	n := 0
-	for _, o := range s.Sets {
-		if o.AllFriends && o.ID != b.ID {
-			n++
-		}
-	}
-	if n+1 > state.MaxSetsPerPartner {
-		return conflict(fmt.Sprintf("%d backup sets already go to all friends, the most a box stores per friend", n))
-	}
-	return nil
+	return d.friendCaps().sets
 }
 
 // checkSources checks and cleans the sources of a set request: 1 to

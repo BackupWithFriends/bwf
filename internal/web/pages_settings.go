@@ -33,6 +33,17 @@ type settingsData struct {
 
 	ForwarderBind     string
 	ForwarderLoopback bool
+	// The follow-ups (contracts §23.11): the first forwarder port for new
+	// friends, the sets accepted per friend, the burst additions and the
+	// grace lead; Overridden maps a setting's JSON path to the bwfd flag
+	// that sets it for this run.
+	ForwarderFirstPort string
+	MaxSetsPerFriend   string
+	HoldBurstSize      string
+	HoldBurstSnaps     string
+	HoldBurstWeek      string
+	GraceLead          string
+	Overridden         map[string]string
 
 	Webhook         string // redacted form
 	SMTPHost        string
@@ -72,6 +83,29 @@ type settingsData struct {
 	ACMEChallengeTLS    string
 	ACMEChallengeHTTP01 string
 	WebPort             string // the port the UI listens on, for the port-forward sentences
+}
+
+// overrideFlags names the bwfd flag behind each overridable setting
+// (contracts §23.6.3).
+var overrideFlags = map[string]string{
+	"forwarder_first_port":          "--forwarder-port",
+	"alerts.unreachable_after_s":    "--alert-unreachable",
+	"alerts.snapshot_max_age_s":     "--alert-snapshot-age",
+	"alerts.grace_ending_lead_days": "--alert-grace-lead",
+}
+
+// sizeText shows a size setting in the form the field accepts: "0",
+// whole GiB or MiB, else bytes.
+func sizeText(n int64) string {
+	switch {
+	case n <= 0:
+		return "0"
+	case n%(1<<30) == 0:
+		return strconv.FormatInt(n>>30, 10) + "GiB"
+	case n%(1<<20) == 0:
+		return strconv.FormatInt(n>>20, 10) + "MiB"
+	}
+	return strconv.FormatInt(n, 10)
 }
 
 // daysText prints seconds as days with at most two decimals.
@@ -124,6 +158,18 @@ func (s *Server) loadSettings(r *http.Request, p *page) (*settingsData, error) {
 	if set.UnpairGraceDays != nil {
 		d.UnpairGraceDays = *set.UnpairGraceDays
 	}
+	if set.ForwarderFirstPort != nil {
+		d.ForwarderFirstPort = strconv.Itoa(int(*set.ForwarderFirstPort))
+	}
+	if set.MaxSetsPerFriend != nil {
+		d.MaxSetsPerFriend = strconv.Itoa(*set.MaxSetsPerFriend)
+	}
+	d.Overridden = map[string]string{}
+	for _, path := range set.Overridden {
+		if f, ok := overrideFlags[path]; ok {
+			d.Overridden[path] = f
+		}
+	}
 	d.RendezvousOverridden = d.RendezvousSource == "flag" || d.RendezvousSource == "env"
 	if d.RendezvousOverridden {
 		d.Rendezvous = st.Box.Rendezvous
@@ -151,6 +197,18 @@ func (s *Server) loadSettings(r *http.Request, p *page) (*settingsData, error) {
 		}
 		if a.QuotaPercent != nil {
 			d.QuotaPercent = strconv.Itoa(*a.QuotaPercent)
+		}
+		if a.HoldBurstBytes != nil {
+			d.HoldBurstSize = sizeText(*a.HoldBurstBytes)
+		}
+		if a.HoldBurstSnapshots != nil {
+			d.HoldBurstSnaps = strconv.FormatInt(*a.HoldBurstSnapshots, 10)
+		}
+		if a.HoldBurstWeekPercent != nil {
+			d.HoldBurstWeek = strconv.Itoa(*a.HoldBurstWeekPercent)
+		}
+		if a.GraceEndingLeadDays != nil {
+			d.GraceLead = strconv.Itoa(*a.GraceEndingLeadDays)
 		}
 	}
 	if set.Web != nil {
@@ -217,6 +275,11 @@ func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request, c *reqCtx)
 
 // putSettings sends a settings change and redirects, or shows the error.
 func (s *Server) putSettings(w http.ResponseWriter, r *http.Request, c *reqCtx, req localapi.Settings, done string, overlay func(*settingsData)) {
+	s.putSettingsTo(w, r, c, req, done, "/settings", overlay)
+}
+
+// putSettingsTo is putSettings with the page to redirect to.
+func (s *Server) putSettingsTo(w http.ResponseWriter, r *http.Request, c *reqCtx, req localapi.Settings, done, to string, overlay func(*settingsData)) {
 	ctx, cancel := apiCtx(r, apiDefault)
 	defer cancel()
 	if _, err := s.api.UpdateSettings(ctx, req); err != nil {
@@ -228,7 +291,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request, c *reqCtx, 
 		s.box.set(strings.TrimSpace(*req.DisplayName))
 	}
 	s.flash(c, done)
-	s.redirect(w, r, "/settings")
+	s.redirect(w, r, to)
 }
 
 func (s *Server) settingsBoxPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
@@ -275,8 +338,47 @@ func (s *Server) settingsNetworkPost(w http.ResponseWriter, r *http.Request, c *
 
 func (s *Server) settingsForwarderPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 	bind := r.PostFormValue("forwarder_bind")
-	s.putSettings(w, r, c, localapi.Settings{ForwarderBind: &bind}, "The forwarder address was saved.",
-		func(d *settingsData) { d.ForwarderBind = bind })
+	port := strings.TrimSpace(r.PostFormValue("forwarder_first_port"))
+	overlay := func(d *settingsData) { d.ForwarderBind, d.ForwarderFirstPort = bind, port }
+	req := localapi.Settings{ForwarderBind: &bind}
+	done := "The forwarder address was saved."
+	// The port is sent only when changed: the field shows the value in
+	// force, which may be bwfd's --forwarder-port, and saving the address
+	// must not store the flag's value as the setting.
+	ctx, cancel := apiCtx(r, apiDefault)
+	cur, err := s.api.Settings(ctx)
+	cancel()
+	if err != nil {
+		s.apiError(w, r, c, err, "/settings")
+		return
+	}
+	if cur.ForwarderFirstPort != nil && port == strconv.Itoa(int(*cur.ForwarderFirstPort)) {
+		port = ""
+	}
+	if port != "" {
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1024 || n > 65535 {
+			s.renderSettings(w, r, c, http.StatusBadRequest, "First port for new friends: use a port from 1024 to 65535.", overlay)
+			return
+		}
+		p := uint16(n)
+		req.ForwarderFirstPort = &p
+		done = "The forwarder settings were saved. New friends get ports from " + port + "; existing friends keep theirs."
+	}
+	s.putSettingsTo(w, r, c, req, done, "/settings#h-fwd", overlay)
+}
+
+// settingsStoringPost sets how many backup sets this box accepts per
+// friend (contracts §23.5, §23.11).
+func (s *Server) settingsStoringPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
+	v := strings.TrimSpace(r.PostFormValue("max_sets_per_friend"))
+	overlay := func(d *settingsData) { d.MaxSetsPerFriend = v }
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 || n > 1024 {
+		s.renderSettings(w, r, c, http.StatusBadRequest, "Backup sets you accept per friend: use a number from 1 to 1024.", overlay)
+		return
+	}
+	s.putSettingsTo(w, r, c, localapi.Settings{MaxSetsPerFriend: &n}, "The number of backup sets you accept per friend was saved.", "/settings#h-storing", overlay)
 }
 
 // settingsAlertsPost applies the alert form. Empty secret fields send
@@ -306,6 +408,8 @@ func (s *Server) settingsAlertsPost(w http.ResponseWriter, r *http.Request, c *r
 		d.SMTPPort = f.Get("smtp_port")
 		d.UnreachableDays, d.SnapshotDays, d.QuotaPercent = f.Get("unreachable_days"), f.Get("snapshot_age_days"), f.Get("quota_percent")
 		d.HoldBurst = f.Get("hold_burst_percent")
+		d.HoldBurstSize, d.HoldBurstSnaps = f.Get("hold_burst_size"), f.Get("hold_burst_snapshots")
+		d.HoldBurstWeek, d.GraceLead = f.Get("hold_burst_week_percent"), f.Get("grace_ending_lead_days")
 	}
 	bad := func(msg string) { s.renderSettings(w, r, c, http.StatusBadRequest, msg, overlay) }
 	if v := strings.TrimSpace(f.Get("smtp_port")); v != "" {
@@ -362,6 +466,41 @@ func (s *Server) settingsAlertsPost(w http.ResponseWriter, r *http.Request, c *r
 			return
 		}
 		a.HoldBurstPercent = &n
+	}
+	// The burst additions and the grace lead (contracts §23.11); sent
+	// only when changed, like the thresholds above.
+	if v := strings.TrimSpace(f.Get("hold_burst_size")); v != "" && (curA.HoldBurstBytes == nil || v != sizeText(*curA.HoldBurstBytes)) {
+		n, err := localapi.ParseQuota(v)
+		if err != nil || (n != 0 && n < 1<<20) || n > 1<<53-1 {
+			bad("Deleted within a day (amount): use a size such as 10GiB or 500MB, at least 1MiB, or 0 to turn it off.")
+			return
+		}
+		b := int64(n)
+		a.HoldBurstBytes = &b
+	}
+	if v := strings.TrimSpace(f.Get("hold_burst_snapshots")); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n < 0 || n > 1_000_000 {
+			bad("Snapshot files deleted within a day: use a number from 0 to 1000000.")
+			return
+		}
+		a.HoldBurstSnapshots = &n
+	}
+	if v := strings.TrimSpace(f.Get("hold_burst_week_percent")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 || n > 100 {
+			bad("Deleted within 7 days: use a percentage from 0 to 100.")
+			return
+		}
+		a.HoldBurstWeekPercent = &n
+	}
+	if v := strings.TrimSpace(f.Get("grace_ending_lead_days")); v != "" && (curA.GraceEndingLeadDays == nil || v != strconv.Itoa(*curA.GraceEndingLeadDays)) {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 365 {
+			bad("Warn before an ended pairing's data is deleted: use a number of days from 1 to 365.")
+			return
+		}
+		a.GraceEndingLeadDays = &n
 	}
 	s.putSettings(w, r, c, localapi.Settings{Alerts: a}, "The alert settings were saved.", overlay)
 }

@@ -117,12 +117,12 @@ func TestGraceRule(t *testing.T) {
 	}
 	// The storage policy is read-only until delete_at.
 	p = unpairedPairing(a, 30)
-	pol := d.storagePolicy(p, a)
+	pol := d.storagePolicy(&state.State{}, p, a)
 	if !pol.ReadOnly || !pol.ReadOnlyUntil.Equal(a.Add(30*day)) {
 		t.Errorf("policy: %+v", pol)
 	}
 	p.Unpair, p.Status = nil, state.StatusActive
-	if pol := d.storagePolicy(p, a); pol.ReadOnly {
+	if pol := d.storagePolicy(&state.State{}, p, a); pol.ReadOnly {
 		t.Errorf("active policy: %+v", pol)
 	}
 }
@@ -404,7 +404,7 @@ func TestLifecycleObservations(t *testing.T) {
 	a := time.Date(2027, 1, 1, 10, 0, 0, 0, time.UTC)
 	p := unpairedPairing(a, 30)
 	day := 24 * time.Hour
-	r := readings(d.lifecycleObservations(p, a.Add(day)))
+	r := readings(d.lifecycleObservations(&state.State{}, p, a.Add(day)))
 	if o := r[alert.Key{Condition: alert.Unpaired}]; o.Reading != alert.On || !strings.Contains(o.Message, "Bob") {
 		t.Errorf("unpaired: %+v", o)
 	}
@@ -414,13 +414,13 @@ func TestLifecycleObservations(t *testing.T) {
 	if o := r[alert.Key{Condition: alert.GraceEndingMyData}]; o.Reading != alert.Unknown {
 		t.Errorf("my data without a report: %+v", o)
 	}
-	r = readings(d.lifecycleObservations(p, a.Add(24*day)))
+	r = readings(d.lifecycleObservations(&state.State{}, p, a.Add(24*day)))
 	if o := r[alert.Key{Condition: alert.GraceEndingTheirData}]; o.Reading != alert.On || !strings.Contains(o.Message, "will be deleted on") {
 		t.Errorf("grace ending, 6 days ahead: %+v", o)
 	}
 	act := p
 	act.Unpair, act.Status, act.IdentityPush = nil, state.StatusActive, state.IdentityConflict
-	r = readings(d.lifecycleObservations(act, a))
+	r = readings(d.lifecycleObservations(&state.State{}, act, a))
 	if o := r[alert.Key{Condition: alert.Unpaired}]; o.Reading != alert.Off {
 		t.Errorf("active: %+v", o)
 	}

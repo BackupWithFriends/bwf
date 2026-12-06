@@ -27,8 +27,9 @@ const (
 	// DefaultHoldBurstPercent is the burst alert's threshold (§21.7).
 	DefaultHoldBurstPercent = 20
 	// MaxSetPurgesPerPairing bounds the set purges recorded per friend
-	// (a friend stores at most 15 sets for this box, plus "default").
-	MaxSetPurgesPerPairing = 16
+	// (contracts §23.5.5: a friend stores at most MaxSetsPerFriendCeiling
+	// sets for this box).
+	MaxSetPurgesPerPairing = MaxSetsPerFriendCeiling
 	// MaxScrubCorruptObjects bounds the damaged object names kept per
 	// repository in a scrub record (the control report shows the first
 	// 16).

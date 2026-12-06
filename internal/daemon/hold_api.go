@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/bwf/bwf/internal/control"
@@ -233,25 +234,15 @@ func (d *Daemon) handleSetHold(_ http.ResponseWriter, r *http.Request) (any, err
 	return d.holdViewOf(np), nil
 }
 
-// frozenConflict is the 409 of an approval while frozen.
-func frozenConflict(p state.Pairing) error {
-	h := p.Hold
-	by := "by you"
-	switch {
-	case !h.FrozenHereAt.IsZero() && !h.FrozenByPartnerAt.IsZero():
-		by = "by you and by " + p.PartnerDisplayName
-	case !h.FrozenByPartnerAt.IsZero():
-		by = "by " + p.PartnerDisplayName
-	}
-	return conflict(fmt.Sprintf("%s's data on this box is frozen (%s); unfreeze it first.", p.PartnerDisplayName, by))
-}
-
-// handleApproveHold is POST /v1/partners/{ref}/hold/approve (§21.5.2):
-// releases every file held at or before the request's through time (the
-// as_of of the hold view the user was shown, at most now) and completes
-// the pending changes recorded by then that wait for an approval.
-// Refused while frozen, and while the burst alert is on unless the
-// request confirms it.
+// handleApproveHold is POST /v1/partners/{ref}/hold/approve (§21.5.2,
+// §23.2.2): releases every file held at or before the request's through
+// time (the as_of of the hold view the user was shown, at most now) and
+// completes the pending changes recorded by then that wait for an
+// approval. While frozen it needs override_freeze: the approval is then
+// written as any other (the freeze flags stay), and the held files go
+// through storage's explicit PurgeHeld, never through the rule. While the
+// burst alert is on, confirm_burst. A purge that removed files writes a
+// removal record, and the partner's box is told.
 func (d *Daemon) handleApproveHold(_ http.ResponseWriter, r *http.Request) (any, error) {
 	p, err := findPartner(d.store.Get(), r.PathValue("ref"))
 	if err != nil {
@@ -269,18 +260,27 @@ func (d *Daemon) handleApproveHold(_ http.ResponseWriter, r *http.Request) (any,
 	if through.After(now) {
 		through = now.UTC()
 	}
+	var (
+		frozen   bool     // decided in the approving write
+		overrode []string // what the purge goes past, from that write
+	)
 	err = d.store.Update(func(s *state.State) error {
 		sp, ok := s.Pairing(p.ID)
 		if !ok {
 			return notFound("the partner was removed")
 		}
-		if sp.Hold.FrozenHere() {
-			return frozenConflict(*sp)
+		frozen = sp.Hold.FrozenHere()
+		if frozen && !req.OverrideFreeze {
+			return frozenOverrideConflict(*sp, "bwf hold "+partnerName(*sp)+" approve")
 		}
 		if burstActive(*sp) && !req.ConfirmBurst {
 			return conflict(fmt.Sprintf("%s's box deleted much of its data here recently (the burst alert is on). Look at it first; approve again confirming the alert, or freeze the data: bwf freeze %s --here.",
 				sp.PartnerDisplayName, sp.PartnerDisplayName))
 		}
+		// "hold": in days mode the released files were not yet due under
+		// the effective hold; in until_approved mode the approval is
+		// what the hold waits for (contracts §23.2.5).
+		overrode = overrodeOf(*sp, now, !promoted(*sp, now).Effective(now).UntilApproved, false)
 		// Never move an approval back: files released by an earlier one
 		// are gone anyway, and a pending change it completed stays done.
 		if through.After(sp.Hold.ApprovedThrough) {
@@ -297,26 +297,44 @@ func (d *Daemon) handleApproveHold(_ http.ResponseWriter, r *http.Request) (any,
 	if err != nil {
 		return nil, err
 	}
+	name := p.PartnerDisplayName
 	if d.storage != nil {
 		if repo := d.storage.Repo(p.ID); repo != nil {
 			rule := d.holdRule(np, now)
 			repo.SetHoldRule(rule)
-			pr, perr := repo.Purge(r.Context(), now)
+			var (
+				pr   storage.PurgeResult
+				perr error
+			)
+			if frozen {
+				// Over the freeze: the explicit removal (§23.2.6).
+				pr, perr = repo.PurgeHeld(r.Context(), through)
+			} else {
+				pr, perr = repo.Purge(r.Context(), now)
+			}
 			if perr != nil {
-				d.log.Warn("purging after an approval failed", "partner", p.PartnerDisplayName, "err", perr)
+				d.log.Warn("purging after an approval failed", "partner", name, "err", perr)
 			}
 			res.Released, res.ReleasedBytes = pr.Purged, pr.PurgedBytes
 			res.StillHeld = repo.Status().HeldFiles
 			for _, sid := range pr.Released {
-				d.event(evHold, p.ID, p.PartnerDisplayName, "%s deleted backup set %s; it has left the hold and its slot is free.", p.PartnerDisplayName, shortID(sid))
+				d.event(evHold, p.ID, name, "%s deleted backup set %s; it has left the hold and its slot is free.", name, shortID(sid))
 			}
+			d.recordHeldRemoval(p.ID, pr, overrode)
 		}
 	}
-	res.Message = fmt.Sprintf("Approved: %d held files (%s) of %s deleted now.", res.Released, localapi.FormatQuota(uint64(res.ReleasedBytes)), p.PartnerDisplayName)
+	told := ""
+	if res.Released > 0 && !d.cfg.M7Wire {
+		told = fmt.Sprintf(" %s's box is being told.", name)
+		res.Overrode = overrode
+	}
+	res.Message = fmt.Sprintf("Deleted %d held files (%s) of %s's data on this box now%s.%s",
+		res.Released, localapi.FormatQuota(uint64(res.ReleasedBytes)), name, overrodeText(name, overrode), told)
 	if res.StillHeld > 0 {
 		res.Message += fmt.Sprintf(" %d held files are not covered by this approval (deleted after the page or prompt you approved was shown, or not purged yet).", res.StillHeld)
 	}
-	d.event(evHold, p.ID, p.PartnerDisplayName, "You approved the deletion of what was held for %s up to %s: %d files (%s).", p.PartnerDisplayName, through.Local().Format("2006-01-02 15:04:05"), res.Released, localapi.FormatQuota(uint64(res.ReleasedBytes)))
+	d.event(evHold, p.ID, name, "You approved the deletion of what was held for %s up to %s: %d files (%s)%s.%s",
+		name, through.Local().Format("2006-01-02 15:04:05"), res.Released, localapi.FormatQuota(uint64(res.ReleasedBytes)), overrodeText(name, overrode), told)
 	d.kickHoldPushes()
 	d.wakeAlertCheck()
 	res.Hold = d.holdViewOf(np)
@@ -503,25 +521,36 @@ func (d *Daemon) putBackThere(m *manager, pid, name string, repos []string) {
 		case <-ctx.Done():
 		}
 	}()
+	// A request names at most control.MaxPutBackRepositories; a longer
+	// selection goes in batches (contracts §23.5.5). Empty means all.
+	batches := [][]string{repos}
+	if len(repos) > control.MaxPutBackRepositories {
+		batches = slices.Collect(slices.Chunk(repos, control.MaxPutBackRepositories))
+	}
 	var total, failed int64
-	for ctx.Err() == nil {
-		m.mu.Lock()
-		version := m.controlVersion
-		m.mu.Unlock()
-		res, err := d.control.PutBack(ctx, m.addr, version, repos)
-		if err != nil {
-			d.event(evHold, pid, name, "The put back on %s's box stopped: %v.", name, err)
-			return
-		}
-		total += res.PutBack
-		failed += res.Failed
-		if res.Remaining == 0 {
-			if failed > 0 {
-				d.event(evHold, pid, name, "%s's box finished putting back your held files (%d more; %d could not be moved back and stay held).", name, total, failed)
+	for _, batch := range batches {
+		for ctx.Err() == nil {
+			m.mu.Lock()
+			version := m.controlVersion
+			m.mu.Unlock()
+			res, err := d.control.PutBack(ctx, m.addr, version, batch)
+			if err != nil {
+				d.event(evHold, pid, name, "The put back on %s's box stopped: %v.", name, err)
 				return
 			}
-			d.event(evHold, pid, name, "%s's box finished putting back your held files (%d more).", name, total)
-			return
+			total += res.PutBack
+			failed += res.Failed
+			if res.Remaining == 0 {
+				break
+			}
 		}
 	}
+	if ctx.Err() != nil {
+		return
+	}
+	if failed > 0 {
+		d.event(evHold, pid, name, "%s's box finished putting back your held files (%d more; %d could not be moved back and stay held).", name, total, failed)
+		return
+	}
+	d.event(evHold, pid, name, "%s's box finished putting back your held files (%d more).", name, total)
 }

@@ -165,9 +165,9 @@ func (d *Daemon) acceptWith(ctx context.Context, req localapi.AcceptRequest) (lo
 				return errNoChange
 			}
 		}
-		port := s.NextForwarderPort()
-		if port == 0 {
-			return errors.New("no free forwarder port")
+		port, err := d.nextForwarderPort(s)
+		if err != nil {
+			return err
 		}
 		p = state.Pairing{
 			ID:                 id,

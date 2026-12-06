@@ -123,12 +123,18 @@ type DeleteNowRequest struct {
 	// Through is the as_of of the Partner.Hold view the user saw.
 	Through      *time.Time `json:"through"`
 	ConfirmBurst bool       `json:"confirm_burst"`
+	// OverrideFreeze: delete although the data is frozen (contracts
+	// §23.2.3); refused with 409 while frozen without it.
+	OverrideFreeze bool `json:"override_freeze,omitempty"`
 }
 
 // DeleteNowResult answers POST /v1/partners/{ref}/unpair/delete.
 type DeleteNowResult struct {
 	DeletedBytes int64   `json:"deleted_bytes"`
 	Partner      Partner `json:"partner"`
+	// Overrode lists what the deletion went over ("owner_freeze",
+	// "storer_freeze", "hold", "grace").
+	Overrode []string `json:"overrode,omitempty"`
 }
 
 // ReplaceRequest is the body of POST /v1/partners/{ref}/replace.
@@ -191,10 +197,21 @@ func (c *Client) UndoUnpair(ctx context.Context, ref string) (Partner, error) {
 	return out, err
 }
 
-// DeleteNow deletes an ended pairing's data here (POST .../unpair/delete).
+// DeleteNow deletes the partner's data here (POST .../unpair/delete): of
+// an ended pairing, or, for an active one, ends the pairing first
+// (contracts §23.2.4). A zero result with no error is the 204 answer: a
+// never-connected pairing with nothing stored was removed.
 func (c *Client) DeleteNow(ctx context.Context, ref string, req DeleteNowRequest) (DeleteNowResult, error) {
 	var out DeleteNowResult
 	err := c.do(ctx, http.MethodPost, partnerPath(ref, "unpair/delete"), req, &out)
+	return out, err
+}
+
+// DismissRemoval hides the partner's removal notice (POST
+// .../removal/dismiss, contracts §23.9.2).
+func (c *Client) DismissRemoval(ctx context.Context, ref string) (Partner, error) {
+	var out Partner
+	err := c.do(ctx, http.MethodPost, partnerPath(ref, "removal/dismiss"), struct{}{}, &out)
 	return out, err
 }
 

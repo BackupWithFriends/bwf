@@ -58,7 +58,7 @@ func populate(t *testing.T, s *State) {
 		PartnerPublicKey: pubKey(t), PartnerDisplayName: "Bob's Pi",
 		PartnerSoftware: "bwf/0.1.0", Alias: "bob", PairSecret: ps,
 		ProtoVersion: 1, QuotaOfferedBytes: 5e11, QuotaReceivedBytes: 2.5e11,
-		ForwarderPort: s.NextForwarderPort(), Status: StatusActive,
+		ForwarderPort: s.NextForwarderPort(0, 0), Status: StatusActive,
 		CreatedAt: ts, FirstConnectedAt: ts.Add(time.Minute),
 		PartnerBlobCounter: 7, OurBlobCounter: 9,
 		Hold:  NewHold(ts),
@@ -162,7 +162,7 @@ func TestRoundTripAndSecretsOnDisk(t *testing.T) {
 	if strings.Contains(string(js), testHouseholdKey.Reveal()) {
 		t.Error("encoding/json of a State shows the household key")
 	}
-	if !strings.HasSuffix(text, "}\n") || !strings.Contains(text, "\n  \"schema_version\": 6,") {
+	if !strings.HasSuffix(text, "}\n") || !strings.Contains(text, "\n  \"schema_version\": 7,") {
 		t.Error("not indented with trailing newline")
 	}
 }
@@ -322,7 +322,7 @@ func TestConcurrentUpdate(t *testing.T) {
 				s.Pairings = append(s.Pairings, Pairing{
 					ID: id, Kind: KindPair, Slot: SlotA, Rendezvous: "r",
 					PartnerPublicKey: pubKey(t), PairSecret: PairSecret{1},
-					ForwarderPort: s.NextForwarderPort(), Status: StatusActive,
+					ForwarderPort: s.NextForwarderPort(0, 0), Status: StatusActive,
 					Hold: NewHold(time.Now()),
 				})
 				return nil
@@ -375,21 +375,21 @@ func TestDamagedFilesRejected(t *testing.T) {
 
 func TestNewerSchemaRefused(t *testing.T) {
 	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, FileName), []byte(`{"schema_version":7}`), 0o600)
+	os.WriteFile(filepath.Join(dir, FileName), []byte(`{"schema_version":8}`), 0o600)
 	_, err := Open(dir, Options{})
-	want := "state.json was written by a newer bwf (schema 7); this bwf supports up to schema 6"
+	want := "state.json was written by a newer bwf (schema 8); this bwf supports up to schema 7"
 	if err == nil || err.Error() != want {
 		t.Fatalf("err %v", err)
 	}
 }
 
-// withFakeSchema7 pretends the current schema is 7, with an injected
-// v6 -> v7 migration after the real ones that renames old_name to
+// withFakeSchema8 pretends the current schema is 8, with an injected
+// v7 -> v8 migration after the real ones that renames old_name to
 // display_name in the "old" document, mimicking a real field rename.
-func withFakeSchema7(t *testing.T) {
+func withFakeSchema8(t *testing.T) {
 	t.Helper()
 	oldM, oldC := migrations, currentSchema
-	currentSchema = 7
+	currentSchema = 8
 	migrations = append(slices.Clone(oldM), func(doc map[string]json.RawMessage) error {
 		doc["display_name"] = doc["old_name"]
 		delete(doc, "old_name")
@@ -399,7 +399,7 @@ func withFakeSchema7(t *testing.T) {
 }
 
 func TestMigration(t *testing.T) {
-	// Build a "synthetic old" document: a valid v6 file using an old field name.
+	// Build a "synthetic old" document: a valid v7 file using an old field name.
 	dir := t.TempDir()
 	st := mustOpen(t, dir)
 	var doc map[string]json.RawMessage
@@ -410,27 +410,27 @@ func TestMigration(t *testing.T) {
 	old, _ := json.Marshal(doc)
 	os.WriteFile(st.Path(), old, 0o600)
 
-	withFakeSchema7(t)
+	withFakeSchema8(t)
 	st = mustOpen(t, dir)
 	if st.Get().DisplayName != "Migrated Box" {
 		t.Errorf("name %q", st.Get().DisplayName)
 	}
-	bak, err := os.ReadFile(filepath.Join(dir, "state.json.v6.bak"))
+	bak, err := os.ReadFile(filepath.Join(dir, "state.json.v7.bak"))
 	if err != nil || string(bak) != string(old) {
 		t.Errorf("backup missing or wrong: %v", err)
 	}
 	if runtime.GOOS != "windows" {
-		if fi, _ := os.Stat(filepath.Join(dir, "state.json.v6.bak")); fi.Mode().Perm() != 0o600 {
+		if fi, _ := os.Stat(filepath.Join(dir, "state.json.v7.bak")); fi.Mode().Perm() != 0o600 {
 			t.Error("backup mode")
 		}
 	}
 	saved, _ := os.ReadFile(st.Path())
-	if !strings.Contains(string(saved), `"schema_version": 7`) {
-		t.Error("not saved as v7")
+	if !strings.Contains(string(saved), `"schema_version": 8`) {
+		t.Error("not saved as v8")
 	}
 	// Reopening needs no migration and keeps the backup untouched.
 	mustOpen(t, dir)
-	bak2, _ := os.ReadFile(filepath.Join(dir, "state.json.v6.bak"))
+	bak2, _ := os.ReadFile(filepath.Join(dir, "state.json.v7.bak"))
 	if string(bak2) != string(old) {
 		t.Error("backup overwritten")
 	}
@@ -440,7 +440,7 @@ func TestMigrationFailureLeavesFile(t *testing.T) {
 	dir := t.TempDir()
 	st := mustOpen(t, dir)
 	before, _ := os.ReadFile(st.Path())
-	withFakeSchema7(t)
+	withFakeSchema8(t)
 	migrations[len(migrations)-1] = func(map[string]json.RawMessage) error { return errors.New("nope") }
 	if _, err := Open(dir, Options{}); err == nil {
 		t.Fatal("expected error")
@@ -527,11 +527,36 @@ func TestValidateTable(t *testing.T) {
 
 func TestNextForwarderPort(t *testing.T) {
 	s := &State{}
-	if got := s.NextForwarderPort(); got != FirstForwarderPort {
+	if got := s.NextForwarderPort(0, 0); got != DefaultForwarderFirstPort {
 		t.Fatalf("empty: %d", got)
 	}
 	s.Pairings = []Pairing{{ForwarderPort: 8431}, {ForwarderPort: 8433}}
-	if got := s.NextForwarderPort(); got != 8432 {
+	if got := s.NextForwarderPort(0, 0); got != 8432 {
 		t.Fatalf("gap: %d", got)
+	}
+	// The base (contracts §23.6.2): the smallest free port at or above it.
+	if got := s.NextForwarderPort(8433, 0); got != 8434 {
+		t.Fatalf("base 8433: %d", got)
+	}
+	if got := s.NextForwarderPort(9000, 0); got != 9000 {
+		t.Fatalf("base 9000: %d", got)
+	}
+	// The web UI's port is skipped, whatever its address.
+	if got := s.NextForwarderPort(0, 8432); got != 8434 {
+		t.Fatalf("skip 8432: %d", got)
+	}
+	if got := s.NextForwarderPort(8420, 8420); got != 8421 {
+		t.Fatalf("skip the base: %d", got)
+	}
+	// Exhaustion: every port from the base up to 65535 is taken.
+	s.Pairings = []Pairing{{ForwarderPort: 65534}, {ForwarderPort: 65535}}
+	if got := s.NextForwarderPort(65534, 0); got != 0 {
+		t.Fatalf("exhausted: %d", got)
+	}
+	if got := s.NextForwarderPort(65533, 65533); got != 0 {
+		t.Fatalf("exhausted with skip: %d", got)
+	}
+	if got := s.NextForwarderPort(65533, 0); got != 65533 {
+		t.Fatalf("last free: %d", got)
 	}
 }

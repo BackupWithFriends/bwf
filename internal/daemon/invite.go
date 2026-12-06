@@ -372,9 +372,9 @@ func (d *Daemon) completeInvite(pi state.PendingInvite, mailbox pairing.MailboxI
 			s.RemovePairing(q.ID)
 			break
 		}
-		port := s.NextForwarderPort()
-		if port == 0 {
-			return errors.New("no free forwarder port")
+		port, err := d.nextForwarderPort(s)
+		if err != nil {
+			return err
 		}
 		p = state.Pairing{
 			ID:                 pairingID,

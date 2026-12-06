@@ -40,6 +40,21 @@
 {{template "csrf" $}}
 <p><label for="forwarder_bind">IP address</label><br>
 <input id="forwarder_bind" name="forwarder_bind" type="text" required value="{{.ForwarderBind}}" autocapitalize="none" spellcheck="false"></p>
+<p><label for="forwarder_first_port">First port for new friends</label><br>
+<input id="forwarder_first_port" name="forwarder_first_port" type="number" min="1024" max="65535" value="{{.ForwarderFirstPort}}"></p>
+<p class="muted">Existing friends keep their ports.</p>
+{{with index .Overridden "forwarder_first_port"}}<p class="muted" id="override-forwarder_first_port">Set by bwfd's {{.}} for this run; the value you save here applies when it is removed.</p>{{end}}
+<p><button type="submit">Save</button></p>
+</form>
+</section>
+
+<section aria-labelledby="h-storing">
+<h2 id="h-storing">Storing for friends</h2>
+<form id="storing-form" method="post" action="/settings/storing">
+{{template "csrf" $}}
+<p><label for="max_sets_per_friend">Backup sets you accept per friend</label><br>
+<input id="max_sets_per_friend" name="max_sets_per_friend" type="number" min="1" max="1024" required value="{{.MaxSetsPerFriend}}"></p>
+<p class="muted">Lowering it keeps the sets already here; it only refuses new ones. A friend running an older bwf can use at most 15.</p>
 <p><button type="submit">Save</button></p>
 </form>
 </section>
@@ -76,12 +91,23 @@
 <legend>When to alert (0 turns an alert off)</legend>
 <p><label for="unreachable_days">A friend unreachable for more than (days)</label><br>
 <input id="unreachable_days" name="unreachable_days" type="text" inputmode="decimal" value="{{.UnreachableDays}}"></p>
+{{with index .Overridden "alerts.unreachable_after_s"}}<p class="muted" id="override-unreachable">Set by bwfd's {{.}} for this run; the value you save here applies when it is removed.</p>{{end}}
 <p><label for="snapshot_age_days">Your last backup on a friend older than (days)</label><br>
 <input id="snapshot_age_days" name="snapshot_age_days" type="text" inputmode="decimal" value="{{.SnapshotDays}}"></p>
+{{with index .Overridden "alerts.snapshot_max_age_s"}}<p class="muted" id="override-snapshot">Set by bwfd's {{.}} for this run; the value you save here applies when it is removed.</p>{{end}}
 <p><label for="quota_percent">Space used above (percent)</label><br>
 <input id="quota_percent" name="quota_percent" type="number" min="0" max="100" value="{{.QuotaPercent}}"></p>
 <p><label for="hold_burst_percent">Alert when more than this percentage of a backup is deleted within a day (0 turns it off)</label><br>
 <input id="hold_burst_percent" name="hold_burst_percent" type="number" min="0" max="100" value="{{.HoldBurst}}"></p>
+<p><label for="hold_burst_size">Also alert when more than this is deleted within a day (such as 10GiB; 0 turns it off)</label><br>
+<input id="hold_burst_size" name="hold_burst_size" type="text" value="{{.HoldBurstSize}}" autocapitalize="none" spellcheck="false"></p>
+<p><label for="hold_burst_snapshots">…when more than this many snapshot files of one backup are deleted within a day (0 turns it off)</label><br>
+<input id="hold_burst_snapshots" name="hold_burst_snapshots" type="number" min="0" max="1000000" value="{{.HoldBurstSnaps}}"></p>
+<p><label for="hold_burst_week_percent">…when more than this percentage of a backup's data is deleted within 7 days (0 turns it off)</label><br>
+<input id="hold_burst_week_percent" name="hold_burst_week_percent" type="number" min="0" max="100" value="{{.HoldBurstWeek}}"></p>
+<p><label for="grace_ending_lead_days">Warn this many days before an ended pairing's data is deleted (1 to 365)</label><br>
+<input id="grace_ending_lead_days" name="grace_ending_lead_days" type="number" min="1" max="365" value="{{.GraceLead}}"></p>
+{{with index .Overridden "alerts.grace_ending_lead_days"}}<p class="muted" id="override-grace-lead">Set by bwfd's {{.}} for this run; the value you save here applies when it is removed.</p>{{end}}
 </fieldset>
 <p><button type="submit">Save the alert settings</button></p>
 </form>

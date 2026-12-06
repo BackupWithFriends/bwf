@@ -272,9 +272,17 @@ func (d *Daemon) handleGetSettings(_ http.ResponseWriter, _ *http.Request) (any,
 
 // settingsWithACME is settingsOf with web.acme (contracts §21.12.5), which
 // shows the fields bwfd flags set for this run as they are in force.
+//
+// The values shown are those in force: a setting a bwfd flag or variable
+// overrides for this run shows the override, and its JSON path is listed
+// in overridden (contracts §23.6.3).
 func (d *Daemon) settingsWithACME(st *state.State) localapi.Settings {
 	s := settingsOf(st)
 	s.Web.ACME = d.acmeSettingsOf(st)
+	port := d.forwarderFirstPort(st)
+	s.ForwarderFirstPort = &port
+	s.Alerts = alertSettingsOf(d.alertSettings(st))
+	s.Overridden = d.overridden()
 	return s
 }
 
@@ -283,15 +291,18 @@ func settingsOf(st *state.State) localapi.Settings {
 	name := st.DisplayName
 	hosts := append([]string{}, s.Web.AllowedHosts...)
 	grace := s.GraceDays()
+	sets, port := s.SetsPerFriend(), s.FirstForwarderPort()
 	return localapi.Settings{
-		UnpairGraceDays: &grace,
-		DisplayName:     &name,
-		Rendezvous:      &s.Rendezvous,
-		UDPPort:         &s.UDPPort,
-		ManualEndpoint:  &s.ManualEndpoint,
-		ForwarderBind:   &s.ForwarderBind,
-		Alerts:          alertSettingsOf(s.Alerts),
-		Web:             &localapi.WebSettings{Listen: &s.Web.Listen, AllowedHosts: &hosts},
+		UnpairGraceDays:    &grace,
+		MaxSetsPerFriend:   &sets,
+		ForwarderFirstPort: &port,
+		DisplayName:        &name,
+		Rendezvous:         &s.Rendezvous,
+		UDPPort:            &s.UDPPort,
+		ManualEndpoint:     &s.ManualEndpoint,
+		ForwarderBind:      &s.ForwarderBind,
+		Alerts:             alertSettingsOf(s.Alerts),
+		Web:                &localapi.WebSettings{Listen: &s.Web.Listen, AllowedHosts: &hosts},
 	}
 }
 
@@ -360,6 +371,12 @@ func (d *Daemon) handlePutSettings(_ http.ResponseWriter, r *http.Request) (any,
 	if g := req.UnpairGraceDays; g != nil && (*g < state.MinGraceDays || *g > state.MaxGraceDays) {
 		return nil, badRequest(fmt.Sprintf("unpair_grace_days: give %d to %d days", state.MinGraceDays, state.MaxGraceDays))
 	}
+	if n := req.MaxSetsPerFriend; n != nil && (*n < 1 || *n > state.MaxSetsPerFriendCeiling) {
+		return nil, badRequest(fmt.Sprintf("max_sets_per_friend: give 1 to %d", state.MaxSetsPerFriendCeiling))
+	}
+	if p := req.ForwarderFirstPort; p != nil && *p < state.MinForwarderFirstPort {
+		return nil, badRequest(fmt.Sprintf("forwarder_first_port: give %d to 65535", state.MinForwarderFirstPort))
+	}
 	if req.Alerts != nil {
 		// Checked here against the current settings so that a bad request
 		// changes nothing; applied again below, inside the update.
@@ -368,13 +385,21 @@ func (d *Daemon) handlePutSettings(_ http.ResponseWriter, r *http.Request) (any,
 		}
 	}
 
-	var manualChanged, rvChanged, bindChanged, alertsChanged, listenChanged, acmeChanged bool
+	var manualChanged, rvChanged, bindChanged, alertsChanged, listenChanged, acmeChanged, setsChanged bool
 	now := d.now()
 	err := d.store.Update(func(s *state.State) error {
 		if g := req.UnpairGraceDays; g != nil {
 			// Applies to pairings ended from now on (an ended pairing
 			// keeps the setting it recorded, contracts §22.3.5).
 			s.Settings.UnpairGraceDays = *g
+		}
+		if n := req.MaxSetsPerFriend; n != nil && s.Settings.SetsPerFriend() != *n {
+			s.Settings.MaxSetsPerFriend = *n
+			setsChanged = true
+		}
+		if p := req.ForwarderFirstPort; p != nil {
+			// Only where new pairings start looking (contracts §23.6.2).
+			s.Settings.ForwarderFirstPort = *p
 		}
 		if acme != nil {
 			// Checked again against the state inside the update (a
@@ -453,6 +478,12 @@ func (d *Daemon) handlePutSettings(_ http.ResponseWriter, r *http.Request) (any,
 	}
 	if acmeChanged {
 		d.acmeChanged()
+	}
+	if setsChanged {
+		// L changes at once on every area; partners learn it at their
+		// next poll (contracts §23.5.3).
+		d.log.Info("set limit per friend changed", "max_sets_per_friend", *req.MaxSetsPerFriend)
+		d.applyPolicies()
 	}
 	if rvChanged {
 		// Address discovery uses the new rendezvous from its next round
@@ -652,6 +683,10 @@ func (d *Daemon) partnerInfo(st *state.State, p state.Pairing) localapi.Partner 
 	}
 	d.healthInfo(st, p, &info)
 	d.lifecycleInfo(st, p, &info)
+	// The follow-ups (contracts §23.9.1, §23.12).
+	info.TheirData.MaxSets, info.TheirData.MaxSetsReason = d.setLimit(st, p.ID)
+	info.Warnings = append(info.Warnings, d.setsLimitWarnings(st, p, &info)...)
+	d.removalInfo(p, &info, d.now())
 	return info
 }
 

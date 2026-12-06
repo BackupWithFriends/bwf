@@ -337,10 +337,11 @@ func TestFindSet(t *testing.T) {
 	}
 }
 
-// TestPerFriendCap: a friend gets at most 15 of this box's sets; for a
-// friend named as a destination, the sets it already holds (its last
-// report, deleted ones included) count too, but not for an all_friends
-// set; all_friends sets on their own must fit.
+// TestPerFriendCap: a friend gets at most its own limit of this box's
+// sets (contracts §23.5.4): from its report's max_sets, else the last one
+// persisted (partner_max_sets), else 15. For a friend named as a
+// destination, the sets it already holds (its last report, deleted ones
+// included) count too; an all_friends set is not checked (advisory).
 func TestPerFriendCap(t *testing.T) {
 	w := newTestWorld(t)
 	a := w.newBox("Alice", nil)
@@ -349,61 +350,92 @@ func TestPerFriendCap(t *testing.T) {
 	ctx := context.Background()
 	src := t.TempDir()
 	bob := a.status().Partners[0]
-	for i := range state.MaxSetsPerPartner {
+	m := a.d.managerFor(bob.ID)
+	setReport := func(r *control.StatusResponse) {
+		m.mu.Lock()
+		m.report, m.reportAt = r, time.Now()
+		m.mu.Unlock()
+	}
+	const limit = 3
+	setReport(&control.StatusResponse{MaxSets: limit, Repositories: []control.RepoStatus{{ID: "default"}}})
+	for i := range limit {
 		if _, err := a.api.CreateSet(ctx, localapi.SetRequest{Label: ptr(fmt.Sprint("set ", i)), Sources: &[]string{src}, Destinations: &[]string{"Bob"}}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	_, err := a.api.CreateSet(ctx, localapi.SetRequest{Label: ptr("sixteen"), Sources: &[]string{src}, Destinations: &[]string{"Bob"}})
-	if !hasCode(err, 409) || !strings.Contains(err.Error(), "Bob already holds 15") {
-		t.Fatalf("16th set to Bob: %v", err)
+	_, err := a.api.CreateSet(ctx, localapi.SetRequest{Label: ptr("fourth"), Sources: &[]string{src}, Destinations: &[]string{"Bob"}})
+	if !hasCode(err, 409) || !strings.Contains(err.Error(), "Bob's box accepts at most 3 of your backup sets and already holds 3") {
+		t.Fatalf("4th set to Bob: %v", err)
 	}
-	// Home only is fine, and so is a set to nobody turned all_friends? No:
-	// all friends includes Bob.
 	home, err := a.api.CreateSet(ctx, localapi.SetRequest{Label: ptr("home"), Sources: &[]string{src}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.api.UpdateSet(ctx, home.ID, localapi.SetRequest{AllFriends: ptr(true)}); !hasCode(err, 409) {
-		t.Fatalf("all friends over Bob's cap: %v", err)
-	}
-	// Delete one: Bob's last report still lists it (its data stays there),
-	// so the slot is not free.
-	sets, _ := a.api.Sets(ctx)
-	deleted := sets.Sets[0].ID
-	if _, err := a.api.DeleteSet(ctx, deleted); err != nil {
-		t.Fatal(err)
-	}
-	m := a.d.managerFor(bob.ID)
-	report := &control.StatusResponse{MaxSets: 15, Repositories: []control.RepoStatus{{ID: "default"}}}
-	for _, s := range sets.Sets[:state.MaxSetsPerPartner] {
-		report.Repositories = append(report.Repositories, control.RepoStatus{ID: s.ID})
-	}
-	m.mu.Lock()
-	m.report, m.reportAt = report, time.Now()
-	m.mu.Unlock()
-	if _, err := a.api.UpdateSet(ctx, home.ID, localapi.SetRequest{Destinations: &[]string{"Bob"}}); !hasCode(err, 409) || !strings.Contains(err.Error(), "a deleted set counts until its copy there is purged") {
-		t.Fatalf("a deleted set's slot was reused: %v", err)
-	}
-	// An all_friends set does not count Bob's report: one full friend
-	// does not block a choice for the whole household (Bob's own 403 is
-	// the final word for Bob). The sets defined here still count.
+	// all_friends is advisory: accepted although Bob is full (Bob's own
+	// 403 is the final word for Bob).
 	if _, err := a.api.UpdateSet(ctx, home.ID, localapi.SetRequest{AllFriends: ptr(true)}); err != nil {
-		t.Fatalf("all friends with Bob's report full: %v", err)
-	}
-	if _, err := a.api.CreateSet(ctx, localapi.SetRequest{Label: ptr("all 2"), Sources: &[]string{src}, AllFriends: ptr(true)}); !hasCode(err, 409) || !strings.Contains(err.Error(), "Bob already holds 15") {
-		t.Fatalf("an all_friends set beyond the sets defined for Bob: %v", err)
+		t.Fatalf("all friends over Bob's limit: %v", err)
 	}
 	if _, err := a.api.UpdateSet(ctx, home.ID, localapi.SetRequest{AllFriends: ptr(false)}); err != nil {
 		t.Fatal(err)
 	}
-	// Without the report, only the sets defined here count.
-	m.mu.Lock()
-	m.report = nil
-	m.mu.Unlock()
+	// Delete one: Bob's last report still lists it (its data stays there),
+	// so the slot is not free.
+	sets, _ := a.api.Sets(ctx)
+	var mine []string
+	for _, s := range sets.Sets {
+		if s.ID != home.ID {
+			mine = append(mine, s.ID)
+		}
+	}
+	if _, err := a.api.DeleteSet(ctx, mine[0]); err != nil {
+		t.Fatal(err)
+	}
+	report := &control.StatusResponse{MaxSets: limit, Repositories: []control.RepoStatus{{ID: "default"}}}
+	for _, id := range mine {
+		report.Repositories = append(report.Repositories, control.RepoStatus{ID: id})
+	}
+	setReport(report)
+	if _, err := a.api.UpdateSet(ctx, home.ID, localapi.SetRequest{Destinations: &[]string{"Bob"}}); !hasCode(err, 409) || !strings.Contains(err.Error(), "a deleted set counts until its copy there is purged") {
+		t.Fatalf("a deleted set's slot was reused: %v", err)
+	}
+	// Without the report, the persisted partner_max_sets applies: only
+	// the sets defined here count (2), so a third fits and a fourth not.
+	setReport(nil)
+	if err := a.d.store.Update(func(s *state.State) error {
+		p, _ := s.Pairing(bob.ID)
+		p.PartnerMaxSets = limit
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := a.api.UpdateSet(ctx, home.ID, localapi.SetRequest{Destinations: &[]string{"Bob"}}); err != nil {
 		t.Fatalf("without a report: %v", err)
 	}
+	if _, err := a.api.CreateSet(ctx, localapi.SetRequest{Label: ptr("over"), Sources: &[]string{src}, Destinations: &[]string{"Bob"}}); !hasCode(err, 409) || !strings.Contains(err.Error(), "at most 3") {
+		t.Fatalf("partner_max_sets not applied: %v", err)
+	}
+	// Nothing known: 15.
+	if err := a.d.store.Update(func(s *state.State) error {
+		p, _ := s.Pairing(bob.ID)
+		p.PartnerMaxSets = 0
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := (friendCaps{}).limit(*mustPairing(t, a, bob.ID)); got != state.LegacySetsPerFriend {
+		t.Fatalf("limit with nothing known = %d, want 15", got)
+	}
+}
+
+// mustPairing returns box x's pairing id.
+func mustPairing(t *testing.T, x *testBox, id string) *state.Pairing {
+	t.Helper()
+	p, ok := x.d.store.Get().Pairing(id)
+	if !ok {
+		t.Fatalf("no pairing %s", id)
+	}
+	return p
 }
 
 // TestRecoveryFlow: init, the sheet (the only answer with the key),
@@ -842,7 +874,7 @@ func TestSetStatusAggregation(t *testing.T) {
 	}
 	mine := byID(pa.MyData)
 	if len(mine) != 3 || !mine[s1.ID].Missing || mine[s1.ID].Label != "Photos" || !mine[s2.ID].Missing || mine[s2.ID].Label != "Docs" ||
-		mine[s1.ID].RepoURL != "rest:http://127.77.19.1:8431/sets/"+s1.ID+"/" || pa.MyData.MaxSets != 15 {
+		mine[s1.ID].RepoURL != "rest:http://127.77.19.1:8431/sets/"+s1.ID+"/" || pa.MyData.MaxSets != 64 {
 		t.Fatalf("my data before the sets exist there: %+v", pa.MyData)
 	}
 	// A set not in the report yet still carries its copy state (M6 review).
@@ -1027,46 +1059,40 @@ func privacyForms(label string) []string {
 	}
 }
 
-// TestSetCapsAgree pins the caps of contracts §19.5.3 to each other: a
-// friend stores at most storage.MaxSetsPerPartner sets plus "default",
-// which is exactly the most repositories a control client accepts, and
-// the owning box's own per-friend limit is the same number.
+// TestSetCapsAgree pins the copied constants of contracts §23.5.1 to
+// their sources: the ceiling of sets a friend's area serves, plus
+// "default", is the most repositories a control client accepts, and the
+// M7 limits agree in the same way.
 func TestSetCapsAgree(t *testing.T) {
-	if storage.MaxSetsPerPartner+1 != control.MaxRepositories {
-		t.Errorf("storage.MaxSetsPerPartner (%d) + default != control.MaxRepositories (%d)", storage.MaxSetsPerPartner, control.MaxRepositories)
+	if storage.MaxSetsCeiling+1 != control.MaxRepositoriesCeiling {
+		t.Errorf("storage.MaxSetsCeiling (%d) + default != control.MaxRepositoriesCeiling (%d)", storage.MaxSetsCeiling, control.MaxRepositoriesCeiling)
 	}
-	if state.MaxSetsPerPartner != storage.MaxSetsPerPartner {
-		t.Errorf("state.MaxSetsPerPartner (%d) != storage.MaxSetsPerPartner (%d)", state.MaxSetsPerPartner, storage.MaxSetsPerPartner)
+	if state.MaxSetsPerFriendCeiling != storage.MaxSetsCeiling {
+		t.Errorf("state.MaxSetsPerFriendCeiling (%d) != storage.MaxSetsCeiling (%d)", state.MaxSetsPerFriendCeiling, storage.MaxSetsCeiling)
+	}
+	if state.LegacySetsPerFriend != storage.LegacyMaxSets || storage.LegacyMaxSets+1 != control.LegacyMaxRepositories {
+		t.Errorf("legacy limits disagree: state %d, storage %d, control %d", state.LegacySetsPerFriend, storage.LegacyMaxSets, control.LegacyMaxRepositories)
+	}
+	if control.MaxRemovals != state.MaxRemovalRecords || control.MaxRemovalID != state.MaxRemovalID {
+		t.Errorf("removal bounds disagree")
 	}
 }
 
-// TestAllFriendsCap: at most state.MaxSetsPerPartner sets go to all
-// friends, also on a box with no partner yet, so that the first pairing
-// cannot break the per-friend cap; the 16th is 409 with its own message,
-// and nothing is created.
-func TestAllFriendsCap(t *testing.T) {
+// TestAllFriendsNotCapped: the M5b rule "at most 15 all_friends sets" is
+// gone (contracts §23.5.4): all_friends sets are bounded by state.MaxSets
+// only, also on a box with no partner yet.
+func TestAllFriendsNotCapped(t *testing.T) {
 	w := newTestWorld(t)
 	a := w.newBox("Alice", nil)
 	ctx := context.Background()
 	src := t.TempDir()
-	for i := range state.MaxSetsPerPartner {
+	for i := range state.LegacySetsPerFriend + 2 {
 		if _, err := a.api.CreateSet(ctx, localapi.SetRequest{Label: ptr(fmt.Sprintf("All %d", i)), Sources: &[]string{src}, AllFriends: ptr(true)}); err != nil {
 			t.Fatalf("all_friends set %d: %v", i, err)
 		}
 	}
-	_, err := a.api.CreateSet(ctx, localapi.SetRequest{Label: ptr("All 15"), Sources: &[]string{src}, AllFriends: ptr(true)})
-	if status, code := apiCode(err); status != http.StatusConflict || code != "conflict" || !strings.Contains(err.Error(), "already go to all friends") {
-		t.Fatalf("16th all_friends set: %d %q (%v)", status, code, err)
-	}
-	home, err := a.api.CreateSet(ctx, localapi.SetRequest{Label: ptr("Home"), Sources: &[]string{src}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := a.api.UpdateSet(ctx, home.ID, localapi.SetRequest{AllFriends: ptr(true)}); !hasCode(err, 409) || !strings.Contains(err.Error(), "already go to all friends") {
-		t.Fatalf("turning all_friends on for a 16th set: %v", err)
-	}
-	if n := len(a.status().Sets); n != state.MaxSetsPerPartner+1 {
-		t.Fatalf("%d sets, want %d", n, state.MaxSetsPerPartner+1)
+	if n := len(a.status().Sets); n != state.LegacySetsPerFriend+2 {
+		t.Fatalf("%d sets, want %d", n, state.LegacySetsPerFriend+2)
 	}
 }
 

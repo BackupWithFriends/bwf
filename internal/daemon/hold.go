@@ -124,6 +124,7 @@ func (d *Daemon) holdRule(p state.Pairing, t time.Time) storage.HoldRule {
 		ApprovedThrough: h.ApprovedThrough,
 		NotBefore:       p.CreatedAt,
 		Window:          d.timing.HoldBurstWindow,
+		WeekWindow:      d.timing.HoldBurstWeekWindow,
 	}
 }
 
@@ -315,16 +316,26 @@ func (d *Daemon) controlHold(pid string, req control.HoldRequest) (control.HoldR
 		}
 		name = p.PartnerDisplayName
 		h := &p.Hold
-		before := h.Theirs.Value
-		changed := h.Theirs.Change(v, now, h.ApprovedThrough, d.timing.HoldDay)
+		before, first := h.Theirs.Value, !h.Theirs.Known
+		var changed bool
+		if d.cfg.M7Wire {
+			// M7 learned every value through C1..C3.
+			changed = h.Theirs.Change(v, now, h.ApprovedThrough, d.timing.HoldDay)
+		} else {
+			// The first value learned applies at once (contracts §23.4).
+			changed = h.Theirs.Learn(v, now, h.ApprovedThrough, d.timing.HoldDay)
+		}
 		if changed {
-			if h.Theirs.Pending != nil {
+			switch {
+			case first && h.Theirs.Pending == nil:
+				msgs = append(msgs, fmt.Sprintf("%s's box asks to hold deletes for %s; this applies here now (the first value it sent).", name, describeHold(h.Theirs.Value)))
+			case h.Theirs.Pending != nil:
 				when := "at your next approval"
 				if !h.Theirs.Pending.EffectiveAt.IsZero() {
 					when = "on " + h.Theirs.Pending.EffectiveAt.Local().Format("2006-01-02 15:04") + " (after the old " + describeHold(before) + ")"
 				}
 				msgs = append(msgs, fmt.Sprintf("%s's box asks to hold deletes for %s instead of %s; this takes effect here %s.", name, describeHold(v), describeHold(before), when))
-			} else {
+			default:
 				msgs = append(msgs, fmt.Sprintf("%s's box asks to hold deletes for %s; this applies here now.", name, describeHold(h.Theirs.Value)))
 			}
 		}
@@ -419,7 +430,14 @@ func (d *Daemon) holdReport(p state.Pairing) *control.HoldReport {
 			rep.HeldBytes, rep.HeldFiles = as.HeldBytes, as.HeldFiles
 			rep.OldestHeldAt, rep.NextPurgeAt = timePtr(as.OldestHeldAt), timePtr(as.NextPurgeAt)
 			rep.MovedBytes, rep.MovedSnapshots = as.MovedBytes, as.MovedSnapshots
+			rep.WeekMovedBytes = as.WeekMovedBytes
 		}
+	}
+	// The week window (contracts §23.3.4); a box playing M7 has none.
+	if !d.cfg.M7Wire {
+		rep.WeekWindowS = int64(d.timing.HoldBurstWeekWindow / time.Second)
+	} else {
+		rep.WeekMovedBytes = 0
 	}
 	return rep
 }
@@ -469,6 +487,8 @@ func areaView(r control.HoldReport) localapi.HoldArea {
 		MovedBytes:       r.MovedBytes,
 		MovedSnapshots:   r.MovedSnapshots,
 		WindowS:          r.WindowS,
+		WeekMovedBytes:   r.WeekMovedBytes,
+		WeekWindowS:      r.WeekWindowS,
 	}
 	a.WaitingApproval = r.Effective.UntilApproved && r.HeldFiles > 0
 	return a
@@ -545,25 +565,65 @@ func burstActive(p state.Pairing) bool {
 	})
 }
 
-// burstOn evaluates the burst condition (contracts §21.7) for what moved
-// into the hold within the window (bytes, snapshot files, key files)
-// against what is served plus what moved: more than p % of the bytes
-// (at least holdBurstMinBytes) or of the snapshot files (at least
-// holdBurstMinSnapshots), or any key file. Keys are tiny, so they never
-// count in the percentages, yet without them the repository cannot be
-// decrypted; bwf itself never deletes a key (only "restic key remove" or
-// "restic key passwd" by the owner does). p <= 0 turns all of it off.
-func burstOn(p int, movedB, servedB, movedS, servedS, movedK int64) bool {
-	if p <= 0 {
-		return false
-	}
-	if movedK > 0 {
-		return true
-	}
-	baseB, baseS := servedB+movedB, servedS+movedS
-	return (movedB >= holdBurstMinBytes && movedB*100 > int64(p)*baseB) ||
-		(movedS >= holdBurstMinSnapshots && movedS*100 > int64(p)*baseS)
+// burstCounts is one repository's (or the area's) burst inputs: what
+// moved into the hold within the 24-hour window (bytes, snapshot files,
+// key files), what is served now (bytes, snapshot files), and what moved
+// within the week window (bytes; weekKnown false when the storer does not
+// report it, an M7 storer). repo: one repository (the snapshot count
+// applies to repositories only).
+type burstCounts struct {
+	movedB, servedB, movedS, servedS, movedK int64
+	weekB                                    int64
+	weekKnown, repo                          bool
 }
+
+// Burst criteria, in the order their messages are chosen (contracts
+// §23.3.2).
+type burstCriterion int
+
+const (
+	burstNone burstCriterion = iota
+	burstKeys
+	burstPct24
+	burstBytes24
+	burstSnaps24
+	burstPct7
+)
+
+// burstWhich evaluates the burst condition (contracts §21.7, §23.3.2) and
+// returns the first criterion that holds, or burstNone:
+//
+//   - keys: any key file moved while any burst setting is above 0 (keys
+//     are tiny, so they never count in the percentages, yet without them
+//     the repository cannot be decrypted; bwf itself never deletes a key);
+//   - pct24: more than p % of the bytes (at least holdBurstMinBytes) or of
+//     the snapshot files (at least holdBurstMinSnapshots) within 24 h;
+//   - bytes24: at least B bytes within 24 h;
+//   - snaps24: at least S snapshot files within 24 h (repositories only);
+//   - pct7: more than w % of the bytes (at least holdBurstMinBytes)
+//     within the week window, bytes only.
+//
+// Every setting 0 turns all of it off.
+func burstWhich(cfg state.AlertSettings, c burstCounts) burstCriterion {
+	p, B, S, w := int64(cfg.HoldBurstPercent), cfg.HoldBurstBytes, cfg.HoldBurstSnapshots, int64(cfg.HoldBurstWeekPercent)
+	switch {
+	case !cfg.BurstOff() && c.movedK > 0:
+		return burstKeys
+	case p > 0 && ((c.movedB >= holdBurstMinBytes && c.movedB*100 > p*(c.servedB+c.movedB)) ||
+		(c.movedS >= holdBurstMinSnapshots && c.movedS*100 > p*(c.servedS+c.movedS))):
+		return burstPct24
+	case B > 0 && c.movedB >= B:
+		return burstBytes24
+	case S > 0 && c.repo && c.movedS >= S:
+		return burstSnaps24
+	case w > 0 && c.weekKnown && c.weekB >= holdBurstMinBytes && c.weekB*100 > w*(c.servedB+c.weekB):
+		return burstPct7
+	}
+	return burstNone
+}
+
+// burstOn reports whether any burst criterion holds.
+func burstOn(cfg state.AlertSettings, c burstCounts) bool { return burstWhich(cfg, c) != burstNone }
 
 // keysNote is the burst message's part about key files.
 func keysNote(movedK int64) string {
@@ -580,40 +640,78 @@ func burstPercent(moved, served int64) int64 {
 	return moved * 100 / (moved + served)
 }
 
+// formatSize shows a size setting: whole GiB or MiB as such (the setting's
+// own unit, "10 GiB"), otherwise in decimal units.
+func formatSize(n int64) string {
+	switch {
+	case n > 0 && n%(1<<30) == 0:
+		return fmt.Sprintf("%d GiB", n>>30)
+	case n > 0 && n%(1<<20) == 0:
+		return fmt.Sprintf("%d MiB", n>>20)
+	}
+	return localapi.FormatQuota(uint64(max(n, 0)))
+}
+
+// burstWhat is the first sentence of a burst message (contracts §23.3.2):
+// who deleted what, by the criterion that holds. subject is "NAME's box
+// deleted" or "WHAT lost"; what names the repository ("backup set
+// 0d3c5e7a", "its data"); where is " on this box" or "".
+func burstWhat(cfg state.AlertSettings, crit burstCriterion, c burstCounts, subject, what, where, window, week string) string {
+	switch crit {
+	case burstBytes24:
+		return fmt.Sprintf("%s %s of %s%s within %s (the alert amount is %s).", subject, localapi.FormatQuota(uint64(c.movedB)), what, where, window, formatSize(cfg.HoldBurstBytes))
+	case burstSnaps24:
+		return fmt.Sprintf("%s %d snapshot files of %s%s within %s (the alert count is %d).", subject, c.movedS, what, where, window, cfg.HoldBurstSnapshots)
+	case burstPct7:
+		return fmt.Sprintf("%s %d %% of %s%s within %s (%s).", subject, burstPercent(c.weekB, c.servedB), what, where, week, localapi.FormatQuota(uint64(c.weekB)))
+	}
+	// keys and pct24: the M7 text.
+	return fmt.Sprintf("%s %d %% of %s%s within %s (%s, %d snapshots).%s", subject, burstPercent(c.movedB, c.servedB), what, where, window,
+		localapi.FormatQuota(uint64(c.movedB)), c.movedS, keysNote(c.movedK))
+}
+
 // theirBurstObservations: the partner's data here, per repository and for
 // the whole area.
 func (d *Daemon) theirBurstObservations(cfg state.AlertSettings, p state.Pairing, area *storage.AreaStatus, now time.Time) []alert.Observation {
 	var out []alert.Observation
 	name := p.PartnerDisplayName
-	pct := cfg.HoldBurstPercent
 	window := humanDuration(d.timing.HoldBurstWindow)
+	week := humanDuration(d.timing.HoldBurstWeekWindow)
 	rule := d.holdRule(p, now)
 	until := "until you approve"
 	if !rule.UntilApproved {
 		until = "until " + now.Add(rule.Hold).Local().Format("2006-01-02") + " at the earliest"
 	}
-	var tb, tsb, tm, tms, tmk int64
+	tail := fmt.Sprintf(" The files are held %s. If %s did not mean this, freeze the data: bwf freeze %s --here.", until, name, name)
+	total := burstCounts{weekKnown: true}
 	for _, rs := range area.Repositories {
-		served := int64(rs.UsedBytes)
-		tb, tsb, tm, tms, tmk = tb+served, tsb+rs.SnapshotFiles, tm+rs.MovedBytes, tms+rs.MovedSnapshots, tmk+rs.MovedKeys
+		c := burstCounts{movedB: rs.MovedBytes, servedB: int64(rs.UsedBytes), movedS: rs.MovedSnapshots, servedS: rs.SnapshotFiles,
+			movedK: rs.MovedKeys, weekB: rs.WeekMovedBytes, weekKnown: true, repo: true}
+		total.movedB, total.servedB, total.movedS = total.movedB+c.movedB, total.servedB+c.servedB, total.movedS+c.movedS
+		total.servedS, total.movedK, total.weekB = total.servedS+c.servedS, total.movedK+c.movedK, total.weekB+c.weekB
 		what := "repository"
 		if rs.ID != defaultRepo {
 			what = "backup set " + shortID(rs.ID)
 		}
-		on := burstOn(pct, rs.MovedBytes, served, rs.MovedSnapshots, rs.SnapshotFiles, rs.MovedKeys)
-		out = append(out, alert.Observation{Key: alert.Key{Condition: alert.HoldBurstTheirData, Repository: rs.ID}, Reading: reading(on),
-			Message: fmt.Sprintf("%s's box deleted %d %% of %s on this box within %s (%s, %d snapshots).%s The files are held %s. If %s did not mean this, freeze the data: bwf freeze %s --here.",
-				name, burstPercent(rs.MovedBytes, served), what, window, localapi.FormatQuota(uint64(rs.MovedBytes)), rs.MovedSnapshots, keysNote(rs.MovedKeys), until, name, name)})
+		crit := burstWhich(cfg, c)
+		o := alert.Observation{Key: alert.Key{Condition: alert.HoldBurstTheirData, Repository: rs.ID}, Reading: reading(crit != burstNone)}
+		if crit != burstNone {
+			o.Message = burstWhat(cfg, crit, c, name+"'s box deleted", what, " on this box", window, week) + tail
+		}
+		out = append(out, o)
 	}
-	on := burstOn(pct, tm, tb, tms, tsb, tmk)
-	out = append(out, alert.Observation{Key: alert.Key{Condition: alert.HoldBurstTheirData}, Reading: reading(on),
-		Message: fmt.Sprintf("%s's box deleted %d %% of its data on this box within %s (%s, %d snapshots).%s The files are held %s. If %s did not mean this, freeze the data: bwf freeze %s --here.",
-			name, burstPercent(tm, tb), window, localapi.FormatQuota(uint64(tm)), tms, keysNote(tmk), until, name, name)})
-	return out
+	crit := burstWhich(cfg, total)
+	o := alert.Observation{Key: alert.Key{Condition: alert.HoldBurstTheirData}, Reading: reading(crit != burstNone)}
+	if crit != burstNone {
+		o.Message = burstWhat(cfg, crit, total, name+"'s box deleted", "its data", " on this box", window, week) + tail
+	}
+	return append(out, o)
 }
 
 // myBurstObservations: our data on the partner's box, from its report,
-// with this box's own threshold; unknown without hold in the report.
+// with this box's own settings; unknown without hold in the report. The
+// week criterion needs the report's week_window_s (not from an M7 storer,
+// contracts §23.3.5).
 func myBurstObservations(cfg state.AlertSettings, st *state.State, p state.Pairing, report *control.StatusResponse, known []string) []alert.Observation {
 	if report.Hold == nil {
 		return nil // unknown: no reading changes anything
@@ -621,10 +719,15 @@ func myBurstObservations(cfg state.AlertSettings, st *state.State, p state.Pairi
 	var out []alert.Observation
 	name := p.PartnerDisplayName
 	window := humanDuration(time.Duration(report.Hold.WindowS) * time.Second)
-	var tb, tsb, tm, tms, tmk int64
+	weekKnown := report.Hold.WeekWindowS > 0
+	week := humanDuration(time.Duration(report.Hold.WeekWindowS) * time.Second)
+	tail := fmt.Sprintf(" %s's box holds the files. If you did not mean this, freeze it: bwf freeze %s --there.", name, name)
+	total := burstCounts{weekKnown: weekKnown}
 	for _, r := range report.Repositories {
-		served := int64(r.UsedBytes)
-		tb, tsb, tm, tms, tmk = tb+served, tsb+r.SnapshotFiles, tm+r.MovedBytes, tms+r.MovedSnapshots, tmk+r.MovedKeys
+		c := burstCounts{movedB: r.MovedBytes, servedB: int64(r.UsedBytes), movedS: r.MovedSnapshots, servedS: r.SnapshotFiles,
+			movedK: r.MovedKeys, weekB: r.WeekMovedBytes, weekKnown: weekKnown, repo: true}
+		total.movedB, total.servedB, total.movedS = total.movedB+c.movedB, total.servedB+c.servedB, total.movedS+c.movedS
+		total.servedS, total.movedK, total.weekB = total.servedS+c.servedS, total.movedK+c.movedK, total.weekB+c.weekB
 		if !slices.Contains(known, r.ID) {
 			continue
 		}
@@ -632,16 +735,29 @@ func myBurstObservations(cfg state.AlertSettings, st *state.State, p state.Pairi
 		if b, ok := st.BackupSet(r.ID); ok {
 			what = fmt.Sprintf("your backup set %q", b.Label)
 		}
-		on := burstOn(cfg.HoldBurstPercent, r.MovedBytes, served, r.MovedSnapshots, r.SnapshotFiles, r.MovedKeys)
-		out = append(out, alert.Observation{Key: alert.Key{Condition: alert.HoldBurstMyData, Repository: r.ID}, Reading: reading(on),
-			Message: fmt.Sprintf("%s lost %d %% of its copy on %s's box within %s (%s, %d snapshots, %d key files); %s's box holds the files. If you did not mean this, freeze it: bwf freeze %s --there.",
-				what, burstPercent(r.MovedBytes, served), name, window, localapi.FormatQuota(uint64(r.MovedBytes)), r.MovedSnapshots, r.MovedKeys, name, name)})
+		crit := burstWhich(cfg, c)
+		o := alert.Observation{Key: alert.Key{Condition: alert.HoldBurstMyData, Repository: r.ID}, Reading: reading(crit != burstNone)}
+		switch crit {
+		case burstNone:
+		case burstKeys, burstPct24:
+			o.Message = fmt.Sprintf("%s lost %d %% of its copy on %s's box within %s (%s, %d snapshots, %d key files);%s",
+				what, burstPercent(c.movedB, c.servedB), name, window, localapi.FormatQuota(uint64(c.movedB)), c.movedS, c.movedK, tail)
+		default:
+			o.Message = burstWhat(cfg, crit, c, name+"'s box deleted", what, " there", window, week) + tail
+		}
+		out = append(out, o)
 	}
-	on := burstOn(cfg.HoldBurstPercent, tm, tb, tms, tsb, tmk)
-	out = append(out, alert.Observation{Key: alert.Key{Condition: alert.HoldBurstMyData}, Reading: reading(on),
-		Message: fmt.Sprintf("Your data on %s's box lost %d %% within %s (%s, %d snapshots, %d key files); %s's box holds the files. If you did not mean this, freeze it: bwf freeze %s --there.",
-			name, burstPercent(tm, tb), window, localapi.FormatQuota(uint64(tm)), tms, tmk, name, name)})
-	return out
+	crit := burstWhich(cfg, total)
+	o := alert.Observation{Key: alert.Key{Condition: alert.HoldBurstMyData}, Reading: reading(crit != burstNone)}
+	switch crit {
+	case burstNone:
+	case burstKeys, burstPct24:
+		o.Message = fmt.Sprintf("Your data on %s's box lost %d %% within %s (%s, %d snapshots, %d key files);%s",
+			name, burstPercent(total.movedB, total.servedB), window, localapi.FormatQuota(uint64(total.movedB)), total.movedS, total.movedK, tail)
+	default:
+		o.Message = burstWhat(cfg, crit, total, name+"'s box deleted", "your data", " there", window, week) + tail
+	}
+	return append(out, o)
 }
 
 // holdShorteningObservation: the partner's shorter setting is pending here.

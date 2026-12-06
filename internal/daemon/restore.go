@@ -687,7 +687,8 @@ func (d *Daemon) handleAdopt(_ http.ResponseWriter, r *http.Request) (any, error
 		return nil, conflict("the newest snapshot names no paths")
 	}
 	now := d.now().UTC()
-	reported := d.reportedSets()
+	caps := d.friendCaps()
+	reported := caps.sets
 	// The destinations (contracts §22.5.6): the partners named, default
 	// every active friend whose last report lists the set (the source
 	// friend always among them while it is active).
@@ -740,7 +741,7 @@ func (d *Daemon) handleAdopt(_ http.ResponseWriter, r *http.Request) (any, error
 		for _, pid := range dests {
 			b.Destinations = append(b.Destinations, state.SetDestination{PairingID: pid, AddedAt: now})
 		}
-		if err := checkPerFriendCap(s, nil, &b, reported); err != nil {
+		if err := checkPerFriendCap(s, nil, &b, caps); err != nil {
 			return err
 		}
 		s.Sets = append(s.Sets, b)

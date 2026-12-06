@@ -105,6 +105,8 @@ type holdApproveData struct {
 	Through string
 	// Promotes are the pending shortenings the approval lets take effect.
 	Promotes []string
+	// Warnings are contracts §23.2.8's texts for this removal.
+	Warnings []string
 }
 
 // approvalPromotes lists the pending shortenings that an approval on this
@@ -139,7 +141,8 @@ func (s *Server) renderApprove(w http.ResponseWriter, r *http.Request, c *reqCtx
 	}
 	p := s.newPage(c, "Delete held files of "+pt.Name, "friends")
 	p.Error = msg
-	p.Data = holdApproveData{P: pt, Through: pt.Hold.AsOf.UTC().Format(time.RFC3339Nano), Promotes: approvalPromotes(pt.Hold, pt.Name)}
+	p.Data = holdApproveData{P: pt, Through: pt.Hold.AsOf.UTC().Format(time.RFC3339Nano), Promotes: approvalPromotes(pt.Hold, pt.Name),
+		Warnings: heldWarnings(pt)}
 	s.render(w, status, "hold_approve.html", p)
 }
 
@@ -149,6 +152,19 @@ func (s *Server) holdApprovePost(w http.ResponseWriter, r *http.Request, c *reqC
 		return
 	}
 	fail := func(status int, msg string) { s.renderApprove(w, r, c, id, status, msg) }
+	// The typed name, and the override box while frozen, come first
+	// (contracts §23.11): without them nothing is changed.
+	ctx, cancel := apiCtx(r, apiDefault)
+	defer cancel()
+	pt, err := s.api.Partner(ctx, id)
+	if err != nil {
+		s.apiError(w, r, c, err, "/friends")
+		return
+	}
+	if msg := removalGuard(pt, r); msg != "" {
+		fail(http.StatusBadRequest, msg)
+		return
+	}
 	if !s.reauth(w, r, c, "password", fail) {
 		return
 	}
@@ -157,9 +173,8 @@ func (s *Server) holdApprovePost(w http.ResponseWriter, r *http.Request, c *reqC
 		fail(http.StatusBadRequest, "This page was out of date. Look at what is held again before you approve.")
 		return
 	}
-	ctx, cancel := apiCtx(r, apiDefault)
-	defer cancel()
-	res, err := s.api.ApproveHold(ctx, id, localapi.HoldApprove{Through: through, ConfirmBurst: r.PostFormValue("confirm_burst") == "yes"})
+	res, err := s.api.ApproveHold(ctx, id, localapi.HoldApprove{Through: through, ConfirmBurst: r.PostFormValue("confirm_burst") == "yes",
+		OverrideFreeze: r.PostFormValue("override_freeze") == "yes"})
 	if err != nil {
 		fail(apiMessage(err)) // 409 while frozen: shown on the page
 		return

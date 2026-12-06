@@ -618,9 +618,10 @@ func TestRoundSetLimitAndConfig(t *testing.T) {
 	f := newFriend(t, 1<<30)
 	b.addFiles(1, 1000)
 	b.backup()
-	// Fill the friend's 15 set slots with other sets.
+	// Fill the friend's set slots with other sets (Policy.MaxSets 0: the
+	// legacy 15, contracts §23.5.2).
 	client := f.srv.Client()
-	for i := range storage.MaxSetsPerPartner {
+	for i := range storage.LegacyMaxSets {
 		url := fmt.Sprintf("%s/sets/%032x/config", f.srv.URL, i+1)
 		resp, err := client.Post(url, "application/octet-stream", strings.NewReader("cfg"))
 		if err != nil || resp.StatusCode != http.StatusOK {

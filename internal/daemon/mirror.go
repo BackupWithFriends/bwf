@@ -406,6 +406,11 @@ func (d *Daemon) mirrorRound(ctx context.Context, m *manager, client *http.Clien
 	} else if err != nil && rctx.Err() != nil {
 		err = fmt.Errorf("the friend's connection went down during the round (%v)", err)
 	}
+	// The friend's set limit, for a refusal's message (contracts §23.12).
+	limit := state.LegacySetsPerFriend
+	if p, ok := d.store.Get().Pairing(m.id); ok {
+		limit = d.friendLimitNow(*p)
+	}
 	d.runner.mu.Lock()
 	ml.filesBehind, ml.bytesBehind = res.FilesBehind, res.BytesBehind
 	ml.repaired += res.Repaired
@@ -450,7 +455,7 @@ func (d *Daemon) mirrorRound(ctx context.Context, m *manager, client *http.Clien
 				name, res.FilesBehind, localapi.FormatQuota(uint64(max(res.BytesBehind, 0))), name)
 		case errors.Is(err, mirror.ErrSetLimit):
 			ml.state = localapi.MirrorSetLimit
-			ml.lastErr = fmt.Sprintf("%s's box refused this set: it already stores the most backup sets it keeps for this box (403).", name)
+			ml.lastErr = fmt.Sprintf("%s's box refused this set: it accepts at most %d of your backup sets and already holds that many (403). A deleted set counts until its copy there is purged (bwf set purge); %s can also raise the limit.", name, limit, name)
 		default:
 			ml.lastErr = err.Error()
 		}

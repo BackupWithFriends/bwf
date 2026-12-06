@@ -65,13 +65,13 @@ func TestLifecycleWeb(t *testing.T) {
 	}
 	// Delete now: the typed name and the password.
 	dn := b.Get(friend + "/unpair/delete")
-	if r := b.Submit(dn, "delete-now-form", url.Values{"password": {testPassword}, "name": {"somebody"}}); r.Status != http.StatusBadRequest {
+	if r := b.Submit(dn, "delete-now-form", url.Values{"password": {testPassword}, "confirm_name": {"somebody"}}); r.Status != http.StatusBadRequest {
 		t.Errorf("delete now with a wrong name: %d", r.Status)
 	}
 	if n := lifecycleCalls(e, "/unpair/delete"); n != 0 {
 		t.Fatalf("%d delete calls with a wrong name", n)
 	}
-	if r := b.Submit(b.Get(friend+"/unpair/delete"), "delete-now-form", url.Values{"password": {testPassword}, "name": {xssName}}); r.Status != 200 || lifecycleCalls(e, "/unpair/delete") != 1 {
+	if r := b.Submit(b.Get(friend+"/unpair/delete"), "delete-now-form", url.Values{"password": {testPassword}, "confirm_name": {xssName}}); r.Status != 200 || lifecycleCalls(e, "/unpair/delete") != 1 {
 		t.Errorf("delete now: %d", r.Status)
 	}
 

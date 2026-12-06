@@ -155,12 +155,12 @@ func TestSetCreatedOnlyByInitOrConfig(t *testing.T) {
 	}
 }
 
-// TestSetCap: a partner gets MaxSetsPerPartner sets; the next is refused
-// with 403 and nothing is created.
+// TestSetCap: with Policy.MaxSets 0 a partner gets LegacyMaxSets (15)
+// sets; the next is refused with 403 and nothing is created.
 func TestSetCap(t *testing.T) {
 	s, dir := newService(t)
 	r := mustAdd(t, s, idA, addrA, Policy{QuotaBytes: 1 << 24})
-	for i := range MaxSetsPerPartner {
+	for i := range LegacyMaxSets {
 		initSet(t, s, addrA, sid(i))
 	}
 	before := dirTree(t, dir)
@@ -173,7 +173,7 @@ func TestSetCap(t *testing.T) {
 	if after := dirTree(t, dir); !slices.Equal(before, after) {
 		t.Fatal("the refused set changed the disk")
 	}
-	if n := len(r.SetIDs()); n != MaxSetsPerPartner {
+	if n := len(r.SetIDs()); n != LegacyMaxSets {
 		t.Fatalf("%d sets", n)
 	}
 	// Existing sets still work, and the status lists default and 15 sets:
@@ -181,7 +181,7 @@ func TestSetCap(t *testing.T) {
 	if code, _ := upload(t, s, addrA, "/sets/"+sid(0), "data", "more", 10); code != 200 {
 		t.Fatalf("upload to an existing set: %d", code)
 	}
-	if as := r.Status(); len(as.Repositories) != MaxSetsPerPartner+1 {
+	if as := r.Status(); len(as.Repositories) != LegacyMaxSets+1 {
 		t.Fatalf("%d repositories in the status", len(as.Repositories))
 	}
 	// Another partner has its own allowance.
@@ -190,10 +190,13 @@ func TestSetCap(t *testing.T) {
 }
 
 // TestSetsRegisteredFromDisk: Add finds the sets already on disk, counts
-// their files, ignores other names, and serves at most MaxSetsPerPartner
-// (more can only come from a hand edit); files of the ones not served
-// still count against the quota.
+// their files, ignores other names, and serves at most MaxSetsCeiling
+// (more can only come from a hand edit; lowered to 15 here, contracts
+// §23.14); files of the ones not served still count against the quota.
 func TestSetsRegisteredFromDisk(t *testing.T) {
+	old := MaxSetsCeiling
+	MaxSetsCeiling = 15
+	t.Cleanup(func() { MaxSetsCeiling = old })
 	s, dir := newService(t)
 	area := filepath.Join(dir, idA)
 	mk := func(rel string, size int) {
@@ -207,7 +210,7 @@ func TestSetsRegisteredFromDisk(t *testing.T) {
 	}
 	mk("config", 10)
 	mk("keys/k1", 10)
-	for i := range MaxSetsPerPartner + 2 {
+	for i := range MaxSetsCeiling + 2 {
 		mk(filepath.Join("sets", sid(i), "config"), 10)
 	}
 	mk(filepath.Join("sets", sid(0), "data", "00", "x"), 5000) // 2 units
@@ -217,13 +220,13 @@ func TestSetsRegisteredFromDisk(t *testing.T) {
 	r := mustAdd(t, s, idA, addrA, Policy{QuotaBytes: 1 << 24})
 
 	ids := r.SetIDs()
-	if len(ids) != MaxSetsPerPartner || ids[0] != sid(0) || ids[14] != sid(14) {
+	if len(ids) != MaxSetsCeiling || ids[0] != sid(0) || ids[14] != sid(14) {
 		t.Fatalf("sets served %v", ids)
 	}
 	as := r.Status()
 	// default: config + key; sets 0..16: one config each (set 0 also a
 	// 2-unit pack); 2 files under sets/ that are not sets.
-	wantFiles := int64(2 + MaxSetsPerPartner + 2 + 1 + 2)
+	wantFiles := int64(2 + MaxSetsCeiling + 2 + 1 + 2)
 	if as.Files != wantFiles || as.UsedBytes != uint64(wantFiles+1)*AllocUnit {
 		t.Fatalf("area: %d files, %d bytes; want %d files", as.Files, as.UsedBytes, wantFiles)
 	}
@@ -452,7 +455,7 @@ func TestSetsIsolated(t *testing.T) {
 // TestRefusedSetCreateLeavesNothing: a request that would create a set
 // but is refused (no length, too large, cut short, no quota left) creates
 // no directory and takes no slot, so refused requests cannot use up a
-// partner's MaxSetsPerPartner sets (contracts §19.5.2 step 3).
+// partner's LegacyMaxSets sets (contracts §19.5.2 step 3).
 func TestRefusedSetCreateLeavesNothing(t *testing.T) {
 	s, dir := newService(t)
 	const quota = 2 * AllocUnit
@@ -490,7 +493,7 @@ func TestRefusedSetCreateLeavesNothing(t *testing.T) {
 
 	// A partner with quota 0 cannot make set directories at all.
 	mustAdd(t, s, idB, addrB, Policy{QuotaBytes: 0})
-	for i := range MaxSetsPerPartner + 1 {
+	for i := range LegacyMaxSets + 1 {
 		if w := do(t, s, addrB, "POST", "/sets/"+sid(i)+"/?create=true", nil, 0); w.Code != http.StatusInsufficientStorage {
 			t.Fatalf("init with quota 0: %d", w.Code)
 		}
@@ -500,19 +503,19 @@ func TestRefusedSetCreateLeavesNothing(t *testing.T) {
 	}
 
 	// Refused requests use up no slot: after more refusals than the cap,
-	// a partner with room still gets all MaxSetsPerPartner sets.
+	// a partner with room still gets all LegacyMaxSets sets.
 	s2, _ := newService(t)
 	r2 := mustAdd(t, s2, idA, addrA, Policy{QuotaBytes: 1 << 24})
-	for i := range MaxSetsPerPartner + 5 {
+	for i := range LegacyMaxSets + 5 {
 		if w := do(t, s2, addrA, "POST", "/sets/"+sid(i)+"/config", []byte("cfg"), -1); w.Code != http.StatusLengthRequired {
 			t.Fatalf("refusal %d: %d", i, w.Code)
 		}
 	}
-	for i := range MaxSetsPerPartner {
+	for i := range LegacyMaxSets {
 		initSet(t, s2, addrA, sid(100+i))
 	}
-	if n := len(r2.SetIDs()); n != MaxSetsPerPartner {
-		t.Fatalf("%d sets after the refusals, want %d", n, MaxSetsPerPartner)
+	if n := len(r2.SetIDs()); n != LegacyMaxSets {
+		t.Fatalf("%d sets after the refusals, want %d", n, LegacyMaxSets)
 	}
 }
 

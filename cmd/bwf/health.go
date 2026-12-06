@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -116,6 +117,11 @@ type alertFlagValues struct {
 	snapshotAge  *int64
 	quotaPercent *int
 	holdBurst    *int
+	// The follow-ups (contracts §23.10).
+	burstBytes *int64
+	burstSnaps *int64
+	burstWeek  *int
+	graceLead  *int
 }
 
 // registerAlertFlags adds the alert flags to fs.
@@ -182,6 +188,43 @@ func (c *cli) registerAlertFlags(fs *flag.FlagSet) *alertFlagValues {
 		a.set = true
 		return nil
 	})
+	fs.Func("alert-hold-burst-size", "also alert when more than SIZE of a backup is deleted within a day (e.g. 10GiB; 0 = off)", func(v string) error {
+		n, err := localapi.ParseQuota(v)
+		if err != nil {
+			return err
+		}
+		b := int64(n)
+		a.burstBytes = &b
+		a.set = true
+		return nil
+	})
+	fs.Func("alert-hold-burst-snapshots", "also alert when N snapshot files of one backup are deleted within a day (0 = off)", func(v string) error {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n < 0 {
+			return errors.New("use a number, 0 to turn it off")
+		}
+		a.burstSnaps = &n
+		a.set = true
+		return nil
+	})
+	fs.Func("alert-hold-burst-week", "also alert when more than this % of a backup is deleted within 7 days (0 = off)", func(v string) error {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 || n > 100 {
+			return errors.New("use a number from 0 to 100")
+		}
+		a.burstWeek = &n
+		a.set = true
+		return nil
+	})
+	fs.Func("alert-grace-lead", "warn this many days before an ended pairing's data is deleted (1 to 365)", func(v string) error {
+		n, err := strconv.Atoi(strings.TrimSuffix(v, "d"))
+		if err != nil || n < 1 || n > 365 {
+			return errors.New("use a number of days from 1 to 365")
+		}
+		a.graceLead = &n
+		a.set = true
+		return nil
+	})
 	fs.Func("alert-quota-percent", "alert when a repository uses this % of its quota (0 = off)", func(v string) error {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 0 || n > 100 {
@@ -231,6 +274,11 @@ func (a *alertFlagValues) finish(stdin io.Reader, s *localapi.Settings) error {
 		SnapshotMaxAgeS:   a.snapshotAge,
 		QuotaPercent:      a.quotaPercent,
 		HoldBurstPercent:  a.holdBurst,
+
+		HoldBurstBytes:       a.burstBytes,
+		HoldBurstSnapshots:   a.burstSnaps,
+		HoldBurstWeekPercent: a.burstWeek,
+		GraceEndingLeadDays:  a.graceLead,
 	}
 	if a.smtpSet {
 		sm := a.smtp
@@ -290,10 +338,13 @@ func formatSeconds(s int64) string {
 // printAlertSettings prints the alert part of the settings. The webhook is
 // shown redacted and the password only as set or not set: the daemon
 // never returns them.
-func (c *cli) printAlertSettings(a *localapi.AlertSettings) {
+func (c *cli) printAlertSettings(a *localapi.AlertSettings, overridden []string) {
 	if a == nil {
 		return
 	}
+	// note is " (set by bwfd's --flag)" for a value this run's bwfd
+	// overrides (contracts §23.6.3).
+	note := func(path string) string { return overrideNote(overridden, path) }
 	deref := func(p *string) string {
 		if p == nil {
 			return ""
@@ -328,10 +379,10 @@ func (c *cli) printAlertSettings(a *localapi.AlertSettings) {
 		fmt.Fprintln(c.out, "  email            (none)")
 	}
 	if a.UnreachableAfterS != nil {
-		fmt.Fprintf(c.out, "  unreachable      %s\n", formatSeconds(*a.UnreachableAfterS))
+		fmt.Fprintf(c.out, "  unreachable      %s%s\n", formatSeconds(*a.UnreachableAfterS), note("alerts.unreachable_after_s"))
 	}
 	if a.SnapshotMaxAgeS != nil {
-		fmt.Fprintf(c.out, "  snapshot age     %s\n", formatSeconds(*a.SnapshotMaxAgeS))
+		fmt.Fprintf(c.out, "  snapshot age     %s%s\n", formatSeconds(*a.SnapshotMaxAgeS), note("alerts.snapshot_max_age_s"))
 	}
 	if a.QuotaPercent != nil {
 		q := "off"
@@ -347,6 +398,59 @@ func (c *cli) printAlertSettings(a *localapi.AlertSettings) {
 		}
 		fmt.Fprintf(c.out, "  deleted above    %s\n", q)
 	}
+	if a.HoldBurstBytes != nil {
+		q := "off"
+		if *a.HoldBurstBytes > 0 {
+			q = formatSize(*a.HoldBurstBytes) + " within a day"
+		}
+		fmt.Fprintf(c.out, "  deleted size     %s\n", q)
+	}
+	if a.HoldBurstSnapshots != nil {
+		q := "off"
+		if *a.HoldBurstSnapshots > 0 {
+			q = fmt.Sprintf("%d snapshot files within a day", *a.HoldBurstSnapshots)
+		}
+		fmt.Fprintf(c.out, "  deleted count    %s\n", q)
+	}
+	if a.HoldBurstWeekPercent != nil {
+		q := "off"
+		if *a.HoldBurstWeekPercent > 0 {
+			q = fmt.Sprintf("%d%% within 7 days", *a.HoldBurstWeekPercent)
+		}
+		fmt.Fprintf(c.out, "  deleted in week  %s\n", q)
+	}
+	if a.GraceEndingLeadDays != nil {
+		fmt.Fprintf(c.out, "  grace warning    %d days before the deletion%s\n", *a.GraceEndingLeadDays, note("alerts.grace_ending_lead_days"))
+	}
+}
+
+// overrideFlags names the bwfd flag behind each overridable setting
+// (contracts §23.6.3).
+var overrideFlags = map[string]string{
+	"forwarder_first_port":          "--forwarder-port",
+	"alerts.unreachable_after_s":    "--alert-unreachable",
+	"alerts.snapshot_max_age_s":     "--alert-snapshot-age",
+	"alerts.grace_ending_lead_days": "--alert-grace-lead",
+}
+
+// overrideNote is " (set by bwfd's --flag)" when path is overridden.
+func overrideNote(overridden []string, path string) string {
+	if !slices.Contains(overridden, path) {
+		return ""
+	}
+	return fmt.Sprintf(" (set by bwfd's %s)", overrideFlags[path])
+}
+
+// formatSize shows a size setting: whole GiB or MiB as such, otherwise
+// in decimal units.
+func formatSize(n int64) string {
+	switch {
+	case n > 0 && n%(1<<30) == 0:
+		return fmt.Sprintf("%dGiB", n>>30)
+	case n > 0 && n%(1<<20) == 0:
+		return fmt.Sprintf("%dMiB", n>>20)
+	}
+	return localapi.FormatQuota(uint64(max(n, 0)))
 }
 
 // ---- alerts

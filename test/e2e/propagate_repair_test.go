@@ -110,8 +110,8 @@ func TestRepairDamagedObject(t *testing.T) {
 
 // TestSetDeletePurgesFriends: A deletes a set with "also delete its copies
 // on friends" (DELETE /v1/sets/{id}?purge_friends=true). B's copy goes to
-// the hold, and while it is held the slot stays used: with 14 other sets B
-// refuses a 16th. After the hold B releases the slot (the directory and
+// the hold, and while it is held the slot stays used: with B's limit
+// lowered to 3 and 2 other sets B refuses a 4th. After the hold B releases the slot (the directory and
 // its held files are gone), A's purge record ends, a new set is accepted
 // and A's own repository is untouched.
 func TestSetDeletePurgesFriends(t *testing.T) {
@@ -134,9 +134,11 @@ func TestSetDeletePurgesFriends(t *testing.T) {
 	area := areaOf(b, a.name)
 	objs := objectNames(remote)
 
-	// 14 other sets through A's forwarder: 15 in all, the limit (§19.5.3).
+	// B accepts 3 of A's sets (contracts §23.5; the default is 64): 2
+	// other sets through A's forwarder make 3 in all, the limit.
+	b.putSettings(map[string]any{"max_sets_per_friend": 3})
 	addr := fwdAddr(a.rawPartner(b.name)["repo_url"].(string))
-	for i := 0; i < 14; i++ {
+	for i := 0; i < 2; i++ {
 		other := newSetID(t)
 		createSetRepo(t, netDial, addr, other)
 		if r, err := rawHTTP(netDial, addr, "POST", "/sets/"+other+"/config", []byte("cfg"), 20*time.Second); err != nil || r.Status != http.StatusOK {
@@ -151,7 +153,7 @@ func TestSetDeletePurgesFriends(t *testing.T) {
 		return r.Status
 	}
 	if st := probe(); st != http.StatusForbidden {
-		t.Fatalf("the 16th set answered %d before the delete, want 403", st)
+		t.Fatalf("the 4th set answered %d before the delete, want 403", st)
 	}
 
 	// Delete the set and ask for the friends' copies to go too.

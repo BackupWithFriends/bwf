@@ -29,7 +29,17 @@ type ServerConfig struct {
 	// for GET /v1/status (contracts §18.1). nil, or an error, answers 503:
 	// the repository is not being served yet. The control package imports
 	// no storage code (contracts §0.2); the daemon supplies this.
-	Status func(pairingID string) (StatusResponse, error)
+	// maxRepositories is the caller's max_repositories query, clamped
+	// (ClampMaxRepositories, contracts §23.5.2); the listing is cut to it.
+	Status func(pairingID string, maxRepositories int) (StatusResponse, error)
+	// LegacyStatus ignores the max_repositories query (always
+	// LegacyMaxRepositories), as an M7 box does (daemon.Config.M7Wire).
+	LegacyStatus bool
+	// Removal handles POST /v1/removal (contracts §23.2.5): the caller
+	// tells this box that its owner removed this box's data there. nil
+	// answers 404 unknown_api (an older box, or daemon.Config.M7Wire). An
+	// error wrapping ErrTooMany answers 429 too_many; any other 503.
+	Removal func(pairingID string, n RemovalNotice) error
 	// Hold handles POST /v1/hold, PutBack POST /v1/hold/put-back, for the
 	// caller's own area (contracts §21.3.2, §21.3.3). nil answers 404
 	// unknown_api (an older storer, or daemon.Config.HoldUnsupported); an
@@ -101,7 +111,20 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !allowMethod(w, r, http.MethodGet) {
 			return
 		}
-		s.status(w, pairingID)
+		max := ClampMaxRepositories(r.URL.Query().Get("max_repositories"))
+		if s.cfg.LegacyStatus {
+			max = LegacyMaxRepositories
+		}
+		s.status(w, pairingID, max)
+	case "/v1/removal":
+		if s.cfg.Removal == nil {
+			writeError(w, http.StatusNotFound, "unknown_api", "unknown path or API version")
+			return
+		}
+		if !allowMethod(w, r, http.MethodPost) {
+			return
+		}
+		s.removal(w, r, pairingID)
 	case "/v1/unpair":
 		if !allowMethod(w, r, http.MethodPost) {
 			return
@@ -200,12 +223,12 @@ func (s *server) hello(w http.ResponseWriter, r *http.Request, pairingID string)
 // status handles GET /v1/status: the caller's own repositories only. The
 // caller was identified by its tunnel source address, so it cannot ask
 // about another partner.
-func (s *server) status(w http.ResponseWriter, pairingID string) {
+func (s *server) status(w http.ResponseWriter, pairingID string, maxRepositories int) {
 	if s.cfg.Status == nil {
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "storage status is not available")
 		return
 	}
-	sr, err := s.cfg.Status(pairingID)
+	sr, err := s.cfg.Status(pairingID, maxRepositories)
 	if err != nil {
 		s.log.Debug("control status not available", "partner_id", pairingID, "err", err)
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "your repository on this box is not being served yet; try again later")
@@ -213,6 +236,11 @@ func (s *server) status(w http.ResponseWriter, pairingID string) {
 	}
 	if sr.Repositories == nil {
 		sr.Repositories = []RepoStatus{}
+	}
+	// Never more than the caller said it can see (the daemon cuts the
+	// listing already; this is defence in depth).
+	if len(sr.Repositories) > maxRepositories {
+		sr.Repositories = sr.Repositories[:maxRepositories]
 	}
 	writeJSON(w, http.StatusOK, sr)
 }

@@ -280,6 +280,8 @@ var postRoutes = []string{
 	"/recovery/sheet", "/recovery/challenge", "/recovery/confirm", "/recovery/import", "/recovery/adopt",
 	"/settings/box", "/settings/network", "/settings/forwarder", "/settings/alerts", "/settings/alerts/test",
 	"/settings/web", "/settings/web/acme", "/settings/password",
+	// The owner follow-ups (contracts §23.11).
+	"/settings/storing", "/friends/" + partnerID + "/removal/dismiss",
 }
 
 func TestCSRF(t *testing.T) {

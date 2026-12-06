@@ -71,7 +71,7 @@ func TestV1StateFileMigrates(t *testing.T) {
 		}
 	}
 	after, _ := os.ReadFile(path)
-	if !bytes.Contains(after, []byte(`"schema_version": 6,`)) || !bytes.Contains(after, []byte(`"alert_outbox": []`)) ||
+	if !bytes.Contains(after, []byte(`"schema_version": 7,`)) || !bytes.Contains(after, []byte(`"alert_outbox": []`)) ||
 		!bytes.Contains(after, []byte(`"unreachable_after_s": 259200`)) || !bytes.Contains(after, []byte(`"sets": []`)) ||
 		!bytes.Contains(after, []byte(`"web_admin": {`)) {
 		t.Errorf("not written back as v6:\n%s", after)
@@ -137,7 +137,7 @@ func TestForwarderPortsStable(t *testing.T) {
 	if len(got) != 2 || got[ids[0]] != 8431 || got[ids[2]] != 8433 {
 		t.Fatalf("after removing one and reloading: %v", got)
 	}
-	if n := reloaded.NextForwarderPort(); n != 8432 {
+	if n := reloaded.NextForwarderPort(0, 0); n != 8432 {
 		t.Fatalf("next port %d, want the freed 8432", n)
 	}
 }

@@ -20,12 +20,15 @@ import (
 // Schema and defaults (contracts §9.3, §18.7, §19.3, §20.12, §21.9,
 // §22.10).
 const (
-	SchemaVersion        = 6
+	SchemaVersion        = 7
 	FileName             = "state.json"
 	DefaultRendezvous    = "rv.backupwithfriends.com"
 	DefaultUDPPort       = 41820
 	DefaultForwarderBind = "127.0.0.1"
-	FirstForwarderPort   = 8431
+	// DefaultForwarderFirstPort is settings.forwarder_first_port's
+	// default: the lowest port tried for a new pairing's forwarder
+	// (contracts §23.6.2).
+	DefaultForwarderFirstPort = 8431
 )
 
 // Valid values of the string-typed enum fields.
@@ -95,6 +98,15 @@ type Settings struct {
 	// v6, contracts §22.2): MinGraceDays to MaxGraceDays; 0 in a state
 	// built in code means DefaultUnpairGraceDays (GraceDays).
 	UnpairGraceDays int
+	// MaxSetsPerFriend is the most set repositories this box accepts per
+	// friend (schema v7, contracts §23.5): 1..MaxSetsPerFriendCeiling; 0
+	// in a state built in code means DefaultMaxSetsPerFriend
+	// (SetsPerFriend).
+	MaxSetsPerFriend int
+	// ForwarderFirstPort is the lowest port tried for a new pairing's
+	// forwarder (schema v7, contracts §23.6.2): 1024..65535; 0 means
+	// DefaultForwarderFirstPort (FirstForwarderPort).
+	ForwarderFirstPort uint16
 }
 
 // AlertSettings say where alerts go and when they fire (plan §10,
@@ -108,6 +120,17 @@ type AlertSettings struct {
 	// HoldBurstPercent is the burst alert's threshold (schema v5,
 	// contracts §21.7): 0 = off, else 1..100.
 	HoldBurstPercent int
+	// Schema v7 (contracts §23.3.1, §23.6.2). The burst settings: 0 =
+	// off. HoldBurstBytes: MinHoldBurstBytes..MaxHoldBurstBytes;
+	// HoldBurstSnapshots: up to MaxHoldBurstSnapshots, per repository;
+	// HoldBurstWeekPercent: 1..100 within the week window, bytes only.
+	HoldBurstBytes       int64
+	HoldBurstSnapshots   int64
+	HoldBurstWeekPercent int
+	// GraceEndingLeadDays is the grace_ending_* alerts' lead in hold
+	// days: 1..365; 0 in a state built in code means
+	// DefaultGraceEndingLeadDays (GraceLeadDays).
+	GraceEndingLeadDays int
 }
 
 // SMTPSettings configure alert email. Email is on when Host, From and To
@@ -157,7 +180,7 @@ type AlertNotice struct {
 	Partner    string // display name when the edge happened
 	Condition  string
 	Repository string
-	State      string // AlertStarted or AlertCleared
+	State      string // AlertStarted, AlertCleared or (schema v7) AlertNoticeState
 	Since      time.Time
 	Time       time.Time
 	Message    string
@@ -209,6 +232,16 @@ type Pairing struct {
 	PartnerReplacedAt time.Time
 	BlockedAt         time.Time
 	HoldAdoptedAt     time.Time
+
+	// Schema v7 (contracts §23.2.5, §23.5.4). PartnerMaxSets (owner
+	// side): the last max_sets in the partner's report, 0 = never seen.
+	// RemovalSeq and Removals (storer side): the last removal id used and
+	// the removal records, at most MaxRemovalRecords, newest last.
+	// PartnerRemoval (owner side): the newest removal notice learned.
+	PartnerMaxSets int
+	RemovalSeq     int64
+	Removals       []Removal
+	PartnerRemoval *PartnerRemoval
 }
 
 // PairingSetup is kept on the acceptor until its slot b PUT succeeds.
@@ -266,6 +299,7 @@ func (s *State) Clone() *State {
 		}
 		c.Pairings[i].Hold = c.Pairings[i].Hold.clone()
 		c.Pairings[i].cloneLifecycle()
+		cloneRemovals(&c.Pairings[i])
 	}
 	c.PendingInvites = slices.Clone(s.PendingInvites)
 	for i := range c.PendingInvites {
@@ -290,21 +324,6 @@ func (s *State) Pairing(id string) (*Pairing, bool) {
 		}
 	}
 	return nil, false
-}
-
-// NextForwarderPort returns the smallest port >= FirstForwarderPort that no
-// pairing uses. It returns 0 if every port up to 65535 is taken.
-func (s *State) NextForwarderPort() uint16 {
-	used := make(map[uint16]bool, len(s.Pairings))
-	for _, p := range s.Pairings {
-		used[p.ForwarderPort] = true
-	}
-	for port := FirstForwarderPort; port <= 65535; port++ {
-		if !used[uint16(port)] {
-			return uint16(port)
-		}
-	}
-	return 0
 }
 
 // validID reports whether id is 32 lowercase hex characters.
@@ -347,6 +366,9 @@ func (s *State) Validate() error {
 	}
 	if g := s.Settings.UnpairGraceDays; g != 0 && (g < MinGraceDays || g > MaxGraceDays) {
 		return fmt.Errorf("state: settings.unpair_grace_days must be from %d to %d", MinGraceDays, MaxGraceDays)
+	}
+	if err := validateFollowupSettings(s.Settings); err != nil {
+		return err
 	}
 
 	own := s.PrivateKey.PublicKey()
@@ -406,6 +428,9 @@ func (s *State) Validate() error {
 		if err := p.Hold.validate(); err != nil {
 			return fmt.Errorf("state: pairing %d: %w", i, err)
 		}
+		if err := validateRemovals(p); err != nil {
+			return fmt.Errorf("state: pairing %d: %w", i, err)
+		}
 		if p.Setup != nil {
 			if p.Setup.InviteSecret.IsZero() {
 				return fmt.Errorf("state: pairing %d: setup invite secret is not set", i)
@@ -461,7 +486,7 @@ func (s *State) Validate() error {
 		if !validID(n.ID) {
 			return fmt.Errorf("state: alert notification %d: id must be 32 lowercase hex characters", i)
 		}
-		if n.State != AlertStarted && n.State != AlertCleared {
+		if n.State != AlertStarted && n.State != AlertCleared && n.State != AlertNoticeState {
 			return fmt.Errorf("state: alert notification %d: invalid state %q", i, n.State)
 		}
 		if n.Condition == "" {

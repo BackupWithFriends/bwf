@@ -124,6 +124,9 @@ type Timing struct {
 	HoldPurge       time.Duration
 	HoldBurstWindow time.Duration
 	HoldPushRetry   time.Duration
+	// HoldBurstWeekWindow is the burst alert's second window (contracts
+	// §23.3.4, §23.14): 7 days, also in FastTiming.
+	HoldBurstWeekWindow time.Duration
 	// The lifecycle (contracts §22.14): ReplaceConfirm is how long a
 	// replace candidate waits for the friend's confirmation; UnpairRetry
 	// the first retry of a failed unpair, cancel or identity push
@@ -169,6 +172,7 @@ func DefaultTiming() Timing {
 		HoldPurge:           time.Hour,
 		HoldBurstWindow:     24 * time.Hour,
 		HoldPushRetry:       30 * time.Second,
+		HoldBurstWeekWindow: 7 * 24 * time.Hour,
 		ReplaceConfirm:      24 * time.Hour,
 		UnpairRetry:         30 * time.Second,
 	}
@@ -259,6 +263,7 @@ func (t Timing) withDefaults() Timing {
 	fill(&t.HoldPurge, d.HoldPurge)
 	fill(&t.HoldBurstWindow, d.HoldBurstWindow)
 	fill(&t.HoldPushRetry, d.HoldPushRetry)
+	fill(&t.HoldBurstWeekWindow, d.HoldBurstWeekWindow)
 	fill(&t.ReplaceConfirm, d.ReplaceConfirm)
 	fill(&t.UnpairRetry, d.UnpairRetry)
 	return t

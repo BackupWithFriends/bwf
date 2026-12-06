@@ -50,6 +50,8 @@ func postRoutes() []struct {
 		{"/settings/box", url.Values{"display_name": {"Hacked"}}},
 		{"/settings/network", url.Values{"rendezvous": {"evil.example:1"}}},
 		{"/settings/forwarder", url.Values{"forwarder_bind": {"0.0.0.0"}}},
+		{"/settings/storing", url.Values{"max_sets_per_friend": {"1"}}},
+		{"/friends/" + fakeID + "/removal/dismiss", nil},
 		{"/settings/alerts", url.Values{"webhook_url": {"https://evil.example/"}}},
 		{"/settings/alerts/test", nil},
 		{"/settings/web", url.Values{"listen": {"off"}}},

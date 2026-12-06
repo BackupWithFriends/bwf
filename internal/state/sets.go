@@ -25,26 +25,34 @@ import (
 const (
 	// MaxSets is the most backup sets one box defines.
 	MaxSets = 64
-	// MaxSetsPerPartner is the most sets that may go to one friend. It is
-	// a copy of storage.MaxSetsPerPartner (control.MaxRepositories, 16,
-	// minus the "default" repository); internal/state imports no storage
-	// code (contracts §0.2).
-	MaxSetsPerPartner = 15
-	MaxSetLabelRunes  = 64
-	MaxSetSources     = 32
-	MaxSetExcludes    = 64
-	MaxSourceBytes    = 4096
-	MaxExcludeBytes   = 1024
+	// How many sets one friend accepts is the friend's setting, learned
+	// from its report (contracts §23.5.4): the daemon checks it, not
+	// Validate. See MaxSetsPerFriendCeiling and LegacySetsPerFriend.
+	MaxSetLabelRunes = 64
+	MaxSetSources    = 32
+	MaxSetExcludes   = 64
+	MaxSourceBytes   = 4096
+	MaxExcludeBytes  = 1024
 	// MaxRetentionKeep bounds each retention count.
 	MaxRetentionKeep = 1000
 	// MaxScheduleJitter bounds a schedule's random delay.
 	MaxScheduleJitter = time.Hour
 	// MaxInitializedSeen and MaxActiveAlerts bound a pairing's health
-	// record now that a pairing has up to 16 repositories each way
-	// (contracts §19.3.2). The daemon keys health only by repositories it
-	// knows, so they are never reached in normal operation.
-	MaxInitializedSeen = 32
-	MaxActiveAlerts    = 64
+	// record (contracts §23.5.5): a pairing has up to 1 +
+	// MaxSetsPerFriendCeiling repositories here and 1 + MaxSets there. The
+	// daemon keys health only by repositories it knows, so they are never
+	// reached in normal operation.
+	MaxInitializedSeen = (1 + MaxSetsPerFriendCeiling) + (1 + MaxSets)
+	MaxActiveAlerts    = TheirDataRepoConditions*(1+MaxSetsPerFriendCeiling) +
+		MyDataRepoConditions*(1+MaxSets) + PairingWideAlerts
+	// TheirDataRepoConditions and MyDataRepoConditions count the alert
+	// conditions kept per repository (internal/alert; a test recounts
+	// them): quota, not_initialized, scrub_corrupt and hold_burst for the
+	// partner's data here, and those plus snapshot_old for ours there.
+	// PairingWideAlerts is room for the conditions without a repository.
+	TheirDataRepoConditions = 4
+	MyDataRepoConditions    = 5
+	PairingWideAlerts       = 32
 )
 
 // Recovery is the household key and the recovery sheet's history
@@ -160,8 +168,8 @@ func (s *State) GoesTo(b *BackupSet, pairingID string) bool {
 // SetsFor returns the ids of the sets that go to the pairing with the
 // given id (AllFriends, or listed), sorted; none for an unpaired pairing
 // (contracts §22.10.2). An id that names no pairing gets the sets that
-// would go to a new one (the all_friends sets). Validate keeps it at most
-// MaxSetsPerPartner long.
+// would go to a new one (the all_friends sets). It is at most MaxSets
+// long; the friend's own limit is the daemon's check (contracts §23.5.4).
 func (s *State) SetsFor(pairingID string) []string {
 	if p, ok := s.Pairing(pairingID); ok && !p.Active() {
 		return nil
@@ -357,7 +365,6 @@ func (s *State) validateSets(pairingIDs map[string]bool) error {
 	}
 	ids := map[string]bool{}
 	var labels []string
-	allFriends := 0
 	for i := range s.Sets {
 		b := &s.Sets[i]
 		fail := func(format string, args ...any) error {
@@ -397,7 +404,6 @@ func (s *State) validateSets(pairingIDs map[string]bool) error {
 			}
 		}
 		if b.AllFriends {
-			allFriends++
 			if len(b.Destinations) > 0 {
 				return fail("destinations must be empty when all_friends is set")
 			}
@@ -439,17 +445,9 @@ func (s *State) validateSets(pairingIDs map[string]bool) error {
 			return fail("%v", err)
 		}
 	}
-	// The per-friend cap: a friend's box stores at most MaxSetsPerPartner
-	// sets of ours. The all_friends sets alone must fit, so that a new
-	// pairing never breaks the cap.
-	if allFriends > MaxSetsPerPartner {
-		return fmt.Errorf("state: %d backup sets go to all friends, at most %d", allFriends, MaxSetsPerPartner)
-	}
-	for id := range pairingIDs {
-		if n := len(s.SetsFor(id)); n > MaxSetsPerPartner {
-			return fmt.Errorf("state: %d backup sets go to pairing %s, at most %d", n, id, MaxSetsPerPartner)
-		}
-	}
+	// No per-friend cap here (contracts §23.5.4): it depends on the
+	// friend's report, which Validate cannot see; the daemon checks it on
+	// set create, edit and adopt. All sets together are bounded by MaxSets.
 	return nil
 }
 

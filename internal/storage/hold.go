@@ -71,6 +71,9 @@ type HoldRule struct {
 	ApprovedThrough time.Time     // files held at or before this are released
 	NotBefore       time.Time     // the clock floor: the pairing's creation (§21.4.4)
 	Window          time.Duration // the burst window (Timing.HoldBurstWindow); 0 means 24 h
+	// WeekWindow is the second burst window (Timing.HoldBurstWeekWindow,
+	// contracts §23.3.4): bytes only; 0 means 7 days.
+	WeekWindow time.Duration
 }
 
 // purges reports whether the rule can purge at all: a numeric hold
@@ -143,6 +146,9 @@ type holdState struct {
 	next   time.Time
 
 	burst burstWindow
+	// week counts what moved within the week window (bytes only are
+	// read from it, contracts §23.3.4).
+	week burstWindow
 
 	// floorWarned: the clock floor was logged in this pass. zeroWarned:
 	// a rule without a hold period was logged, and no rule with one was
@@ -319,6 +325,7 @@ func (r *Repo) holdObject(sub *subRepo, typ, id string) (moved bool, err error) 
 	charge := Charge(fi.Size())
 	r.ledger.hold(sub.id, charge)
 	r.hold.burst.record(sub.id, now, charge, typ, r.window())
+	r.hold.week.record(sub.id, now, charge, typ, r.weekWindow())
 	r.hold.statMu.Lock()
 	if r.hold.oldest.IsZero() || now.Before(r.hold.oldest) {
 		r.hold.oldest = now
@@ -338,6 +345,15 @@ func (r *Repo) window() time.Duration {
 		return w
 	}
 	return 24 * time.Hour
+}
+
+// weekWindow is the week burst window of the current rule (7 days by
+// default).
+func (r *Repo) weekWindow() time.Duration {
+	if w := r.HoldRule().WeekWindow; w > 0 {
+		return w
+	}
+	return 7 * 24 * time.Hour
 }
 
 // setTimeSynced sets a file's modification (and access) time to t and
@@ -442,7 +458,6 @@ func (r *Repo) heldSetFiles(sid string) (exists, hasFiles bool, err error) {
 // (§21.6.1). It works directory by directory under the hold lock, so
 // that deletes are not held up for long, and stops when ctx ends.
 func (r *Repo) Purge(ctx context.Context, now time.Time) (PurgeResult, error) {
-	var res PurgeResult
 	rule := r.HoldRule()
 	r.hold.floorWarned.Store(false)
 	if !rule.Frozen && !rule.UntilApproved && rule.Hold < MinPurgeHold {
@@ -452,6 +467,29 @@ func (r *Repo) Purge(ctx context.Context, now time.Time) (PurgeResult, error) {
 	} else {
 		r.hold.zeroWarned.Store(false)
 	}
+	return r.purgeWalk(ctx, rule, now, nil)
+}
+
+// PurgeHeld removes, under the hold lock and one directory at a time,
+// every held file of the area (every repository, .pending files excepted)
+// whose held-since time is at or before through, whatever the HoldRule
+// says: frozen, until approved, the hold period and the clock floor do not
+// apply. It is the storing owner's explicit removal (contracts §23.2.2,
+// §23.2.6); the rule-based Purge is unchanged. The ledger subtracts each
+// file whose remove succeeded; empty type and fan-out directories go as in
+// Purge; the slot release check then runs with its own rules (no release
+// while frozen). NextPurgeAt is zero.
+func (r *Repo) PurgeHeld(ctx context.Context, through time.Time) (PurgeResult, error) {
+	res, err := r.purgeWalk(ctx, r.HoldRule(), r.now(), func(h time.Time) bool { return !h.After(through) })
+	res.NextPurgeAt = time.Time{}
+	return res, err
+}
+
+// purgeWalk is Purge's walk over the holding area. With remove nil, a file
+// goes when rule.due says so (after the clock floor reset); otherwise when
+// remove says so, and the floor is not applied.
+func (r *Repo) purgeWalk(ctx context.Context, rule HoldRule, now time.Time, remove func(h time.Time) bool) (PurgeResult, error) {
+	var res PurgeResult
 	sv := r.cur.Load()
 	repoDirs, err := os.ReadDir(r.holdRoot())
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -486,7 +524,7 @@ func (r *Repo) Purge(ctx context.Context, now time.Time) (PurgeResult, error) {
 				}
 			}
 			for _, d := range dirs {
-				if err := r.purgeDir(d, ledgerID, rule, now, &res, &oldest); err != nil {
+				if err := r.purgeDir(d, ledgerID, rule, now, remove, &res, &oldest); err != nil {
 					return res, err
 				}
 				if d != tdir {
@@ -511,8 +549,9 @@ func (r *Repo) Purge(ctx context.Context, now time.Time) (PurgeResult, error) {
 }
 
 // purgeDir purges the due files of one hold directory (one type, or one
-// data fan-out directory) under the hold lock.
-func (r *Repo) purgeDir(dir, ledgerID string, rule HoldRule, now time.Time, res *PurgeResult, oldest *time.Time) error {
+// data fan-out directory) under the hold lock: those rule.due says, or,
+// with remove set (PurgeHeld), those remove says, without the clock floor.
+func (r *Repo) purgeDir(dir, ledgerID string, rule HoldRule, now time.Time, remove func(time.Time) bool, res *PurgeResult, oldest *time.Time) error {
 	r.hold.mu.Lock()
 	defer r.hold.mu.Unlock()
 	ents, err := os.ReadDir(dir)
@@ -535,7 +574,7 @@ func (r *Repo) purgeDir(dir, ledgerID string, rule HoldRule, now time.Time, res 
 			return err
 		}
 		h := fi.ModTime()
-		if !rule.NotBefore.IsZero() && h.Before(rule.NotBefore) {
+		if remove == nil && !rule.NotBefore.IsZero() && h.Before(rule.NotBefore) {
 			// A held time before the pairing existed cannot be right (a
 			// clock that started at 1970): restart its hold instead.
 			if err := setTimeSynced(path, now); err != nil {
@@ -547,7 +586,13 @@ func (r *Repo) purgeDir(dir, ledgerID string, rule HoldRule, now time.Time, res 
 			res.FloorReset++
 			h = now
 		}
-		if rule.due(h, now) {
+		var gone bool
+		if remove != nil {
+			gone = remove(h)
+		} else {
+			gone = rule.due(h, now)
+		}
+		if gone {
 			if err := os.Remove(path); err != nil {
 				if errors.Is(err, fs.ErrNotExist) {
 					continue
@@ -616,6 +661,7 @@ func (r *Repo) releaseSets() ([]string, error) {
 		}
 		r.ledger.dropRepo(sid)
 		r.hold.burst.drop(sid)
+		r.hold.week.drop(sid)
 		r.log.Info("a backup set the partner deleted has left the hold; its slot is free", "set_id", sid, "sets", len(next.sets))
 	}
 	return released, nil

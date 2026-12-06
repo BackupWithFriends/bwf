@@ -103,7 +103,7 @@ func TestV2StateFileMigrates(t *testing.T) {
 		}
 	}
 	after, _ := os.ReadFile(path)
-	for _, want := range []string{`"schema_version": 6,`, `"sets": []`, `"household_key": ""`, `"password_hash": ""`} {
+	for _, want := range []string{`"schema_version": 7,`, `"sets": []`, `"household_key": ""`, `"password_hash": ""`} {
 		if !bytes.Contains(after, []byte(want)) {
 			t.Errorf("not written back as v6 (no %s)", want)
 		}
@@ -355,18 +355,6 @@ func TestValidateSets(t *testing.T) {
 				s.Sets = append(s.Sets, testSet(byte(i+10), fmt.Sprintf("set %d", i)))
 			}
 		},
-		"16 sets to one friend": func(s *State) {
-			for i := len(s.Sets); i < MaxSetsPerPartner+3; i++ { // sets 0 and 1 do not go to pairing 1
-				s.Sets = append(s.Sets, testSet(byte(i+10), fmt.Sprintf("set %d", i), s.Pairings[1].ID))
-			}
-		},
-		"16 all-friends sets": func(s *State) {
-			for i := range MaxSetsPerPartner + 1 {
-				b := testSet(byte(i+10), fmt.Sprintf("all %d", i))
-				b.AllFriends, b.AllFriendsSince = true, b.CreatedAt
-				s.Sets = append(s.Sets, b)
-			}
-		},
 		"too many initialized_seen": func(s *State) {
 			for i := range MaxInitializedSeen + 1 {
 				s.Pairings[0].Health.InitializedSeen = append(s.Pairings[0].Health.InitializedSeen, "my_data/"+strings.Repeat("a", i))
@@ -391,9 +379,18 @@ func TestValidateSets(t *testing.T) {
 
 	// The limits themselves are accepted.
 	ok := map[string]func(*State){
-		"15 sets to one friend": func(s *State) {
-			for i := len(s.Sets); i < MaxSetsPerPartner+2; i++ { // sets 0 and 1 do not go to pairing 1
+		// No per-friend cap in Validate since v7 (contracts §23.5.4):
+		// every set may go to one friend, and every set may go to all.
+		"64 sets to one friend": func(s *State) {
+			for i := len(s.Sets); i < MaxSets; i++ {
 				s.Sets = append(s.Sets, testSet(byte(i+10), fmt.Sprintf("set %d", i), s.Pairings[1].ID))
+			}
+		},
+		"64 sets, the new ones to all friends": func(s *State) {
+			for i := len(s.Sets); i < MaxSets; i++ {
+				b := testSet(byte(i+10), fmt.Sprintf("all %d", i))
+				b.AllFriends, b.AllFriendsSince = true, b.CreatedAt
+				s.Sets = append(s.Sets, b)
 			}
 		},
 		"64 sets home only": func(s *State) {
@@ -418,24 +415,16 @@ func TestValidateSets(t *testing.T) {
 		}
 	}
 
-	// The all_friends rule on its own: without pairings the per-pairing
-	// check cannot catch a 16th all_friends set, and the first pairing
-	// would then break the cap.
-	allFriendsOnly := func(n int) *State {
-		s := base(t)
-		s.Pairings, s.PendingInvites, s.Sets = nil, nil, nil
-		for i := range n {
-			b := testSet(byte(i+10), fmt.Sprintf("all %d", i))
-			b.AllFriends, b.AllFriendsSince = true, b.CreatedAt
-			s.Sets = append(s.Sets, b)
-		}
-		return s
+	// All sets to all friends, without a pairing: bounded by MaxSets only.
+	s := base(t)
+	s.Pairings, s.PendingInvites, s.Sets = nil, nil, nil
+	for i := range MaxSets {
+		b := testSet(byte(i+10), fmt.Sprintf("all %d", i))
+		b.AllFriends, b.AllFriendsSince = true, b.CreatedAt
+		s.Sets = append(s.Sets, b)
 	}
-	if err := allFriendsOnly(MaxSetsPerPartner).Validate(); err != nil {
-		t.Errorf("%d all_friends sets, no pairing: %v", MaxSetsPerPartner, err)
-	}
-	if err := allFriendsOnly(MaxSetsPerPartner + 1).Validate(); err == nil || !strings.Contains(err.Error(), "go to all friends") {
-		t.Errorf("%d all_friends sets, no pairing: %v", MaxSetsPerPartner+1, err)
+	if err := s.Validate(); err != nil {
+		t.Errorf("%d all_friends sets, no pairing: %v", MaxSets, err)
 	}
 }
 

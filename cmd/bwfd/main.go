@@ -18,6 +18,20 @@
 //	--web-acme-challenge  BWF_WEB_ACME_CHALLENGE  tls-alpn-01 (public 443 forwarded) or http-01 (public 80)
 //	--log-level   BWF_LOG_LEVEL   debug, info, warn or error (default info)
 //	--restic      BWF_RESTIC      the restic binary for backup sets (default: restic on PATH)
+//	--forwarder-port      BWF_FORWARDER_PORT      first restic forwarder port for new friends,
+//	                                              1024 to 65535 (default: setting, 8431)
+//	--alert-unreachable   BWF_ALERT_UNREACHABLE   alert when a partner is unreachable this long:
+//	                                              3d, 36h, 90m; 0 = off (default: setting, 3d)
+//	--alert-snapshot-age  BWF_ALERT_SNAPSHOT_AGE  alert when the last backup is this old
+//	                                              (as above; default: setting, 7d)
+//	--alert-grace-lead    BWF_ALERT_GRACE_LEAD    days before an ended pairing's data is deleted
+//	                                              that the grace alerts start, 1 to 365 (default:
+//	                                              setting, 7)
+//
+// These four override the stored setting for this run only (contracts
+// §23.6.3): "bwf settings" shows the value in force with "(set by bwfd's
+// --flag)". A forwarder port chosen while --forwarder-port is set stays
+// with its pairing.
 //
 // For tests only, BWF_TEST_FAST_TIMERS=1 runs the connection schedule
 // about ten times faster (daemon.FastTiming: echo probes every 2.5 s
@@ -35,7 +49,8 @@
 // read rate in bytes per second (contracts §19.14). BWF_TEST_HOLD_DAY
 // (one "day" of a delete hold setting; it also lowers the shortest hold
 // that purges to 7 such days), BWF_TEST_HOLD_PURGE (the purge pass
-// interval) and BWF_TEST_HOLD_WINDOW (the burst alert window) shorten
+// interval), BWF_TEST_HOLD_WINDOW (the burst alert window) and
+// BWF_TEST_HOLD_WEEK_WINDOW (its week window, contracts §23.14) shorten
 // the delete hold (contracts §21.13); the hold day is also the unit of
 // an ended pairing's grace period (contracts §22.14).
 // BWF_TEST_REPLACE_CONFIRM shortens how long a replace candidate waits
@@ -127,6 +142,10 @@ func parseConfig(args []string, getenv func(string) string, stderr io.Writer) (d
 		logLevel   = fs.String("log-level", "", "debug, info, warn or error (env BWF_LOG_LEVEL; default info)")
 		resticBin  = fs.String("restic", "", "the restic binary for backup sets (env BWF_RESTIC; default: restic on PATH)")
 		showVer    = fs.Bool("version", false, "print the version and exit")
+		fwdPort    = fs.String("forwarder-port", "", "first restic forwarder port for new friends, 1024 to 65535 (env BWF_FORWARDER_PORT; default: the stored setting, 8431)")
+		unreach    = fs.String("alert-unreachable", "", "alert when a partner is unreachable this long, e.g. 3d or 36h; 0 = off (env BWF_ALERT_UNREACHABLE; default: the stored setting)")
+		snapAge    = fs.String("alert-snapshot-age", "", "alert when your last backup is this old, e.g. 7d; 0 = off (env BWF_ALERT_SNAPSHOT_AGE; default: the stored setting)")
+		graceLead  = fs.String("alert-grace-lead", "", "days before an ended pairing's data is deleted that the grace alerts start, 1 to 365 (env BWF_ALERT_GRACE_LEAD; default: the stored setting)")
 	)
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: bwfd [flags]")
@@ -185,6 +204,10 @@ func parseConfig(args []string, getenv func(string) string, stderr io.Writer) (d
 		cfg.UDPPort = &port
 	}
 
+	if err := parseOverrides(&cfg, pick, *fwdPort, *unreach, *snapAge, *graceLead); err != nil {
+		return cfg, 0, err
+	}
+
 	// --restic only; the daemon itself reads BWF_RESTIC and PATH, so that
 	// it can say where restic came from.
 	cfg.ResticPath = strings.TrimSpace(*resticBin)
@@ -210,6 +233,7 @@ func parseConfig(args []string, getenv func(string) string, stderr io.Writer) (d
 		{"BWF_TEST_HOLD_PURGE", func(t *daemon.Timing, d time.Duration) { t.HoldPurge = d }},
 		{"BWF_TEST_REPLACE_CONFIRM", func(t *daemon.Timing, d time.Duration) { t.ReplaceConfirm = d }},
 		{"BWF_TEST_HOLD_WINDOW", func(t *daemon.Timing, d time.Duration) { t.HoldBurstWindow = d }},
+		{"BWF_TEST_HOLD_WEEK_WINDOW", func(t *daemon.Timing, d time.Duration) { t.HoldBurstWeekWindow = d }},
 	} {
 		v := strings.TrimSpace(getenv(h.env))
 		if v == "" {
@@ -244,6 +268,49 @@ func parseConfig(args []string, getenv func(string) string, stderr io.Writer) (d
 		}
 	}
 	return cfg, level, nil
+}
+
+// parseOverrides reads the flags and variables that override settings for
+// this run (contracts §23.6.3): the forwarder base port and three alert
+// thresholds. Each is checked by its daemon helper; an invalid value is a
+// usage error naming the flag or variable.
+func parseOverrides(cfg *daemon.Config, pick func(name, env, flagVal string) (string, string), port, unreach, snapAge, grace string) error {
+	name := func(flagName, env, src string) string {
+		if src == daemon.SourceFlag {
+			return "--" + flagName
+		}
+		return env + " (env)"
+	}
+	if v, src := pick("forwarder-port", "BWF_FORWARDER_PORT", port); src != "" {
+		p, err := daemon.ParseForwarderPort(v)
+		if err != nil {
+			return fmt.Errorf("%s: %v", name("forwarder-port", "BWF_FORWARDER_PORT", src), err)
+		}
+		cfg.ForwarderFirstPort, cfg.ForwarderFirstPortSource = &p, src
+	}
+	o := &cfg.AlertOverrides
+	if v, src := pick("alert-unreachable", "BWF_ALERT_UNREACHABLE", unreach); src != "" {
+		d, err := daemon.ParseAlertDuration(v)
+		if err != nil {
+			return fmt.Errorf("%s: %v", name("alert-unreachable", "BWF_ALERT_UNREACHABLE", src), err)
+		}
+		o.UnreachableAfter, o.UnreachableSource = &d, src
+	}
+	if v, src := pick("alert-snapshot-age", "BWF_ALERT_SNAPSHOT_AGE", snapAge); src != "" {
+		d, err := daemon.ParseAlertDuration(v)
+		if err != nil {
+			return fmt.Errorf("%s: %v", name("alert-snapshot-age", "BWF_ALERT_SNAPSHOT_AGE", src), err)
+		}
+		o.SnapshotMaxAge, o.SnapshotSource = &d, src
+	}
+	if v, src := pick("alert-grace-lead", "BWF_ALERT_GRACE_LEAD", grace); src != "" {
+		n, err := daemon.ParseGraceLead(v)
+		if err != nil {
+			return fmt.Errorf("%s: %v", name("alert-grace-lead", "BWF_ALERT_GRACE_LEAD", src), err)
+		}
+		o.GraceLeadDays, o.GraceLeadSource = &n, src
+	}
+	return nil
 }
 
 // parseACME reads the Let's Encrypt flags and variables (contracts

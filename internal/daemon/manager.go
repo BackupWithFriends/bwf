@@ -75,6 +75,9 @@ type manager struct {
 	// when a conflict was last answered (retried once a day).
 	lcKick        chan struct{}
 	identityForce bool
+	// rmKick (capacity 1): "push the undelivered removal records"
+	// (removal.go).
+	rmKick chan struct{}
 	// stopUnpairCall cancels the POST /v1/unpair in flight, if any: an
 	// undo requested meanwhile must not let it reach the partner late
 	// (for example once a partner that was down comes back; §22.3.7).
@@ -207,6 +210,7 @@ func (d *Daemon) startManager(p state.Pairing) {
 		mirrorWake: make(chan struct{}, 1),
 		holdKick:   make(chan struct{}, 1),
 		lcKick:     make(chan struct{}, 1),
+		rmKick:     make(chan struct{}, 1),
 		hs:         newHandshakeClock(time.Now()),
 
 		liveDownCh:      make(chan struct{}, 1),
@@ -340,7 +344,7 @@ func (m *manager) run(ctx context.Context) {
 		wg.Wait()
 		return
 	}
-	wg.Add(10)
+	wg.Add(11)
 	// The partner's repository on this box, routed by the partner's
 	// tunnel address (contracts §17.2); measuring it can take a while, so
 	// it does not hold up the other loops or other pairings.
@@ -358,6 +362,8 @@ func (m *manager) run(ctx context.Context) {
 	// The unpair notification, the undo and the identity push
 	// (lifecycle_manager.go).
 	go func() { defer wg.Done(); m.lifecycleLoop(ctx) }()
+	// The removal notices to the partner (removal.go).
+	go func() { defer wg.Done(); m.removalLoop(ctx) }()
 	wg.Wait()
 }
 

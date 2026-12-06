@@ -63,10 +63,16 @@ func TestHoldForms(t *testing.T) {
 		t.Errorf("3 days: %d", r.Status)
 	}
 	// Approval: a wrong password is refused without a call.
-	if r := b.Submit(b.Get(friend+"/hold/approve"), "approve-form", url.Values{"password": {"wrong"}}); r.Status != http.StatusForbidden {
+	if r := b.Submit(b.Get(friend+"/hold/approve"), "approve-form", url.Values{"password": {"wrong"}, "confirm_name": {xssName}}); r.Status != http.StatusForbidden {
 		t.Errorf("approve with a wrong password: %d", r.Status)
 	}
-	r := b.Submit(b.Get(friend+"/hold/approve"), "approve-form", url.Values{"password": {testPassword}})
+	// A wrong or missing name: 400, no call (contracts §23.11).
+	for _, name := range []string{"", "somebody"} {
+		if r := b.Submit(b.Get(friend+"/hold/approve"), "approve-form", url.Values{"password": {testPassword}, "confirm_name": {name}}); r.Status != http.StatusBadRequest || !strings.Contains(r.Body, "name to confirm") {
+			t.Errorf("approve with the name %q: %d", name, r.Status)
+		}
+	}
+	r := b.Submit(b.Get(friend+"/hold/approve"), "approve-form", url.Values{"password": {testPassword}, "confirm_name": {" " + strings.ToUpper(xssName) + " "}})
 	if r.Status != 200 || !strings.Contains(r.URL, friend) || !strings.Contains(r.Body, "Deleted 12 held files") || strings.Contains(r.Body, xssAlert) {
 		t.Errorf("approve: %d %s", r.Status, r.URL)
 	}
@@ -75,7 +81,7 @@ func TestHoldForms(t *testing.T) {
 	e.api.errs["POST /v1/partners/"+partnerID+"/hold/approve"] = localapi.ErrorBody{Error: "conflict", Message: "frozen by them"}
 	e.api.errStatus["POST /v1/partners/"+partnerID+"/hold/approve"] = http.StatusConflict
 	e.api.mu.Unlock()
-	if r := b.Submit(b.Get(friend+"/hold/approve"), "approve-form", url.Values{"password": {testPassword}}); r.Status != http.StatusConflict || !strings.Contains(r.Body, "frozen by them") {
+	if r := b.Submit(b.Get(friend+"/hold/approve"), "approve-form", url.Values{"password": {testPassword}, "confirm_name": {xssName}}); r.Status != http.StatusConflict || !strings.Contains(r.Body, "frozen by them") {
 		t.Errorf("approve while frozen: %d", r.Status)
 	}
 	// Freeze, put back (password), old sets.
@@ -137,13 +143,13 @@ func TestHoldApproveBound(t *testing.T) {
 	}
 	e.api.Calls()
 	// No through (a stale or hand-made form): 400, no call.
-	if r := b.Submit(p, "approve-form", url.Values{"password": {testPassword}, "through": {}}); r.Status != http.StatusBadRequest {
+	if r := b.Submit(p, "approve-form", url.Values{"password": {testPassword}, "through": {}, "confirm_name": {xssName}}); r.Status != http.StatusBadRequest {
 		t.Errorf("without through: %d", r.Status)
 	}
 	if got := apiCalls(e); len(got) != 0 {
 		t.Errorf("calls without through: %v", got)
 	}
-	b.Submit(b.Get(friend+"/hold/approve"), "approve-form", url.Values{"password": {testPassword}, "confirm_burst": {"yes"}})
+	b.Submit(b.Get(friend+"/hold/approve"), "approve-form", url.Values{"password": {testPassword}, "confirm_burst": {"yes"}, "confirm_name": {xssName}})
 	want := []string{`POST /v1/partners/` + partnerID + `/hold/approve {"through":"2026-12-05T09:30:00.123456789Z","confirm_burst":true}`}
 	if got := apiCalls(e); !slices.Equal(got, want) {
 		t.Errorf("calls:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
