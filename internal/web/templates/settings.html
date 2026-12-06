@@ -160,6 +160,17 @@
 </form>
 </section>
 
+<section aria-labelledby="h-grace">
+<h2 id="h-grace">Ending a pairing</h2>
+<form id="grace-form" method="post" action="/settings">
+{{template "csrf" $}}
+<p><label for="unpair_grace_days">When a pairing ends, keep the friend's data here read-only for this many days (7 to 365) before it is deleted</label><br>
+<input id="unpair_grace_days" name="unpair_grace_days" type="number" min="7" max="365" required value="{{.UnpairGraceDays}}"></p>
+<p><label for="grace-pw">Your admin password</label><br><input id="grace-pw" name="password" type="password" autocomplete="current-password" required></p>
+<p><button type="submit">Save</button></p>
+</form>
+</section>
+
 <section aria-labelledby="h-pw">
 <h2 id="h-pw">Admin password</h2>
 <form id="password-form" method="post" action="/settings/password">

@@ -250,8 +250,8 @@ func (c *cli) recoveryRemoteSets(cx context.Context, asJSON bool) error {
 }
 
 // recoveryAdopt is `bwf recovery adopt FRIEND SET_ID`.
-func (c *cli) recoveryAdopt(cx context.Context, friend, setID string, asJSON bool) error {
-	s, err := c.api.RecoveryAdopt(cx, friend, setID)
+func (c *cli) recoveryAdopt(cx context.Context, friend, setID string, to []string, asJSON bool) error {
+	s, err := c.api.RecoveryAdoptWith(cx, localapi.AdoptRequest{Partner: friend, SetID: setID, Partners: to})
 	if err != nil {
 		return err
 	}
@@ -259,6 +259,9 @@ func (c *cli) recoveryAdopt(cx context.Context, friend, setID string, asJSON boo
 		return printJSON(c.out, s)
 	}
 	fmt.Fprintf(c.out, "Backup set %q is back (paused). Restore it with: bwf restore %s --from %s --target DIR\n", s.Label, shortRef(s), friend)
+	if s.FetchNeeded {
+		fmt.Fprintf(c.out, "Bring its copy home before you resume it: bwf set fetch %s --from %s --wait\n", shortRef(s), friend)
+	}
 	fmt.Fprintf(c.out, "Its sources were taken from the newest snapshot: %s\n", strings.Join(s.Sources, ", "))
 	return nil
 }

@@ -139,7 +139,8 @@ func TestCLICommands(t *testing.T) {
 		t.Fatalf("accept -: %d", code)
 	}
 
-	code, _, errs = runCLI(t, env, "", "partner", "p1", "unpair")
+	// partner REF unpair is bwf unpair REF; an older bwfd answers 501.
+	code, _, errs = runCLI(t, env, "", "partner", "p1", "unpair", "--yes")
 	if code != 1 || !strings.Contains(errs, "milestone M7") || !strings.Contains(errs, "not available in this version yet") {
 		t.Fatalf("partner unpair: %d %q", code, errs)
 	}
@@ -160,6 +161,7 @@ func TestCLICommands(t *testing.T) {
 		`POST /v1/accept {"invite":"bwf1:aaaqeayeaudaocajbifqydiob4@backupwithfriends.com","quota_bytes":2000000000}`,
 		"GET /v1/partners/p1",
 		`POST /v1/accept {"invite":"bwf1:x@y","quota_bytes":2000000000}`,
+		"GET /v1/partners/p1",
 		"POST /v1/partners/p1/unpair {}",
 		"GET /v1/partners/p1",
 		"GET /v1/diagnose",

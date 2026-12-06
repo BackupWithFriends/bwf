@@ -40,6 +40,7 @@ const (
 	oldSetID2 = "fedcba9876543210fedcba9876543210"
 	setID     = "aa11bb22cc33dd44ee55ff6600778899"
 	inviteID  = "0123456789abcdef0123456789abcdef"
+	fetchID   = "fedcba9876543210fedcba9876543210"
 	jobID     = "fedcba9876543210fedcba9876543210"
 	chalID    = "c0ffee00c0ffee00c0ffee00c0ffee00"
 	// Secrets the fake hands out; none may appear where it should not.
@@ -86,6 +87,8 @@ type fakeAPI struct {
 	restoreFrom  string // the job's From; empty: "local"
 	// importResult, when set, is the answer of POST /v1/recovery/import.
 	importResult *localapi.RecoveryStatus
+	// fetchState is the state GET /v1/fetches/{id} reports.
+	fetchState string
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -410,6 +413,54 @@ func (f *fakeAPI) handler() http.Handler {
 	})
 	h("GET /v1/events", func(w http.ResponseWriter, r *http.Request, _ string) {
 		f.reply(w, localapi.EventList{Events: []localapi.Event{{At: time.Now(), Kind: "connected", Partner: xssName, Message: xssAlert}}})
+	})
+	// The lifecycle (contracts §22.11): each answers the partner, changed
+	// as the daemon would, enough for the pages.
+	partnerOf := func(id string) *localapi.Partner {
+		for i := range f.status.Partners {
+			if f.status.Partners[i].ID == id {
+				return &f.status.Partners[i]
+			}
+		}
+		return nil
+	}
+	lc := func(pattern string, change func(p *localapi.Partner, body string) any) {
+		h(pattern, func(w http.ResponseWriter, r *http.Request, body string) {
+			p := partnerOf(r.PathValue("ref"))
+			if p == nil {
+				w.WriteHeader(404)
+				json.NewEncoder(w).Encode(localapi.ErrorBody{Error: "not_found", Message: "no partner matches"})
+				return
+			}
+			f.reply(w, change(p, body))
+		})
+	}
+	lc("POST /v1/partners/{ref}/unpair", func(p *localapi.Partner, _ string) any {
+		p.Status = localapi.StatusUnpaired
+		p.Unpair = &localapi.UnpairView{At: time.Now(), By: "me", Reason: "unpaired", GraceDays: 30, CanUndo: true, CanDeleteNow: true}
+		return *p
+	})
+	lc("POST /v1/partners/{ref}/unpair/cancel", func(p *localapi.Partner, _ string) any { return *p })
+	lc("POST /v1/partners/{ref}/unpair/delete", func(p *localapi.Partner, _ string) any {
+		return localapi.DeleteNowResult{DeletedBytes: 1000, Partner: *p}
+	})
+	lc("POST /v1/partners/{ref}/replace", func(p *localapi.Partner, _ string) any {
+		return localapi.InviteInfo{ID: inviteID, Invite: secretInvite, Kind: "replace", ExpiresAt: time.Now().Add(24 * time.Hour), State: "waiting", Replaces: p.ID}
+	})
+	lc("POST /v1/partners/{ref}/replace/confirm", func(p *localapi.Partner, _ string) any { p.Replace = nil; return *p })
+	lc("POST /v1/partners/{ref}/replace/decline", func(p *localapi.Partner, _ string) any { p.Replace = nil; return *p })
+	h("POST /v1/partners/{ref}/forget", func(w http.ResponseWriter, r *http.Request, _ string) { w.WriteHeader(204) })
+	lc("POST /v1/partners/{ref}/block", func(p *localapi.Partner, _ string) any { p.BlockedAt = time.Now(); return *p })
+	lc("POST /v1/partners/{ref}/unblock", func(p *localapi.Partner, _ string) any { p.BlockedAt = time.Time{}; return *p })
+	h("POST /v1/sets/{ref}/fetch", func(w http.ResponseWriter, r *http.Request, _ string) {
+		f.reply(w, localapi.FetchJob{ID: fetchID, SetID: r.PathValue("ref"), From: partnerID, Kind: "fetch", State: localapi.FetchRunning})
+	})
+	h("GET /v1/fetches/{id}", func(w http.ResponseWriter, r *http.Request, _ string) {
+		f.reply(w, localapi.FetchJob{ID: r.PathValue("id"), SetID: setID, From: partnerID, Kind: "fetch", State: f.fetchState,
+			Files: 12, Bytes: 3 << 20, Damaged: 1, Error: xssAlert})
+	})
+	h("POST /v1/fetches/{id}/cancel", func(w http.ResponseWriter, r *http.Request, _ string) {
+		f.reply(w, localapi.FetchJob{ID: r.PathValue("id"), SetID: setID, State: localapi.FetchRunning})
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		f.record(r)

@@ -114,6 +114,8 @@ func (s *Server) routes(mux *http.ServeMux) {
 	h("POST /settings/password", accessAdmin, s.settingsPasswordPost)
 
 	h("GET /diagnostics", accessAdmin, s.diagnosticsPage)
+	// The lifecycle (contracts §22.13).
+	s.lifecycleRoutes(h)
 }
 
 // route wraps a handler with the per-route checks, in the order of

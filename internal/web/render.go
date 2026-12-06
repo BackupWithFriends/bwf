@@ -80,6 +80,7 @@ var pageTemplates = []string{
 	"sets.html", "set.html", "set_form.html", "set_delete.html", "snapshots.html", "restore_form.html", "restore_job.html",
 	"recovery.html", "recovery_sheet.html", "recovery_confirm.html", "recovery_import.html", "recovery_remote.html",
 	"settings.html", "diagnostics.html", "hold_approve.html",
+	"unpair.html", "unpair_delete.html", "replace.html", "replace_confirm.html", "fetch_job.html",
 }
 
 // parseTemplates parses every page; a parse error fails New.

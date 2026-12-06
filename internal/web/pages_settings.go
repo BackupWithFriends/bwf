@@ -19,6 +19,9 @@ import (
 type settingsData struct {
 	DisplayName string
 	DataDir     string
+	// UnpairGraceDays is the grace period of an ended pairing (contracts
+	// §22.3.5).
+	UnpairGraceDays int
 
 	Rendezvous           string
 	RendezvousOverridden bool
@@ -108,6 +111,7 @@ func (s *Server) loadSettings(r *http.Request, p *page) (*settingsData, error) {
 	s.withStatus(p, st)
 	d := &settingsData{
 		DisplayName:      deref(set.DisplayName),
+		UnpairGraceDays:  30,
 		DataDir:          st.Box.DataDir,
 		Rendezvous:       deref(set.Rendezvous),
 		RendezvousSource: st.Box.RendezvousSource,
@@ -116,6 +120,9 @@ func (s *Server) loadSettings(r *http.Request, p *page) (*settingsData, error) {
 		UDPInUse:         st.Box.UDPPort,
 		Info:             s.Info(),
 		WebListenSource:  s.cfg.ListenSource,
+	}
+	if set.UnpairGraceDays != nil {
+		d.UnpairGraceDays = *set.UnpairGraceDays
 	}
 	d.RendezvousOverridden = d.RendezvousSource == "flag" || d.RendezvousSource == "env"
 	if d.RendezvousOverridden {

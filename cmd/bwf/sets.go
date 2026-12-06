@@ -193,8 +193,10 @@ func (c *cli) set(g globals, args []string) error {
 		return c.setPurge(g, rest)
 	case "purges":
 		return c.setPurges(g, rest)
+	case "fetch":
+		return c.setFetch(g, rest)
 	}
-	return usagef("unknown set command %q; use create, list, show, edit, delete, run, purge or purges", sub)
+	return usagef("unknown set command %q; use create, list, show, edit, delete, run, purge, purges or fetch", sub)
 }
 
 func (c *cli) setCreate(g globals, args []string) error {
@@ -506,17 +508,22 @@ func (c *cli) recovery(g globals, args []string) error {
 	}
 	fs := c.newFlagSet("recovery "+sub, &g)
 	asJSON := fs.Bool("json", false, "print JSON")
+	adoptFrom := fs.String("from", "", "adopt: the friend whose copy gives the label and sources")
+	adoptTo := fs.String("to", "", "adopt: the friends the set goes to, comma-separated (default: every friend holding it)")
 	pos, err := parseArgs(fs, args)
 	if err != nil {
 		return err
 	}
-	want := map[string]int{"status": 0, "init": 0, "show": 0, "confirm": 0, "import": 0, "remote-sets": 0, "adopt": 2, "password": 1}
+	want := map[string]int{"status": 0, "init": 0, "show": 0, "confirm": 0, "import": 0, "remote-sets": 0, "adopt": 1, "password": 1}
 	n, ok := want[sub]
 	switch {
 	case !ok:
 		return usagef("unknown recovery command %q; use status, init, show, confirm, import, remote-sets, adopt or password", sub)
-	case sub == "adopt" && len(pos) != 2:
-		return usagef("usage: bwf recovery adopt FRIEND SET_ID")
+	case sub == "adopt" && len(pos) == 2:
+		// The older form: FRIEND SET_ID.
+		*adoptFrom, pos = pos[0], pos[1:]
+	case sub == "adopt" && len(pos) != 1:
+		return usagef("usage: bwf recovery adopt SET_ID [--from FRIEND] [--to FRIEND,...]")
 	case sub == "password" && len(pos) != 1:
 		return usagef("usage: bwf recovery password SET_ID (the sheet's 42 words on standard input)")
 	case len(pos) != n:
@@ -536,7 +543,22 @@ func (c *cli) recovery(g globals, args []string) error {
 	case "remote-sets":
 		return c.recoveryRemoteSets(cx, *asJSON)
 	case "adopt":
-		return c.recoveryAdopt(cx, pos[0], pos[1], *asJSON)
+		var to []string
+		for _, f := range strings.Split(*adoptTo, ",") {
+			if f = strings.TrimSpace(f); f != "" {
+				to = append(to, f)
+			}
+		}
+		from := *adoptFrom
+		if from == "" {
+			if from, err = c.bestHolder(cx, pos[0]); err != nil {
+				return err
+			}
+			if from == "" {
+				return fmt.Errorf("no friend reports a copy of %s; see bwf recovery remote-sets", pos[0])
+			}
+		}
+		return c.recoveryAdopt(cx, from, pos[0], to, *asJSON)
 	case "status":
 		rs, err := c.api.Recovery(cx)
 		if err != nil {

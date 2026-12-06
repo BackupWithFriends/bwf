@@ -96,6 +96,9 @@ func (s *Server) inviteNewPage(w http.ResponseWriter, r *http.Request, c *reqCtx
 
 type inviteCreatedData struct {
 	Invite localapi.InviteInfo
+	// Replaces is the friend a replace invite is for ("" for a pairing
+	// invite).
+	Replaces string
 }
 
 // invitePost creates an invite and shows its string once, in this
@@ -211,9 +214,17 @@ func (s *Server) acceptPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 	}
 	ctx, cancel := apiCtx(r, apiAccept)
 	defer cancel()
-	pt, err := s.api.Accept(ctx, r.PostFormValue("invite"), quota)
+	pt, err := s.api.AcceptWith(ctx, localapi.AcceptRequest{Invite: r.PostFormValue("invite"), QuotaBytes: quota,
+		WithoutProof: r.PostFormValue("without_proof") == "yes"})
 	if err != nil {
 		fail(apiMessage(err))
+		return
+	}
+	if pt.Kind == "replace" {
+		// The friend confirms on its box after comparing the six words
+		// (contracts §22.5.4).
+		s.flash(c, "This invite replaces your box at "+pt.Name+"'s. Read these six words to "+pt.Name+": "+pt.VerificationPhrase)
+		s.redirect(w, r, "/friends/"+pt.ID)
 		return
 	}
 	if wizard {

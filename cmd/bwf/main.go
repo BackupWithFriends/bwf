@@ -35,11 +35,26 @@ Commands:
   status [--json]                    this box, its partners and pending invites
   invite --quota SIZE [--wait]       make an invite string offering SIZE (e.g. 500G)
   invite --cancel ID                 cancel a pending invite
-  accept [INVITE|-] --quota SIZE [--no-wait]
+  accept [INVITE|-] --quota SIZE [--no-wait] [--without-proof]
                                      pair using a partner's invite; with no INVITE
-                                     or "-", the invite is read from standard input
+                                     or "-", the invite is read from standard input;
+                                     a replace invite needs the recovery sheet
+                                     imported first (or --without-proof when the
+                                     friend's box cannot check it)
   partner REF [--json]               details, verification phrase, restic commands
-  partner REF replace|unpair
+  partner REF replace|unpair         the same as bwf replace|unpair REF
+  unpair FRIEND [--yes]              end the pairing (the data on both boxes is
+                                     kept read-only for a grace period)
+  unpair FRIEND --undo               resume a pairing you ended
+  unpair FRIEND --delete-now [--yes] delete the friend's data here now
+  unpair FRIEND --forget             remove an ended pairing after the deletion
+  replace FRIEND [--without-proof]   make an invite for the friend's new box
+  replace FRIEND --confirm|--decline confirm (after the six words) or decline
+                                     the waiting replacement
+  replace FRIEND --cancel            cancel the pending replace invite
+  block FRIEND [--yes]               refuse the friend's box (lost or stolen);
+                                     its data here is kept
+  unblock FRIEND
   hold [FRIEND] [--json]             delete protection: how long each friend's
                                      box holds what you delete there (and you
                                      theirs), what is held, frozen, pending
@@ -54,7 +69,7 @@ Commands:
   settings [--display-name S] [--manual-endpoint HOST:PORT]
            [--forwarder-bind IP] [--rendezvous ADDR] [--udp-port N]
            [--web-listen ADDR|off] [--web-allowed-hosts a,b]
-           [alert flags, see below] [--test-alert]
+           [--unpair-grace DAYS] [alert flags, see below] [--test-alert]
   alerts [--json]                    active alerts and alert delivery
   set create --label L --source P [--source P]... [--exclude PAT]...
              [--to FRIEND]... [--all-friends] [--every D] [--at HH:MM]
@@ -77,6 +92,9 @@ Commands:
                                      delete an old set's copies on friends
   set purges [--json]                the sets being deleted from friends
   set run REF [--json]               back the set up now
+  set fetch SET --from FRIEND [--wait]
+                                     bring an adopted set's copy home from a
+                                     friend (or merge it into the local one)
   snapshots SET [--from local|FRIEND] [--json]
                                      the set's snapshots, here or on a friend
   restore SET [--from local|FRIEND] [--snapshot ID] --target DIR
@@ -94,7 +112,10 @@ Commands:
                                      sheet's 42 words (standard input)
   recovery remote-sets [--json]      backup sets of this box that friends
                                      hold and this box no longer knows
-  recovery adopt FRIEND SET_ID       bring such a set's definition back
+  recovery adopt SET_ID [--from FRIEND] [--to FRIEND,...]
+                                     bring such a set's definition back (going
+                                     to --to, default every friend holding it);
+                                     the older form FRIEND SET_ID still works
   recovery password SET_ID           print a set's restic password from the
                                      sheet (standard input); needs no bwfd
   web [status] [--json]              the web UI: address, certificate fingerprint,
@@ -305,6 +326,14 @@ func (c *cli) dispatch(args []string) error {
 		return c.accept(g, rest)
 	case "partner":
 		return c.partner(g, rest)
+	case "unpair":
+		return c.unpair(g, rest)
+	case "replace":
+		return c.replace(g, rest)
+	case "block":
+		return c.block(g, rest, true)
+	case "unblock":
+		return c.block(g, rest, false)
 	case "settings":
 		return c.settings(g, rest)
 	case "diagnose":
@@ -412,6 +441,9 @@ func (c *cli) status(g globals, args []string) error {
 		tw.Flush()
 		for _, p := range s.Partners {
 			var lines []string
+			if l := lifecycleLine(p); l != "" {
+				lines = append(lines, l)
+			}
 			if l := holdLine(p.Name, p.Hold); l != "" {
 				lines = append(lines, l)
 			}
@@ -537,6 +569,7 @@ func (c *cli) accept(g globals, args []string) error {
 	fs := c.newFlagSet("accept", &g)
 	quotaStr := fs.String("quota", "", "space offered to the partner, e.g. 500G")
 	noWait := fs.Bool("no-wait", false, "do not wait for the connection check")
+	withoutProof := fs.Bool("without-proof", false, "accept a replace invite without the recovery sheet check")
 	pos, err := parseArgs(fs, args)
 	if err != nil {
 		return err
@@ -572,9 +605,17 @@ func (c *cli) accept(g globals, args []string) error {
 	}
 	cx, cancel := ctx()
 	defer cancel()
-	p, err := c.api.Accept(cx, invite, quota)
+	p, err := c.api.AcceptWith(cx, localapi.AcceptRequest{Invite: invite, QuotaBytes: quota, WithoutProof: *withoutProof})
 	if err != nil {
 		return err
+	}
+	if p.Kind == "replace" {
+		// The friend confirms on its box (contracts §22.5.4).
+		fmt.Fprintf(c.out, "Waiting for %s to confirm the replacement; read %s these six words:\n  %s\n", p.Name, p.Name, p.VerificationPhrase)
+		if *noWait {
+			return nil
+		}
+		return c.showNewPartner(p.ID)
 	}
 	if *noWait {
 		c.printPairing(p)
@@ -630,6 +671,17 @@ func (c *cli) printPairing(p localapi.Partner) {
 // ---- partner
 
 func (c *cli) partner(g globals, args []string) error {
+	// bwf partner REF unpair|replace [flags]: aliases of bwf unpair|replace
+	// REF [flags] (contracts §22.12).
+	if len(args) >= 2 && !strings.HasPrefix(args[0], "-") {
+		rest := append([]string{args[0]}, args[2:]...)
+		switch args[1] {
+		case "unpair":
+			return c.unpair(g, rest)
+		case "replace":
+			return c.replace(g, rest)
+		}
+	}
 	fs := c.newFlagSet("partner", &g)
 	asJSON := fs.Bool("json", false, "print JSON")
 	pos, err := parseArgs(fs, args)
@@ -647,7 +699,11 @@ func (c *cli) partner(g globals, args []string) error {
 	if len(pos) == 2 {
 		action := pos[1]
 		switch action {
-		case "allow-prune", "replace", "unpair":
+		case "unpair":
+			return c.unpair(g, pos[:1])
+		case "replace":
+			return c.replace(g, pos[:1])
+		case "allow-prune":
 		default:
 			return usagef("unknown partner action %q; use replace or unpair", action)
 		}
@@ -670,6 +726,9 @@ func (c *cli) partner(g globals, args []string) error {
 		fmt.Fprintf(c.out, "  display name         %s\n", p.DisplayName)
 	}
 	fmt.Fprintf(c.out, "  id                   %s\n", p.ID)
+	if l := lifecycleLine(p); l != "" {
+		fmt.Fprintf(c.out, "  pairing              %s\n", l)
+	}
 	fmt.Fprintf(c.out, "  connection           %s\n", p.Connection)
 	if !p.LastHandshakeAt.IsZero() {
 		fmt.Fprintf(c.out, "  last handshake       %s\n", formatTime(p.LastHandshakeAt))
@@ -681,6 +740,20 @@ func (c *cli) partner(g globals, args []string) error {
 		fmt.Fprintf(c.out, "  last reply           %s\n", formatTime(p.LastLivenessReplyAt))
 	}
 	fmt.Fprintf(c.out, "  verification phrase  %s\n", p.VerificationPhrase)
+	switch ri := p.RecoveryIdentity; {
+	case ri.Here:
+		fmt.Fprintf(c.out, "  recovery identity    %s's box registered its recovery identity here on %s\n", p.Name, formatTime(ri.RegisteredAt))
+	default:
+		fmt.Fprintf(c.out, "  recovery identity    %s's box has not registered a recovery identity here\n", p.Name)
+	}
+	switch p.RecoveryIdentity.There {
+	case localapi.IdentityRegistered:
+		fmt.Fprintf(c.out, "  your identity there  registered: %s can check your recovery sheet if this box is lost\n", p.Name)
+	case localapi.IdentityPending:
+		fmt.Fprintln(c.out, "  your identity there  not registered yet (bwf retries)")
+	case localapi.IdentityNoKey:
+		fmt.Fprintln(c.out, "  your identity there  none: this box has no household key yet")
+	}
 	fmt.Fprintf(c.out, "  they store for us    %s\n", localapi.FormatQuota(p.QuotaReceivedBytes))
 	fmt.Fprintf(c.out, "  we store for them    %s\n", localapi.FormatQuota(p.QuotaOfferedBytes))
 	fmt.Fprintf(c.out, "  stored here          %s\n", localapi.FormatQuota(p.StorageUsedBytes))
@@ -739,6 +812,14 @@ func (c *cli) settings(g globals, args []string) error {
 	str("manual-endpoint", "public HOST:PORT partners should use; \"\" to clear", &s.ManualEndpoint)
 	str("forwarder-bind", "IP address the restic forwarders listen on", &s.ForwarderBind)
 	str("rendezvous", "rendezvous address", &s.Rendezvous)
+	fs.Func("unpair-grace", "days an ended pairing's data is kept (7 to 365)", func(v string) error {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return errors.New("use a number of days from 7 to 365")
+		}
+		s.UnpairGraceDays = &n
+		return nil
+	})
 	fs.Func("web-listen", "web UI listen address: host:port, off, or \"\" for the default (next start)", func(v string) error {
 		if s.Web == nil {
 			s.Web = &localapi.WebSettings{}
@@ -811,6 +892,9 @@ func (c *cli) settings(g globals, args []string) error {
 	}
 	fmt.Fprintf(c.out, "manual endpoint  %s\n", manual)
 	fmt.Fprintf(c.out, "forwarder bind   %s\n", deref(cur.ForwarderBind))
+	if cur.UnpairGraceDays != nil {
+		fmt.Fprintf(c.out, "unpair grace     %d days\n", *cur.UnpairGraceDays)
+	}
 	if s.ForwarderBind != nil && !isLoopback(deref(cur.ForwarderBind)) {
 		// Plan §8.3: the forwarders carry no password of their own.
 		fmt.Fprintln(c.out, "Warning: the restic forwarders now accept connections from other machines.")

@@ -6,11 +6,20 @@
 {{if not (isZero .Run.NextRunAt)}}Next: {{template "time" .Run.NextRunAt}}.{{end}}</p>
 {{with .Run.LastError}}<p class="problem-text"><strong>Problem:</strong> {{plainError .}}</p>{{end}}
 {{with .Run.Warning}}<p class="warning-text"><strong>Warning:</strong> {{.}}</p>{{end}}
-{{if .Paused}}<p class="warning-text"><strong>Warning:</strong> this set is paused: no backups run until you resume it.</p>
+{{if .FetchNeeded}}<p class="warning-text"><strong>Warning:</strong> this set was adopted and has no local repository yet: bring a friend's copy home before you resume it.</p>
+{{with .FetchJob}}<p><a href="/fetches/{{.}}">A fetch is running</a></p>{{else}}{{if .Destinations}}
+<form id="fetch-form" method="post" action="/sets/{{.ID}}/fetch">
+{{template "csrf" $}}
+<p><label for="fetch-from">Bring home from</label>
+<select id="fetch-from" name="from">{{range .Destinations}}<option value="{{.PartnerID}}">{{.Partner}}</option>{{end}}</select>
+<button type="submit">Bring home</button></p>
+</form>{{end}}{{end}}
+{{else if .Paused}}<p class="warning-text"><strong>Warning:</strong> this set is paused: no backups run until you resume it.</p>
 <form id="resume-form" method="post" action="/sets/{{.ID}}/resume">
 {{template "csrf" $}}
 <p><button type="submit">Resume backups</button></p>
 </form>{{end}}
+{{if and (not .FetchNeeded) .MergePending}}{{with .FetchJob}}<p><a href="/fetches/{{.}}">A merge is running</a></p>{{end}}{{end}}
 <p>{{if isZero .Run.LastSuccessAt}}Snapshots on this box are counted at the next backup ({{else}}At the last backup: {{.Run.Snapshots}} snapshot{{if ne .Run.Snapshots 1}}s{{end}}, {{bytes .Run.SizeBytes}} on this box ({{end}}<code>{{.LocalRepo}}</code>).</p>
 {{if or (eq .Run.State "running") (eq .Run.State "waiting")}}<p>A backup of this set is running or about to start; this page shows when it ends.</p>
 {{else}}<form id="run-form" method="post" action="/sets/{{.ID}}/run">

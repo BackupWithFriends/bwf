@@ -1,0 +1,25 @@
+{{define "content"}}{{with .Data}}{{with .P}}{{$p := .}}
+{{with .Replace}}{{with .Candidate}}
+<dl>
+<dt>Name of the new box</dt><dd id="candidate-name">{{.DisplayName}}</dd>
+<dt>Software</dt><dd>{{.Software}}</dd>
+<dt>Key</dt><dd><code>{{.PublicKey}}</code></dd>
+<dt>Recovery sheet</dt><dd id="candidate-proof">{{if eq .Proof "verified"}}proof checked: the new box holds {{$p.Name}}'s recovery sheet{{else}}<strong>proof NOT checked</strong>: {{$p.Name}}'s old box registered no recovery identity{{end}}</dd>
+<dt>Waiting until</dt><dd>{{template "time" .ExpiresAt}}</dd>
+</dl>
+<p>Ask {{$p.Name}} to read you the six words shown on the new box. They must be these:</p>
+<p id="candidate-phrase" class="phrase">{{.VerificationPhrase}}</p>
+<form id="replace-confirm-form" method="post" action="/friends/{{$p.ID}}/replace/confirm"{{if $.Error}} aria-describedby="form-error"{{end}}>
+{{template "csrf" $}}
+<input type="hidden" name="public_key" value="{{.PublicKey}}">
+<p><label><input type="checkbox" name="words_match" value="yes" required> {{$p.Name}} read me these six words and they match</label></p>
+<p><label for="password">Your admin password</label><br><input id="password" name="password" type="password" autocomplete="current-password" required></p>
+<p><button type="submit">Confirm the replacement</button></p>
+</form>
+<form id="replace-decline-form" method="post" action="/friends/{{$p.ID}}/replace/decline">
+{{template "csrf" $}}
+<p><button type="submit" class="secondary">Decline</button></p>
+</form>
+{{else}}<p>No replacement is waiting for {{$p.Name}}.</p>{{end}}{{else}}<p>No replacement is waiting for {{$p.Name}}.</p>{{end}}
+<p><a href="/friends/{{.ID}}">Back to {{.Name}}</a></p>
+{{end}}{{end}}{{end}}

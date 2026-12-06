@@ -315,8 +315,8 @@ func (s *Server) recoveryConfirmPost(w http.ResponseWriter, r *http.Request, c *
 }
 
 // afterImport says what a box with an imported key can and cannot do in
-// this version (replace device is M7).
-const afterImport = "Your friends' boxes still know your old box: connecting this box to them again (\"replace device\") comes in a later version. Do not pair again with the same friend to get your old data back; a new pairing starts empty."
+// this version: the friends replace the old box (contracts §22.5).
+const afterImport = "Now ask each friend to replace your old box: they send you a replace invite from their friend page, you accept it here and read them six words. Do not pair again with the same friend to get your old data back; a new pairing starts empty."
 
 // expiredWords is the message when the confirmation words can no longer
 // be used.
@@ -390,8 +390,22 @@ func (s *Server) recoveryRemotePage(w http.ResponseWriter, r *http.Request, c *r
 		return
 	}
 	p := s.newPage(c, "Sets your friends hold for you", "recovery")
-	p.Data = rs
+	d := remoteSetsData{RemoteSets: rs, Holders: map[string][]localapi.RemotePartnerSets{}}
+	for _, ps := range rs.Partners {
+		for _, set := range ps.Sets {
+			d.Holders[set.ID] = append(d.Holders[set.ID], localapi.RemotePartnerSets{PartnerID: ps.PartnerID, Partner: ps.Partner})
+		}
+	}
+	p.Data = d
 	s.render(w, http.StatusOK, "recovery_remote.html", p)
+}
+
+// remoteSetsData is the remote sets page: Holders lists, per set id, the
+// friends that hold it (the adopt form's "to" checkboxes, all ticked;
+// contracts §22.13).
+type remoteSetsData struct {
+	localapi.RemoteSets
+	Holders map[string][]localapi.RemotePartnerSets
 }
 
 func (s *Server) recoveryAdoptPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
@@ -400,13 +414,31 @@ func (s *Server) recoveryAdoptPost(w http.ResponseWriter, r *http.Request, c *re
 		s.renderErrorBack(w, c.sess, http.StatusBadRequest, "This form is damaged; reload the page.", "/recovery/remote-sets")
 		return
 	}
+	// The friends the set goes to (M7): the ticked holders; none ticked
+	// is refused rather than read as "the default".
+	r.ParseForm()
+	to := r.PostForm["to"]
+	for _, id := range to {
+		if !validID(id) {
+			s.renderErrorBack(w, c.sess, http.StatusBadRequest, "This form is damaged; reload the page.", "/recovery/remote-sets")
+			return
+		}
+	}
+	if _, sent := r.PostForm["to_sent"]; sent && len(to) == 0 {
+		s.renderErrorBack(w, c.sess, http.StatusBadRequest, "Tick at least one friend the set goes to.", "/recovery/remote-sets")
+		return
+	}
 	ctx, cancel := apiCtx(r, apiSlow)
 	defer cancel()
-	set, err := s.api.RecoveryAdopt(ctx, partner, setID)
+	set, err := s.api.RecoveryAdoptWith(ctx, localapi.AdoptRequest{Partner: partner, SetID: setID, Partners: to})
 	if err != nil {
 		s.apiError(w, r, c, err, "/recovery/remote-sets")
 		return
 	}
-	s.flash(c, "The set's definition was brought back. It is paused so that you can check its folders first: check them below (Edit to change them), then press Resume backups.")
+	msg := "The set's definition was brought back. It is paused so that you can check its folders first: check them below (Edit to change them), then press Resume backups."
+	if set.FetchNeeded {
+		msg = "The set's definition was brought back. Bring its copy home from a friend below first; then check its folders (Edit to change them) and press Resume backups."
+	}
+	s.flash(c, msg)
 	s.redirect(w, r, "/sets/"+set.ID)
 }

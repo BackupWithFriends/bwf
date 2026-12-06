@@ -104,7 +104,43 @@
 <p>Deleting old snapshots (restic forget --prune) works: your friend's box holds what you delete for the delete protection period above, then removes it.</p>
 </section>
 {{end}}
-<p class="muted">Replace device and unpair are not available in this version yet.</p>
+{{template "lifecycle" $page}}
+{{end}}{{end}}
+
+{{define "lifecycle"}}{{$page := .}}{{with .Data.P}}{{$friend := .Name}}{{$fid := .ID}}
+<section id="lifecycle" aria-labelledby="h-lifecycle">
+<h2 id="h-lifecycle">Lifecycle</h2>
+{{with .Unpair}}
+<p id="lifecycle-state" data-state="unpaired">{{if eq .Reason "replaced"}}{{$friend}} replaced this box with another one on {{template "time" .At}}; the pairing has ended.{{else if eq .By "me"}}You ended the pairing on {{template "time" .At}}.{{else}}{{$friend}} ended the pairing on {{template "time" .At}}.{{end}}</p>
+<p>{{if .TheirDataDeleted}}{{$friend}}'s data on this box was deleted.{{else if .TheirDataDeleteAt}}{{$friend}}'s data on this box is read-only and will be deleted {{template "time" (ptrTime .TheirDataDeleteAt)}}.{{else if .TheirDataFrozen}}{{$friend}}'s data on this box is read-only and kept while it is frozen.{{else}}{{$friend}}'s data on this box is read-only and kept until you delete it.{{end}}
+{{if .MyDataDeleted}}Your data on {{$friend}}'s box is gone.{{else if .MyDataDeleteAt}}Your data on {{$friend}}'s box is kept until {{template "time" (ptrTime .MyDataDeleteAt)}}, as {{$friend}}'s box reports: restore what you need before then.{{end}}</p>
+{{if .CanUndo}}<form id="unpair-undo-form" method="post" action="/friends/{{$fid}}/unpair/undo">{{template "csrf" $page}}<p><button type="submit">Undo: resume the pairing</button></p></form>{{end}}
+{{if .CanDeleteNow}}<p><a class="button danger" href="/friends/{{$fid}}/unpair/delete">Delete {{$friend}}'s data now</a></p>{{end}}
+{{if .CanForget}}<form id="forget-form" method="post" action="/friends/{{$fid}}/forget">{{template "csrf" $page}}<p><button type="submit" class="secondary">Remove this ended pairing</button></p></form>{{end}}
+{{else}}
+<p id="lifecycle-state" data-state="active">{{if not (isZero .BlockedAt)}}<strong>Blocked</strong> since {{template "time" .BlockedAt}}: {{$friend}}'s box cannot connect; its data here is kept.{{else}}The pairing is active.{{end}}</p>
+{{end}}
+{{with .Replace}}
+{{if .Candidate}}<p><strong>A replacement for {{$friend}}'s box is waiting for your confirmation.</strong> <a class="button" href="/friends/{{$fid}}/replace/confirm">Compare the six words and confirm</a></p>{{end}}
+{{if .InviteID}}<p>A replace invite is pending. <a href="/invites/{{.InviteID}}">See it</a></p>{{end}}
+{{if .WaitingConfirmation}}<p>Waiting for {{$friend}} to confirm the replacement on {{$friend}}'s box.</p>{{end}}
+{{if not (isZero .ReplacedAt)}}<p>{{$friend}}'s box was replaced on {{template "time" .ReplacedAt}}.</p>{{end}}
+{{end}}
+<p id="identity-here">{{if .RecoveryIdentity.Here}}{{$friend}}'s box registered its recovery identity on {{template "time" .RecoveryIdentity.RegisteredAt}}.{{else}}{{$friend}}'s box has not registered a recovery identity.{{end}}</p>
+<div class="buttons">
+{{if or (not .Unpair) (and (eq .Unpair.By "partner") (not .Unpair.TheirDataDeleted))}}<p><a class="button secondary" href="/friends/{{$fid}}/replace">Replace {{$friend}}'s box</a></p>{{end}}
+{{if not .Unpair}}<p><a class="button danger" href="/friends/{{$fid}}/unpair">End the pairing</a></p>{{end}}
+</div>
+{{if not .Unpair}}{{if isZero .BlockedAt}}
+<details><summary>Block {{$friend}}'s box (lost or stolen)</summary>
+<form id="block-form" method="post" action="/friends/{{$fid}}/block">{{template "csrf" $page}}
+<p>The box can no longer connect; its data here is kept. Replace it afterwards, or unblock it.</p>
+<p><label for="block-pw">Your admin password</label><br><input id="block-pw" name="password" type="password" autocomplete="current-password" required></p>
+<p><button type="submit" class="danger">Block</button></p></form></details>
+{{else}}
+<form id="unblock-form" method="post" action="/friends/{{$fid}}/unblock">{{template "csrf" $page}}<p><button type="submit" class="secondary">Unblock</button></p></form>
+{{end}}{{end}}
+</section>
 {{end}}{{end}}
 
 {{define "hold"}}{{$page := .Page}}{{with .P}}{{$friend := .Name}}{{$fid := .ID}}{{with .Hold}}

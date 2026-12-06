@@ -1,4 +1,5 @@
-{{define "content"}}{{with .Data.Invite}}
+{{define "content"}}{{$replaces := .Data.Replaces}}{{with .Data.Invite}}
+{{with $replaces}}<p>This invite is for {{.}}'s new box. {{.}} imports the recovery sheet on the new box first (Recovery sheet, "Bring the household key back"), then accepts this invite there. When the new box answers, the friend page asks you to compare six words and confirm.</p>{{end}}
 <p><label for="invite-string">Your invite</label></p>
 <textarea id="invite-string" rows="4" readonly autocomplete="off" autocapitalize="none" spellcheck="false">{{.Invite}}</textarea>
 {{template "copy-button" "invite-string"}}
