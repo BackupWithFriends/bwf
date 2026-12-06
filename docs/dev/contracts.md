@@ -12852,8 +12852,11 @@ mutant once, as in earlier reviews).
   schema number (v7) and the older fixture tests; `cmd/bwfd`'s flag
   tests; the `TestBurstOn` table (the key rule now also follows the
   other settings).
-- **Review regression tests** (`internal/daemon/followups_review_test.go`
-  unless named; each fails on the mutant named):
+- **Review regression tests** (in `internal/daemon`:
+  `replace_removal_test.go`, `approval_purge_test.go`,
+  `removal_expiry_test.go`, `scrub_bound_test.go` and
+  `followups_gaps_test.go`, unless another package is named; each fails
+  on the mutant named):
   `TestReplaceForgetsPartnerRemoval` (a confirmed replace keeps
   `partner_removal`, `partner_max_sets` or the rate-bound slots);
   `TestApprovalOutlivesRequest` (the approval's purge on the request's

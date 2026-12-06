@@ -840,6 +840,7 @@ Unit tests per package for the state (v7 validation, migration from the two v6 f
 - A removal on an ended pairing whose friend does not come back within the 30-day linger, or on a pairing the storer forgets, is never told (an area removal is still told by M7's `unpair.deleted` if the friend connects first). Nothing is told while a pairing is blocked.
 - An M7 friend is not told about a held purge; a storer rolled back to older state may reuse removal ids; a notice is a courtesy of honest software.
 - One approval may give two notices (its own purge and the hold pass's).
+- A rare data race in the WireGuard netstack (`golang.zx2c4.com/wireguard/tun/netstack`: `netTun.Close` closes its packet channel while the gVisor stack may still send on it in `WriteNotify`) failed one full `-race` run of `test/e2e` at daemon shutdown (`TestStoragePolicy`, all of whose assertions passed); the e2e rerun under `-race` passed. It is in the dependency's close path, not in code this work changed (`internal/tunnel` and the daemon's shutdown order are unchanged); a fix would need the dependency changed or a quiesce before `Device.Close`.
 
 #### Items for the owner
 
