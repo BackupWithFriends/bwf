@@ -539,6 +539,7 @@ func (d *Daemon) handleRecoveryImport(_ http.ResponseWriter, r *http.Request) (a
 	}
 	d.log.Info("household key imported from the recovery sheet")
 	d.event(evRecovery, "", "", "The household key was imported from the recovery sheet.")
+	d.kickLifecycles() // register the recovery identity (§22.4.2)
 	out := recoveryStatus(d.store.Get())
 	out.Miscopied, out.Notice = miscopied, notice
 	return out, nil
@@ -687,8 +688,34 @@ func (d *Daemon) handleAdopt(_ http.ResponseWriter, r *http.Request) (any, error
 	}
 	now := d.now().UTC()
 	reported := d.reportedSets()
+	// The destinations (contracts §22.5.6): the partners named, default
+	// every active friend whose last report lists the set (the source
+	// friend always among them while it is active).
+	var dests []string
+	if len(req.Partners) > 0 {
+		for _, ref := range req.Partners {
+			q, err := findPartner(st, ref)
+			if err != nil {
+				return nil, err
+			}
+			if !q.Active() {
+				return nil, conflict(fmt.Sprintf("the pairing with %s has ended; it cannot receive the set", partnerName(*q)))
+			}
+			if !slices.Contains(dests, q.ID) {
+				dests = append(dests, q.ID)
+			}
+		}
+	} else {
+		for _, q := range st.Pairings {
+			if q.Active() && (q.ID == p.ID || slices.Contains(reported[q.ID], req.SetID)) {
+				dests = append(dests, q.ID)
+			}
+		}
+	}
+	// No local repository for the set: it must be brought home first.
+	_, cerr := os.Stat(filepath.Join(d.setLocalRepo(req.SetID), "config"))
+	fetchNeeded := cerr != nil
 	var adopted localapi.Set
-	pid := p.ID
 	err = d.store.Update(func(s *state.State) error {
 		if _, ok := s.BackupSet(req.SetID); ok {
 			return conflict("this box already has a backup set with that id")
@@ -702,11 +729,16 @@ func (d *Daemon) handleAdopt(_ http.ResponseWriter, r *http.Request) (any, error
 		}
 		b := state.BackupSet{
 			ID: req.SetID, Label: lbl, Sources: sources, Excludes: []string{},
-			Destinations: []state.SetDestination{{PairingID: pid, AddedAt: now}},
+			Destinations: []state.SetDestination{},
 			Schedule:     state.Schedule{Interval: defaultSetInterval, At: "02:00", Jitter: defaultSetJitter},
 			Retention:    state.DefaultRetention(),
 			CreatedAt:    now,
 			Paused:       true,
+			AdoptedAt:    now,
+			FetchNeeded:  fetchNeeded,
+		}
+		for _, pid := range dests {
+			b.Destinations = append(b.Destinations, state.SetDestination{PairingID: pid, AddedAt: now})
 		}
 		if err := checkPerFriendCap(s, nil, &b, reported); err != nil {
 			return err
@@ -719,7 +751,11 @@ func (d *Daemon) handleAdopt(_ http.ResponseWriter, r *http.Request) (any, error
 		return nil, err
 	}
 	d.log.Info("backup set adopted from a friend's copy", "set_id", adopted.ID, "label", adopted.Label, "partner", partnerName(*p))
-	d.event(evSets, "", "", "Backup set %q adopted from the copy on %s; it is paused until you resume it.", adopted.Label, partnerName(*p))
+	if fetchNeeded {
+		d.event(evSets, "", "", "Backup set %q adopted from the copy on %s; bring the copy home (bwf set fetch), then resume it.", adopted.Label, partnerName(*p))
+	} else {
+		d.event(evSets, "", "", "Backup set %q adopted from the copy on %s; it is paused until you resume it.", adopted.Label, partnerName(*p))
+	}
 	d.wakeRunner()
 	return adopted, nil
 }

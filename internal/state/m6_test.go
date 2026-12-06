@@ -126,9 +126,9 @@ func TestV3StateFileMigrates(t *testing.T) {
 		}
 	}
 	after, _ := os.ReadFile(path)
-	for _, want := range []string{`"schema_version": 5,`, `"web": {`, `"allowed_hosts": []`, `"web_admin": {`, `"password_hash": ""`} {
+	for _, want := range []string{`"schema_version": 6,`, `"web": {`, `"allowed_hosts": []`, `"web_admin": {`, `"password_hash": ""`} {
 		if !bytes.Contains(after, []byte(want)) {
-			t.Errorf("not written back as v5 (no %s)", want)
+			t.Errorf("not written back as v6 (no %s)", want)
 		}
 	}
 	// Opening again needs no migration and makes no new backup.

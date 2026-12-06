@@ -67,6 +67,21 @@ type manager struct {
 	holdKick    chan struct{}
 	holdForce   bool
 	holdPushErr string
+	// lcKick (capacity 1): "check the lifecycle calls to the partner":
+	// the unpair notification, the undo request and the recovery
+	// identity push (lifecycle_manager.go). identityForce makes the next
+	// check push the identity even when the report agrees; identityAt is
+	// when a conflict was last answered (retried once a day).
+	lcKick        chan struct{}
+	identityForce bool
+	// stopUnpairCall cancels the POST /v1/unpair in flight, if any: an
+	// undo requested meanwhile must not let it reach the partner late
+	// (for example once a partner that was down comes back; §22.3.7).
+	stopUnpairCall context.CancelFunc
+	identityAt     time.Time
+	// mirrorCancel cancels the mirror round in flight, if any (nil
+	// otherwise).
+	mirrorCancel context.CancelFunc
 
 	// hs measures the age of the partner's last handshake on the
 	// monotonic clock (handshake.go); every "is the tunnel up" decision
@@ -181,6 +196,7 @@ func (d *Daemon) startManager(p state.Pairing) {
 
 		mirrorWake: make(chan struct{}, 1),
 		holdKick:   make(chan struct{}, 1),
+		lcKick:     make(chan struct{}, 1),
 		hs:         newHandshakeClock(time.Now()),
 
 		liveDownCh:      make(chan struct{}, 1),
@@ -302,7 +318,19 @@ var errNoChange = errors.New("no change")
 func (m *manager) run(ctx context.Context) {
 	defer close(m.done)
 	var wg sync.WaitGroup
-	wg.Add(9)
+	if p, ok := m.d.store.Get().Pairing(m.id); ok && !p.BlockedAt.IsZero() {
+		// A blocked pairing (contracts §22.5.9): the area stays served
+		// for the hold loop (the partner cannot reach it: its peer is
+		// removed), and one blob with no candidates is published so
+		// that the old pair secret no longer reveals this box's
+		// addresses. Nothing else runs.
+		wg.Add(2)
+		go func() { defer wg.Done(); m.storageLoop(ctx) }()
+		go func() { defer wg.Done(); m.publishBlocked(ctx) }()
+		wg.Wait()
+		return
+	}
+	wg.Add(10)
 	// The partner's repository on this box, routed by the partner's
 	// tunnel address (contracts §17.2); measuring it can take a while, so
 	// it does not hold up the other loops or other pairings.
@@ -317,6 +345,9 @@ func (m *manager) run(ctx context.Context) {
 	go func() { defer wg.Done(); m.mirrorLoop(ctx) }()
 	// This box's delete hold wishes for its data there (hold_api.go).
 	go func() { defer wg.Done(); m.holdPushLoop(ctx) }()
+	// The unpair notification, the undo and the identity push
+	// (lifecycle_manager.go).
+	go func() { defer wg.Done(); m.lifecycleLoop(ctx) }()
 	wg.Wait()
 }
 
@@ -606,6 +637,20 @@ func (m *manager) fetch(ctx context.Context) time.Duration {
 	switch err := pairing.CheckCounter(p.PartnerBlobCounter, blob.Counter); {
 	case err == nil:
 		m.stopRejecting()
+		if m.d.cfg.LifecycleUnsupported {
+			// A box older than M7 ignores the field and sees an empty
+			// candidate list (contracts §22.7.2; tests only).
+			blob.Retired = ""
+		}
+		// A retired blob ends the pairing (contracts §22.3.3, §22.5.7):
+		// recorded in the same write as its counter, so a crash cannot
+		// keep the counter and lose the unpair.
+		var (
+			ch      unpairChange
+			after   state.Pairing
+			unpairs bool
+		)
+		now := m.d.now()
 		err := m.d.store.Update(func(s *state.State) error {
 			p, ok := s.Pairing(m.id)
 			if !ok {
@@ -615,10 +660,36 @@ func (m *manager) fetch(ctx context.Context) time.Duration {
 				return errNoChange // a concurrent fetch got there first
 			}
 			p.PartnerBlobCounter = blob.Counter
+			if blob.Retired == "" {
+				return nil
+			}
+			if p.Unpair == nil {
+				var err error
+				if ch, err = m.d.markUnpaired(s, p, state.UnpairByPartner, blob.Retired, now, false); err != nil {
+					return err
+				}
+				unpairs = true
+			} else if p.Unpair.By == state.UnpairByMe && p.Unpair.PartnerUnpairedAt.IsZero() {
+				p.Unpair.PartnerUnpairedAt = now.UTC()
+			}
+			// The partner publishes it only after its own deletion, or
+			// when it replaced this box: our data there is gone (or no
+			// longer ours).
+			if p.Unpair.PartnerDeletedAt.IsZero() {
+				p.Unpair.PartnerDeletedAt = now.UTC()
+			}
+			after = *p
 			return nil
 		})
 		if err != nil && !errors.Is(err, errNoChange) {
 			m.d.log.Warn("could not store the partner's blob counter", "partner", m.partnerName(), "err", err)
+			return 0
+		}
+		if blob.Retired != "" {
+			if unpairs {
+				m.d.afterUnpair(after, ch)
+			}
+			m.d.kickHold()
 			return 0
 		}
 		m.setHints(p.PartnerDisplayName, blob.Candidates)
@@ -1251,6 +1322,13 @@ func (m *manager) notConnectedMessage() string {
 		return "The pairing was removed."
 	}
 	if unconfirmed(p) {
+		if p.Kind == state.KindReplace {
+			// A replacement box waits for the friend's confirmation
+			// (contracts §22.5.3).
+			phrase, _ := pairing.VerificationPhrase(m.d.ownPub, p.PartnerPublicKey)
+			return fmt.Sprintf("Waiting for %s to confirm the replacement on %s's box. Read %s these six words: %s.",
+				p.PartnerDisplayName, p.PartnerDisplayName, p.PartnerDisplayName, phrase)
+		}
 		return unconfirmedMessage(p.PartnerDisplayName)
 	}
 	s := m.d.situation()

@@ -428,7 +428,7 @@ func (d *Daemon) runnerLoop(ctx context.Context) {
 			if k := schedKey(b); l.next.IsZero() || l.schedKey != k {
 				l.next, l.schedKey = firstRun(b, now), k
 			}
-			if b.Paused || l.state != localapi.RunIdle {
+			if b.Paused || b.FetchNeeded || l.state != localapi.RunIdle {
 				continue
 			}
 			if !now.Before(l.next) {
@@ -475,6 +475,9 @@ func (d *Daemon) handleRunSet(_ http.ResponseWriter, r *http.Request) (any, erro
 		return nil, err
 	}
 	id, label := b.ID, b.Label
+	if b.FetchNeeded {
+		return nil, conflict(fmt.Sprintf("bring the copy home first: bwf set fetch %s --from FRIEND", label))
+	}
 	if _, err := d.resticFor(r.Context()); err != nil {
 		return nil, conflict("restic is not available: " + err.Error())
 	}
@@ -555,8 +558,8 @@ func (d *Daemon) runSet(ctx context.Context, id string) {
 
 	st := d.store.Get()
 	b, ok := st.BackupSet(id)
-	if !ok {
-		return
+	if !ok || b.FetchNeeded {
+		return // fetch_needed: no backup before the copy is home (§22.5.6)
 	}
 	set := *b
 	d.setLiveState(l, localapi.RunRunning, "backup")

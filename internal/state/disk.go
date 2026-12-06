@@ -23,11 +23,12 @@ type diskState struct {
 	Settings       diskSettings        `json:"settings"`
 	Pairings       []diskPairing       `json:"pairings"`
 	PendingInvites []diskPendingInvite `json:"pending_invites"`
-	AlertOutbox    []diskAlertNotice   `json:"alert_outbox"` // schema v2
-	Recovery       diskRecovery        `json:"recovery"`     // schema v3
-	Sets           []diskSet           `json:"sets"`         // schema v3
-	WebAdmin       diskWebAdmin        `json:"web_admin"`    // schema v4
-	SetPurges      []diskSetPurge      `json:"set_purges"`   // schema v5
+	AlertOutbox    []diskAlertNotice   `json:"alert_outbox"`  // schema v2
+	Recovery       diskRecovery        `json:"recovery"`      // schema v3
+	Sets           []diskSet           `json:"sets"`          // schema v3
+	WebAdmin       diskWebAdmin        `json:"web_admin"`     // schema v4
+	SetPurges      []diskSetPurge      `json:"set_purges"`    // schema v5
+	RetiredBlobs   []diskRetiredBlob   `json:"retired_blobs"` // schema v6
 }
 
 // diskRecovery: the household key is a secret (contracts §19.2.1).
@@ -51,6 +52,12 @@ type diskSet struct {
 	CreatedAt       string               `json:"created_at"`
 	Paused          bool                 `json:"paused"`
 	Run             *diskSetRun          `json:"run,omitempty"` // slice 2
+	// Schema v6 (contracts §22.10.1).
+	AdoptedAt    string   `json:"adopted_at,omitempty"`
+	FetchNeeded  bool     `json:"fetch_needed"`
+	FetchedAt    string   `json:"fetched_at,omitempty"`
+	FetchedFrom  string   `json:"fetched_from"`
+	MergePending []string `json:"merge_pending"`
 }
 
 type diskSetDestination struct {
@@ -79,6 +86,8 @@ type diskSettings struct {
 	ForwarderBind  string            `json:"forwarder_bind"`
 	Alerts         diskAlertSettings `json:"alerts"` // schema v2
 	Web            diskWebSettings   `json:"web"`    // schema v4
+	// UnpairGraceDays: schema v6; absent (0) in a file means the default.
+	UnpairGraceDays int `json:"unpair_grace_days"`
 }
 
 // diskAlertSettings: thresholds are whole seconds (contracts §18.7).
@@ -150,6 +159,14 @@ type diskPairing struct {
 	Setup              *diskSetup `json:"setup"`
 	Health             diskHealth `json:"health"` // schema v2
 	Hold               diskHold   `json:"hold"`   // schema v5
+	// Schema v6 (contracts §22.10.1).
+	Unpair            *diskUnpair    `json:"unpair"`
+	PartnerIdentity   *diskIdentity  `json:"partner_identity"`
+	IdentityPush      string         `json:"identity_push"`
+	ReplaceCandidate  *diskCandidate `json:"replace_candidate"` // holds a secret
+	PartnerReplacedAt string         `json:"partner_replaced_at,omitempty"`
+	BlockedAt         string         `json:"blocked_at,omitempty"`
+	HoldAdoptedAt     string         `json:"hold_adopted_at,omitempty"`
 }
 
 type diskSetup struct {
@@ -169,6 +186,7 @@ type diskPendingInvite struct {
 	MessageA          string `json:"message_a"`
 	CreatedAt         string `json:"created_at"`
 	ExpiresAt         string `json:"expires_at"`
+	WithoutProof      bool   `json:"without_proof"` // schema v6
 }
 
 func formatTime(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
@@ -195,6 +213,7 @@ func encode(s *State, schema int) ([]byte, error) {
 		Sets:           []diskSet{},
 		WebAdmin:       encodeWebAdmin(s.WebAdmin),
 		SetPurges:      encodeSetPurges(s.SetPurges),
+		RetiredBlobs:   encodeRetired(s.RetiredBlobs),
 	}
 	for _, b := range s.Sets {
 		d.Sets = append(d.Sets, encodeSet(b))
@@ -217,6 +236,13 @@ func encode(s *State, schema int) ([]byte, error) {
 			OurBlobCounter:     p.OurBlobCounter,
 			Health:             encodeHealth(p.Health),
 			Hold:               encodeHold(p.Hold),
+			Unpair:             encodeUnpair(p.Unpair),
+			PartnerIdentity:    encodeIdentity(p.PartnerIdentity),
+			IdentityPush:       p.IdentityPush,
+			ReplaceCandidate:   encodeCandidate(p.ReplaceCandidate),
+			PartnerReplacedAt:  formatOptTime(p.PartnerReplacedAt),
+			BlockedAt:          formatOptTime(p.BlockedAt),
+			HoldAdoptedAt:      formatOptTime(p.HoldAdoptedAt),
 		}
 		if !p.FirstConnectedAt.IsZero() {
 			dp.FirstConnectedAt = formatTime(p.FirstConnectedAt)
@@ -240,6 +266,7 @@ func encode(s *State, schema int) ([]byte, error) {
 			MessageA:          base64.StdEncoding.EncodeToString(p.MessageA),
 			CreatedAt:         formatTime(p.CreatedAt),
 			ExpiresAt:         formatTime(p.ExpiresAt),
+			WithoutProof:      p.WithoutProof,
 		})
 	}
 	for _, n := range s.AlertOutbox {
@@ -319,6 +346,29 @@ func decode(data []byte) (*State, error) {
 		if p.Hold, err = decodeHold(dp.Hold); err != nil {
 			return nil, fmt.Errorf("state.json is damaged: pairing %d hold: %w", i, err)
 		}
+		if p.Unpair, err = decodeUnpair(dp.Unpair); err != nil {
+			return nil, fmt.Errorf("state.json is damaged: pairing %d unpair: %w", i, err)
+		}
+		if p.PartnerIdentity, err = decodeIdentity(dp.PartnerIdentity); err != nil {
+			return nil, fmt.Errorf("state.json is damaged: pairing %d partner_identity: %w", i, err)
+		}
+		if p.ReplaceCandidate, err = decodeCandidate(dp.ReplaceCandidate); err != nil {
+			return nil, fmt.Errorf("state.json is damaged: pairing %d replace_candidate: %w", i, err)
+		}
+		p.IdentityPush = dp.IdentityPush
+		for _, f := range []struct {
+			name string
+			in   string
+			out  *time.Time
+		}{
+			{"partner_replaced_at", dp.PartnerReplacedAt, &p.PartnerReplacedAt},
+			{"blocked_at", dp.BlockedAt, &p.BlockedAt},
+			{"hold_adopted_at", dp.HoldAdoptedAt, &p.HoldAdoptedAt},
+		} {
+			if *f.out, err = parseOptTime(f.in); err != nil {
+				return nil, fmt.Errorf("state.json is damaged: pairing %d %s: %w", i, f.name, err)
+			}
+		}
 		s.Pairings = append(s.Pairings, p)
 	}
 	for i, dp := range d.PendingInvites {
@@ -326,6 +376,7 @@ func decode(data []byte) (*State, error) {
 			ID: dp.ID, Rendezvous: dp.Rendezvous, Kind: dp.Kind,
 			ReplacesPairingID: dp.ReplacesPairingID,
 			OfferedQuotaBytes: dp.OfferedQuotaBytes,
+			WithoutProof:      dp.WithoutProof,
 		}
 		if p.InviteSecret, err = ParseInviteSecret(dp.InviteSecret); err != nil {
 			return nil, fmt.Errorf("state.json is damaged: pending invite %d: %w", i, err)
@@ -375,6 +426,9 @@ func decode(data []byte) (*State, error) {
 		return nil, fmt.Errorf("state.json is damaged: web_admin: %w", err)
 	}
 	if s.SetPurges, err = decodeSetPurges(d.SetPurges); err != nil {
+		return nil, fmt.Errorf("state.json is damaged: %w", err)
+	}
+	if s.RetiredBlobs, err = decodeRetired(d.RetiredBlobs); err != nil {
 		return nil, fmt.Errorf("state.json is damaged: %w", err)
 	}
 	return s, nil
@@ -440,6 +494,12 @@ func encodeSet(b BackupSet) diskSet {
 		CreatedAt: formatTime(b.CreatedAt),
 		Paused:    b.Paused,
 		Run:       encodeRun(b.Run),
+
+		AdoptedAt:    formatOptTime(b.AdoptedAt),
+		FetchNeeded:  b.FetchNeeded,
+		FetchedAt:    formatOptTime(b.FetchedAt),
+		FetchedFrom:  b.FetchedFrom,
+		MergePending: nonNil(b.MergePending),
 	}
 	for _, dst := range b.Destinations {
 		d.Destinations = append(d.Destinations, diskSetDestination{PairingID: dst.PairingID, AddedAt: formatTime(dst.AddedAt)})
@@ -450,6 +510,7 @@ func encodeSet(b BackupSet) diskSet {
 func decodeSet(d diskSet) (BackupSet, error) {
 	b := BackupSet{
 		ID: d.ID, Label: d.Label, AllFriends: d.AllFriends, Paused: d.Paused,
+		FetchNeeded: d.FetchNeeded, FetchedFrom: d.FetchedFrom,
 		Schedule: Schedule{
 			Interval: time.Duration(d.Schedule.IntervalS) * time.Second,
 			At:       d.Schedule.At,
@@ -480,6 +541,15 @@ func decodeSet(d diskSet) (BackupSet, error) {
 	}
 	if b.Run, err = decodeRun(d.Run); err != nil {
 		return BackupSet{}, err
+	}
+	if b.AdoptedAt, err = parseOptTime(d.AdoptedAt); err != nil {
+		return BackupSet{}, fmt.Errorf("adopted_at: %w", err)
+	}
+	if b.FetchedAt, err = parseOptTime(d.FetchedAt); err != nil {
+		return BackupSet{}, fmt.Errorf("fetched_at: %w", err)
+	}
+	if len(d.MergePending) > 0 {
+		b.MergePending = d.MergePending
 	}
 	for i, dd := range d.Destinations {
 		dst := SetDestination{PairingID: dd.PairingID}
@@ -516,7 +586,8 @@ func encodeSettings(s Settings) diskSettings {
 			QuotaPercent:      a.QuotaPercent,
 			HoldBurstPercent:  a.HoldBurstPercent,
 		},
-		Web: encodeWebSettings(s.Web),
+		Web:             encodeWebSettings(s.Web),
+		UnpairGraceDays: s.UnpairGraceDays,
 	}
 }
 
@@ -537,7 +608,8 @@ func decodeSettings(d diskSettings) Settings {
 			QuotaPercent:     a.QuotaPercent,
 			HoldBurstPercent: a.HoldBurstPercent,
 		},
-		Web: decodeWebSettings(d.Web),
+		Web:             decodeWebSettings(d.Web),
+		UnpairGraceDays: d.UnpairGraceDays,
 	}
 }
 

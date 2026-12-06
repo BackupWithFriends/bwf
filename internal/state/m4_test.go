@@ -71,10 +71,10 @@ func TestV1StateFileMigrates(t *testing.T) {
 		}
 	}
 	after, _ := os.ReadFile(path)
-	if !bytes.Contains(after, []byte(`"schema_version": 5,`)) || !bytes.Contains(after, []byte(`"alert_outbox": []`)) ||
+	if !bytes.Contains(after, []byte(`"schema_version": 6,`)) || !bytes.Contains(after, []byte(`"alert_outbox": []`)) ||
 		!bytes.Contains(after, []byte(`"unreachable_after_s": 259200`)) || !bytes.Contains(after, []byte(`"sets": []`)) ||
 		!bytes.Contains(after, []byte(`"web_admin": {`)) {
-		t.Errorf("not written back as v5:\n%s", after)
+		t.Errorf("not written back as v6:\n%s", after)
 	}
 	if !s.Recovery.HouseholdKey.IsZero() || len(s.Sets) != 0 {
 		t.Errorf("recovery %v, sets %v after migration", s.Recovery, s.Sets)

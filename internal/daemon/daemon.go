@@ -163,6 +163,11 @@ type Config struct {
 	// the hold endpoints 404, and the storage service refuses object
 	// deletes with 403, as an M6 box does.
 	HoldUnsupported bool
+	// LifecycleUnsupported plays a box older than M7 (tests only,
+	// contracts §22.14): no lifecycle in its status answer, 501 on POST
+	// /v1/unpair and 404 on the other lifecycle endpoints, and no
+	// recovery identity push.
+	LifecycleUnsupported bool
 
 	// hooks are crash-injection points, set only by tests in this package.
 	hooks testHooks
@@ -218,6 +223,9 @@ type Daemon struct {
 	runner          *runner           // backup sets' live state and restic (runner.go, mirror.go)
 	scrub           scrubState        // scrub results (scrub.go)
 	holdKick        chan struct{}     // capacity 1: "run a hold pass now" (hold.go)
+	retiredKick     chan struct{}     // capacity 1: "publish the retired blobs now" (lifecycle.go)
+	fetches         fetchState        // fetch and merge jobs (fetch.go)
+	identityWarned  map[string]bool   // pairings whose identity conflict was logged in this run
 	restores        restoreState      // restore jobs (restore.go)
 	web             webState          // the web UI (web.go)
 	// upWindowNow, if positive, replaces the up window while the daemon
@@ -287,6 +295,8 @@ func New(cfg Config) (*Daemon, error) {
 		managers:        make(map[string]*manager),
 		setups:          make(map[string]*setupRetry),
 		holdKick:        make(chan struct{}, 1),
+		retiredKick:     make(chan struct{}, 1),
+		identityWarned:  make(map[string]bool),
 	}
 	if d.log == nil {
 		d.log = slog.New(slog.DiscardHandler)
@@ -429,6 +439,9 @@ func (d *Daemon) Run(ctx context.Context) (err error) {
 	// Peers for every pairing, including those whose reply is still being
 	// posted: their keys are final (contracts §11.2 step 4).
 	for _, p := range st.Pairings {
+		if !p.BlockedAt.IsZero() {
+			continue // blocked: no peer until unblocked (contracts §22.5.9)
+		}
 		if err := d.addPeer(p); err != nil {
 			return err
 		}
@@ -441,6 +454,9 @@ func (d *Daemon) Run(ctx context.Context) (err error) {
 		return err
 	}
 	defer d.storage.Close()
+	// Deletions cut off by a stop are finished before any area is served
+	// (contracts §22.3.5 step 4).
+	d.reconcileDeletions()
 
 	ctrlLn, err := tun.Net().ListenTCPAddrPort(netip.AddrPortFrom(tun.Address(), control.Port))
 	if err != nil {
@@ -455,7 +471,12 @@ func (d *Daemon) Run(ctx context.Context) (err error) {
 			Status:   d.controlStatus,
 			Hold:     d.controlHoldFunc(),
 			PutBack:  d.controlPutBackFunc(),
-			Logger:   d.log,
+			// The lifecycle endpoints (contracts §22.7.4); nil plays an
+			// older box.
+			Unpair:           d.lifecycleFunc(d.controlUnpair),
+			CancelUnpair:     d.cancelUnpairFunc(),
+			RegisterIdentity: d.registerIdentityFunc(),
+			Logger:           d.log,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
@@ -512,6 +533,7 @@ func (d *Daemon) Run(ctx context.Context) (err error) {
 	d.spawn(func() { d.runnerLoop(runCtx) })
 	d.spawn(func() { d.scrubLoop(runCtx) })
 	d.spawn(func() { d.holdLoop(runCtx) })
+	d.spawn(func() { d.retiredLoop(runCtx) })
 	for _, kind := range alertDests {
 		d.spawn(func() { d.deliveryLoop(runCtx, kind) })
 	}

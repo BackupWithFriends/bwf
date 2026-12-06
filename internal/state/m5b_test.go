@@ -103,9 +103,9 @@ func TestV2StateFileMigrates(t *testing.T) {
 		}
 	}
 	after, _ := os.ReadFile(path)
-	for _, want := range []string{`"schema_version": 5,`, `"sets": []`, `"household_key": ""`, `"password_hash": ""`} {
+	for _, want := range []string{`"schema_version": 6,`, `"sets": []`, `"household_key": ""`, `"password_hash": ""`} {
 		if !bytes.Contains(after, []byte(want)) {
-			t.Errorf("not written back as v5 (no %s)", want)
+			t.Errorf("not written back as v6 (no %s)", want)
 		}
 	}
 	if _, err := os.Stat(path + ".v3.bak"); err == nil {

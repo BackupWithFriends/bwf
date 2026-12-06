@@ -84,6 +84,8 @@ func (d *Daemon) apiHandler() http.Handler {
 	handle("POST /v1/accept", d.handleAccept)
 	handle("GET /v1/partners/{ref}", d.handleGetPartner)
 	handle("POST /v1/partners/{ref}/{action}", d.handlePartnerAction)
+	// The lifecycle (contracts §22.11).
+	d.lifecycleRoutes(handle)
 	// The delete hold (contracts §21.10.2).
 	handle("GET /v1/hold", d.handleHoldList)
 	handle("PUT /v1/partners/{ref}/hold", d.handleSetHold)
@@ -238,7 +240,7 @@ func (d *Daemon) handleAccept(_ http.ResponseWriter, r *http.Request) (any, erro
 	// waits forever.
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 	defer cancel()
-	return d.accept(ctx, req.Invite, req.QuotaBytes)
+	return d.acceptWith(ctx, req)
 }
 
 func (d *Daemon) handleGetPartner(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -258,10 +260,9 @@ func (d *Daemon) handlePartnerAction(_ http.ResponseWriter, r *http.Request) (an
 	case "allow-prune":
 		// The prune window was replaced by the delete hold (§21.10.2).
 		return nil, badRequest(localapi.AllowPruneReplaced)
-	case "replace", "unpair":
-		return nil, notImplemented(action + " is not implemented yet (milestone M7)")
 	default:
-		return nil, badRequest("unknown partner action " + strconv.Quote(action) + "; use allow-prune, replace or unpair")
+		return nil, badRequest("unknown partner action " + strconv.Quote(action) +
+			"; use unpair, replace, block, unblock or forget")
 	}
 }
 
@@ -281,14 +282,16 @@ func settingsOf(st *state.State) localapi.Settings {
 	s := st.Settings
 	name := st.DisplayName
 	hosts := append([]string{}, s.Web.AllowedHosts...)
+	grace := s.GraceDays()
 	return localapi.Settings{
-		DisplayName:    &name,
-		Rendezvous:     &s.Rendezvous,
-		UDPPort:        &s.UDPPort,
-		ManualEndpoint: &s.ManualEndpoint,
-		ForwarderBind:  &s.ForwarderBind,
-		Alerts:         alertSettingsOf(s.Alerts),
-		Web:            &localapi.WebSettings{Listen: &s.Web.Listen, AllowedHosts: &hosts},
+		UnpairGraceDays: &grace,
+		DisplayName:     &name,
+		Rendezvous:      &s.Rendezvous,
+		UDPPort:         &s.UDPPort,
+		ManualEndpoint:  &s.ManualEndpoint,
+		ForwarderBind:   &s.ForwarderBind,
+		Alerts:          alertSettingsOf(s.Alerts),
+		Web:             &localapi.WebSettings{Listen: &s.Web.Listen, AllowedHosts: &hosts},
 	}
 }
 
@@ -354,6 +357,9 @@ func (d *Daemon) handlePutSettings(_ http.ResponseWriter, r *http.Request) (any,
 			return nil, err
 		}
 	}
+	if g := req.UnpairGraceDays; g != nil && (*g < state.MinGraceDays || *g > state.MaxGraceDays) {
+		return nil, badRequest(fmt.Sprintf("unpair_grace_days: give %d to %d days", state.MinGraceDays, state.MaxGraceDays))
+	}
 	if req.Alerts != nil {
 		// Checked here against the current settings so that a bad request
 		// changes nothing; applied again below, inside the update.
@@ -365,6 +371,11 @@ func (d *Daemon) handlePutSettings(_ http.ResponseWriter, r *http.Request) (any,
 	var manualChanged, rvChanged, bindChanged, alertsChanged, listenChanged, acmeChanged bool
 	now := d.now()
 	err := d.store.Update(func(s *state.State) error {
+		if g := req.UnpairGraceDays; g != nil {
+			// Applies to pairings ended from now on (an ended pairing
+			// keeps the setting it recorded, contracts §22.3.5).
+			s.Settings.UnpairGraceDays = *g
+		}
 		if acme != nil {
 			// Checked again against the state inside the update (a
 			// concurrent change may have turned it off meanwhile).
@@ -640,6 +651,7 @@ func (d *Daemon) partnerInfo(st *state.State, p state.Pairing) localapi.Partner 
 		}
 	}
 	d.healthInfo(st, p, &info)
+	d.lifecycleInfo(st, p, &info)
 	return info
 }
 
@@ -667,6 +679,19 @@ func findPartner(st *state.State, ref string) (*state.Pairing, error) {
 			(p.Alias != "" && p.Alias == ref) ||
 			strings.EqualFold(p.PartnerDisplayName, ref) {
 			matches = append(matches, p)
+		}
+	}
+	if len(matches) > 1 {
+		// An active pairing wins over ended ones of the same name
+		// (contracts §22.11).
+		var active []*state.Pairing
+		for _, p := range matches {
+			if p.Active() {
+				active = append(active, p)
+			}
+		}
+		if len(active) == 1 {
+			matches = active
 		}
 	}
 	switch len(matches) {

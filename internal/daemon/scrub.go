@@ -102,8 +102,8 @@ func (d *Daemon) scrubLoop(ctx context.Context) {
 				return
 			}
 			area := d.storage.Repo(p.ID)
-			if area == nil {
-				continue
+			if area == nil || p.Unpair != nil {
+				continue // an ended pairing's area is only read or deleted (§22.3.4)
 			}
 			repos := []scrub.Repo{{ID: defaultRepo, Dir: area.Dir()}}
 			for _, sid := range area.SetIDs() {

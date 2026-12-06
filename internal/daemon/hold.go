@@ -165,6 +165,9 @@ func (d *Daemon) holdLoop(ctx context.Context) {
 func (d *Daemon) holdPass(ctx context.Context) {
 	now := d.now()
 	d.promoteHolds(now)
+	// Ended pairings: deletion, removal, candidates (contracts §22.3.5,
+	// §22.3.6, §22.5.4), for every pairing, served or not.
+	d.lifecyclePass(ctx, now)
 	if d.storage == nil {
 		return
 	}

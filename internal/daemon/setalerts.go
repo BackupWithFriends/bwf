@@ -193,7 +193,7 @@ func (d *Daemon) quotaFullFromMirror(cfg state.AlertSettings, st *state.State, p
 	var full []string
 	d.runner.mu.Lock()
 	for _, b := range st.Sets {
-		if l := d.runner.sets[b.ID]; l != nil && b.GoesTo(p.ID) {
+		if l := d.runner.sets[b.ID]; l != nil && b.GoesTo(&p) {
 			if ml := l.mirrors[p.ID]; ml != nil && ml.state == localapi.MirrorQuotaFull {
 				full = append(full, fmt.Sprintf("%q", b.Label))
 			}
@@ -220,7 +220,7 @@ func (d *Daemon) damageFromMirror(st *state.State, p state.Pairing, obs []alert.
 	d.runner.mu.Lock()
 	damaged := map[string]int{}
 	for _, b := range st.Sets {
-		if l := d.runner.sets[b.ID]; l != nil && b.GoesTo(p.ID) {
+		if l := d.runner.sets[b.ID]; l != nil && b.GoesTo(&p) {
 			if ml := l.mirrors[p.ID]; ml != nil && ml.remoteDamaged > 0 {
 				damaged[b.ID] = ml.remoteDamaged
 			}
@@ -320,6 +320,18 @@ func (d *Daemon) setWarnings(st *state.State, b state.BackupSet, v localapi.Set)
 		out = append(out, localapi.Warning{Code: localapi.WarnMirrorsGrow, Repository: b.ID,
 			Message: mirrorsGrowNote + " (on " + strings.Join(grow, ", ") + ")"})
 	}
+	// The lifecycle (contracts §22.3.1, §22.8): a set an unpair left
+	// without a friend; fetch and merge.
+	if len(v.Destinations) == 0 && !b.AllFriends {
+		for _, p := range st.Pairings {
+			if p.Unpair != nil && slices.Contains(p.Unpair.DroppedSets, b.ID) {
+				out = append(out, localapi.Warning{Code: localapi.WarnNoOffsite, Repository: b.ID,
+					Message: fmt.Sprintf("%q no longer goes to any friend: the pairing with %s has ended.", b.Label, p.PartnerDisplayName)})
+				break
+			}
+		}
+	}
+	out = append(out, d.fetchWarnings(st, b)...)
 	return out
 }
 
@@ -332,7 +344,7 @@ func (d *Daemon) boxWarnings(st *state.State, rs localapi.ResticStatus) []locala
 	grows := false
 	for _, b := range st.Sets {
 		for _, p := range st.Pairings {
-			if b.GoesTo(p.ID) && d.friendLacksHold(p.ID) {
+			if b.GoesTo(&p) && d.friendLacksHold(p.ID) {
 				grows = true
 			}
 		}

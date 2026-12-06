@@ -36,7 +36,10 @@
 // (one "day" of a delete hold setting; it also lowers the shortest hold
 // that purges to 7 such days), BWF_TEST_HOLD_PURGE (the purge pass
 // interval) and BWF_TEST_HOLD_WINDOW (the burst alert window) shorten
-// the delete hold (contracts §21.13).
+// the delete hold (contracts §21.13); the hold day is also the unit of
+// an ended pairing's grace period (contracts §22.14).
+// BWF_TEST_REPLACE_CONFIRM shortens how long a replace candidate waits
+// for confirmation (default 24h).
 //
 // And (no flags): BWF_TEST_ACME_DIRECTORY replaces the Let's Encrypt
 // directory URL and BWF_TEST_ACME_ROOTS names a PEM file of the roots its
@@ -205,6 +208,7 @@ func parseConfig(args []string, getenv func(string) string, stderr io.Writer) (d
 		// to 7 such days, the shortest setting.
 		{"BWF_TEST_HOLD_DAY", func(t *daemon.Timing, d time.Duration) { t.HoldDay = d }},
 		{"BWF_TEST_HOLD_PURGE", func(t *daemon.Timing, d time.Duration) { t.HoldPurge = d }},
+		{"BWF_TEST_REPLACE_CONFIRM", func(t *daemon.Timing, d time.Duration) { t.ReplaceConfirm = d }},
 		{"BWF_TEST_HOLD_WINDOW", func(t *daemon.Timing, d time.Duration) { t.HoldBurstWindow = d }},
 	} {
 		v := strings.TrimSpace(getenv(h.env))

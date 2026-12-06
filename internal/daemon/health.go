@@ -46,6 +46,21 @@ func (d *Daemon) controlStatus(pairingID string) (control.StatusResponse, error)
 	if d.storage == nil {
 		return control.StatusResponse{}, errors.New("storage is not running")
 	}
+	now := d.now()
+	p, ok := d.store.Get().Pairing(pairingID)
+	if !ok {
+		return control.StatusResponse{}, errors.New("no such pairing")
+	}
+	if p.Unpair != nil && !p.Unpair.DeletedAt.IsZero() {
+		// After the deletion: nothing stored, and the report says so
+		// (contracts §22.3.5).
+		resp := control.StatusResponse{
+			Total: &control.StatusTotal{QuotaBytes: p.QuotaOfferedBytes}, MaxSets: storage.MaxSetsPerPartner,
+			Repositories: []control.RepoStatus{},
+		}
+		d.lifecycleStatus(*p, now, &resp)
+		return resp, nil
+	}
 	r := d.storage.Repo(pairingID)
 	if r == nil {
 		return control.StatusResponse{}, errors.New("the repository is not being served yet")
@@ -65,9 +80,10 @@ func (d *Daemon) controlStatus(pairingID string) (control.StatusResponse, error)
 	}
 	// The hold object is the capability (contracts §21.3.1); a box playing
 	// an older version (Config.HoldUnsupported) has none.
-	if p, ok := d.store.Get().Pairing(pairingID); ok && !d.cfg.HoldUnsupported {
+	if !d.cfg.HoldUnsupported {
 		resp.Hold = d.holdReport(*p)
 	}
+	d.lifecycleStatus(*p, now, &resp)
 	return resp, nil
 }
 
@@ -110,10 +126,13 @@ func (m *manager) statusLoop(ctx context.Context) {
 		if connected && !wasConnected {
 			m.mu.Lock()
 			m.holdForce = true // the first report after connecting: push (§21.3.4)
+			m.identityForce = true
 			m.mu.Unlock()
+			m.kickLifecycle()
 		}
 		if connected && (!wasConnected || !time.Now().Before(next)) {
 			if m.fetchStatus(ctx) {
+				m.afterReport() // lifecycle_manager.go
 				m.kickHoldPush()
 				next = time.Now().Add(jitter(t.StatusPoll))
 			} else {

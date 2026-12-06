@@ -31,6 +31,13 @@ const (
 // read slot a, check it, persist the pairing, PUT slot b. The connectivity
 // check then runs in the background.
 func (d *Daemon) accept(ctx context.Context, inviteStr string, quota uint64) (localapi.Partner, error) {
+	return d.acceptWith(ctx, localapi.AcceptRequest{Invite: inviteStr, QuotaBytes: quota})
+}
+
+// acceptWith is POST /v1/accept with every field of the request (M7:
+// without_proof for a replace invite, contracts §22.5.3).
+func (d *Daemon) acceptWith(ctx context.Context, req localapi.AcceptRequest) (localapi.Partner, error) {
+	inviteStr, quota := req.Invite, req.QuotaBytes
 	d.acceptMu.Lock()
 	defer d.acceptMu.Unlock()
 
@@ -82,11 +89,21 @@ func (d *Daemon) accept(ctx context.Context, inviteStr string, quota uint64) (lo
 	}
 	for _, p := range st.Pairings {
 		if p.PartnerPublicKey == msgA.PublicKey {
-			msg := "already paired with " + p.PartnerDisplayName
+			msg := d.alreadyPaired(p)
 			if msgA.Kind == pairing.KindReplace {
 				msg += "; replace is for setting up a new box"
 			}
 			return localapi.Partner{}, conflict(msg)
+		}
+	}
+
+	// A replace invite: the recovery sheet's proof, or the explicit
+	// choice to go without one (contracts §22.5.3), before anything is
+	// written.
+	var sign func(pairing.MailboxID, pairing.KeyShare) []byte
+	if msgA.Kind == pairing.KindReplace {
+		if sign, err = d.replaceProof(st, msgA, req.WithoutProof); err != nil {
+			return localapi.Partner{}, err
 		}
 	}
 
@@ -95,7 +112,7 @@ func (d *Daemon) accept(ctx context.Context, inviteStr string, quota uint64) (lo
 	if err != nil {
 		return localapi.Partner{}, err
 	}
-	msgB, err := pairing.SealMessage(key, mailbox, pairing.SlotB, pairing.Message{
+	reply := pairing.Message{
 		Kind:          msgA.Kind,
 		PublicKey:     d.ownPub,
 		DisplayName:   st.DisplayName,
@@ -103,7 +120,11 @@ func (d *Daemon) accept(ctx context.Context, inviteStr string, quota uint64) (lo
 		ProtoVersions: d.protoVersions,
 		KeyShare:      share.KeyShare(),
 		Software:      d.software,
-	})
+	}
+	if sign != nil {
+		reply.ReplaceProof = sign(mailbox, share.KeyShare())
+	}
+	msgB, err := pairing.SealMessage(key, mailbox, pairing.SlotB, reply)
 	if err != nil {
 		return localapi.Partner{}, err
 	}
@@ -140,7 +161,7 @@ func (d *Daemon) accept(ctx context.Context, inviteStr string, quota uint64) (lo
 		// sides invited each other; contracts §12.7).
 		for _, q := range s.Pairings {
 			if q.PartnerPublicKey == msgA.PublicKey {
-				existing = q.PartnerDisplayName
+				existing = d.alreadyPaired(q)
 				return errNoChange
 			}
 		}
@@ -174,7 +195,7 @@ func (d *Daemon) accept(ctx context.Context, inviteStr string, quota uint64) (lo
 		return nil
 	})
 	if existing != "" {
-		return localapi.Partner{}, conflict("already paired with " + existing)
+		return localapi.Partner{}, conflict(existing)
 	}
 	if err != nil {
 		return localapi.Partner{}, fmt.Errorf("could not store the pairing: %w", err)

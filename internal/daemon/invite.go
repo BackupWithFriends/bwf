@@ -37,8 +37,30 @@ type inviteOutcome struct {
 // slot a message, persist the pending invite, PUT slot a, start the worker.
 // The answer is the only place the invite string ever appears.
 func (d *Daemon) createInvite(ctx context.Context, quota uint64) (localapi.InviteInfo, error) {
+	return d.makeInvite(ctx, inviteSpec{quota: quota})
+}
+
+// inviteSpec is what an invite offers: a pair invite (replaces "") or a
+// replace invite for one pairing (contracts §22.5.2).
+type inviteSpec struct {
+	quota         uint64
+	replaces      string // pairing id of a replace invite
+	withoutProof  bool
+	proofRequired bool
+	// check, if set, runs under the store's lock before the invite is
+	// stored (the replace preconditions).
+	check func(s *state.State) error
+}
+
+// makeInvite creates an invite of either kind.
+func (d *Daemon) makeInvite(ctx context.Context, spec inviteSpec) (localapi.InviteInfo, error) {
+	quota := spec.quota
 	if quota > localapi.MaxQuota {
 		return localapi.InviteInfo{}, badRequest("the quota is too large")
+	}
+	kind, skind := pairing.KindPair, state.KindPair
+	if spec.replaces != "" {
+		kind, skind = pairing.KindReplace, state.KindReplace
 	}
 	d.expireInvites(ctx)
 	st := d.store.Get()
@@ -68,13 +90,14 @@ func (d *Daemon) createInvite(ctx context.Context, quota uint64) (localapi.Invit
 		return localapi.InviteInfo{}, err
 	}
 	msgA, err := pairing.SealMessage(key, mailbox, pairing.SlotA, pairing.Message{
-		Kind:          pairing.KindPair,
-		PublicKey:     d.ownPub,
-		DisplayName:   st.DisplayName,
-		OfferedQuota:  quota,
-		ProtoVersions: d.protoVersions,
-		KeyShare:      share.KeyShare(),
-		Software:      d.software,
+		Kind:                 kind,
+		PublicKey:            d.ownPub,
+		DisplayName:          st.DisplayName,
+		OfferedQuota:         quota,
+		ProtoVersions:        d.protoVersions,
+		KeyShare:             share.KeyShare(),
+		Software:             d.software,
+		ReplaceProofRequired: spec.proofRequired,
 	})
 	if err != nil {
 		return localapi.InviteInfo{}, err
@@ -88,7 +111,9 @@ func (d *Daemon) createInvite(ctx context.Context, quota uint64) (localapi.Invit
 		ID:                id,
 		InviteSecret:      state.InviteSecret(inv.Secret),
 		Rendezvous:        addr.String(),
-		Kind:              state.KindPair,
+		Kind:              skind,
+		ReplacesPairingID: spec.replaces,
+		WithoutProof:      spec.withoutProof,
 		OfferedQuotaBytes: quota,
 		SecretShare:       state.SecretShare(share),
 		MessageA:          msgA,
@@ -96,6 +121,14 @@ func (d *Daemon) createInvite(ctx context.Context, quota uint64) (localapi.Invit
 		ExpiresAt:         now.Add(pairing.InviteTTL),
 	}
 	if err := d.store.Update(func(s *state.State) error {
+		if len(s.PendingInvites) >= maxPendingInvites {
+			return conflict(fmt.Sprintf("%d invites are already waiting; cancel one first (bwf invite --cancel ID)", maxPendingInvites))
+		}
+		if spec.check != nil {
+			if err := spec.check(s); err != nil {
+				return err
+			}
+		}
 		s.PendingInvites = append(s.PendingInvites, pi)
 		return nil
 	}); err != nil {
@@ -137,6 +170,9 @@ func pendingInfo(pi state.PendingInvite) localapi.InviteInfo {
 		QuotaBytes: pi.OfferedQuotaBytes,
 		ExpiresAt:  pi.ExpiresAt,
 		State:      localapi.InviteWaiting,
+		// A replace invite names its pairing (contracts §22.11).
+		Replaces:     pi.ReplacesPairingID,
+		WithoutProof: pi.WithoutProof,
 	}
 }
 
@@ -293,9 +329,8 @@ func (d *Daemon) completeInvite(pi state.PendingInvite, mailbox pairing.MailboxI
 		fail(err.Error())
 		return
 	}
-	if pi.Kind != state.KindPair {
-		// Replace invites cannot be created before M7.
-		fail("replace invites are not implemented yet (milestone M7)")
+	if pi.Kind == state.KindReplace {
+		d.completeReplace(pi, mailbox, msgB, agreed) // replace.go
 		return
 	}
 
@@ -326,8 +361,8 @@ func (d *Daemon) completeInvite(pi state.PendingInvite, mailbox pairing.MailboxI
 			if q.PartnerPublicKey != msgB.PublicKey {
 				continue
 			}
-			if !d.crossedLoser(q) {
-				existing = q.PartnerDisplayName
+			if q.Unpair != nil || !d.crossedLoser(q) {
+				existing = d.alreadyPaired(q)
 				return errNoChange
 			}
 			old := q
@@ -370,7 +405,7 @@ func (d *Daemon) completeInvite(pi state.PendingInvite, mailbox pairing.MailboxI
 	case inviteGone:
 		return
 	case existing != "":
-		fail("already paired with " + existing)
+		fail(existing)
 		return
 	case err != nil:
 		fail("could not store the pairing: " + err.Error())
@@ -584,6 +619,13 @@ func (d *Daemon) cancelInvite(ctx context.Context, id string) error {
 	d.mu.Unlock()
 	if !ok {
 		return notFound("unknown invite (finished, or bwfd restarted)")
+	}
+	if o.info.State == localapi.InviteConfirmNeeded {
+		name := "the partner"
+		if p, ok := d.store.Get().Pairing(o.info.Replaces); ok {
+			name = p.PartnerDisplayName
+		}
+		return conflict("this invite has already been used: " + name + "'s new box is waiting for your confirmation")
 	}
 	if o.info.State == localapi.InvitePaired {
 		name := "the partner"

@@ -145,7 +145,7 @@ func (d *Daemon) handleDeleteSetPurging(_ http.ResponseWriter, r *http.Request) 
 	id := b.ID
 	var pids []string
 	for _, p := range st.Pairings {
-		if listed, _ := d.reportLists(p.ID, id); listed || b.GoesTo(p.ID) {
+		if listed, _ := d.reportLists(p.ID, id); listed || b.GoesTo(&p) {
 			pids = append(pids, p.ID)
 		}
 	}
@@ -214,7 +214,7 @@ func (d *Daemon) handleCreateSetPurge(_ http.ResponseWriter, r *http.Request) (a
 	}
 	if b, ok := st.BackupSet(req.SetID); ok {
 		for _, pid := range pids {
-			if b.GoesTo(pid) {
+			if st.GoesTo(b, pid) {
 				p, _ := st.Pairing(pid)
 				return nil, conflict(fmt.Sprintf("backup set %q still goes to %s: remove %s from the set's friends first", b.Label, p.PartnerDisplayName, p.PartnerDisplayName))
 			}

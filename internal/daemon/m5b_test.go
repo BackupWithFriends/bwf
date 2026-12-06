@@ -608,7 +608,7 @@ func wordsFor(ch localapi.RecoveryChallenge, keyWord func(int) string) []string 
 // testSetState is a state with one pairing (Bob, connected 10 days ago)
 // and the given sets, for the observation tests.
 func testSetState(now time.Time, sets ...state.BackupSet) (*state.State, state.Pairing) {
-	p := state.Pairing{ID: strings.Repeat("b", 32), PartnerDisplayName: "Bob", QuotaReceivedBytes: 1000,
+	p := state.Pairing{ID: strings.Repeat("b", 32), PartnerDisplayName: "Bob", QuotaReceivedBytes: 1000, Status: state.StatusActive,
 		CreatedAt: now.Add(-20 * 24 * time.Hour), FirstConnectedAt: now.Add(-10 * 24 * time.Hour)}
 	st := &state.State{Settings: state.Settings{Alerts: state.DefaultAlertSettings()}, Pairings: []state.Pairing{p}, Sets: sets}
 	return st, p

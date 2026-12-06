@@ -78,6 +78,19 @@ type BackupSet struct {
 	Paused          bool
 	// Run is the runner's and the mirror's record (slice 2, runs.go).
 	Run SetRun
+
+	// Schema v6 (contracts §22.5.6, §22.8). AdoptedAt is when the set was
+	// adopted from a friend's copy; FetchNeeded is set at adoption while
+	// the box has no local repository for the set (no backup, retention,
+	// check, mirror round or propagation until a fetch brings the copy
+	// home); FetchedAt and FetchedFrom (a pairing id) record the fetch;
+	// MergePending lists the pairings whose copies are not merged into the
+	// local repository yet (§22.8.2, precondition P7).
+	AdoptedAt    time.Time
+	FetchNeeded  bool
+	FetchedAt    time.Time
+	FetchedFrom  string
+	MergePending []string
 }
 
 // SetDestination is one friend a set goes to.
@@ -119,22 +132,43 @@ func (s *State) BackupSet(id string) (*BackupSet, bool) {
 	return nil, false
 }
 
-// GoesTo reports whether the set goes to the pairing with the given id:
-// with AllFriends to every pairing, else to those listed.
-func (b *BackupSet) GoesTo(pairingID string) bool {
+// GoesTo reports whether the set goes to pairing p: never to an unpaired
+// pairing (contracts §22.10.2); with AllFriends to every active pairing,
+// else to those listed.
+func (b *BackupSet) GoesTo(p *Pairing) bool {
+	if p == nil || !p.Active() {
+		return false
+	}
+	return b.listsOrAll(p.ID)
+}
+
+// listsOrAll is GoesTo without the status check: AllFriends, or listed.
+func (b *BackupSet) listsOrAll(pairingID string) bool {
 	if b.AllFriends {
 		return true
 	}
 	return slices.ContainsFunc(b.Destinations, func(d SetDestination) bool { return d.PairingID == pairingID })
 }
 
+// GoesTo reports whether set b goes to the pairing with the given id
+// (BackupSet.GoesTo by id; false for an unknown pairing).
+func (s *State) GoesTo(b *BackupSet, pairingID string) bool {
+	p, ok := s.Pairing(pairingID)
+	return ok && b.GoesTo(p)
+}
+
 // SetsFor returns the ids of the sets that go to the pairing with the
-// given id (AllFriends, or listed), sorted. Validate keeps it at most
+// given id (AllFriends, or listed), sorted; none for an unpaired pairing
+// (contracts §22.10.2). An id that names no pairing gets the sets that
+// would go to a new one (the all_friends sets). Validate keeps it at most
 // MaxSetsPerPartner long.
 func (s *State) SetsFor(pairingID string) []string {
+	if p, ok := s.Pairing(pairingID); ok && !p.Active() {
+		return nil
+	}
 	var out []string
 	for i := range s.Sets {
-		if s.Sets[i].GoesTo(pairingID) {
+		if s.Sets[i].listsOrAll(pairingID) {
 			out = append(out, s.Sets[i].ID)
 		}
 	}
@@ -157,6 +191,8 @@ func (s *State) RemovePairing(id string) bool {
 			func(d SetDestination) bool { return d.PairingID == id })
 		s.Sets[j].Run.Mirrors = slices.DeleteFunc(s.Sets[j].Run.Mirrors,
 			func(m SetMirror) bool { return m.PairingID == id })
+		s.Sets[j].MergePending = slices.DeleteFunc(s.Sets[j].MergePending,
+			func(pid string) bool { return pid == id })
 	}
 	s.SetPurges = slices.DeleteFunc(s.SetPurges, func(sp SetPurge) bool { return sp.PairingID == id })
 	return true
@@ -376,6 +412,9 @@ func (s *State) validateSets(pairingIDs map[string]bool) error {
 			if !pairingIDs[d.PairingID] {
 				return fail("a destination names no pairing")
 			}
+			if !s.PairingActive(d.PairingID) {
+				return fail("a destination names an unpaired pairing")
+			}
 			if seen[d.PairingID] {
 				return fail("a destination is listed twice")
 			}
@@ -394,6 +433,9 @@ func (s *State) validateSets(pairingIDs map[string]bool) error {
 			return fail("created_at is not set")
 		}
 		if err := b.Run.validate(pairingIDs); err != nil {
+			return fail("%v", err)
+		}
+		if err := b.validateSetLifecycle(pairingIDs); err != nil {
 			return fail("%v", err)
 		}
 	}
@@ -419,6 +461,7 @@ func cloneSets(sets []BackupSet) []BackupSet {
 		out[i].Excludes = slices.Clone(out[i].Excludes)
 		out[i].Destinations = slices.Clone(out[i].Destinations)
 		out[i].Run = cloneRun(out[i].Run)
+		out[i].MergePending = slices.Clone(out[i].MergePending)
 	}
 	return out
 }

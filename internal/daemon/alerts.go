@@ -333,8 +333,12 @@ func storedActive(as []alert.Active) []state.ActiveAlert {
 func (d *Daemon) observe(st *state.State, p state.Pairing, now time.Time) pairingObservation {
 	cfg := st.Settings.Alerts
 	po := pairingObservation{gone: map[alert.Key]string{}}
+	if p.Unpair != nil {
+		return d.observeEnded(st, p, now)
+	}
 	name := p.PartnerDisplayName
 	m := d.managerFor(p.ID)
+	blocked := !p.BlockedAt.IsZero() // contracts §22.5.9: no reachability or my_data alerts
 
 	// unreachable
 	unreach := alert.Observation{Key: alert.Key{Condition: alert.Unreachable}}
@@ -364,10 +368,12 @@ func (d *Daemon) observe(st *state.State, p state.Pairing, now time.Time) pairin
 	// First the alerts and records of repositories no longer known, so
 	// they are cleared before anything new starts in the same write.
 	po.goneObservations(st, p, knownMine, knownTheirs)
-	po.obs = append(po.obs, unreach)
+	if !blocked {
+		po.obs = append(po.obs, unreach)
+	}
 
 	// Our repositories on the partner's box, from its last report.
-	if m != nil {
+	if m != nil && !blocked {
 		if report, _, _ := m.reportSnapshot(); report != nil {
 			obs, seen := myDataObservations(cfg, st, p, report, now)
 			d.quotaFullFromMirror(cfg, st, p, obs)
@@ -398,6 +404,7 @@ func (d *Daemon) observe(st *state.State, p state.Pairing, now time.Time) pairin
 		po.obs = append(po.obs, d.theirBurstObservations(cfg, p, area, now)...)
 	}
 	po.obs = append(po.obs, holdShorteningObservation(p, now))
+	po.obs = append(po.obs, d.lifecycleObservations(p, now)...)
 	if m != nil {
 		if report, _, _ := m.reportSnapshot(); report != nil {
 			po.obs = append(po.obs, myBurstObservations(cfg, st, p, report, knownMine)...)
@@ -1160,4 +1167,25 @@ func applyAlertSettings(cur state.AlertSettings, req *localapi.AlertSettings) (s
 		}
 	}
 	return next, nil
+}
+
+// observeEnded evaluates an unpaired pairing (contracts §22.3.4, §22.9):
+// only the lifecycle alerts and the two hold burst alerts.
+func (d *Daemon) observeEnded(st *state.State, p state.Pairing, now time.Time) pairingObservation {
+	po := pairingObservation{gone: map[alert.Key]string{}}
+	cfg := st.Settings.Alerts
+	po.obs = d.lifecycleObservations(p, now)
+	if d.storage != nil {
+		if r := d.storage.Repo(p.ID); r != nil {
+			as := r.Status()
+			po.obs = append(po.obs, d.theirBurstObservations(cfg, p, &as, now)...)
+		}
+	}
+	if m := d.managerFor(p.ID); m != nil {
+		if report, _, _ := m.reportSnapshot(); report != nil {
+			known := append([]string{defaultRepo}, p.Unpair.DroppedSets...)
+			po.obs = append(po.obs, myBurstObservations(cfg, st, p, report, known)...)
+		}
+	}
+	return po
 }

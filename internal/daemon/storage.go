@@ -102,10 +102,13 @@ func (m *manager) storageLoop(ctx context.Context) {
 		}
 		// Deletes go to the holding area under the pairing's current hold
 		// rule (contracts §21.4); the hold loop purges right after.
-		_, err := d.storage.Add(ctx, p.ID, m.addr, storage.Policy{
-			QuotaBytes:    p.QuotaOfferedBytes,
-			RefuseDeletes: d.cfg.HoldUnsupported,
-		}, d.holdRule(*p, d.now()), d.holdHooks(p.ID))
+		if p.Unpair != nil && !p.Unpair.DeletedAt.IsZero() {
+			// The partner's data here was deleted (contracts §22.3.5):
+			// Add would make the directory again.
+			<-ctx.Done()
+			return
+		}
+		_, err := d.storage.Add(ctx, p.ID, m.addr, d.storagePolicy(*p, d.now()), d.holdRule(*p, d.now()), d.holdHooks(p.ID))
 		if err == nil {
 			d.kickHold()
 			m.setStorageError("")

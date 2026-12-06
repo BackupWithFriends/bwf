@@ -17,9 +17,10 @@ import (
 	"github.com/bwf/bwf/internal/tunnel"
 )
 
-// Schema and defaults (contracts §9.3, §18.7, §19.3, §20.12, §21.9).
+// Schema and defaults (contracts §9.3, §18.7, §19.3, §20.12, §21.9,
+// §22.10).
 const (
-	SchemaVersion        = 5
+	SchemaVersion        = 6
 	FileName             = "state.json"
 	DefaultRendezvous    = "rv.backupwithfriends.com"
 	DefaultUDPPort       = 41820
@@ -77,6 +78,9 @@ type State struct {
 	// SetPurges are this box's deletions of deleted sets' copies on
 	// friends (schema v5, contracts §21.6.2).
 	SetPurges []SetPurge
+	// RetiredBlobs is the outbox of sealed retired endpoint blobs (schema
+	// v6, contracts §22.3.6, §22.5.5), oldest first.
+	RetiredBlobs []RetiredBlob
 }
 
 // Settings are the box-wide settings.
@@ -87,6 +91,10 @@ type Settings struct {
 	ForwarderBind  string // IP literal
 	Alerts         AlertSettings
 	Web            WebSettings // schema v4
+	// UnpairGraceDays is the grace period of an unpair, in days (schema
+	// v6, contracts §22.2): MinGraceDays to MaxGraceDays; 0 in a state
+	// built in code means DefaultUnpairGraceDays (GraceDays).
+	UnpairGraceDays int
 }
 
 // AlertSettings say where alerts go and when they fire (plan §10,
@@ -171,7 +179,7 @@ type Pairing struct {
 	QuotaOfferedBytes  uint64
 	QuotaReceivedBytes uint64
 	ForwarderPort      uint16
-	Status             string
+	Status             string // StatusActive or StatusUnpaired (schema v6)
 	CreatedAt          time.Time
 	FirstConnectedAt   time.Time // zero until first hello
 	PartnerBlobCounter uint64
@@ -179,6 +187,28 @@ type Pairing struct {
 	Setup              *PairingSetup // acceptor only, until slot b is posted
 	Health             Health        // schema v2
 	Hold               Hold          // schema v5: the delete hold (contracts §21.2)
+
+	// Schema v6, the lifecycle (contracts §22.10.1).
+
+	// Unpair is non-nil exactly when Status is StatusUnpaired.
+	Unpair *Unpair
+	// PartnerIdentity is the partner's recovery identity, stored here as
+	// its storer (write-once, §22.4.2).
+	PartnerIdentity *PartnerIdentity
+	// IdentityPush is the owner side's last answer to its own identity
+	// registration at the partner: "", IdentityRegistered,
+	// IdentityConflict or IdentityUnsupported.
+	IdentityPush string
+	// ReplaceCandidate is a new box waiting for this box's owner to
+	// confirm it as the partner's replacement (§22.5.4).
+	ReplaceCandidate *ReplaceCandidate
+	// PartnerReplacedAt is when this box confirmed a replacement of the
+	// partner's box (§22.5.5); BlockedAt when its owner blocked the
+	// partner's key (§22.5.9); HoldAdoptedAt when a replacement box (kind
+	// replace) adopted its predecessor's hold wishes (§22.5.6).
+	PartnerReplacedAt time.Time
+	BlockedAt         time.Time
+	HoldAdoptedAt     time.Time
 }
 
 // PairingSetup is kept on the acceptor until its slot b PUT succeeds.
@@ -200,6 +230,10 @@ type PendingInvite struct {
 	MessageA          []byte
 	CreatedAt         time.Time
 	ExpiresAt         time.Time
+	// WithoutProof (replace invites, schema v6): the pairing has no
+	// recovery identity and the owner chose to replace it without one
+	// (contracts §22.5.2).
+	WithoutProof bool
 }
 
 // NewID returns 16 random bytes as 32 lowercase hex characters.
@@ -231,6 +265,7 @@ func (s *State) Clone() *State {
 			h.Scrub[j].CorruptObjects = slices.Clone(h.Scrub[j].CorruptObjects)
 		}
 		c.Pairings[i].Hold = c.Pairings[i].Hold.clone()
+		c.Pairings[i].cloneLifecycle()
 	}
 	c.PendingInvites = slices.Clone(s.PendingInvites)
 	for i := range c.PendingInvites {
@@ -242,6 +277,7 @@ func (s *State) Clone() *State {
 	}
 	c.Sets = cloneSets(s.Sets)
 	c.SetPurges = cloneSetPurges(s.SetPurges)
+	c.RetiredBlobs = cloneRetired(s.RetiredBlobs)
 	c.Settings.Web.AllowedHosts = slices.Clone(s.Settings.Web.AllowedHosts)
 	return &c
 }
@@ -309,6 +345,9 @@ func (s *State) Validate() error {
 	if err := s.WebAdmin.validate(); err != nil {
 		return err
 	}
+	if g := s.Settings.UnpairGraceDays; g != 0 && (g < MinGraceDays || g > MaxGraceDays) {
+		return fmt.Errorf("state: settings.unpair_grace_days must be from %d to %d", MinGraceDays, MaxGraceDays)
+	}
 
 	own := s.PrivateKey.PublicKey()
 	ids := map[string]bool{}
@@ -358,7 +397,7 @@ func (s *State) Validate() error {
 			}
 			aliases[p.Alias] = true
 		}
-		if p.Status != StatusActive {
+		if p.Status != StatusActive && p.Status != StatusUnpaired {
 			return fmt.Errorf("state: pairing %d: invalid status %q", i, p.Status)
 		}
 		if err := p.Health.validate(); err != nil {
@@ -375,6 +414,15 @@ func (s *State) Validate() error {
 				return fmt.Errorf("state: pairing %d: setup rendezvous is empty", i)
 			}
 		}
+	}
+
+	for i := range s.Pairings {
+		if err := s.Pairings[i].validateLifecycle(own, keys); err != nil {
+			return fmt.Errorf("state: pairing %d: %w", i, err)
+		}
+	}
+	if err := s.validateRetired(); err != nil {
+		return err
 	}
 
 	inviteIDs := map[string]bool{}
@@ -394,6 +442,9 @@ func (s *State) Validate() error {
 		}
 		if p.Kind == KindPair && p.ReplacesPairingID != "" {
 			return fmt.Errorf("state: pending invite %d: replaces_pairing_id set on a pair invite", i)
+		}
+		if p.Kind == KindPair && p.WithoutProof {
+			return fmt.Errorf("state: pending invite %d: without_proof set on a pair invite", i)
 		}
 		if p.InviteSecret.IsZero() || p.SecretShare.IsZero() {
 			return fmt.Errorf("state: pending invite %d: secret is not set", i)

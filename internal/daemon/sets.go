@@ -71,6 +71,12 @@ func (d *Daemon) setView(st *state.State, b state.BackupSet) localapi.Set {
 		Paused:    b.Paused,
 		LocalRepo: d.setLocalRepo(b.ID),
 		Run:       d.runView(b),
+		// M7 (contracts §22.5.6, §22.8).
+		AdoptedAt: b.AdoptedAt, FetchNeeded: b.FetchNeeded, FetchedAt: b.FetchedAt, FetchedFrom: b.FetchedFrom,
+		MergePending: slices.Clone(b.MergePending), FetchJob: d.setJob(b.ID),
+	}
+	if v.MergePending == nil {
+		v.MergePending = []string{}
 	}
 	if v.Sources == nil {
 		v.Sources = []string{}
@@ -79,7 +85,7 @@ func (d *Daemon) setView(st *state.State, b state.BackupSet) localapi.Set {
 		v.Excludes = []string{}
 	}
 	for _, p := range st.Pairings {
-		if !b.GoesTo(p.ID) {
+		if !b.GoesTo(&p) {
 			continue
 		}
 		v.Destinations = append(v.Destinations, localapi.SetDestination{
@@ -251,6 +257,7 @@ func (d *Daemon) handleCreateSet(_ http.ResponseWriter, r *http.Request) (any, e
 	if keyMade {
 		d.log.Info("household key created with the first backup set")
 		d.event(evRecovery, "", "", "A household key was created. Save the recovery sheet: bwf recovery show, then bwf recovery confirm.")
+		d.kickLifecycles() // register the recovery identity (§22.4.2)
 	}
 	d.log.Info("backup set created", "set_id", created.ID, "label", created.Label, "destinations", len(created.Destinations), "all_friends", created.AllFriends)
 	d.event(evSets, "", "", "Backup set %q created (%s).", created.Label, goesTo(created))
@@ -404,6 +411,13 @@ func applySetRequest(s *state.State, b *state.BackupSet, req localapi.SetRequest
 	if err := applyDestinations(s, b, req, now); err != nil {
 		return err
 	}
+	// A friend removed from the destinations leaves merge_pending
+	// (contracts §22.8.2); an ended pairing (no longer a destination
+	// anyway) stays until its grace period ends.
+	b.MergePending = slices.DeleteFunc(b.MergePending, func(pid string) bool {
+		p, ok := s.Pairing(pid)
+		return !ok || (p.Unpair == nil && !b.GoesTo(p))
+	})
 	if sc := req.Schedule; sc != nil {
 		if sc.IntervalS != nil {
 			if *sc.IntervalS <= 0 || *sc.IntervalS > int64(8*24*time.Hour/time.Second) {
@@ -439,6 +453,9 @@ func applySetRequest(s *state.State, b *state.BackupSet, req localapi.SetRequest
 		}
 	}
 	if req.Paused != nil {
+		if !*req.Paused && b.FetchNeeded {
+			return conflict(fmt.Sprintf("bring the copy home first: bwf set fetch %s --from FRIEND", b.Label))
+		}
 		b.Paused = *req.Paused
 	}
 	return nil
@@ -536,7 +553,7 @@ func (d *Daemon) reportedSets() map[string][]string {
 // a report only SetsFor counts in either case.
 func checkPerFriendCap(s *state.State, old, b *state.BackupSet, reported map[string][]string) error {
 	for _, p := range s.Pairings {
-		if !b.GoesTo(p.ID) || (old != nil && old.GoesTo(p.ID)) {
+		if !b.GoesTo(&p) || (old != nil && old.GoesTo(&p)) {
 			continue
 		}
 		holds := map[string]bool{}

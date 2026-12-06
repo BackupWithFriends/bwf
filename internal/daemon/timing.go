@@ -124,6 +124,12 @@ type Timing struct {
 	HoldPurge       time.Duration
 	HoldBurstWindow time.Duration
 	HoldPushRetry   time.Duration
+	// The lifecycle (contracts §22.14): ReplaceConfirm is how long a
+	// replace candidate waits for the friend's confirmation; UnpairRetry
+	// the first retry of a failed unpair, cancel or identity push
+	// (doubling up to StatusPoll).
+	ReplaceConfirm time.Duration
+	UnpairRetry    time.Duration
 }
 
 // DefaultTiming is the production schedule.
@@ -163,6 +169,8 @@ func DefaultTiming() Timing {
 		HoldPurge:           time.Hour,
 		HoldBurstWindow:     24 * time.Hour,
 		HoldPushRetry:       30 * time.Second,
+		ReplaceConfirm:      24 * time.Hour,
+		UnpairRetry:         30 * time.Second,
 	}
 }
 
@@ -200,6 +208,7 @@ func FastTiming() Timing {
 	t.ScrubInterval = time.Minute
 	t.HoldPurge = time.Minute
 	t.HoldPushRetry = 3 * time.Second
+	t.UnpairRetry = 3 * time.Second
 	return t
 }
 
@@ -250,6 +259,8 @@ func (t Timing) withDefaults() Timing {
 	fill(&t.HoldPurge, d.HoldPurge)
 	fill(&t.HoldBurstWindow, d.HoldBurstWindow)
 	fill(&t.HoldPushRetry, d.HoldPushRetry)
+	fill(&t.ReplaceConfirm, d.ReplaceConfirm)
+	fill(&t.UnpairRetry, d.UnpairRetry)
 	return t
 }
 

@@ -440,7 +440,7 @@ func TestV4StateFileMigrates(t *testing.T) {
 	if err := json.Unmarshal(after, &got); err != nil {
 		t.Fatal(err)
 	}
-	if got["schema_version"].(float64) != 5 {
+	if got["schema_version"].(float64) != SchemaVersion {
 		t.Fatalf("schema %v", got["schema_version"])
 	}
 	if sp, ok := got["set_purges"].([]any); !ok || len(sp) != 0 {
@@ -457,6 +457,7 @@ func TestV4StateFileMigrates(t *testing.T) {
 	for _, p := range got["pairings"].([]any) {
 		delete(p.(map[string]any), "hold")
 	}
+	stripV6(got)
 	for _, k := range []string{"schema_version", "set_purges"} {
 		delete(got, k)
 		delete(before, k)
@@ -518,5 +519,31 @@ func TestV4StateFileMigrates(t *testing.T) {
 	}
 	if ents, _ := os.ReadDir(dir); len(ents) != 2 {
 		t.Errorf("data directory holds %d entries, want state.json and its v4 backup", len(ents))
+	}
+}
+
+// stripV6 removes from a decoded state document what schema v6 adds
+// (contracts §22.10.1), so that a test of an older migration can compare
+// the rest with its fixture.
+func stripV6(doc map[string]any) {
+	delete(doc["settings"].(map[string]any), "unpair_grace_days")
+	delete(doc, "retired_blobs")
+	for _, p := range doc["pairings"].([]any) {
+		for _, k := range []string{"unpair", "partner_identity", "identity_push", "replace_candidate", "hold_adopted_at",
+			"partner_replaced_at", "blocked_at"} {
+			delete(p.(map[string]any), k)
+		}
+	}
+	if pis, ok := doc["pending_invites"].([]any); ok {
+		for _, pi := range pis {
+			delete(pi.(map[string]any), "without_proof")
+		}
+	}
+	if sets, ok := doc["sets"].([]any); ok {
+		for _, b := range sets {
+			for _, k := range []string{"adopted_at", "fetch_needed", "fetched_at", "fetched_from", "merge_pending"} {
+				delete(b.(map[string]any), k)
+			}
+		}
 	}
 }

@@ -104,6 +104,11 @@ func (m *manager) pushHold(ctx context.Context) (err error, tried bool) {
 	if !ok {
 		return nil, false
 	}
+	// A replacement box first adopts the wishes its predecessor sent
+	// (contracts §22.5.6, adoptHold): it pushes nothing before.
+	if p.Kind == state.KindReplace && p.HoldAdoptedAt.IsZero() {
+		return nil, false
+	}
 	want := ctlHoldValue(p.Hold.Mine.Target())
 	freeze := !p.Hold.FreezeThereAt.IsZero()
 	rh := report.Hold

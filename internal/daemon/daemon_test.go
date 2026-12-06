@@ -359,9 +359,10 @@ func mustAddr(t *testing.T, s string) string {
 	return a.String()
 }
 
-// TestPartnerActionsNotImplemented: the M7 actions answer 501 with the
-// milestone, and an unknown action is a 400.
-func TestPartnerActionsNotImplemented(t *testing.T) {
+// TestPartnerActions: the M7 actions are served (contracts §22.11; they
+// answered 501 before M7), allow-prune stays replaced, and an unknown
+// action is a 400.
+func TestPartnerActions(t *testing.T) {
 	w := newTestWorld(t)
 	a := w.newBox("Alice's NAS", nil)
 	b := w.newBox("Bob's Pi", nil)
@@ -372,12 +373,11 @@ func TestPartnerActionsNotImplemented(t *testing.T) {
 	if _, err := b.api.Accept(context.Background(), inv.Invite, 0); err != nil {
 		t.Fatal(err)
 	}
-	for _, action := range []string{"replace", "unpair"} {
-		_, err := b.api.PartnerAction(context.Background(), "Alice's NAS", action, nil)
-		var ae *localapi.APIError
-		if !errors.As(err, &ae) || ae.Status != 501 || !strings.Contains(ae.Message, "milestone M7") {
-			t.Errorf("%s: %v", action, err)
-		}
+	// Alice's box has no household key: no identity was registered, so
+	// a replace needs without_proof (409 with the explanation).
+	_, err = b.api.PartnerAction(context.Background(), "Alice's NAS", "replace", nil)
+	if ae := (*localapi.APIError)(nil); !errors.As(err, &ae) || ae.Status != 409 || !strings.Contains(ae.Message, "never registered a recovery identity") {
+		t.Errorf("replace: %v", err)
 	}
 	// allow-prune was replaced by the delete hold (contracts §21.10.2).
 	if _, err := b.api.PartnerAction(context.Background(), "Alice's NAS", "allow-prune", nil); err == nil ||

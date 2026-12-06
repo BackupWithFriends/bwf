@@ -105,7 +105,7 @@ func (d *Daemon) wakeMirrors(id string) {
 	for pid, m := range d.managers {
 		if id != "" {
 			b, ok := st.BackupSet(id)
-			if !ok || !b.GoesTo(pid) {
+			if !ok || !st.GoesTo(b, pid) {
 				continue
 			}
 		}
@@ -147,10 +147,11 @@ func (m *manager) mirrorLoop(ctx context.Context) {
 	ready := false
 	for {
 		wait := min(5*time.Second, d.timing.MirrorInterval)
+		d.autoMerge(m)
 		st := d.store.Get()
 		var ids []string
 		for _, b := range st.Sets {
-			if b.GoesTo(m.id) {
+			if st.GoesTo(&b, m.id) {
 				ids = append(ids, b.ID)
 			}
 		}
@@ -206,7 +207,13 @@ func (m *manager) mirrorLoop(ctx context.Context) {
 					if !m.storageReady() {
 						break
 					}
-					d.mirrorRound(ctx, m, client, id, ml)
+					// A round of its own context, so that an unpair can
+					// cancel it (contracts §22.3.1, stopMirrors).
+					rctx, cancel := context.WithCancel(ctx)
+					m.setMirrorCancel(cancel)
+					d.mirrorRound(rctx, m, client, id, ml)
+					m.setMirrorCancel(nil)
+					cancel()
 				}
 				d.runner.mu.Lock()
 				if ml.dirty {
@@ -287,6 +294,16 @@ func (d *Daemon) mirrorRound(ctx context.Context, m *manager, client *http.Clien
 	if !ok {
 		return
 	}
+	if b.FetchNeeded {
+		// An adopted set whose copy is not home yet (contracts §22.5.6):
+		// no round, so nothing is propagated from a repository that
+		// does not exist.
+		d.runner.mu.Lock()
+		ml.state, ml.lastErr = localapi.MirrorWaiting, ""
+		ml.nextAt = time.Now().Add(d.timing.MirrorInterval)
+		d.runner.mu.Unlock()
+		return
+	}
 	label, name := b.Label, m.partnerName()
 
 	// The round ends when the friend's connection goes down (each request
@@ -320,12 +337,17 @@ func (d *Daemon) mirrorRound(ctx context.Context, m *manager, client *http.Clien
 	p1 := report != nil && report.Hold != nil
 	p2 := p1 && !report.Hold.Frozen() && !d.freezeThereWanted(m.id)
 	p5 := b.Run.LastPruneAt.After(rec.LastPropagatedAt)
+	// P7 (contracts §22.8.2): no delete to a friend whose copy of an
+	// adopted set is not merged yet.
+	p7 := !slices.Contains(b.MergePending, m.id)
 	skipped := ""
 	switch {
 	case !p1:
 		skipped = "the friend's bwf cannot delete yet"
 	case !p2:
 		skipped = "frozen"
+	case !p7:
+		skipped = "its copy is not merged yet"
 	case !p5:
 		skipped = skipNoPrune
 	}
@@ -353,8 +375,8 @@ func (d *Daemon) mirrorRound(ctx context.Context, m *manager, client *http.Clien
 		Known:         known,
 		KnownDamaged:  knownDamaged,
 		SpotCheckData: packCheck,
-		Delete:        p1 && p2 && p5,
-		AllowRepair:   p1 && p2,
+		Delete:        p1 && p2 && p5 && p7,
+		AllowRepair:   p1 && p2 && p7,
 		Repair:        repair,
 		Progress: func(files int, bytes int64) {
 			d.runner.mu.Lock()
@@ -479,7 +501,7 @@ func (d *Daemon) mirrorRound(ctx context.Context, m *manager, client *http.Clien
 	}
 	var dests []string
 	for _, p := range st.Pairings {
-		if b.GoesTo(p.ID) {
+		if b.GoesTo(&p) {
 			dests = append(dests, p.ID)
 		}
 	}

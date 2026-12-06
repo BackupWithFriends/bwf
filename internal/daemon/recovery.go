@@ -104,6 +104,7 @@ func (d *Daemon) handleRecoveryInit(_ http.ResponseWriter, r *http.Request) (any
 	}
 	d.log.Info("household key created")
 	d.event(evRecovery, "", "", "A household key was created. Save the recovery sheet: bwf recovery show, then bwf recovery confirm.")
+	d.kickLifecycles() // register the recovery identity (§22.4.2)
 	return recoveryStatus(d.store.Get()), nil
 }
 
@@ -178,7 +179,8 @@ func (d *Daemon) buildSheet(st *state.State, key household.Key, rv string) local
 	b.WriteString("Each row is four words of your household key and a check word.\n")
 	b.WriteString("Keep this sheet outside your home, and NOT with a friend who stores\n")
 	b.WriteString("your data: whoever holds it and a copy of your data can read all\n")
-	b.WriteString("your backups. To recover on a new box, see: bwf recovery import.\n")
+	b.WriteString("your backups. To recover on a new box: bwf recovery import, then ask\n")
+	b.WriteString("each friend to replace your box (bwf accept their invite).\n")
 	sh.Text = b.String()
 	return sh
 }

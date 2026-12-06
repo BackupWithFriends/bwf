@@ -1,0 +1,600 @@
+package daemon
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/bwf/bwf/internal/alert"
+	"github.com/bwf/bwf/internal/localapi"
+	"github.com/bwf/bwf/internal/restic/restictest"
+	"github.com/bwf/bwf/internal/state"
+	"github.com/bwf/bwf/internal/tunnel"
+)
+
+// lockFile is a restic lock file: random content named by its SHA-256.
+func lockFile() ([]byte, string) {
+	b := make([]byte, 64)
+	rand.Read(b)
+	h := sha256.Sum256(b)
+	return b, hex.EncodeToString(h[:])
+}
+
+// apiMsg returns the local API status and message of err.
+func apiMsg(err error) (int, string) {
+	var ae *localapi.APIError
+	if errors.As(err, &ae) {
+		return ae.Status, ae.Message
+	}
+	return 0, ""
+}
+
+// callBody is call, returning the answer's body.
+func callBody(t *testing.T, fwd, method, path string, body []byte) (int, string) {
+	t.Helper()
+	req, err := http.NewRequest(method, "http://"+fwd+path, bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+	resp, err := c.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s via %s: %v", method, path, fwd, err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	return resp.StatusCode, string(b)
+}
+
+// tryCall is a GET that may fail (status 0).
+func tryCall(fwd, method, path string) (int, error) {
+	req, err := http.NewRequest(method, "http://"+fwd+path, nil)
+	if err != nil {
+		return 0, err
+	}
+	c := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+	resp, err := c.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	resp.Body.Close()
+	return resp.StatusCode, nil
+}
+
+// TestUnpairFlow: Alice ends the pairing; Bob's box is told and makes
+// Alice's data there read-only (only locks may be written); undo resumes
+// both sides; then Bob ends it, "delete now" refuses a stale view and a
+// freeze, deletes, and forget removes the record (contracts §22.3).
+func TestUnpairFlow(t *testing.T) {
+	a, b, fwd := holdPair(t)
+	ctx := context.Background()
+	bob, alice := a.onlyPartner().ID, b.onlyPartner().ID
+	data, name := blob("before", 3000)
+	if code, st := call(t, fwd, "POST", "/data/"+name, data); code != 200 {
+		t.Fatalf("save: %s", st)
+	}
+
+	// Alice ends it.
+	p, err := a.api.Unpair(ctx, bob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Status != localapi.StatusUnpaired || p.Unpair == nil || p.Unpair.By != state.UnpairByMe || !p.Unpair.CanUndo {
+		t.Fatalf("Alice's view: %+v %+v", p.Status, p.Unpair)
+	}
+	if _, err := a.api.Unpair(ctx, bob); apiStatus(err) != 409 {
+		t.Errorf("unpair twice: %v", err)
+	}
+	pollUntil(t, 30*time.Second, "Bob's box learns the unpair", func() bool {
+		q, err := b.api.Partner(ctx, alice)
+		return err == nil && q.Status == localapi.StatusUnpaired && q.Unpair != nil && q.Unpair.By == state.UnpairByPartner
+	})
+	pollUntil(t, 30*time.Second, "Alice's box sees the notification", func() bool {
+		q, _ := a.api.Partner(ctx, bob)
+		return q.Unpair != nil && q.Unpair.Notified == localapi.NotifiedYes
+	})
+	if !activeAlert(t, a, alert.Unpaired, "") || !activeAlert(t, b, alert.Unpaired, "") {
+		t.Error("the unpaired alert is not on on both boxes")
+	}
+	// Read-only on Bob's box: reads and locks work, nothing else.
+	pollUntil(t, 10*time.Second, "Alice's area on Bob's box is read-only", func() bool {
+		d2, n2 := blob("after", 2000)
+		code, body := callBody(t, fwd, "POST", "/data/"+n2, d2)
+		return code == 403 && strings.Contains(body, "read-only until")
+	})
+	if code, _ := call(t, fwd, "GET", "/data/"+name, nil); code != 200 {
+		t.Errorf("read during the grace period: %d", code)
+	}
+	lockData, lock := lockFile()
+	if code, body := callBody(t, fwd, "POST", "/locks/"+lock, lockData); code != 200 {
+		t.Errorf("lock: %d %s", code, body)
+	}
+	if code, body := call(t, fwd, "DELETE", "/locks/"+lock, nil); code != 200 {
+		t.Errorf("unlock: %d %s", code, body)
+	}
+	if code, _ := call(t, fwd, "DELETE", "/data/"+name, nil); code != 403 {
+		t.Errorf("delete during the grace period: %d", code)
+	}
+	// Only Alice can undo; Bob cannot.
+	if _, err := b.api.UndoUnpair(ctx, alice); apiStatus(err) != 409 {
+		t.Errorf("undo by the partner: %v", err)
+	}
+	if _, err := a.api.UndoUnpair(ctx, bob); err != nil {
+		t.Fatal(err)
+	}
+	pollUntil(t, 30*time.Second, "both sides active again", func() bool {
+		x, _ := a.api.Partner(ctx, bob)
+		y, _ := b.api.Partner(ctx, alice)
+		return x.Status == localapi.StatusActive && y.Status == localapi.StatusActive
+	})
+	pollUntil(t, 10*time.Second, "writable again", func() bool {
+		d2, n2 := blob("resumed", 2000)
+		code, _ := call(t, fwd, "POST", "/data/"+n2, d2)
+		return code == 200
+	})
+
+	// Bob ends it; "delete now" on his box.
+	ended, err := b.api.Unpair(ctx, alice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := ended.Unpair.At
+	_, err = b.api.DeleteNow(ctx, alice, localapi.DeleteNowRequest{Through: ptr(at.Add(-time.Minute))})
+	if code, msg := apiMsg(err); code != 409 || !strings.Contains(msg, "changed since you looked") {
+		t.Errorf("stale view: %v", err)
+	}
+	if _, err := b.api.FreezeHold(ctx, alice, localapi.WhereHere); err != nil {
+		t.Fatal(err)
+	}
+	_, err = b.api.DeleteNow(ctx, alice, localapi.DeleteNowRequest{Through: ptr(time.Now())})
+	if code, msg := apiMsg(err); code != 409 || !strings.Contains(msg, "unfreeze it first") {
+		t.Errorf("frozen: %v", err)
+	}
+	if _, err := b.api.UnfreezeHold(ctx, alice, localapi.WhereHere); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.api.Forget(ctx, alice); apiStatus(err) != 409 {
+		t.Errorf("forget before the deletion: %v", err)
+	}
+	res, err := b.api.DeleteNow(ctx, alice, localapi.DeleteNowRequest{Through: ptr(time.Now())})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.DeletedBytes == 0 || res.Partner.Unpair == nil || !res.Partner.Unpair.TheirDataDeleted || !res.Partner.Unpair.CanForget {
+		t.Errorf("delete now: %+v", res)
+	}
+	if code, _ := tryCall(fwd, "GET", "/data/"+name); code == 200 {
+		t.Error("the data is still served after the deletion")
+	}
+	pollUntil(t, 30*time.Second, "Alice's box learns her data there is gone", func() bool {
+		q, _ := a.api.Partner(ctx, bob)
+		return q.Unpair != nil && q.Unpair.MyDataDeleted
+	})
+	if err := b.api.Forget(ctx, alice); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.api.Partner(ctx, alice); apiStatus(err) != 404 {
+		t.Errorf("after forget: %v", err)
+	}
+	// The retired blob tells Alice's box the record is gone.
+	pollUntil(t, 30*time.Second, "Alice's box reads the retired blob", func() bool {
+		st := a.d.store.Get()
+		q, ok := st.Pairing(bob)
+		return ok && q.Unpair != nil && !q.Unpair.PartnerDeletedAt.IsZero()
+	})
+}
+
+// TestReplaceFlow: Alice's box registers her recovery identity with
+// Bob's; a box without the sheet and a box with another household are
+// refused; Alice's new box, with the sheet imported, proves it, Bob
+// confirms, and the old box finds itself replaced (contracts §22.4,
+// §22.5).
+func TestReplaceFlow(t *testing.T) {
+	w := newEchoWorld(t)
+	cfg := func(c *Config) {
+		fastConfig(c)
+		c.Timing.StatusPoll = 2 * time.Second
+	}
+	ctx := context.Background()
+	a := w.newBox("Alice", cfg)
+	b := w.newBox("Bob", cfg)
+	pairBoxes(t, a, b)
+	a.waitConnected(30 * time.Second)
+	b.waitConnected(30 * time.Second)
+	bob, alice := a.onlyPartner().ID, b.onlyPartner().ID
+
+	// Without a household key nothing is registered, and a replace
+	// needs without_proof.
+	if _, err := b.api.Replace(ctx, alice, localapi.ReplaceRequest{}); apiStatus(err) != 409 {
+		t.Errorf("replace without an identity: %v", err)
+	}
+	if _, err := a.api.RecoveryInit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	pollUntil(t, 30*time.Second, "Alice's identity registered on Bob's box", func() bool {
+		x, _ := a.api.Partner(ctx, bob)
+		y, _ := b.api.Partner(ctx, alice)
+		return x.RecoveryIdentity.There == localapi.IdentityRegistered && y.RecoveryIdentity.Here
+	})
+	if _, err := b.api.Replace(ctx, alice, localapi.ReplaceRequest{WithoutProof: true}); apiStatus(err) != 400 {
+		t.Errorf("without_proof with an identity: %v", err)
+	}
+	sheet, err := a.api.RecoverySheet(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var words []string
+	for _, r := range sheet.Rows {
+		words = append(words, r...)
+	}
+	words = append(words, sheet.Final...)
+
+	// A box without the sheet: refused before it writes anything.
+	inv, err := b.api.Replace(ctx, alice, localapi.ReplaceRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.api.Replace(ctx, alice, localapi.ReplaceRequest{}); apiStatus(err) != 409 {
+		t.Errorf("a second replace invite: %v", err)
+	}
+	mallory := w.newBox("Alice", cfg)
+	_, err = mallory.api.Accept(ctx, inv.Invite, 0)
+	if code, msg := apiMsg(err); code != 409 || !strings.Contains(msg, "recovery sheet") {
+		t.Errorf("accept without the sheet: %v", err)
+	}
+	// A box of another household: its proof fails on Bob's box.
+	eve := w.newBox("Alice", cfg)
+	if _, err := eve.api.RecoveryInit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eve.api.Accept(ctx, inv.Invite, 0); err != nil {
+		t.Fatalf("Eve's accept (sent; Bob's box checks it): %v", err)
+	}
+	pollUntil(t, 30*time.Second, "Bob's box refuses Eve's proof", func() bool {
+		i, err := b.api.Invite(ctx, inv.ID)
+		return err == nil && i.State == localapi.InviteFailed && strings.Contains(i.Error, "could not prove")
+	})
+	if q, _ := b.api.Partner(ctx, alice); q.Replace != nil && q.Replace.Candidate != nil {
+		t.Fatalf("a candidate from Eve: %+v", q.Replace.Candidate)
+	}
+
+	// Alice's new box, with the sheet.
+	a2 := w.newBox("Alice's new box", cfg)
+	if _, err := a2.api.RecoveryImport(ctx, words); err != nil {
+		t.Fatal(err)
+	}
+	inv, err = b.api.Replace(ctx, alice, localapi.ReplaceRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a2.api.Accept(ctx, inv.Invite, 0); err != nil {
+		t.Fatal(err)
+	}
+	var cand *localapi.CandidateView
+	pollUntil(t, 30*time.Second, "the candidate waits on Bob's box", func() bool {
+		q, _ := b.api.Partner(ctx, alice)
+		if q.Replace != nil && q.Replace.Candidate != nil {
+			cand = q.Replace.Candidate
+		}
+		return cand != nil
+	})
+	if cand.Proof != state.ProofVerified || cand.DisplayName != "Alice's new box" || len(strings.Fields(cand.VerificationPhrase)) != 6 {
+		t.Errorf("candidate: %+v", cand)
+	}
+	if !activeAlert(t, b, alert.ReplaceWaiting, "") {
+		t.Error("replace_waiting is not on")
+	}
+	// The six words: the same on the new box (its pending pairing).
+	a2p := a2.onlyPartner()
+	if a2p.VerificationPhrase != cand.VerificationPhrase {
+		t.Errorf("phrases differ: %q / %q", a2p.VerificationPhrase, cand.VerificationPhrase)
+	}
+	if _, err := b.api.ConfirmReplace(ctx, alice, localapi.ReplaceConfirmRequest{PublicKey: a.status().Box.PublicKey, WordsMatch: true}); apiStatus(err) != 409 {
+		t.Errorf("confirm with another key: %v", err)
+	}
+	if _, err := b.api.ConfirmReplace(ctx, alice, localapi.ReplaceConfirmRequest{PublicKey: cand.PublicKey}); apiStatus(err) != 400 {
+		t.Errorf("confirm without words_match: %v", err)
+	}
+	q, err := b.api.ConfirmReplace(ctx, alice, localapi.ReplaceConfirmRequest{PublicKey: cand.PublicKey, WordsMatch: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if q.PublicKey != cand.PublicKey || q.ID != alice || q.Replace == nil || q.Replace.ReplacedAt.IsZero() {
+		t.Errorf("after the swap: %+v %+v", q, q.Replace)
+	}
+	a2.waitConnected(60 * time.Second)
+	pollUntil(t, 30*time.Second, "the new box adopted the hold", func() bool {
+		p, ok := a2.d.store.Get().Pairing(a2.onlyPartner().ID)
+		return ok && !p.HoldAdoptedAt.IsZero()
+	})
+	pollUntil(t, 60*time.Second, "the old box finds itself replaced", func() bool {
+		x, _ := a.api.Partner(ctx, bob)
+		return x.Status == localapi.StatusUnpaired && x.Unpair != nil && x.Unpair.Reason == state.ReasonReplaced
+	})
+	x, _ := a.api.Partner(ctx, bob)
+	if !hasPartnerWarning(x, localapi.WarnReplacedElsewhere) {
+		t.Errorf("old box warnings: %+v", x.Warnings)
+	}
+	for _, bx := range []*testBox{mallory, eve} {
+		bx.stop()
+	}
+}
+
+// hasPartnerWarning reports whether a Partner view has the warning.
+func hasPartnerWarning(p localapi.Partner, code string) bool {
+	for _, w := range p.Warnings {
+		if w.Code == code {
+			return true
+		}
+	}
+	return false
+}
+
+// TestBlockAndLifecycleUnsupported: a blocked partner box is no peer; an
+// older friend (no lifecycle API) is unpaired alone, and says so.
+func TestBlockAndLifecycleUnsupported(t *testing.T) {
+	w := newEchoWorld(t)
+	ctx := context.Background()
+	a := w.newBox("Alice", func(c *Config) {
+		fastConfig(c)
+		c.Timing.StatusPoll = 2 * time.Second
+	})
+	b := w.newBox("Bob", func(c *Config) {
+		fastConfig(c)
+		c.Timing.StatusPoll = 2 * time.Second
+		c.LifecycleUnsupported = true
+	})
+	pairBoxes(t, a, b)
+	a.waitConnected(30 * time.Second)
+	b.waitConnected(30 * time.Second)
+	bob, alice := a.onlyPartner().ID, b.onlyPartner().ID
+
+	// Alice blocks Bob's box: it is gone from WireGuard; her data on it
+	// is kept; unblock brings it back.
+	p, err := a.api.Block(ctx, bob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.BlockedAt.IsZero() || !hasPartnerWarning(p, localapi.WarnBlocked) {
+		t.Errorf("blocked view: %+v", p)
+	}
+	if _, err := a.api.Block(ctx, bob); apiStatus(err) != 409 {
+		t.Errorf("block twice: %v", err)
+	}
+	bobKey, _ := a.d.store.Get().Pairing(bob)
+	if _, err := a.d.tun.PeerStats(bobKey.PartnerPublicKey); !errors.Is(err, tunnel.ErrUnknownPeer) {
+		t.Errorf("Bob's box is still a WireGuard peer: %v", err)
+	}
+	if _, ok := a.d.store.Get().Pairing(bob); !ok {
+		t.Fatal("the pairing went")
+	}
+	// A restart keeps it blocked (no peer is added at start).
+	a.stop()
+	a.start()
+	if _, err := a.d.tun.PeerStats(bobKey.PartnerPublicKey); !errors.Is(err, tunnel.ErrUnknownPeer) {
+		t.Errorf("Bob's box is a WireGuard peer after a restart: %v", err)
+	}
+	if _, err := a.api.Unblock(ctx, bob); err != nil {
+		t.Fatal(err)
+	}
+	a.waitConnected(60 * time.Second)
+
+	// Bob's bwf has no lifecycle: Alice's unpair is recorded here alone.
+	if _, err := a.api.Unpair(ctx, bob); err != nil {
+		t.Fatal(err)
+	}
+	pollUntil(t, 30*time.Second, "Alice's box finds the partner unsupported", func() bool {
+		q, _ := a.api.Partner(ctx, bob)
+		return q.Unpair != nil && q.Unpair.Notified == localapi.NotifiedUnsupported && hasPartnerWarning(q, localapi.WarnUnpairUnsupported)
+	})
+	if q, _ := b.api.Partner(ctx, alice); q.Status != localapi.StatusActive {
+		t.Errorf("the older box changed: %v", q.Status)
+	}
+	// Undo with an older partner resumes alone.
+	if _, err := a.api.UndoUnpair(ctx, bob); err != nil {
+		t.Fatal(err)
+	}
+	pollUntil(t, 30*time.Second, "resumed alone", func() bool {
+		q, _ := a.api.Partner(ctx, bob)
+		return q.Status == localapi.StatusActive
+	})
+}
+
+// waitPartnersConnected waits until every one of n partners is connected.
+func waitPartnersConnected(t *testing.T, b *testBox, n int, budget time.Duration) {
+	t.Helper()
+	pollUntil(t, budget, "every partner connected", func() bool {
+		s := b.status()
+		if len(s.Partners) != n {
+			return false
+		}
+		for _, p := range s.Partners {
+			if p.Connection != localapi.Connected {
+				return false
+			}
+		}
+		return true
+	})
+}
+
+// TestAdoptFetchMerge: a set's copies on Bob (older) and Carol (newer);
+// Alice's new box adopts the set, cannot resume it before the fetch,
+// brings Bob's copy home, then merges Carol's newer snapshot (contracts
+// §22.5.6, §22.8).
+func TestAdoptFetchMerge(t *testing.T) {
+	bin := restictest.Find(t)
+	cfg := func(c *Config) {
+		m5Config(nil)(c)
+		c.ResticPath = bin
+		c.Timing.MirrorInterval = time.Second
+		c.Timing.MirrorRetry = time.Second
+		c.Timing.StatusPoll = 2 * time.Second
+	}
+	ctx := context.Background()
+	w := newEchoWorld(t)
+	a := w.newBox("Alice", cfg)
+	b := w.newBox("Bob", cfg)
+	c := w.newBox("Carol", cfg)
+	a2 := w.newBox("Alice2", cfg)
+	for i, bx := range []*testBox{a, b, c, a2} {
+		bx.setBind(fmt.Sprintf("127.77.30.%d", i+1))
+	}
+	for _, f := range []*testBox{b, c} {
+		inv, err := a.api.CreateInvite(ctx, 200_000_000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.api.Accept(ctx, inv.Invite, 200_000_000); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitPartnersConnected(t, a, 2, 60*time.Second)
+	src := t.TempDir()
+	write := func(n string) {
+		buf := make([]byte, 200_000)
+		rand.Read(buf)
+		os.WriteFile(filepath.Join(src, n), buf, 0o644)
+	}
+	write("a.bin")
+	set, err := a.api.CreateSet(ctx, localapi.SetRequest{Label: ptr("Family"), Sources: &[]string{src}, Destinations: &[]string{"Bob", "Carol"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mirrored := func(friend string, snaps int) func() bool {
+		return func() bool {
+			s, _ := a.api.Set(ctx, set.ID)
+			for _, d := range s.Destinations {
+				if d.Partner == friend && d.Mirror.State == localapi.MirrorIdle && !d.Mirror.LastCompleteAt.IsZero() &&
+					d.Mirror.FilesBehind == 0 && s.Run.Snapshots == snaps {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	if _, err := a.api.RunSet(ctx, set.ID); err != nil {
+		t.Fatal(err)
+	}
+	s := waitRun(t, a, set.ID, time.Time{})
+	pollUntil(t, 60*time.Second, "copies on Bob and Carol", func() bool { return mirrored("Bob", 1)() && mirrored("Carol", 1)() })
+	// Bob is away for the second backup: his copy stays older.
+	b.stop()
+	write("b.bin")
+	if _, err := a.api.RunSet(ctx, set.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitRun(t, a, set.ID, s.Run.LastRunAt)
+	pollUntil(t, 60*time.Second, "the newer copy on Carol", mirrored("Carol", 2))
+	b.start()
+
+	// Alice's new box: the sheet, then pairings with Bob and Carol.
+	sheet, err := a.api.RecoverySheet(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var words []string
+	for _, r := range sheet.Rows {
+		words = append(words, r...)
+	}
+	if _, err := a2.api.RecoveryImport(ctx, append(words, sheet.Final...)); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []*testBox{b, c} {
+		pollUntil(t, 30*time.Second, "Alice's identity registered", func() bool {
+			p, _ := f.api.Partner(ctx, "Alice")
+			return p.RecoveryIdentity.Here
+		})
+	}
+	a.stop() // lost
+	// Bob and Carol replace Alice's box by the new one.
+	for _, f := range []*testBox{b, c} {
+		inv, err := f.api.Replace(ctx, "Alice", localapi.ReplaceRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := a2.api.Accept(ctx, inv.Invite, 0); err != nil {
+			t.Fatal(err)
+		}
+		var key string
+		pollUntil(t, 30*time.Second, "the candidate", func() bool {
+			p, _ := f.api.Partner(ctx, "Alice")
+			if p.Replace != nil && p.Replace.Candidate != nil {
+				key = p.Replace.Candidate.PublicKey
+			}
+			return key != ""
+		})
+		if _, err := f.api.ConfirmReplace(ctx, "Alice", localapi.ReplaceConfirmRequest{PublicKey: key, WordsMatch: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitPartnersConnected(t, a2, 2, 60*time.Second)
+	pollUntil(t, 30*time.Second, "both friends report the set", func() bool {
+		rs, err := a2.api.RecoveryRemoteSets(ctx)
+		if err != nil {
+			return false
+		}
+		n := 0
+		for _, p := range rs.Partners {
+			for _, x := range p.Sets {
+				if x.ID == set.ID {
+					n++
+				}
+			}
+		}
+		return n == 2
+	})
+	ad, err := a2.api.RecoveryAdopt(ctx, "Bob", set.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ad.FetchNeeded || ad.AdoptedAt.IsZero() || !ad.Paused || len(ad.Destinations) != 2 || !hasWarning(ad, localapi.WarnFetchNeeded) {
+		t.Fatalf("adopted: fetch_needed %v adopted %v paused %v dests %d warnings %+v", ad.FetchNeeded, ad.AdoptedAt, ad.Paused, len(ad.Destinations), ad.Warnings)
+	}
+	if _, err := a2.api.UpdateSet(ctx, set.ID, localapi.SetRequest{Paused: ptr(false)}); apiStatus(err) != 409 {
+		t.Errorf("resume before the fetch: %v", err)
+	}
+	if _, err := a2.api.RunSet(ctx, set.ID); apiStatus(err) != 409 {
+		t.Errorf("run before the fetch: %v", err)
+	}
+	job, err := a2.api.FetchSet(ctx, set.ID, "Bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pollUntil(t, 2*time.Minute, "the fetch", func() bool {
+		job, _ = a2.api.FetchJob(ctx, job.ID)
+		return job.State != localapi.FetchRunning
+	})
+	if job.State != localapi.FetchDone || job.Files == 0 || job.Kind != localapi.FetchKindFetch {
+		t.Fatalf("fetch job: %+v", job)
+	}
+	if _, err := a2.api.FetchSet(ctx, set.ID, "Bob"); apiStatus(err) != 409 {
+		t.Errorf("a second fetch: %v", err)
+	}
+	// The merge from Carol runs by itself.
+	pollUntil(t, 2*time.Minute, "the merge from Carol", func() bool {
+		s, _ := a2.api.Set(ctx, set.ID)
+		return !s.FetchNeeded && len(s.MergePending) == 0 && s.FetchJob == ""
+	})
+	l, err := a2.api.Snapshots(ctx, set.ID, "local")
+	if err != nil || len(l.Snapshots) != 2 {
+		t.Fatalf("local snapshots after the merge: %+v %v", l, err)
+	}
+	if _, err := a2.api.UpdateSet(ctx, set.ID, localapi.SetRequest{Paused: ptr(false)}); err != nil {
+		t.Errorf("resume after the fetch: %v", err)
+	}
+	ev := eventsText(t, a2)
+	if !strings.Contains(ev, "was brought home from Bob's box") || !strings.Contains(ev, "Merged 1 newer snapshots from Carol's copy") {
+		t.Errorf("events: %s", ev)
+	}
+}

@@ -1,0 +1,149 @@
+{
+  "schema_version": 5,
+  "private_key": "ECowuK1M+9+zQVnBVq9Q+DKfNHvHlRse2SKJXa5jOWk=",
+  "display_name": "Box A",
+  "settings": {
+    "rendezvous": "rv.backupwithfriends.com",
+    "udp_port": 41820,
+    "manual_endpoint": "",
+    "forwarder_bind": "127.0.0.1",
+    "alerts": {
+      "webhook_url": "https://example.invalid/hook/fixture-webhook-secret",
+      "smtp": {
+        "host": "",
+        "port": 587,
+        "username": "",
+        "password": "",
+        "from": "",
+        "to": "",
+        "insecure": false
+      },
+      "unreachable_after_s": 259200,
+      "snapshot_max_age_s": 604800,
+      "quota_percent": 90,
+      "hold_burst_percent": 20
+    },
+    "web": {
+      "listen": "",
+      "allowed_hosts": [],
+      "acme": {
+        "domain": "",
+        "email": "",
+        "challenge": "",
+        "directory_url": ""
+      }
+    }
+  },
+  "pairings": [
+    {
+      "id": "5e2df55ce054daef0572947f9fff5048",
+      "kind": "pair",
+      "slot": "a",
+      "rendezvous": "http://127.0.0.1:47480",
+      "partner_public_key": "OlX8Z7GnqVY7gZK5FjiRzcD/do8JWpIcIYJDdEv3zyc=",
+      "partner_display_name": "Box B",
+      "partner_software": "bwf/0.0.0-dev",
+      "alias": "",
+      "pair_secret": "6sPbVV1t1dnNOxneCiul0Kc3QNwBpoo8irIBDIkOpZQ=",
+      "proto_version": 1,
+      "quota_offered_bytes": 10000000000,
+      "quota_received_bytes": 10000000000,
+      "forwarder_port": 8431,
+      "status": "active",
+      "created_at": "2026-12-05T23:51:41.11410667Z",
+      "first_connected_at": "2026-12-05T23:51:43.119377742Z",
+      "partner_blob_counter": 1796514884334,
+      "our_blob_counter": 1796514893600,
+      "setup": null,
+      "health": {
+        "last_seen_at": "2026-12-05T23:51:43.119596488Z",
+        "initialized_seen": [
+          "my_data/dcde642eb4556b3c4b24ee6bbcac22bd"
+        ],
+        "active_alerts": [],
+        "scrub": [
+          {
+            "repository": "default",
+            "last_pass_at": "2026-12-05T23:52:39.092655145Z",
+            "checked_files": 0,
+            "corrupt_files": 0
+          }
+        ]
+      },
+      "hold": {
+        "mine": {
+          "value": {
+            "days": 60
+          },
+          "since": "2026-12-05T23:54:45.58228206Z",
+          "pending": null
+        },
+        "theirs": {
+          "known": true,
+          "value": {
+            "days": 30
+          },
+          "since": "2026-12-05T23:51:41.11410672Z",
+          "pending": null
+        },
+        "freeze_there_at": "2026-12-05T23:54:45.586126855Z"
+      }
+    }
+  ],
+  "pending_invites": [],
+  "alert_outbox": [],
+  "recovery": {
+    "household_key": "l8Zgu9klbkOhg2XYWAjqrF9bcnBH+WoK0+AI7dDCt9g=",
+    "created_at": "2026-12-05T23:51:41.100021455Z",
+    "sheet_shown_at": "2026-12-05T23:51:41.100605176Z"
+  },
+  "sets": [
+    {
+      "id": "dcde642eb4556b3c4b24ee6bbcac22bd",
+      "label": "Docs",
+      "sources": [
+        "/tmp/bwf-fixture/src"
+      ],
+      "excludes": [],
+      "destinations": [
+        {
+          "pairing_id": "5e2df55ce054daef0572947f9fff5048",
+          "added_at": "2026-12-05T23:51:45.127081041Z"
+        }
+      ],
+      "all_friends": false,
+      "schedule": {
+        "interval_s": 86400,
+        "at": "03:07",
+        "jitter_s": 1800
+      },
+      "retention": {
+        "keep_daily": 7,
+        "keep_weekly": 4,
+        "keep_monthly": 12,
+        "keep_yearly": 3
+      },
+      "created_at": "2026-12-05T23:51:45.127081041Z",
+      "paused": false,
+      "run": {
+        "last_run_at": "2026-12-05T23:51:45.130893353Z",
+        "last_success_at": "2026-12-05T23:51:48.765696673Z",
+        "snapshots": 1,
+        "size_bytes": 203043,
+        "mirrors": [
+          {
+            "pairing_id": "5e2df55ce054daef0572947f9fff5048",
+            "last_mirrored_at": "2026-12-05T23:51:48.781790829Z",
+            "newest_snapshot_mirrored_at": "2026-12-05T23:51:48.754025189Z",
+            "newest_snapshot_mirrored": "382cb47643079ea8eb58e44f4008585f8375a804101fa930603b9912102df5dd"
+          }
+        ],
+        "active_alerts": []
+      }
+    }
+  ],
+  "web_admin": {
+    "password_hash": ""
+  },
+  "set_purges": []
+}
