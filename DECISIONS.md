@@ -47,7 +47,13 @@ The owner approved the direction in `docs/design/product-model.md` (§11 there):
 - **restic minimum 0.18.0: confirmed.**
 - **Web UI session, certificate renewal and recovery-word refill behaviour: confirmed.**
 - **Behaviour items confirmed:** an undo or replacement in progress may defer deletion; put back while frozen; a destination added during an alert gets only the "resolved" notice; sets may exist before the sheet is confirmed.
-- **Still open:** the laptop app's shape, the recovery identity, the first-month hold value, "until approved" after unpair, the unpair rules, the set-slot limit, and the `sets/` layout (explanations sent 2026-12-06).
+- **Answered on 2026-12-06, all yes:**
+  - **(a) Laptop app:** `bwfd` in device mode and the `bwf` CLI (pure Go, every platform), plus a separate `bwf-tray` manager that talks only to the local daemon. Only the tray app may need cgo, on macOS.
+  - **(b) Recovery identity:** keep the proof. The replace route without the proof stays, only for pairings with no registered identity, and relies on the friend's confirmation.
+  - **(c) First hold value:** the first hold value learned from a friend applies at once. The shortening delay applies only to later changes.
+  - **(d) Set limit:** the storing friend sets the maximum number of sets per friend, default 64, replacing the fixed 15. The protocol change is additive.
+  - **(e) Layout:** `repos/<pairing>/sets/<set>/` is kept.
+  - **(f) Unpair rules:** "until approved" after unpair and the unpair rules are kept as built.
 
 ## Public deployment (2026-12-04)
 
