@@ -2,9 +2,15 @@ package mirror
 
 // Fetch: bringing a set's copy home from a friend (contracts §22.8). It
 // downloads, hash-checked, every object the friend lists that the target
-// repository lacks, in the order keys, data, index, snapshots, so that the
-// target is a valid repository after every file. It only reads from the
-// friend (GET requests, no lock).
+// repository lacks, in the order keys, data, index, snapshots. It only
+// reads from the friend (GET requests, no lock).
+//
+// A hash check proves only that an object is the one its name says, not
+// that it is restic's or that the packs an index names exist. So a merge
+// into a live local repository (Merge) never writes into it directly: it
+// works on a hard-linked clone, has the caller run restic check on the
+// clone, and only then moves the new objects into the live repository
+// (contracts §22.8.2).
 
 import (
 	"bytes"
@@ -18,6 +24,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // fetchTypes are the object types a fetch copies, in this order.
@@ -29,9 +36,9 @@ const maxFetchNames = 4 << 20
 // FetchConfig configures one fetch or merge.
 type FetchConfig struct {
 	// Dir is the target repository: the work directory of a first fetch
-	// (<data>/sets/<id>/repo.fetch, created 0700 if needed, kept across
-	// failures so that a later fetch resumes), or the local repository
-	// for a merge.
+	// (<data>/sets/<id>/repo.fetch-<pairing id>, created 0700 if needed,
+	// kept across failures so that a later fetch resumes), or, inside
+	// Merge, the staging clone of the local repository.
 	Dir string
 	// RemoteURL is the friend's copy, "http://[addr]:8000/sets/<id>".
 	RemoteURL string
@@ -76,8 +83,9 @@ var (
 
 // Fetch copies the friend's copy into cfg.Dir. A transport error or a
 // deadline ends it (the objects stored so far stay; a later fetch
-// resumes). With damaged objects it returns ErrDamaged after copying the
-// rest.
+// resumes). Damaged objects end it with ErrDamaged once the rest of their
+// type is copied: no object of a later type is fetched then, so no index
+// or snapshot that may name a damaged pack is ever written.
 func Fetch(ctx context.Context, cfg FetchConfig) (FetchResult, error) {
 	cfg.Timeouts = cfg.Timeouts.withDefaults()
 	var res FetchResult
@@ -165,11 +173,142 @@ func Fetch(ctx context.Context, cfg FetchConfig) (FetchResult, error) {
 				}
 			}
 		}
-	}
-	if res.Damaged > 0 {
-		return res, ErrDamaged
+		if res.Damaged > 0 {
+			return res, ErrDamaged // before the next type
+		}
 	}
 	return res, nil
+}
+
+// MergeConfig configures a merge of a friend's copy into the live local
+// repository (contracts §22.8.2).
+type MergeConfig struct {
+	// Dir is the live local repository.
+	Dir string
+	// Stage is the staging directory, on the same file system as Dir
+	// (<data>/sets/<id>/repo.merge). It is removed before and after.
+	Stage string
+	// RemoteURL and Client reach the friend's copy, as in FetchConfig.
+	RemoteURL string
+	Client    *http.Client
+	// Verify checks the staged repository (the daemon runs restic check
+	// with the set's password on it). Required: nothing reaches Dir
+	// unless it returns nil.
+	Verify   func(ctx context.Context, dir string) error
+	Progress func(files, bytes int64)
+	Timeouts Timeouts
+}
+
+// ErrVerify: the local repository with the friend's objects added did not
+// pass the check (a pack an index names is missing, or an object is not
+// restic's); nothing was added to the local repository.
+var ErrVerify = errors.New("the merged repository did not pass the check")
+
+// Merge adds the objects the friend's copy has and the local repository
+// lacks. It clones Dir into Stage with hard links, fetches into the clone
+// (Fetch with Merge: the configs must be equal), runs Verify on the clone
+// and only then renames the new objects into Dir, keys and data before
+// index before snapshots, so that Dir is a valid repository after every
+// rename, also after a crash. The caller holds the set's exclusive lock.
+func Merge(ctx context.Context, cfg MergeConfig) (FetchResult, error) {
+	if cfg.Dir == "" || cfg.Stage == "" || cfg.Verify == nil {
+		return FetchResult{}, errors.New("mirror: incomplete merge configuration")
+	}
+	if err := os.RemoveAll(cfg.Stage); err != nil {
+		return FetchResult{}, err
+	}
+	defer os.RemoveAll(cfg.Stage)
+	if err := linkClone(cfg.Dir, cfg.Stage); err != nil {
+		return FetchResult{}, fmt.Errorf("prepare the merge: %w", err)
+	}
+	res, err := Fetch(ctx, FetchConfig{
+		Dir: cfg.Stage, RemoteURL: cfg.RemoteURL, Client: cfg.Client, Merge: true,
+		Progress: cfg.Progress, Timeouts: cfg.Timeouts,
+	})
+	if err != nil || res.Files == 0 {
+		return res, err
+	}
+	if err := cfg.Verify(ctx, cfg.Stage); err != nil {
+		return res, fmt.Errorf("%w: %v", ErrVerify, err)
+	}
+	for _, typ := range fetchTypes {
+		if err := promote(cfg.Stage, cfg.Dir, typ); err != nil {
+			return res, fmt.Errorf("move the merged objects into place: %w", err)
+		}
+	}
+	return res, nil
+}
+
+// linkClone makes dst a copy of the restic repository src whose files are
+// hard links: the config and every object of the fetched types (locks and
+// anything else are left out; locks/ is created empty).
+func linkClone(src, dst string) error {
+	if err := os.MkdirAll(filepath.Join(dst, "locks"), 0o700); err != nil {
+		return err
+	}
+	if err := os.Link(filepath.Join(src, "config"), filepath.Join(dst, "config")); err != nil {
+		return err
+	}
+	for _, typ := range fetchTypes {
+		dirs := []string{typ}
+		if typ == "data" {
+			dirs = nil
+			subs, err := os.ReadDir(filepath.Join(src, typ))
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+			for _, sub := range subs {
+				if sub.IsDir() && len(sub.Name()) == 2 {
+					dirs = append(dirs, filepath.Join(typ, sub.Name()))
+				}
+			}
+		}
+		for _, dir := range dirs {
+			if err := os.MkdirAll(filepath.Join(dst, dir), 0o700); err != nil {
+				return err
+			}
+			ents, err := os.ReadDir(filepath.Join(src, dir))
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+			for _, e := range ents {
+				if !e.Type().IsRegular() || !ValidObjectName(e.Name()) {
+					continue
+				}
+				if err := os.Link(filepath.Join(src, dir, e.Name()), filepath.Join(dst, dir, e.Name())); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// promote renames the objects of type typ that are in the staged
+// repository stage and not in dst into dst.
+func promote(stage, dst, typ string) error {
+	return filepath.WalkDir(filepath.Join(stage, typ), func(p string, e fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !e.Type().IsRegular() || !ValidObjectName(e.Name()) {
+			return nil
+		}
+		rel, err := filepath.Rel(stage, p)
+		if err != nil || strings.HasPrefix(rel, "..") {
+			return fmt.Errorf("unexpected path %s", p)
+		}
+		to := filepath.Join(dst, rel)
+		if _, err := os.Lstat(to); err == nil {
+			return nil // a hard link of a local object
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
+			return err
+		}
+		return os.Rename(p, to)
+	})
 }
 
 // objectPath is where restic keeps object typ/name in a local repository.

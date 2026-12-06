@@ -26,9 +26,15 @@ import (
 // maxFetchJobs bounds the jobs kept in memory.
 const maxFetchJobs = 20
 
-// fetchWorkDir is the work directory of a first fetch, beside the set's
-// repository.
-const fetchWorkDir = "repo.fetch"
+// fetchWorkPrefix names the work directory of a first fetch, beside the
+// set's repository: repo.fetch-<pairing id>, one per friend, so that
+// what one friend served never counts as present for a fetch from
+// another (contracts §22.8.1).
+const fetchWorkPrefix = "repo.fetch-"
+
+// mergeStageDir is the staging clone of a merge, beside the set's
+// repository (contracts §22.8.2); it exists only while a merge runs.
+const mergeStageDir = "repo.merge"
 
 // fetchState holds the fetch and merge jobs (in memory only).
 type fetchState struct {
@@ -257,11 +263,28 @@ func (d *Daemon) runFetch(ctx context.Context, m *manager, job *localapi.FetchJo
 	}
 	name, label := p.PartnerDisplayName, b.Label
 	repoDir := d.setLocalRepo(id)
-	work := filepath.Join(filepath.Dir(repoDir), fetchWorkDir)
+	work := filepath.Join(filepath.Dir(repoDir), fetchWorkPrefix+job.From)
+	rr, err := d.resticFor(ctx)
+	if err != nil {
+		return fmt.Errorf("restic is not available: %w", err)
+	}
+	repo, err := d.setRepo(st, id)
+	if err != nil {
+		return err
+	}
 	// The repository directory must hold nothing: bwf never overwrites a
 	// repository. An empty one is removed (rename needs the name free).
 	if ents, err := os.ReadDir(repoDir); err == nil {
 		if len(ents) > 0 {
+			if _, cerr := os.Stat(filepath.Join(repoDir, "config")); cerr == nil {
+				// An earlier fetch renamed its work directory into place
+				// and stopped before it recorded that (a crash): the
+				// repository is finished if it passes restic check.
+				if err := rr.Check(ctx, repo, ""); err != nil {
+					return fmt.Errorf("%s holds a repository that does not pass restic check; bwf never overwrites a repository: %w", repoDir, err)
+				}
+				return d.fetchDone(job, repoDir, name, label)
+			}
 			return fmt.Errorf("%s is not empty; bwf never overwrites a repository", repoDir)
 		}
 		if err := os.Remove(repoDir); err != nil {
@@ -281,22 +304,24 @@ func (d *Daemon) runFetch(ctx context.Context, m *manager, job *localapi.FetchJo
 	switch {
 	case errors.Is(err, mirror.ErrDamaged):
 		return damagedError(name, res.Damaged)
+	case errors.Is(err, mirror.ErrConfigDiffers):
+		// The friend's copy was started again since the work directory
+		// was made: start over.
+		os.RemoveAll(work)
+		return fmt.Errorf("%s's copy changed since the fetch started; start the fetch again", name)
 	case err != nil:
 		return err
 	}
 	// restic check (no --read-data) with the set's password, on the work
 	// directory, before it becomes the repository.
-	rr, err := d.resticFor(ctx)
-	if err != nil {
-		return fmt.Errorf("restic is not available: %w", err)
-	}
-	repo, err := d.setRepo(st, id)
-	if err != nil {
-		return err
-	}
-	repo.URL = work
-	if err := rr.Check(ctx, repo, ""); err != nil {
-		return fmt.Errorf("restic check of the fetched copy failed: %w", err)
+	wr := repo
+	wr.URL = work
+	if err := rr.Check(ctx, wr, ""); err != nil {
+		// Hash-named objects that are not restic's pass the hash check;
+		// what is there cannot be trusted for a resume: start over.
+		os.RemoveAll(work)
+		return fmt.Errorf("restic check of the copy fetched from %s failed (what was downloaded is removed; a fetch from "+
+			"another friend, or a scrub on %s's box, may help): %w", name, name, err)
 	}
 	l.rw.Lock()
 	err = os.Rename(work, repoDir)
@@ -304,9 +329,21 @@ func (d *Daemon) runFetch(ctx context.Context, m *manager, job *localapi.FetchJo
 	if err != nil {
 		return err
 	}
+	return d.fetchDone(job, repoDir, name, label)
+}
+
+// fetchDone records a finished first fetch of job's set, whose repository
+// is now repoDir, and removes the other friends' work directories.
+func (d *Daemon) fetchDone(job *localapi.FetchJob, repoDir, name, label string) error {
+	id := job.SetID
+	if others, err := filepath.Glob(filepath.Join(filepath.Dir(repoDir), fetchWorkPrefix+"*")); err == nil {
+		for _, o := range others {
+			os.RemoveAll(o)
+		}
+	}
 	files, bytes := treeSize(repoDir)
 	now := d.now().UTC()
-	err = d.store.Update(func(s *state.State) error {
+	err := d.store.Update(func(s *state.State) error {
 		sb, ok := s.BackupSet(id)
 		if !ok {
 			return errNoChange
@@ -349,11 +386,30 @@ func (d *Daemon) runMerge(ctx context.Context, m *manager, job *localapi.FetchJo
 		return errors.New("the friend was removed")
 	}
 	name, label := p.PartnerDisplayName, b.Label
+	rr, err := d.resticFor(ctx)
+	if err != nil {
+		return fmt.Errorf("restic is not available: %w", err)
+	}
+	repo, err := d.setRepo(st, id)
+	if err != nil {
+		return err
+	}
 	client, tr := m.mirrorClient()
 	defer tr.CloseIdleConnections()
-	cfg := d.fetchConfig(m, job, d.setLocalRepo(id), client)
-	cfg.Merge = true
-	res, err := mirror.Fetch(ctx, cfg)
+	local := d.setLocalRepo(id)
+	fc := d.fetchConfig(m, job, local, client)
+	// The friend's objects go into a hard-linked clone of the local
+	// repository first; restic check runs on the clone; only then do the
+	// new objects move into the local repository (contracts §22.8.2).
+	res, err := mirror.Merge(ctx, mirror.MergeConfig{
+		Dir: local, Stage: filepath.Join(filepath.Dir(local), mergeStageDir),
+		RemoteURL: fc.RemoteURL, Client: client, Progress: fc.Progress,
+		Verify: func(ctx context.Context, dir string) error {
+			r := repo
+			r.URL = dir
+			return rr.Check(ctx, r, "")
+		},
+	})
 	d.fetchProgress(job, res)
 	leave := false
 	switch {
@@ -365,6 +421,11 @@ func (d *Daemon) runMerge(ctx context.Context, m *manager, job *localapi.FetchJo
 		d.event(evFetch, pid, name, "%s", msg)
 	case errors.Is(err, mirror.ErrDamaged):
 		err = damagedError(name, res.Damaged)
+		d.setIssue(id, pid, localapi.WarnMergeFailed, fmt.Sprintf("Merging %s's copy of %q failed: %v.", name, label, err))
+		return err
+	case errors.Is(err, mirror.ErrVerify):
+		err = fmt.Errorf("the copy on %s did not pass restic check together with the local repository (a pack it names is missing, "+
+			"or an object is not restic's), so nothing of it was added: %w", name, err)
 		d.setIssue(id, pid, localapi.WarnMergeFailed, fmt.Sprintf("Merging %s's copy of %q failed: %v.", name, label, err))
 		return err
 	case err != nil:

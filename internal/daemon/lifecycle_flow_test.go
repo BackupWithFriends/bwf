@@ -567,16 +567,47 @@ func TestAdoptFetchMerge(t *testing.T) {
 	if _, err := a2.api.RunSet(ctx, set.ID); apiStatus(err) != 409 {
 		t.Errorf("run before the fetch: %v", err)
 	}
-	job, err := a2.api.FetchSet(ctx, set.ID, "Bob")
-	if err != nil {
-		t.Fatal(err)
+	fetch := func() localapi.FetchJob {
+		t.Helper()
+		job, err := a2.api.FetchSet(ctx, set.ID, "Bob")
+		if err != nil {
+			t.Fatal(err)
+		}
+		pollUntil(t, 2*time.Minute, "the fetch", func() bool {
+			job, _ = a2.api.FetchJob(ctx, job.ID)
+			return job.State != localapi.FetchRunning
+		})
+		return job
 	}
-	pollUntil(t, 2*time.Minute, "the fetch", func() bool {
-		job, _ = a2.api.FetchJob(ctx, job.ID)
-		return job.State != localapi.FetchRunning
-	})
+	// Work directories are per friend (contracts §22.8.1). A hash-named
+	// junk snapshot in Bob's (as a malicious or broken copy would leave
+	// it) fails the check, and the directory is removed so that the next
+	// fetch starts over; one in Carol's is never looked at by a fetch
+	// from Bob, and goes when the fetch is done.
+	setDir := filepath.Dir(a2.d.setLocalRepo(set.ID))
+	bobID, carolID := partnerID(t, a2, "Bob"), partnerID(t, a2, "Carol")
+	junk := []byte("not a restic snapshot")
+	sum := sha256.Sum256(junk)
+	for _, pid := range []string{bobID, carolID} {
+		dir := filepath.Join(setDir, fetchWorkPrefix+pid, "snapshots")
+		os.MkdirAll(dir, 0o700)
+		if err := os.WriteFile(filepath.Join(dir, hex.EncodeToString(sum[:])), junk, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	job := fetch()
+	if job.State != localapi.FetchFailed || !strings.Contains(job.Error, "restic check") {
+		t.Fatalf("a fetch into a work directory with junk: %+v", job)
+	}
+	if _, err := os.Stat(filepath.Join(setDir, fetchWorkPrefix+bobID)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the work directory that failed its check is kept: %v", err)
+	}
+	job = fetch()
 	if job.State != localapi.FetchDone || job.Files == 0 || job.Kind != localapi.FetchKindFetch {
 		t.Fatalf("fetch job: %+v", job)
+	}
+	if ms, _ := filepath.Glob(filepath.Join(setDir, fetchWorkPrefix+"*")); len(ms) != 0 {
+		t.Errorf("work directories left after the fetch: %v", ms)
 	}
 	if _, err := a2.api.FetchSet(ctx, set.ID, "Bob"); apiStatus(err) != 409 {
 		t.Errorf("a second fetch: %v", err)
@@ -590,6 +621,25 @@ func TestAdoptFetchMerge(t *testing.T) {
 	if err != nil || len(l.Snapshots) != 2 {
 		t.Fatalf("local snapshots after the merge: %+v %v", l, err)
 	}
+	// A crash after the work directory became the repository and before
+	// the state said so: a new fetch checks the repository and finishes.
+	if err := a2.d.store.Update(func(s *state.State) error {
+		b, _ := s.BackupSet(set.ID)
+		b.FetchNeeded = true
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if job := fetch(); job.State != localapi.FetchDone {
+		t.Fatalf("a fetch over a repository that a crashed fetch left: %+v", job)
+	}
+	if s, _ := a2.api.Set(ctx, set.ID); s.FetchNeeded {
+		t.Error("fetch_needed is still set")
+	}
+	pollUntil(t, 2*time.Minute, "the merge from Carol again", func() bool {
+		s, _ := a2.api.Set(ctx, set.ID)
+		return len(s.MergePending) == 0 && s.FetchJob == ""
+	})
 	if _, err := a2.api.UpdateSet(ctx, set.ID, localapi.SetRequest{Paused: ptr(false)}); err != nil {
 		t.Errorf("resume after the fetch: %v", err)
 	}
@@ -597,4 +647,14 @@ func TestAdoptFetchMerge(t *testing.T) {
 	if !strings.Contains(ev, "was brought home from Bob's box") || !strings.Contains(ev, "Merged 1 newer snapshots from Carol's copy") {
 		t.Errorf("events: %s", ev)
 	}
+}
+
+// partnerID returns the pairing id of box b's partner ref.
+func partnerID(t *testing.T, b *testBox, ref string) string {
+	t.Helper()
+	p, err := b.api.Partner(context.Background(), ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p.ID
 }
