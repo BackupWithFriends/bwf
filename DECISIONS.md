@@ -37,6 +37,18 @@ The owner approved the direction in `docs/design/product-model.md` (§11 there):
 - **Laptops may connect to the home box away from home** (reverses plan §2 non-goal "No travelling-laptop support"): the bwf app is a WireGuard peer of the home box, found through the rendezvous like a friend.
 - **Public docs name the host `backupwithfriends.com`**, not the server's own host name. Earlier commits still contain the old name.
 
+## Owner decisions after M7 (2026-12-06)
+
+- **A storing box's owner can always remove data from their own box, with a warning** (contracts §22.17 item 1). This overrides freezes and holds on the storing side, and the friend is alerted. Data must never be stranded on someone else's box in a way that needs manual work outside bwf. This amends plan §15.5. The protection stays against a compromised *source* box, which still cannot shorten, approve or bypass a hold. A storing box could always delete files on its own disk anyway. Not built yet.
+- **Burst alert:** add a fixed-amount trigger and a 7-day window next to the 20 %/24 h rule, all configurable. Not built yet.
+- **Let's Encrypt exposure: shelved.** Users can supply their own certificate, which is enough for now.
+- **Household key rotation:** not now. To be revisited.
+- **Defaults confirmed, provided they are configurable:** ports and alert thresholds, grace and hold limits, retention and schedule. The forwarder base port and the 3/7-day alert thresholds are not configurable yet and will be made so.
+- **restic minimum 0.18.0: confirmed.**
+- **Web UI session, certificate renewal and recovery-word refill behaviour: confirmed.**
+- **Behaviour items confirmed:** an undo or replacement in progress may defer deletion; put back while frozen; a destination added during an alert gets only the "resolved" notice; sets may exist before the sheet is confirmed.
+- **Still open:** the laptop app's shape, the recovery identity, the first-month hold value, "until approved" after unpair, the unpair rules, the set-slot limit, and the `sets/` layout (explanations sent 2026-12-06).
+
 ## Public deployment (2026-12-04)
 
 - **Host:** the owner's server at `backupwithfriends.com` (Ubuntu 24.04, 1 vCPU, 1 GB RAM), which already runs nginx and certbot for other sites. The website (apex, `www` redirect) and the rendezvous (`rv`) share it. Files and steps are in `deploy/`.
