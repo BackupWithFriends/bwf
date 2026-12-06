@@ -327,12 +327,31 @@ func TestReplaceFlow(t *testing.T) {
 	if _, err := b.api.ConfirmReplace(ctx, alice, localapi.ReplaceConfirmRequest{PublicKey: cand.PublicKey}); apiStatus(err) != 400 {
 		t.Errorf("confirm without words_match: %v", err)
 	}
+	// What the old box said about removals goes with it (contracts
+	// §22.5.5, §23.2.5): its last notice id, and the rate bound's
+	// count of its notices.
+	if err := b.d.store.Update(func(s *state.State) error {
+		p, _ := s.Pairing(alice)
+		p.PartnerRemoval = &state.PartnerRemoval{ID: 2, At: time.Now().UTC(), LearnedAt: time.Now().UTC(), Kind: state.RemovalHeld, Overrode: []string{}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for range MaxRemovalNoticesPerDay {
+		b.d.takeRemovalSlot(alice, b.d.now())
+	}
 	q, err := b.api.ConfirmReplace(ctx, alice, localapi.ReplaceConfirmRequest{PublicKey: cand.PublicKey, WordsMatch: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if q.PublicKey != cand.PublicKey || q.ID != alice || q.Replace == nil || q.Replace.ReplacedAt.IsZero() {
 		t.Errorf("after the swap: %+v %+v", q, q.Replace)
+	}
+	if p, _ := b.d.store.Get().Pairing(alice); p.PartnerRemoval != nil {
+		t.Errorf("the old box's partner_removal is kept: %+v", p.PartnerRemoval)
+	}
+	if !b.d.takeRemovalSlot(alice, b.d.now()) {
+		t.Error("the old box's notices still count against the new box's rate bound")
 	}
 	// Plan §15.8: the old key can no longer complete a handshake: it is
 	// no WireGuard peer of Bob's box, also after a restart.

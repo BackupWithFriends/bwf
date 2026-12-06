@@ -485,6 +485,8 @@ func (d *Daemon) confirmReplace(id, publicKey string, wordsMatch bool) error {
 		delete(l.mirrors, id)
 	}
 	d.runner.mu.Unlock()
+	// The removal notices' rate bound counted the old box's ids.
+	d.forgetRemovalSlots(id)
 	d.startManager(after)
 	d.kickRetired()
 	d.reportEdges(edges)
@@ -516,6 +518,12 @@ func swapPairing(s *state.State, p *state.Pairing, now time.Time, cleared string
 	for i := range s.Sets {
 		s.Sets[i].Run.Mirrors = slices.DeleteFunc(s.Sets[i].Run.Mirrors, func(m state.SetMirror) bool { return m.PairingID == p.ID })
 	}
+	// What this box learned from the lost box about its own data there
+	// goes with it (contracts §22.5.5, §23.2.5): the new box keeps its
+	// own removal ids, starting at 1, and its own set limit. Keeping the
+	// old box's last removal id would make every notice of the new box
+	// look already learned, so the friend would never be told.
+	p.PartnerRemoval, p.PartnerMaxSets = nil, 0
 	p.Health.LastSeenAt = now.UTC()
 	p.BlockedAt, p.ReplaceCandidate, p.PartnerReplacedAt = time.Time{}, nil, now.UTC()
 	obs := clearAlerts(p, func(cond string) bool {

@@ -350,6 +350,14 @@ func (d *Daemon) giveBackRemovalSlot(pid string, at time.Time) {
 	}
 }
 
+// forgetRemovalSlots drops pairing pid's rate bound counts (a confirmed
+// replace: the new box's notices start again).
+func (d *Daemon) forgetRemovalSlots(pid string) {
+	d.removals.mu.Lock()
+	defer d.removals.mu.Unlock()
+	delete(d.removals.accepted, pid)
+}
+
 // removalMessage words a partner removal on this box (contracts §23.2.5
 // step 4): the partner sends no text, only the fields. name is this box's
 // name for the partner.
