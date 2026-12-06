@@ -12,6 +12,13 @@ Reference documents: `backup-with-friends-plan.md` (cited as "plan §N"),
 The user- and auditor-facing description is `docs/protocol.md`. It is derived
 from this file, and this file wins where the two differ.
 
+**Status (after M7):** §23 adds the owner follow-ups: the storing box's
+owner can always remove a friend's data from their own box (also over a
+freeze, reported to the friend), a fixed-amount and a 7-day burst alert,
+the first learned hold value applied at once, a configurable set limit
+per friend (default 64), configurable forwarder base port and alert
+thresholds, and state schema v7.
+
 **Status (M7):** §22 adds the lifecycle: unpair with a grace period
 (read-only partner areas, deletion held to the delete hold's rules,
 undo), replace device with a recovery identity proof and the friend's
@@ -225,7 +232,7 @@ add a comment naming the source, so that no extra imports are needed.
 | `state.SchemaVersion` | 1 | state |
 | `state.DefaultUDPPort` | 41820 | state |
 | `state.DefaultForwarderBind` | `"127.0.0.1"` | state |
-| `state.FirstForwarderPort` | 8431 | state |
+| `state.FirstForwarderPort` | 8431 | state (§23.6.2: the default of `settings.forwarder_first_port`, `state.DefaultForwarderFirstPort`) |
 | `state.DefaultRendezvous` | `"rv.backupwithfriends.com"` | state |
 | `daemon.ConnectCheckTimeout` | 90 s | daemon |
 | `daemon.TunnelUpWindow` | 180 s (a handshake within this means "up") | daemon |
@@ -1691,6 +1698,8 @@ connection) and HTTP/2, and ignores proxy environment variables, so that
 ## 11. Daemon, local API and CLI (E5)
 
 ### 11.1 Configuration (`cmd/bwfd`)
+
+*(§23.6.3 adds `--forwarder-port`, `--alert-unreachable`, `--alert-snapshot-age` and `--alert-grace-lead` with `BWF_FORWARDER_PORT`, `BWF_ALERT_UNREACHABLE`, `BWF_ALERT_SNAPSHOT_AGE` and `BWF_ALERT_GRACE_LEAD`: flag over variable over setting over default; flags never write `state.json`)*
 
 | Flag | Env | Default | Notes |
 |---|---|---|---|
@@ -3690,6 +3699,8 @@ repositories extend these types instead of changing them.
 
 ### 18.1 Control API: `GET /v1/status` (control version 1)
 
+*(§23.5: "at most 16 entries" holds for a caller that does not send `max_repositories`; a caller that sends `max_repositories=1025` gets up to 1025, and `max_sets` is the storer's limit L for that caller)*
+
 Served on `[own tunnel address]:8001` like hello (§10). The caller is
 identified by its tunnel source address only (`Identify`), and it learns
 only about its own repositories on this box. `/v1/status` was reserved in
@@ -4181,6 +4192,8 @@ and `bwf diagnose` print it.
 
 ### 18.8 Configuration, flags and test hooks
 
+*(Superseded by §23.6.3 for the new `bwfd` flags and variables)*
+
 No new `bwfd` flags or environment variables. `BWF_TEST_FAST_TIMERS=1`
 (§11.1) also shortens `StatusPoll` (1 min), `StatusStale` (3 min),
 `AlertCheck` (5 s), `AlertRetry` (3 s) and `AlertRetryMax` (1 min), but
@@ -4551,6 +4564,8 @@ func CheckKeyWords(k Key, positions []int, typed []string) (wrong []int)
 
 #### 19.3.2 Go types (`internal/state`)
 
+*(§23.5: `MaxSetsPerPartner` is replaced by `settings.max_sets_per_friend` (default 64, 1..1024) and `state.LegacySetsPerFriend` (15) for older partners; the bounds `MaxInitializedSeen`, `MaxActiveAlerts`, `MaxScrubRecords` and `MaxSetPurgesPerPairing` follow §23.5.5)*
+
 ```go
 const (
     SchemaVersion     = 3
@@ -4693,6 +4708,8 @@ covers the quota-alert rewrite.
 ### 19.4 Local API and CLI for sets and recovery [S1]
 
 #### 19.4.1 Endpoints
+
+*(§23.5.4: the message "Bob already holds 15 ..." now names the friend's limit from its report (`max_sets`), else `partner_max_sets`, else 15; `all_friends` sets are not refused on the owner's box)*
 
 | Method and path | Request | Response |
 |---|---|---|
@@ -4965,6 +4982,8 @@ The 32-connection limit stays per partner.
 
 #### 19.5.3 Cap
 
+*(Superseded by §23.5: the cap is `Policy.MaxSets` = L = min(`settings.max_sets_per_friend`, callerMax − 1), checked at creation only (lowering keeps existing sets served); the area serves up to `storage.MaxSetsCeiling` (1024))*
+
 ```go
 package storage
 const DefaultRepoID     = "default"
@@ -5052,6 +5071,8 @@ func (r *Repo) SetIDs() []string   // served set repositories, sorted
 ```
 
 ### 19.6 Control status additions (control version 1) [S1]
+
+*(§23.5.2: the listing is cut to the caller's `max_repositories` (16 when absent), `default` first)*
 
 `GET /v1/status` lists every repository the caller has on the answering
 box: `default` first, then its sets, **ids only** (the storing box never
@@ -7652,7 +7673,9 @@ effective(t) on the storer, for the partner's area
 - Before the first push `theirs` is `days 30, known: false`; the first
   value learned is an ordinary `change` at its arrival time, so a
   partner's 7 days applies on this box 30 days after it was first
-  learned (**for the owner**, §21.16).
+  learned (**for the owner**, §21.16). *(Superseded by §23.4: the first
+  value learned applies at once (`Learn`); later values follow C1 to
+  C3.)*
 - `mine` starts at `days 30` when a pairing is stored (and at the v5
   migration, §21.9). The user changes it with `PUT
   /v1/partners/{ref}/hold` (§21.10): `change(mine, v, now)`.
@@ -7664,12 +7687,15 @@ effective(t) on the storer, for the partner's area
 **Guarantees** (each has a unit test, §21.14):
 
 - G1: every held file is kept at least `MinHoldDays` (the effective hold
-  is never shorter), unless the storer's owner approves (§21.5.2).
+  is never shorter), unless the storer's owner approves or removes it
+  (§21.5.2, §23.2).
 - G2: a shortening of either side's setting, recorded at t on the box
   that applies it, takes effect there no earlier than t plus that side's
   old in-force period, or at the next approval there when the old value
   was `until_approved`. Neither box alone, so no single compromised
   box, can shorten what the other box applies faster than that.
+  *(§23.4: except the first value a box learns from the partner, which
+  applies at once, floored by the storer's own setting.)*
 - G3: re-sending the same value never restarts, extends or shortens a
   delay (C1); pushes are idempotent.
 - G4: lengthening applies at once, also to files already held (the purge
@@ -7690,6 +7716,8 @@ control version stays **1**. A storer with S3 adds a `hold` object to its
 endpoints `404 unknown_api`; the owner never calls them then (§21.3.4).
 
 #### 21.3.1 `GET /v1/status` additions
+
+*(§23.5.3: "16 entries ... inside the 64 KiB limit" holds for an older caller; a caller that sends `max_repositories` accepts up to 1025 entries and 4 MiB. §23.2.5 and §23.3.4 add `removals`, `week_window_s` and `week_moved_bytes`)*
 
 Top level (about the caller's area on the answering box; the caller is
 the owner, the answering box the storer):
@@ -8164,6 +8192,8 @@ it waits for the friend.
   owner, which cannot approve.
 - **Refused while frozen** (`409 conflict`, "Bob's data on this box is
   frozen (by you / by Bob); unfreeze it first."), by either flag.
+  *(Superseded by §23.2.2: refused while frozen unless
+  `override_freeze`; the message names the override.)*
 - No control endpoint can approve.
 
 #### 21.5.3 Freeze
@@ -8196,6 +8226,8 @@ While frozen:
 An owner that froze and then vanished leaves its held files on the
 friend, counted in its quota, until the owner unfreezes it (**for the
 owner**); an ended pairing does not lift it (§22.3.5, §22.17 item 1).
+*(Superseded by §23.2.2, §23.2.3: the storer's owner can remove them;
+the freeze still binds every automatic purge.)*
 
 #### 21.5.4 Put back (addition)
 
@@ -8391,7 +8423,10 @@ data: bwf freeze Bob --here." / owner: "Your backup set "Photos" lost 35
 % of its copy on Bob's box within 24 hours. ... freeze it: bwf freeze
 Bob --there." / "Bob's box asks to shorten the delete hold for its data
 here from 30 to 7 days; this takes effect on 2027-01-05." A threshold of
-0 clears active burst alerts.
+0 clears active burst alerts. *(Superseded by §23.3: three more
+settings (`hold_burst_bytes`, `hold_burst_snapshots`,
+`hold_burst_week_percent`), the condition of §23.3.2 and the known gaps
+of §23.3.6; all four burst settings at 0 clear active burst alerts.)*
 
 **Warnings** (`Partner.Warnings`, repository ""):
 
@@ -8558,6 +8593,8 @@ the next scrub loop passes it again and lists the rest. Scrub keeps up to
 shows the first 16.
 
 ### 21.9 State schema v5
+
+*(M7 uses v6 (§22.10.4); **the owner follow-ups use v7** (§23.8))*
 
 **Decision: S3 bumps the schema to v5** (§20.12 left S3 the next free
 number). **M7 (unpair, grace, replace) uses v6.** This supersedes "M7
@@ -9222,6 +9259,8 @@ set). The daemon code is in `internal/daemon/web_acme.go`; `api.go`
 
 ### 21.13 Configuration, constants and test hooks
 
+*(§23.14 adds `Timing.HoldBurstWeekWindow`, `Config.M7Wire`, `Config.ForwarderFirstPort`, `Config.AlertOverrides` and `storage.MaxSetsCeiling`; the set constants follow §23.5)*
+
 - **`daemon.Timing`** (zero = default):
 
   | Field | Default | FastTiming | Meaning |
@@ -9253,6 +9292,8 @@ set). The daemon code is in `internal/daemon/web_acme.go`; `api.go`
   `afterUpload`).
 
 ### 21.14 Tests
+
+*(The "16th set is accepted afterwards" test now uses a lowered limit (§23.15))*
 
 Each unit test below must fail when the rule it names is broken (check by
 applying the mutant once, as in the S2 and M6 reviews).
@@ -9370,7 +9411,11 @@ lines follow from it):
   has passed (the longer of both sides' settings, at least 7 days, or
   until the storing box's owner approves), and nothing is removed while
   either side has frozen it. A partner can never delete a repository's
-  config."
+  config." *(Amended by §23.16.1, owner decision 2026-12-06: before the
+  last sentence, "The one exception is the storing box's own owner, who
+  can always remove a friend's data from their own box, also over a
+  freeze and before a hold or grace period ends, after a warning and a
+  typed confirmation; the friend's box is told.")*
 - §9.1 is replaced by §21.2 and §21.5 (no prune window, no
   `allow-prune`).
 - §8.1 "Append-only by default. Deletes are rejected." becomes "Deletes
@@ -9389,6 +9434,8 @@ lines follow from it):
   after the storing owner's approval; a config delete is refused; a
   write over the quota is rejected, held objects included;
   grace-period deletion (§22.3.5; a frozen area stays until unfrozen)."
+  *(§23.16.1 adds: "the storing owner's removal works over a freeze and
+  reports to the friend; no control call can remove anything".)*
 
 **Legacy names:** `storage.Policy.AppendOnly`, `Repo.SetAppendOnly` and
 `daemon.setAppendOnly` are deleted; `append_only` (control) and
@@ -9409,6 +9456,8 @@ are released (§21.6.1); §19.10 "No deletes are propagated until S3" and
 "deletion hold and freeze" and the §20.8 row: §21.11.
 
 ### 21.16 Departures and additions (for `DECISIONS.md`) and for the owner
+
+*(§23 supersedes item 5 (the first value applies at once, §23.4) and item 10 (the burst additions, §23.3); item 9 stays true for the flag, and the storer's removal goes past the freeze (§23.2))*
 
 1. **Delayed deletion replaces the prune window** (owner-approved;
    plan §9.1, §15.5, with the consequential §8.1, §8.2, §10, §12.2,
@@ -9532,7 +9581,9 @@ has frozen it, "until approved" only by the storer's approval; §22.3.5).
 §15.8 holds: the old key is revoked at the moment a replacement takes
 effect (§22.5.5), or earlier by an explicit block (§22.5.9). Two
 choices need the owner (§22.17): item 1 (letting the storer delete over
-the owner's freeze) **would** change §15.5 and is **not built**; item 2
+the owner's freeze) **would** change §15.5 and is **not built**
+*(superseded by §23: item 1 is decided and built, §23.2; plan §15.5 is
+amended as §23.16.1)*; item 2
 (the recovery identity, §22.4, and the explicit `without_proof` path)
 gives friends new verifier material and **is built as specified**,
 pending the owner's confirmation, with the fallback written in §22.17
@@ -9606,7 +9657,7 @@ sub-states of `active` are recorded beside it: a replace in progress
 |---|---|---|
 | grace period G | `settings.unpair_grace_days` = 30 | 7..365 whole days (`MinGraceDays`, `MaxGraceDays`); read once, when the unpair is recorded, and kept in the record (`unpair.grace_days`); plan §9.2's 30 days, provisional (plan §20.5) |
 | deletion due | — | §22.3.5: on the storer's clock, from when **it** recorded the unpair (never before the pairing was made), after the longer of G and the effective hold in force, never while frozen, not while a replacement or an undo is in progress, and in `until_approved` only by its owner's "delete now" |
-| grace-ending lead | 7 days | `grace_ending_*` alerts start this long before the deletion time (§22.9) |
+| grace-ending lead | 7 days | `grace_ending_*` alerts start this long before the deletion time (§22.9). *(§23.6: the setting `alerts.grace_ending_lead_days`, default 7, 1..365.)* |
 | linger after deletion | 30 days | a record is removed at the latest this long after its own deletion, also when the partner never says that our data there is gone (§22.3.6) |
 | unpair notification retry | 30 s doubling to `Timing.StatusPoll` | plus at once on every connect (§22.3.2) |
 | replace invite lifetime | 24 h | `pairing.InviteTTL`, single use (plan §15.7) |
@@ -9763,12 +9814,15 @@ answer; "delete now" is the way out and drops the undo.)*
   (`unpair.approved_at`); warning `unpair_waiting_approval` ("Bob's data
   here is kept until you delete it: you chose hold until approved").
 - **Frozen:** never deleted while either flag is set (§15.5 as
-  replaced). Warning `unpair_frozen` names who froze it. When the last
+  replaced), *unless the storer's owner deletes now with the override
+  (§23.2.3)*. Warning `unpair_frozen` names who froze it. When the last
   flag is cleared, deletion is due at once if `t >= delete_at`.
 - **"Delete now"** (`POST /v1/partners/{ref}/unpair/delete`, admin and
   password in the web UI, a prompt in the CLI; plan §9.2 "the storing
   user can delete earlier, behind a confirmation"): allowed only while
-  unpaired and not frozen (`409` naming who froze it: "Bob froze his data
+  unpaired and not frozen *(superseded by §23.2.3 and §23.2.4: also over
+  a freeze with `override_freeze`, and on an active pairing, which it
+  ends)* (`409` naming who froze it: "Bob froze his data
   on this box; only Bob can unfreeze it" / "you froze it; unfreeze it
   first"). Its body is §21.5.2's: `{"through": "<as_of>",
   "confirm_burst": bool}`; `through` (required, `400` without it) is the
@@ -9784,7 +9838,8 @@ answer; "delete now" is the way out and drops the undo.)*
   for the pairing, with `replace_waiting` cleared; a pending undo ends
   with the deletion (below). The size answered is the area's usage,
   held files counted once.)*
-- **No override of the partner's freeze** in M7: §22.17 item 1.
+- ~~No override of the partner's freeze in M7: §22.17 item 1.~~
+  *(Deleted by §23.2: the storer's owner can delete over a freeze.)*
 
 **Deletion procedure** (the hold loop checks `due` at every
 `Timing.HoldPurge` pass, after an unfreeze, and at start; crash-safe,
@@ -10414,7 +10469,31 @@ his box with the one at Carol's (per-friend derivation). Swapping keys
 in his own `state.json` gives some box of his access to data he already
 stores. A `POST /v1/unpair` from Bob makes Alice's sets drop him: Alice
 is told (alert `unpaired`, set warning `no_offsite`), and her data on
-his box is his to keep or delete as before.
+his box is his to keep or delete as before. *(§23.13:)* Bob was always
+able to delete or withhold Alice's data; nothing changes except that bwf
+now tells Alice when Bob does it through bwf.
+
+**A compromised or careless storer (Bob's box, or someone with Bob's
+web password).** With the admin password and the friend's name it can
+now remove Alice's data at once, also over Alice's freeze: before, that
+needed shell access to Bob's box. Mitigations: the web UI listens on the
+home network by default (Let's Encrypt exposure is shelved), and every
+removal needs the password again, the typed name, the override box when
+frozen and the burst confirmation while the burst alert is on. Alice's
+box is told at once over the tunnel, or from the next status report,
+and raises a notice by webhook or e-mail, so Alice knows that this
+off-site copy is gone and can make another (her local repository and
+her other friends' copies are untouched). A storer that also suppresses
+the notice (a modified bwf) could always delete without telling. The
+removal record is a courtesy of honest software, not a proof.
+
+**Social engineering.** Someone who convinces Bob that he is Alice and
+asks Bob to "delete my data, my box is broken" can now get Alice's data
+removed over her freeze. Bob's page names the freeze ("Alice froze her
+data on this box on DATE. People do this when they think their own box
+was attacked") and warns that Alice may lose her copy. Alice is told at
+once. The owner accepted this trade-off: no data stranded on a friend's
+box outweighs a freeze that binds the friend (DECISIONS 2026-12-06).
 
 **A compromised owner box (ransomware on Alice's box).** It can unpair;
 Bob's box then keeps her data for max(grace, effective hold) on Bob's
@@ -10427,7 +10506,22 @@ a replace). It cannot change a
 registered identity. If no identity was registered yet (a pairing older
 than M7 with one box not yet updated), it could register one derived
 from a different key and so make the real sheet's proof fail later;
-remedy: unpair and pair again (§22.17 item 2).
+remedy: unpair and pair again (§22.17 item 2). *(§23.13:)* It cannot
+approve or purge: every removal of §23.2 is a local action on the
+storer. `POST /v1/removal` only carries a claim about the caller's own
+storage of the answering box's data, so a compromised box can send
+false notices about the friend's data on its own disk: a false alarm,
+nothing more (§23.2.5 Trust). `max_repositories` lets a caller raise its
+own area's set limit up to the storer's setting, never beyond it.
+
+**First hold value at once (§23.4).** A source box whose first push is
+`days 7` gets 7 applied on the storer at once, instead of after 30 days,
+but only down to the storer's own setting (the effective hold is the
+longer of the two). The window exists only before the first push: a new
+pairing, or a pairing whose partner never pushed (older than S3) and
+updates while compromised. After that, every later change follows C1 to
+C3. `known` is never reset (§23.4), so neither a replacement nor a
+stolen old box gets a second first value.
 
 **A malicious rendezvous.** It sees a replace mailbox like any other
 and can withhold or delay it. It cannot forge or alter a proof (sealed
@@ -10724,6 +10818,8 @@ zero on the new box) and for the merges (P7).
 
 ### 22.9 Alerts, warnings, events
 
+*(§23.6, §23.12: `grace_ending_*` start `alerts.grace_ending_lead_days` (default 7) before the deletion, not a fixed 7 days; the notice `removed_my_data` and the warnings `removed_by_partner`, `removal_not_told`, `removal_unsupported`, `sets_over_limit` and `sets_limit_older_partner` are added)*
+
 **Alert conditions** (edges persisted and delivered as §18.5):
 
 | `condition` | Box | repository | On when | Unknown when |
@@ -10857,6 +10953,8 @@ the daemon's (§22.3.5). Scrub skips read-only areas.
 
 #### 22.10.4 Schema v6
 
+*(M7 uses v6; the owner follow-ups use **v7** (§23.8))*
+
 `state.SchemaVersion = 6`, `migrations[4] = migrateV5toV6`:
 
 - every pairing: `status` stays `"active"`, `unpair`,
@@ -10882,6 +10980,8 @@ generation starts is stopped. The migration test loads it, checks every
 field above and that the `.v5.bak` file equals the input byte for byte.
 
 ### 22.11 Local API
+
+*(§23.9: `POST /v1/partners/{ref}/unpair/delete` also works on an active pairing (end and delete; `204` for a pairing that never connected and stores nothing) and takes `override_freeze`; `POST /v1/partners/{ref}/removal/dismiss` is added)*
 
 New routes (all `POST` bodies JSON, `{}` when empty; the §11 rules for
 errors; secrets only where stated):
@@ -10963,6 +11063,8 @@ secret never appears in any answer.
 
 ### 22.12 CLI
 
+*(§23.10: `bwf unpair FRIEND --delete-now` also on an active pairing, with `--override-freeze` and `--confirm-name`; the friend's name is typed for every removal)*
+
 | Command | Route |
 |---|---|
 | `bwf unpair FRIEND` | unpair; prints what happens and when, asks "End the pairing with Bob? [y/N]" (`--yes` skips) |
@@ -10987,6 +11089,8 @@ confirmation", "blocked since DATE"). Exit codes as before (0, 1, 2 for
 usage).
 
 ### 22.13 Web UI
+
+*(§23.11: the delete-now page also serves an active pairing ("Remove NAME's data from this box"), needs the typed name and, while frozen, the override box)*
 
 Server-rendered as §20 (CSRF on every form; the **admin password** on
 unpair, delete now, replace, confirm, block and the grace setting;
@@ -11132,6 +11236,10 @@ them; the text above works without them):
    let the storer's "delete now" ignore the owner's freeze after the
    pairing ended and an extra waiting time (for example 90 days after
    the unpair), with a §15.5 amendment. The builder implements (a).
+   ***Decided** (DECISIONS 2026-12-06): §23.2 replaces option (a): the
+   storer's owner can always remove the data, also over a freeze, with
+   a warning, a typed confirmation and a notice to the friend; plan
+   §15.5 is amended as §23.16.1.*
 2. **Recovery identity: new verifier material at friends, and the
    without-proof path.** The identity (§22.4) gives each friend a
    public key derived from the household key; nothing in plan §15 or
@@ -11270,3 +11378,1580 @@ single `Remove` of T5, the second one covering it). A
 `canReplace` re-check inside the confirm's write cannot be reached in a
 test (`Validate` forbids a candidate on a deleted or approved pairing),
 so its mutant survives by construction.
+
+---
+
+## 23. Owner follow-ups after M7
+
+Owner decisions that bind this section: `DECISIONS.md` "Owner decisions
+after M7 (2026-12-06)", including the answers (c) and (d) given that day.
+It covers exactly five items:
+
+1. a storing box's owner can **always** remove a friend's data from their
+   own box, with a warning and a typed confirmation, and the friend is
+   told (§23.2);
+2. the burst alert gains a fixed-amount trigger and a 7-day window
+   (§23.3);
+3. the **first** hold value learned from a friend applies at once
+   (§23.4);
+4. the storing friend sets how many backup sets it accepts per friend,
+   default 64 (§23.5);
+5. the forwarder base port and the remaining fixed alert threshold
+   become configurable, also through `bwfd` flags (§23.6).
+
+**What changes in plan §15: only §15.5, as the owner decided** (amended
+text in §23.16.1). The storing box's owner can now remove data over a
+freeze and before a hold or grace period ends. **The protection against a
+compromised *source* box is unchanged.** The source box still cannot
+shorten, approve or bypass a hold. The one narrow exception, decided as
+item 3, is its *first* hold value, which applies at once and only down to
+the storer's own setting (§23.4, §23.17). No control call can remove anything on
+the box that answers it. Every removal in §23.2 is a local action by the
+storing box's own owner, through the local API (CLI or web UI). No other
+item of §15 changes. §15.4 (isolation) and §15.6 (quota) hold as before.
+
+**Owner of the work:** the builder (`internal/state` (schema v7),
+`internal/storage`, `internal/control`, `internal/daemon`,
+`internal/localapi`, `internal/alert`, `internal/web`, `cmd/bwf`,
+`cmd/bwfd`). End-to-end tests: `test/e2e/followups_*` (another engineer),
+plus the updates of existing tests listed in §23.15.
+
+**Out of scope:** the bwf app and roaming laptops (next milestone),
+packaging (M8), household key rotation, Let's Encrypt exposure (shelved),
+any change to the rendezvous server or its API, and a per-friend override
+of the set limit (§23.17).
+
+**Dependencies.** No new Go module and no new standard-library package.
+
+**Import rules (§0.2):** unchanged. `internal/control` and
+`internal/storage` still import no bwf package. Constants that must agree
+across packages are copied, with a test that compares them (as
+`state.MaxSetsPerPartner` was).
+
+**Compatibility.** Every wire change is additive (§23.7). The pairing
+protocol, the control API and the rendezvous API all stay at version 1.
+No existing JSON field changes meaning. **No new enum value appears in a
+field an M7 box validates.** An M7 client refuses an unknown
+`unpair.by`, `unpair.reason` or blob `retired` value, a status listing
+more than 16 repositories, and a status body over 64 KiB
+(`control.checkRepositories`, `maxStatusBody`), and §23 never sends it
+any of these. Behaviour against an M7 partner is defined per item:
+§23.2.7, §23.3.5, §23.4, §23.5.6 and §23.6.
+
+### 23.1 Names
+
+| Name | Meaning |
+|---|---|
+| **removal** | An action by the storing box's owner that removes a friend's data from this box before bwf's own rules would: (a) **held purge**, (b) **delete now** of an ended pairing, (c) **end and delete** of an active pairing (§23.2) |
+| **override** | Explicit consent, given with a removal, to go ahead although the area is frozen (by either flag). Sent as `override_freeze: true`. Without it a frozen area answers `409` as before |
+| **removal record** | What the storer keeps about one removal so that it can tell the friend: `pairings[].removals[]` (§23.2.5) |
+| **removal notice** | The storer's message to the friend's box about a removal: `POST /v1/removal`, also repeated in the status report (§23.2.5) |
+| **partner removal** | The friend side's record of the newest removal notice it got: `pairings[].partner_removal` (§23.2.5) |
+| **notice** (alert) | A one-off alert notification. Unlike an alert condition it has no on/off state and is sent exactly once: `event: "notice"` (§23.12) |
+| **set limit** | How many backup set repositories a storing box accepts for one friend: the setting `max_sets_per_friend`, default 64 (§23.5) |
+| **effective set limit** (L) | What a storer applies to one friend's area: the smaller of the set limit and what that friend's software can see in a status answer (§23.5.2) |
+| **week window** | The second burst window, 7 days (`Timing.HoldBurstWeekWindow`, §23.3) |
+
+### 23.2 The storing box's owner removes a friend's data (item 1)
+
+The owner's rule (DECISIONS 2026-12-06): *A storing box's owner can
+always remove a friend's data from their own box, with a warning, and the
+friend is alerted. This overrides freezes and holds on the storing side.
+Data must never be stranded on someone else's box in a way that needs
+manual work outside bwf.* The storer could always delete files on its own
+disk, so this gives the storer's owner no capability beyond what disk
+access already gives. It makes that capability visible, confirmed and
+reported to the friend, and it turns a freeze from "the storer cannot"
+into "the storer is warned and the friend is told".
+
+#### 23.2.1 The three removals
+
+| | What goes | Pairing | Overrides | Route (local API) |
+|---|---|---|---|---|
+| (a) **held purge** | the friend's held files, those held at or before `through` | active or unpaired | the hold period, "until approved", either freeze flag (with `override_freeze`) | `POST /v1/partners/{ref}/hold/approve` (§21.5.2) gains `override_freeze` |
+| (b) **delete now** | the whole area (served files, `sets/`, `.bwf-hold/`) | unpaired, not deleted | the grace period, the hold, "until approved", a pending replace or undo (as in M7), and either freeze flag (with `override_freeze`) | `POST /v1/partners/{ref}/unpair/delete` (§22.3.5) gains `override_freeze` |
+| (c) **end and delete** | the whole area, and the pairing ends | active | as (b), with no grace at all | the same route on an **active** pairing: it unpairs (§22.3.1) and deletes in one request |
+
+Every removal:
+
+- is started only through the local API by the storer's owner. **No
+  control endpoint can start one** (§21.3.4 "Trust" and §22.7.4 "Trust"
+  are unchanged);
+- needs the burst confirmation while `hold_burst_their_data` is on for
+  the pairing (`confirm_burst: true`, otherwise `409`, as §21.5.2), the
+  admin password in the web UI, and the typed confirmation of §23.2.8 in
+  the CLI and the web UI wherever this table says so;
+- writes a removal record and tells the friend (§23.2.5);
+- is an event (`hold` for (a), `unpair` for (b) and (c)) on both boxes.
+
+**Approval without a freeze** (§21.5.2, also "delete held files now" in
+days mode) needs no override, but it is a removal like the others: it
+writes a removal record, tells the friend (§23.2.5 explains why every
+removal is reported), and now needs the typed name in the CLI and the
+web UI. This replaces M7's `[y/N]` prompt and `--yes` for `bwf hold
+FRIEND approve` (scripts use `--confirm-name`).
+
+#### 23.2.2 (a) Held purge, also over a freeze
+
+`POST /v1/partners/{ref}/hold/approve`. The body is `HoldApprove`
+(§21.10.1) plus `"override_freeze": bool` (default false).
+
+1. `through` is required, as before (`400` without it). It is clamped to
+   now: `approved_through = max(approved_through, min(through, now))`.
+2. If the area is frozen (`frozen_here_at` or `frozen_by_partner_at`)
+   and `override_freeze` is false, the answer is `409 conflict`, as
+   today. The message now names the way out: "Bob froze his data on this
+   box (since DATE). You can still delete the held files: bwf hold Bob
+   approve --override-freeze. Bob's box will be told." or "You froze it
+   (since DATE); unfreeze it, or delete anyway with --override-freeze."
+3. While the burst alert is on, `confirm_burst` is required (`409`), as
+   today, with or without the override.
+4. In one `store.Update`, the approval writes what it writes today: it
+   sets `approved_through` and completes the pending changes that wait
+   for an approval and were recorded at or before it (§21.2). **An
+   override approval is an approval in every respect.** The freeze flags
+   are **not** cleared. They keep stopping every automatic purge, every
+   later release and the owner's own deletes, so that files deleted later
+   stay held.
+5. The purge:
+   - **Not frozen:** as today, `SetHoldRule` and then `Repo.Purge(now)`.
+     The rule releases every file held at or before `approved_through`.
+   - **Frozen, with the override:** the new
+     `Repo.PurgeHeld(ctx, through)` (§23.2.6). It removes every held file
+     whose held-since time is at or before `through`. The rule is not
+     consulted: frozen, "until approved", the hold period and the clock
+     floor of §21.4.4 do not apply. `.pending` files are left alone, for
+     crash recovery to finish.
+6. When step 5 removed at least one file, a second `store.Update`
+   appends the removal record (§23.2.5) with the real counts. A crash
+   between the purge and this write loses the record, so the friend is
+   not told (a known gap, §23.17).
+7. The answer is `HoldActionResult` with the real counts, as today, plus
+   `overrode` (§23.2.5) and a message such as "Deleted 12 held files
+   (48 MB) of Bob's data on this box now, although Bob had frozen it.
+   Bob's box is being told."
+
+**The storage purge rule does not change** (§21.5.1: nothing is purged
+while frozen). The override never goes through the rule: it is a
+separate, explicit storage call, so `TestApprovalWhileFrozen` and every
+other §21 guarantee about the rule keep holding for automatic purges.
+
+**Slot release (§21.6.1) is unchanged:** no set is released while the
+area is frozen, also after a held purge. A set whose last held files went
+keeps its slot, its `config` and its empty directories until the freeze
+ends. The release check then runs as usual. They cost one 4 KiB unit and
+one slot.
+
+#### 23.2.3 (b) Delete now of an ended pairing, also over a freeze
+
+`POST /v1/partners/{ref}/unpair/delete`. The body is
+`DeleteNowRequest{through, confirm_burst}` (§22.11) plus
+`"override_freeze": bool`.
+
+- **Unpaired, not deleted:** as §22.3.5, except for the freeze. While
+  frozen and without the override, the answer is `409`, and the message
+  names `--override-freeze` as in §23.2.2 step 2. With the override,
+  the approving write sets `unpair.approved_at = now` **and
+  `unpair.override_freeze = true`** (persisted, §23.8). `through` is
+  checked as in M7 (`409` "changed since you looked" when it is before
+  `unpair.at`), and so is `confirm_burst`.
+- **Already deleted:** `409`, as today.
+
+**The grace rule (§22.3.5) becomes:**
+
+```
+due(t) = ( unpair.approved_at is set and (unpair.override_freeze or not frozen) )
+         or ( not frozen and eff(t) is days E and t >= a + max(G, E) * HoldDay and not deferred )
+```
+
+`delete_at(t)` does not change. It is still null while frozen, in
+`until_approved` and after the deletion, because it describes the
+automatic deletion only. The approving write already drops a waiting
+candidate and a pending replace invite and ends a pending undo (§22.3.5
+review round). That is unchanged.
+
+**Builder note (a trap in the M7 code):** `daemon.grace()` returns early
+when the area is frozen, before it looks at `ApprovedAt`. With the
+override, the frozen check must come after the approval check, so that
+`deleteArea`'s re-check under the write (§22.3.5 step 1) and the
+start-up reconciliation (step 4) see `due`. A freeze that arrives
+between the approving write and the deletion's write does **not** stop
+an override deletion. Without the override it still does (`errNotDue`,
+answered `409` "frozen meanwhile; look again", as today).
+
+**Crash safety:** `override_freeze` is persisted in the approving write.
+A crash between that write and the deletion's write therefore ends with
+the area deleted at the next start or hold pass (§22.3.5 step 4), never
+with an approved area that a freeze keeps for ever.
+
+**The removal record** for (b) and (c) is appended in the deletion's own
+write (§22.3.5 step 1) whenever `unpair.approved_at` is set, with the
+size and file count read before that write (as `deleteArea` already
+reads the size) and `overrode` computed from the flags at that moment.
+So a deletion that a crash delays still gets its record. The automatic
+grace-end deletion (`approved_at` zero) writes none.
+
+#### 23.2.4 (c) End and delete an active pairing
+
+The same route on an **active** pairing. Until now it answered `409`
+("the pairing with Bob is active; end it first"). Emptying an active
+area would only make the friend upload everything again, so the one
+removal that makes sense for an active pairing is to end it and delete at
+once, with no grace period.
+
+Body: as (b). `through` is required (for the shape of the request), but
+it is **not** checked against held files. The removal takes the whole
+area whatever it holds, so there is no subset for the binding to protect.
+The burst rule applies (`confirm_burst`), and so does the override when
+frozen.
+
+In **one** `store.Update`:
+
+1. Everything §22.3.1 writes for a local unpair (steps 1 to 5: `status
+   = unpaired`, `by = me`, the sets drop the friend, set purges dropped,
+   replace invite and candidate dropped, alerts cleared, `unpaired`
+   started), with the same clock floor.
+2. The approving write of (b): `approved_at = now`, `override_freeze`
+   when the request carried it, and the drops of §22.3.5.
+
+Then, as for (b): `deleteArea` (its re-check under the write sees `due`
+by the rule above; its write appends the removal record with `kind:
+"area"`, `pairing_ended: true`), the answer `{"deleted_bytes",
+"partner"}`, events.
+Then the normal unpair aftermath: `POST /v1/unpair` to the partner
+(§22.3.2) and the removal notice (§23.2.5). The two are independent and
+either may arrive first.
+
+- **A pairing that never connected and stores nothing** is removed at
+  once without grace, as §22.3.8. The route then answers `204`, writes
+  no removal record and sends no notice (nothing was stored).
+- **Undo is impossible** afterwards: `approved_at` is set (§22.3.7).
+- **It ends the pairing both ways.** The storer's own sets stop going to
+  that friend (set warning `no_offsite` where it applies). The storer's
+  data on the friend's box stays there under the friend's grace period
+  and hold, on the friend's clock: the friend decides about it, as after
+  any unpair. The warning page and the CLI prompt say so (§23.2.8).
+- A **blocked** pairing (§22.5.9) can be ended and deleted like any
+  other active pairing.
+
+#### 23.2.5 Telling the friend
+
+**Every removal is reported**: (a) with or without an override, (b), and
+(c). Automatic purges at the end of a hold, and the grace-end deletion,
+are not reported: they are what the friend's own settings asked for, and
+M7 already reports the deletion (`unpair.deleted`). Even an approval in
+`until_approved` mode is reported. The friend chose to have the storer
+approve, but an approval releases files that the friend's own box
+deleted, and if that box was compromised, the friend must learn that
+those files are gone.
+
+**Removal record (storer, persisted, schema v7).** The storer appends
+one record per removal to `pairings[].removals` (at most
+`MaxRemovalRecords`, 8, newest last; the oldest is dropped when a ninth
+arrives, with a Warn log if it had not been delivered):
+
+```json
+{"id": 3, "at": "2027-01-10T09:00:00Z", "kind": "held", "files": 12, "bytes": 48000000,
+ "overrode": ["owner_freeze", "hold"], "pairing_ended": false,
+ "notified_at": null, "notify": ""}
+```
+
+- `id`: `pairings[].removal_seq + 1`, and `removal_seq` is updated in
+  the same write. Ids are strictly increasing per pairing and never
+  reused, also after a record is dropped.
+- `kind`: `"held"` for (a), `"area"` for (b) and (c).
+- `files`, `bytes`: what was removed (for an area, its `UsedBytes`,
+  held files counted once, §22.18 R9; `files` is the area's file count).
+- `overrode`: the protections the removal went past, in this order, each
+  at most once: `"owner_freeze"` (`frozen_by_partner_at` was set),
+  `"storer_freeze"` (`frozen_here_at` was set), `"hold"` (some removed
+  files were not yet due under the effective hold; for (a) in days mode
+  this is always the case; in `until_approved` mode it is absent),
+  `"grace"` (an area deleted before its `delete_at`, which is every (b)
+  and (c)).
+- `pairing_ended`: the pairing was unpaired when the record was written
+  (true for every (b) and (c)).
+- `notified_at`, `notify` (`""` | `"unsupported"`): the delivery state.
+- A record is dropped 30 `HoldDay`s after its `at`, or with the pairing.
+  The automatic removal of an ended pairing's record because the partner
+  said its data is gone (§22.3.6, first rule) waits while a removal
+  record is still undelivered (`notified_at` zero, `notify` `""`), at
+  most until the 30-day linger. `bwf unpair FRIEND --forget` and the web
+  "Forget" then say "Bob has not been told yet that you removed his
+  data" and go ahead when confirmed.
+
+**Push: `POST /v1/removal` (storer → friend, control API version 1,
+new).** While a record has `notified_at` zero and `notify` `""`, and the
+partner is connected, the storer's manager sends each such record, oldest
+first, **stopping at the first failure**, so that a higher id never
+arrives before a lower one (which the friend would then ignore). It
+sends at once after the write, on every connect, and after a
+failure every `Timing.UnpairRetry` (30 s), doubling up to
+`Timing.StatusPoll`. The body is the record without `notified_at` and
+`notify` (at most 4 KiB). Answers:
+
+- `200 {"id": n}`: `notified_at = now`.
+- `404 unknown_api`, `405`, `501` (an M7 or older box): `notify =
+  "unsupported"`. That record is not sent again. Later records are tried
+  once each, so a friend that updates is told about later removals.
+- anything else (`429 too_many` included), or no answer: retried.
+
+The call is made while the pairing is active **and while it is
+unpaired**, until the record is removed. The friend's control server
+serves `/v1/removal` for unpaired pairings too.
+
+**Fallback: the status report.** The storer's `GET /v1/status` answer to
+that friend carries the current records, newest last:
+`"removals": [ {id, at, kind, files, bytes, overrode, pairing_ended}, ... ]`
+(at most 8; omitted when there are none). A friend whose push failed
+learns about the removal from its next report. The report keeps carrying
+a record after delivery, until the record is dropped, and the friend
+ignores ids it has already seen. After a (b) or (c) deletion the status
+answer is the M7 one (`repositories: []`, `unpair.deleted: true`) plus
+`removals`.
+
+**On the friend (the data owner).** One handler serves both the push and
+the report, `receiveRemoval(pairingID, notice)`:
+
+1. Validate. `id` must be from 1 to 2^53−1. `kind` must be `held` or
+   `area`; an entry with another kind is ignored (a later version may add
+   kinds). `files` and `bytes` must be ≥ 0. `overrode` entries that are
+   not one of the four known values are dropped (never a refusal of the
+   whole report). The push answers `400 bad_request` for a malformed
+   body. The status client refuses a report with more than 8 entries
+   (`ResponseError`, like the other bounds of §18.1).
+2. If `partner_removal` exists with `id ≥ notice.id`: nothing changes.
+   The push answers `200 {"id"}` (idempotent).
+3. Otherwise, in one `store.Update`: `partner_removal = {id, at (the
+   storer's, for display only), learned_at: now (this box's clock),
+   kind, files, bytes, overrode, pairing_ended, dismissed_at: null}`.
+   The same write queues **one notice** (`removed_my_data`, §23.12) for
+   every configured destination in `alert_outbox`, and records the event
+   (`hold` for kind `held`, `unpair` for `area`). **No other state
+   changes.** The notice never unpairs, never marks data deleted, never
+   starts or stops a mirror, and never enters a hold, grace or deletion
+   rule. Those follow the M7 paths only (`POST /v1/unpair`, the report's
+   `unpair`, a retired blob). (G5: no time sent by the partner enters
+   any rule; `at` is only shown.)
+4. The message is worded **by this box** from the fields. The storer
+   sends no free text. Examples: "Bob removed 12 files (48 MB) of your
+   data that Bob's box was holding after your box deleted them, although
+   you had frozen it and before the hold ended. They cannot be put back."
+   and "Bob removed all of your data from Bob's box (12.3 GB) and ended
+   the pairing on DATE: your backup sets no longer have a copy there."
+   Bob's name is this box's alias or display name for the pairing.
+5. The friend's page shows the warning `removed_by_partner` (§23.12)
+   until the user dismisses it (`POST
+   /v1/partners/{ref}/removal/dismiss`, which sets `dismissed_at`), or 30
+   `HoldDay`s after `learned_at`, or until the pairing is removed.
+
+**Rate bound.** The friend accepts at most `MaxRemovalNoticesPerDay`
+(4) new ids per pairing per `HoldDay` (counted in memory from the
+`learned_at` of the ids accepted, so a restart can only let a few more
+through). Beyond it a push answers `429 too_many` and changes nothing;
+the sender retries it as any failure. A report's excess entries are
+ignored, and the next report still carries them. So a partner can cause
+at most 4 state writes and 4 notifications a day, and an honest storer's
+notices (one per human action) are delayed, never lost while the record
+lives.
+
+A later notice with a higher id replaces `partner_removal` and sends its
+own notice, so two removals are always two notifications. Only the
+newest removal is kept on the friend. Earlier ones are in the event log
+and in the notifications already sent.
+
+**Trust.** The caller of `POST /v1/removal` is identified by its tunnel
+address, as for every control call. It can only make claims about its
+own storage of the answering box's data, and nothing it claims changes
+any rule. A lying partner can cause a false notice and nothing more. A
+partner that sends many notices sends at most one notification per id,
+and the ids only grow, so each new notification needs a new id; the
+rate bound above caps them at 4 a day per pairing. A storer
+rolled back to older state may reuse lower ids; the friend ignores them
+(a known gap, §23.17).
+
+#### 23.2.6 Storage API
+
+```go
+package storage
+
+// PurgeHeld removes, under holdMu and in batches, every held file of the
+// area (every repository, .pending files excepted) whose held-since time
+// is at or before through, whatever the HoldRule says (frozen, until
+// approved, the hold period, the clock floor). It is the storer owner's
+// explicit removal (contracts §23.2.2); the rule-based Purge is
+// unchanged. The ledger subtracts each file whose remove succeeded; empty
+// type and fan-out directories go as in Purge; the slot release check
+// then runs with its own rules (no release while frozen).
+func (r *Repo) PurgeHeld(ctx context.Context, through time.Time) (PurgeResult, error)
+```
+
+`PurgeResult` is the existing type (`Purged`, `PurgedBytes`, `Released`;
+`NextPurgeAt` zero). The area deletions (b) and (c) use the existing
+daemon procedure (§22.3.5 steps 2 to 4). Storage gains nothing for them.
+
+#### 23.2.7 Against an M7 partner
+
+The removal itself is local, so all three work with an M7 friend. Only
+the reporting differs.
+
+| Removal | What an M7 friend learns |
+|---|---|
+| (a) held purge | nothing explicit. Its `POST /v1/removal` answers `404`, so `notify = "unsupported"`, and it ignores `removals` in the report. Its view of the hold shows fewer held files. The storer's page says "Bob's bwf cannot be told (older version); tell Bob yourself" |
+| (b) delete now | as in M7: the report's `unpair.deleted: true` (shown as "your data on Bob's box was deleted") |
+| (c) end and delete | as in M7 for an unpair followed by a deletion: `POST /v1/unpair` (its `unpaired` alert) and then `unpair.deleted: true` |
+
+An M7 storer cannot override anything. A friend running this version
+against an M7 storer sees M7 behaviour.
+
+#### 23.2.8 Warnings and typed confirmation
+
+**Typed confirmation** is the friend's name as this box shows it (the
+alias, or else the display name), compared after trimming spaces at both
+ends and ignoring case. It is required:
+
+| Removal | Web UI | CLI |
+|---|---|---|
+| (a) without a freeze | admin password and typed name | typed name |
+| (a) over a freeze | password, typed name and the ticked override box | typed name and `--override-freeze` |
+| (b) | password and typed name (as M7), plus the override box when frozen | typed name; `--override-freeze` when frozen |
+| (c) | password, typed name, and the override box when frozen | typed name; `--override-freeze` when frozen |
+
+In the CLI the typed name is read from stdin after the prompt "Type
+FRIEND's name to confirm:" (on stderr), or given with `--confirm-name
+NAME`. `--yes` never replaces it; it remains accepted and skips nothing
+else. A wrong name exits 1 ("not confirmed").
+
+The local API takes no name. The typed name is a UI safeguard. The API's
+own guards are `through`, `confirm_burst` and `override_freeze`.
+
+**Warning texts** (web page and CLI prompt; they name the real values):
+
+- Always, (a): "This deletes N held files (SIZE) of Bob's data on this
+  box now. Bob's box deleted them earlier, perhaps deliberately, perhaps
+  not. Once deleted they cannot be put back. Bob's box will be told."
+- (b) and (c): "This deletes all of Bob's data on this box now (SIZE).
+  Bob loses this off-site copy of his backups. If his own box fails
+  before he makes another copy, his data may be lost. Bob's box will be
+  told."
+- (c) adds: "This also ends the pairing. Your backup sets stop going to
+  Bob (list; sets left with no friend are named). Your data on Bob's box
+  is kept or deleted by Bob's box under its own grace period. This
+  cannot be undone."
+- Over Bob's freeze: "Bob froze his data on this box on DATE. People do
+  this when they think their own box was attacked. Make sure Bob agrees,
+  or that Bob is gone for good."
+- Over your own freeze: "You froze Bob's data on this box on DATE."
+- While the burst alert is on: the M7 burst text with its checkbox
+  (unchanged).
+
+#### 23.2.9 Never stranded: every case
+
+| Situation on the storer | The way out in bwf |
+|---|---|
+| active, frozen by the friend, friend gone | (a) for held files; (c) for everything |
+| active, friend gone, not frozen | held files purge by the rule; (a) at once; (c) for everything |
+| active, `until_approved` | approval (M7), or (a); (c) |
+| ended, frozen by either side | (b) with the override |
+| ended, `until_approved` | (b) (M7) |
+| ended, replace candidate or invite, or an undo pending | (b): the approving write drops them (M7) |
+| orphan sets of an active friend (definitions deleted, never purged) | (c) only. A per-set removal is an owner question (§23.17) |
+| sets above a lowered set limit | kept and served (§23.5.3); (c) |
+| set directories above `MaxSetsCeiling` (only a hand edit makes them) | not served; removed with the area by (b) or (c) |
+| a crash during a deletion (`.deleting-*`, an approved area) | start-up reconciliation (§22.3.5 step 4), now including `override_freeze` |
+| a pairing that never connected, area empty | removed at once (§22.3.8) |
+
+Data on the **owner's** own box (`<data>/sets/<id>/repo`, `repo.fetch-*`)
+is the owner's data on its own disk, not data on someone else's box, so
+this rule does not cover it. It is unchanged.
+
+### 23.3 Burst alert: a fixed amount and a 7-day window (item 2)
+
+#### 23.3.1 Settings (all per box, 0 turns each off)
+
+| Setting (`settings.alerts.*`) | Default | Range | Window | Applies to |
+|---|---|---|---|---|
+| `hold_burst_percent` (exists) | 20 | 0..100 | 24 h | each repository and the area |
+| `hold_burst_bytes` (new) | 10 GiB (10 737 418 240) | 0, or 1 MiB..2^53−1 | 24 h | each repository and the area |
+| `hold_burst_snapshots` (new) | 100 | 0..1 000 000 | 24 h | each repository only |
+| `hold_burst_week_percent` (new) | 20 | 0..100 | 7 days | each repository and the area, **bytes only** |
+
+The floors are unchanged (`holdBurstMinBytes` 16 MiB,
+`holdBurstMinSnapshots` 3) and apply to both percentage rules.
+
+#### 23.3.2 Condition
+
+For a repository r, or for the area (sums over its repositories), with
+this box's settings p (percent), B (bytes), S (snapshots) and w (week
+percent):
+
+```
+24 h window (Timing.HoldBurstWindow):       mb, ms, mk = bytes, snapshot files, key files moved
+                                            sb, ss     = served bytes, served snapshot files now
+  pct24   = p > 0 and ( (mb >= 16 MiB and mb*100 > p*(sb+mb)) or (ms >= 3 and ms*100 > p*(ss+ms)) )
+  bytes24 = B > 0 and mb >= B
+  snaps24 = S > 0 and ms >= S                                     (repositories only, never the area)
+  keys24  = (p > 0 or B > 0 or S > 0 or w > 0) and mk >= 1
+7-day window (Timing.HoldBurstWeekWindow):  wb = bytes moved
+  pct7    = w > 0 and wb >= 16 MiB and wb*100 > w*(sb+wb)
+
+on = pct24 or bytes24 or snaps24 or keys24 or pct7
+```
+
+- **Same conditions, same edges.** `hold_burst_their_data` (storer, its
+  own counts) and `hold_burst_my_data` (owner, the report's counts with
+  **the owner's own** settings) stay the only two conditions, keyed by
+  (condition, repository) as before. A burst found by any criterion
+  turns the same alert on, and it clears only when no criterion holds. So
+  each alert is started once and cleared once (§18.5), and everything
+  that reads them is unchanged: `burst_here`, the approval's and the
+  removals' `confirm_burst`, `burstActive`, the unpair rule that keeps
+  them (§22.3.1 step 5).
+- **The key-file rule** stays on while **any** burst setting is above 0.
+  All four at 0 turns every burst alert off, as `hold_burst_percent` 0
+  did. (Before, the key rule followed only `p`. A user who turns the
+  percentage off because of false alarms keeps key detection.)
+- **Messages** name the first criterion that holds, in the order keys,
+  pct24, bytes24, snaps24, pct7: the M7 texts for keys and pct24; "Bob's
+  box deleted 12.4 GB of backup set 0d3c5e7a on this box within 24 hours
+  (the alert amount is 10 GiB)."; "... 140 snapshot files of backup set
+  0d3c5e7a within 24 hours (the alert count is 100)."; "... 23 % of its
+  data on this box within 7 days (6.1 GB)." Each continues with the M7
+  sentence about how long the files are held and how to freeze. The
+  owner's texts follow §21.7 the same way.
+
+#### 23.3.3 Why the 7-day window counts bytes only (decision; for the owner)
+
+With bwf's default retention (`keep-daily 7, weekly 4, monthly 12,
+yearly 3`) and a daily backup, about 6 or 7 snapshot files are forgotten
+every week while about 22 to 25 are kept. That is 6/29 to 7/31, so 21 %
+to 24 % of the snapshot files leave within any 7 days in normal use,
+above the 20 % default (and above the floor of 3). A snapshot criterion
+on the week window would therefore be on **all the time** on a default
+box. The week window counts **bytes** only: a weekly prune removes only
+data that no kept snapshot references, normally a small share. Snapshot
+deletion is still covered within 24 hours (pct24, snaps24) and by the
+key rule. If the owner wants a week snapshot criterion, it needs its own
+percentage (50 % or more) and is an additive change (§23.17).
+
+The 24-hour `hold_burst_snapshots` default of 100 stays above what bwf's
+own retention forgets in a day. An hourly schedule with `keep-daily`
+forgets about 23 snapshots per set per day. It counts **per repository
+only**: an area with five hourly sets forgets over 100 a day in normal
+use. A bring-your-own repository with its own frequent schedule can
+exceed 100 a day; the user then raises or turns off the setting
+(§23.17).
+
+#### 23.3.4 Storer counts and the report
+
+- The storer keeps a second set of window counters per repository for
+  `Timing.HoldBurstWeekWindow` (7 days): bytes only, 24 buckets of
+  window/24 (7 h in production). They are rebuilt at `Add` from the held
+  files' times, like the 24-hour window (§21.7). Files purged or put
+  back within the window drop out (a smaller count, never a false
+  alert). `storage.HoldRule` gains `WeekWindow time.Duration`.
+  `storage.RepoStatus` and `AreaStatus` gain `WeekMovedBytes int64`.
+- `GET /v1/status`: `hold` gains `"week_window_s": 604800,
+  "week_moved_bytes": n`, and each `repositories[]` entry gains
+  `"week_moved_bytes": n`. **A `week_window_s` above 0 is the
+  capability.**
+- The absolute triggers (bytes24, snaps24) need only fields that M5b
+  slice 3 already reports (`moved_bytes`, `moved_snapshots`).
+
+#### 23.3.5 Against an M7 partner
+
+- **M7 storer, new owner:** the report has no `week_window_s`, so the
+  owner does not evaluate pct7 for that partner. The other criteria use
+  the M7 fields. Nothing is "unknown" that M7 knew, and no alert clears
+  because of the missing field.
+- **New storer, M7 owner:** the M7 owner ignores the new fields and
+  evaluates its own 24-hour percentage as before.
+
+#### 23.3.6 Known gaps after this change (replaces §21.7's paragraph)
+
+The fixed amount closes most of the dilution gap. Junk objects can
+inflate the base of a percentage, but not lower a fixed amount: deleting
+more than 10 GiB, or more than 100 snapshot files of one repository,
+within a day alerts whatever the base. The week window closes most of
+the pacing gap: deleting a little every day adds up within 7 days. What
+is left: deleting less than the fixed amounts per day **and** less than
+the week percentage of an inflated base per week; deleting snapshot files
+slowly (fewer than 3 a day, or below the 24-hour percentage, and below
+100 a day). The hold itself still holds in every case.
+
+### 23.4 The first hold value learned applies at once (item 3)
+
+**Rule.** For the `theirs` record only (the partner's setting as learned
+on this box, §21.2):
+
+```
+learn(theirs, v, t):            # replaces change(theirs, v, t) for POST /v1/hold
+  if not theirs.known:          # the first value this box ever learned from the partner
+      theirs.value, theirs.since, theirs.pending, theirs.known = v, t, null, true
+  else:
+      change(theirs, v, t)      # C1..C3 as before
+```
+
+- The first value applies at once, whether it is shorter, longer, equal
+  or `until_approved`. The effective hold is still `longer(mine,
+  theirs)`, so the storer's own setting stays the floor.
+- **Migrated pairings: no change.** A record with `known: true` (learned
+  under S3 or M7), including one with a pending shortening from its
+  first push, keeps that pending change and its date. A record with
+  `known: false` (the partner never pushed: a partner older than S3, or
+  a pairing that has not connected since S3) gets the new rule at its
+  first push.
+- **`known` is never reset.** A confirmed replace keeps `hold` whole
+  (§22.5.5), and an unpair, an undo, a resume, a block or a migration do
+  not touch it. So a replacement box, or a box that comes back, can never
+  get a second "first" value that applies at once. A new pairing (after
+  removal) starts with `known: false`, as any new pairing does.
+- **Alice's replacement box** (§22.5.6) has a new pairing record whose
+  `theirs` is unknown, so the friend's first push applies there at once.
+  That record is about the friend's data on the new box, which starts
+  empty.
+- The event says "Bob's box asks to hold deletes for 7 days; this applies
+  here now (the first value it sent)." No `hold_shortening` alert starts
+  for a first value.
+- Go: `(*state.HoldRecord).Learn(v HoldValue, t, approvedAt time.Time,
+  day time.Duration) bool` (true when something changed); the daemon's
+  `POST /v1/hold` handler calls it instead of `Change`. `Change` itself
+  is unchanged and still used for `mine`.
+- No wire change. Against an M7 partner: the rule is purely local. An M7
+  storer applies its own (delayed) rule to our first value. A new storer
+  applies this rule to an M7 owner's first push.
+
+**G2 (§21.2) gains one exception:** "... no single compromised box can
+shorten what the other box applies faster than that, **except** that the
+first value a box learns from its partner replaces the assumed default
+(30 days) at once (§23.4). The applying box's own setting still bounds
+the effective hold from below."
+
+**Not solved by this rule (for the owner, §23.17):** a new pairing where
+**both** users pick 7 days still applies 30 days for 30 days. Each box's
+own `mine` starts at 30 when the pairing is stored, and the user's change
+to 7 is a shortening of `mine`, delayed by C3 on the box that applies it.
+The effective hold is the longer of the two, so it stays 30 until that
+delay ends.
+
+### 23.5 Set limit per friend (item 4)
+
+#### 23.5.1 Values
+
+| Name | Value | Meaning |
+|---|---|---|
+| `settings.max_sets_per_friend` | default 64, range 1..1024 | the most set repositories this box accepts **per friend** (the `default` repository is extra) |
+| `storage.MaxSetsCeiling` (copied as `state.MaxSetsPerFriendCeiling`, `control.MaxRepositoriesCeiling` = 1 + it) | 1024 | hard bound: no area serves more set repositories, and no status answer lists more than 1025 entries |
+| `storage.LegacyMaxSets` (copied as `state.LegacySetsPerFriend`) | 15 | what an M5b..M7 box accepts and can see |
+| `control.LegacyMaxRepositories` | 16 | what an M5..M7 status client accepts |
+| `state.MaxSets` | 64 (unchanged) | the most sets one box defines |
+
+`state.MaxSetsPerPartner` and `storage.MaxSetsPerPartner` (15) are
+deleted. Their uses move to the names above.
+
+#### 23.5.2 The storer: capability and effective limit
+
+The storer must never let an area grow past what its owner's software
+can see in a status answer: an M7 client refuses the **whole** answer
+above 16 entries or 64 KiB. So the caller says what it can see.
+
+- **Request:** a new client always calls `GET /v1/status?max_repositories=1025`.
+  An M5..M7 server ignores the query (it routes on the path only), so
+  this is additive.
+- **Storer:** per pairing, in memory, `callerMax` = the value of the last
+  status request from that partner, clamped to 16..1025. Absent,
+  malformed or not yet seen in this run: 16. It is updated on **every**
+  status request, so a partner that goes back to an older version is
+  treated as older from its next poll.
+- **Effective set limit** for the partner's area:
+  `L = min(settings.max_sets_per_friend, callerMax − 1)`. So an M7 owner
+  gets at most 15, whatever the setting.
+- **Status answer:** `max_sets: L` (the existing field, meaning
+  unchanged: how many set repositories the answering box stores for the
+  caller). The listing has `default` first, then the served sets sorted
+  by id, **at most `callerMax` entries**. Entries cut from a listing can
+  only exist after a rollback (§23.8.3) or a partner downgrade; they are
+  logged at Warn once per run.
+- **Size:** the worst-case entry (every field at its maximum, 16 corrupt
+  object names) is about 1.9 KB. 16 entries are about 30 KB, inside M7's
+  64 KiB. 65 entries are about 125 KB, which is **more than M7's
+  64 KiB**. 1025 entries are about 1.9 MiB. The new client accepts up to
+  **4 MiB** (`maxStatusBody = 4 << 20`) and up to 1025 entries. A unit
+  test builds the worst-case answer for 1025 entries and checks that it
+  fits.
+- **Storage:** `storage.Policy` gains `MaxSets int`: the area may
+  **create** a new set while it has fewer than `MaxSets` (0 means
+  `LegacyMaxSets`). The daemon sets it to L with `SetPolicy`, at `Add`
+  and whenever L changes (a setting change, or a status request with
+  another `callerMax`). The `403` text becomes "bwf: this box already
+  stores N backup sets for you, the most it accepts" with N = L.
+
+#### 23.5.3 The limit gates creation only
+
+- `Add` serves every valid set directory up to `MaxSetsCeiling`
+  (§19.5.3 with 1024 instead of 15; any beyond it, which only a hand edit
+  can make, are logged and not served). Lowering the setting, or an
+  older caller, never stops serving a set that exists, so lowering
+  strands nothing.
+- An area with more sets than L keeps all of them. It accepts no new set
+  until it has fewer than L. Its `max_sets` (L) is then below the number
+  of sets listed, and both boxes show the `sets_over_limit` warning
+  (§23.12).
+- A change of the setting applies at once (`SetPolicy` on every area).
+  The partner learns the new `max_sets` at its next poll.
+
+#### 23.5.4 The owner: per-friend check
+
+The owner's `state.Validate` cannot see a report, so it enforces only
+bounds: `len(SetsFor(p)) ≤ MaxSets` (64, always true) and no longer a
+per-friend 15. The rule "at most 15 `all_friends` sets" is deleted:
+`all_friends` sets are bounded by `MaxSets`. Everything that depends on
+the friend is the daemon's check on set create, edit and adopt
+(`checkPerFriendCap`, §19.5.3), with the friend's limit taken from:
+
+1. the friend's last report in memory: `max_sets` (an M7 friend sends
+   15; a friend older than M5b sends none and stores no sets, as since
+   M5b);
+2. otherwise `pairings[].partner_max_sets`, the last `max_sets` this box
+   saw, persisted whenever a report changes it (schema v7);
+3. otherwise 15 (`state.LegacySetsPerFriend`), what every box since M5b
+   accepts.
+
+For a friend named in `destinations`: `|SetsFor ∪ reported| ≤ limit`,
+as in M5b. For an `all_friends` set the check is **advisory only**: the
+set is accepted, and a friend over its limit refuses it (`403`) and shows
+`set_limit` on that destination alone (S2's behaviour, unchanged). That
+also covers friends paired later. Messages: "Bob's box accepts at most N
+of your backup sets and already holds M (a deleted set counts until its
+copy there is purged: bwf set purge)". The mirror may skip creating a set
+on a friend whose report shows it at its limit, and show `set_limit`
+without trying. The storer's `403` stays the final word.
+
+**The task's "an M7 partner that does not advertise it is treated as
+15":** an M7 partner does advertise it. `max_sets` exists since M5b, and
+M7 sends 15 (`daemon/health.go`). A report **without** `max_sets` comes
+from a box older than M5b, which stores no sets. That meaning is kept;
+reading a missing field as 15 would send sets to a box that cannot store
+them. Rule 3 above applies 15 only when nothing is known (§23.17).
+
+#### 23.5.5 Bounds that were sized for 16 repositories
+
+Re-derived from the ceiling (their_data side: up to 1 + 1024 repositories
+per pairing; my_data side: up to 1 + 64):
+
+| Constant | Was | Becomes |
+|---|---|---|
+| `control.MaxRepositories` (client check) | 16 | `MaxRepositoriesCeiling` 1025; `LegacyMaxRepositories` 16 stays for the storer's listing to an older caller |
+| `control.maxStatusBody` | 64 KiB | 4 MiB |
+| put-back `repositories` list (control `POST /v1/hold/put-back`, 4 KiB body) | ≤ `MaxRepositories` (16) | `control.MaxPutBackRepositories` = 16 (unchanged in effect). The owner's daemon sends a longer selection in batches of 16; an empty list still means all |
+| `state.MaxScrubRecords` | 16 | 1025 |
+| `state.MaxInitializedSeen` | 32 | 1090 (1025 + 65) |
+| `state.MaxActiveAlerts` | 64 | 4457 = 4 × 1025 (their_data conditions per repository: quota, not_initialized, scrub_corrupt, hold_burst) + 5 × 65 (my_data: snapshot_old, quota, not_initialized, scrub_corrupt, hold_burst) + 32 (pairing-wide). The builder recounts the per-repository conditions in `internal/alert` and sets the constant from the count, with a test that derives it the same way |
+| `state.MaxSetPurgesPerPairing` | 16 | 1024 |
+| scrub corrupt names kept per pairing | 64 per repository (no pairing bound) | 64 per repository **and at most 1024 per pairing** (new `state.MaxScrubCorruptObjectsPerPairing`); beyond it scrub keeps counts only and clears `last_pass_at` as §21.8.4 does when the list is short. Without this bound one pairing's scrub records could reach about 5 MB of `state.json` |
+
+Other places that assume 15 or 16, which the builder updates (`grep -rn
+'MaxSetsPerPartner\|MaxRepositories\|\b15\b\|\b16\b'`):
+`daemon/sets.go` (`checkPerFriendCap` and its messages),
+`daemon/alerts.go` (comments "at most 16"), `daemon/health.go`
+(`MaxSets: storage.MaxSetsPerPartner`), `storage/storage.go`,
+`storage/repo.go` (the cap at `Add`, `addSet`, the `403` text),
+`storage/ledger.go` (comment), `control/status.go`, `control/hold.go`
+(put-back check), `state/sets.go`, `state/runs.go`, the `set_limit` and
+`set_limit_reached` texts ("until deletion is supported" is out of date
+since S3), web templates and CLI usage text that say 15, and the tests
+listed in §23.15.
+
+#### 23.5.6 Against an M7 partner
+
+| Storer | Owner | Result |
+|---|---|---|
+| new | M7 | the owner sends no `max_repositories`, so L ≤ 15, `max_sets` ≤ 15 and at most 16 entries (the body stays under 64 KiB). The M7 owner's own cap is 15 anyway |
+| M7 | new | the storer ignores the query and reports `max_sets: 15` with at most 16 entries. The new owner uses 15 for it |
+| new | new | L = min(setting, 1024); up to 1025 entries, up to 4 MiB |
+
+### 23.6 Configurable forwarder base port and alert thresholds (item 5)
+
+#### 23.6.1 What the code had (finding, for the owner)
+
+- The plan §10 thresholds **are already settings**:
+  `settings.alerts.unreachable_after_s` (default 3 days) and
+  `snapshot_max_age_s` (default 7 days, also used by the per-set
+  `backup_old` alert). They have been in the local API, `bwf settings
+  --alert-unreachable` / `--alert-snapshot-age` and the web UI's alert
+  form since M5/M6. What is missing is only a `bwfd` flag and environment
+  variable.
+- The one **fixed** 7-day alert threshold in the code is the grace-ending
+  lead, `graceLeadDays = 7` (`daemon/lifecycle.go`, §22.2): the
+  `grace_ending_*` alerts start that long before an ended pairing's data
+  is deleted. It becomes the setting `alerts.grace_ending_lead_days`.
+  (`lingerDays` 30 and `replaced_recently` 30 days are not alert
+  thresholds and stay fixed.)
+- The forwarder base port is the constant `state.FirstForwarderPort =
+  8431`, used only by `State.NextForwarderPort` when a pairing is made.
+
+#### 23.6.2 Settings
+
+| Setting | Default | Range | Effect |
+|---|---|---|---|
+| `forwarder_first_port` (new, top level) | 8431 | 1024..65535 | the lowest port tried for a **new** pairing's forwarder. Existing pairings keep their persisted `forwarder_port`, so their repository URLs (`rest:http://127.0.0.1:8431/`) stay valid. `NextForwarderPort(base, skip)` returns the smallest free port ≥ base that no pairing uses and that is not the web UI's TCP listen port (whatever its address: `:8420` covers loopback). If none is free up to 65535: `409` "no free forwarder port from N; choose a lower first port" |
+| `alerts.unreachable_after_s` (exists) | 259200 (3 d) | as §18.4 | unchanged |
+| `alerts.snapshot_max_age_s` (exists) | 604800 (7 d) | as §18.4 | unchanged |
+| `alerts.grace_ending_lead_days` (new) | 7 | 1..365 | the `grace_ending_*` lead, in `HoldDay` units. It cannot be 0: the grace alerts cannot be turned off (§22.9) |
+| `max_sets_per_friend` (new, top level) | 64 | 1..1024 | §23.5 |
+| `alerts.hold_burst_bytes`, `_snapshots`, `_week_percent` (new) | | | §23.3.1 |
+
+#### 23.6.3 `bwfd` flags and environment variables
+
+The precedence of §11.1 holds: a flag wins over its variable, which wins
+over the stored setting, which wins over the default. **Flags and
+variables never change `state.json`.**
+
+| Flag | Variable | Value | Overrides |
+|---|---|---|---|
+| `--forwarder-port N` | `BWF_FORWARDER_PORT` | 1024..65535 | `forwarder_first_port` |
+| `--alert-unreachable D` | `BWF_ALERT_UNREACHABLE` | a duration as the CLI's (`3d`, `36h`, `0` = off) | `alerts.unreachable_after_s` |
+| `--alert-snapshot-age D` | `BWF_ALERT_SNAPSHOT_AGE` | as above | `alerts.snapshot_max_age_s` |
+| `--alert-grace-lead DAYS` | `BWF_ALERT_GRACE_LEAD` | 1..365 | `alerts.grace_ending_lead_days` |
+
+- An invalid value is a usage error (exit 2, naming the flag or variable
+  and the range), checked through `daemon` helpers as the ACME flags are
+  (§21.16 item 20).
+- `daemon.Config` gains `ForwarderFirstPort *uint16`, `AlertOverrides
+  struct{ UnreachableAfter, SnapshotMaxAge *time.Duration; GraceLeadDays
+  *int }` and their sources (`"flag"` | `"env"`). The daemon reads every
+  threshold through one function (`d.alertSettings()`) that applies the
+  overrides to the stored settings.
+- **A port chosen while `--forwarder-port` is set is persisted with its
+  pairing** (it is that pairing's port), so it stays after the flag is
+  removed. The flag changes only where the search for new pairings
+  starts in this run.
+- `GET /v1/settings` answers the **values in force** and a GET-only
+  `"overridden": ["forwarder_first_port", "alerts.unreachable_after_s",
+  ...]` (the JSON paths set by a flag or a variable in this run, as
+  `ACMESettings.Overridden`). A `PUT` of an overridden field stores the
+  value and answers `200`; the value in force is still the override, and
+  the answer lists the field in `overridden`. `bwf settings` then prints
+  "stored; bwfd's --alert-unreachable applies until it is removed". The
+  web form shows the same note under the field.
+- No flags are added for the burst settings or the set limit. They are
+  settings with CLI and web fields, as the decision asks.
+
+#### 23.6.4 Against an M7 partner
+
+These settings are local. No wire change.
+
+### 23.7 Wire changes (all additive; control API version 1)
+
+| Where | Change | Older reader |
+|---|---|---|
+| `GET /v1/status` request | query `max_repositories=1025` (§23.5.2) | ignored by M5..M7 |
+| `GET /v1/status` answer | `max_sets` is now the effective limit L (meaning unchanged); up to 1025 entries for a caller that asked; top level `removals` (≤ 8, §23.2.5); `hold.week_window_s`, `hold.week_moved_bytes`; per entry `week_moved_bytes` (§23.3.4) | ignores the new fields; never gets more than 16 entries |
+| `POST /v1/removal` (new) | storer → friend; body the record of §23.2.5; `200 {"id"}`, `400 bad_request`, `403 unknown_peer`, `405`, `413`, `503 unavailable` (state not written); served for active and unpaired pairings | `404 unknown_api` (sender: `notify = "unsupported"`) |
+| Pairing message, endpoint blob, rendezvous | none | — |
+
+```go
+package control
+
+const (
+    LegacyMaxRepositories  = 16
+    MaxRepositoriesCeiling = 1025 // 1 + storage.MaxSetsCeiling (copied; a test compares)
+    MaxPutBackRepositories = 16
+    MaxRemovals            = 8
+    RemovalHeld, RemovalArea = "held", "area"
+    OverrodeOwnerFreeze, OverrodeStorerFreeze, OverrodeHold, OverrodeGrace =
+        "owner_freeze", "storer_freeze", "hold", "grace"
+)
+type RemovalNotice struct {
+    ID           int64     `json:"id"`
+    At           time.Time `json:"at"`       // the storer's clock; display only
+    Kind         string    `json:"kind"`
+    Files        int64     `json:"files"`
+    Bytes        int64     `json:"bytes"`
+    Overrode     []string  `json:"overrode"` // unknown values dropped by the reader
+    PairingEnded bool      `json:"pairing_ended"`
+}
+// StatusResponse gains  Removals []RemovalNotice `json:"removals,omitempty"`
+// HoldReport gains      WeekWindowS, WeekMovedBytes int64 (json week_window_s, week_moved_bytes; omitempty)
+// RepoStatus gains      WeekMovedBytes int64 `json:"week_moved_bytes,omitempty"`
+// ServerConfig.Status becomes  func(pairingID string, maxRepositories int) (StatusResponse, error)
+// ServerConfig gains    Removal func(pairingID string, n RemovalNotice) error   // nil: 404 unknown_api
+func (c *Client) Removal(ctx context.Context, partner netip.Addr, version int, n RemovalNotice) error
+// Client.Status sends ?max_repositories=MaxRepositoriesCeiling and accepts up to 4 MiB and 1025 entries.
+```
+
+The client refuses a status with more than `MaxRemovals` removals, a
+removal with a negative count or an id outside 1..2^53−1, or a negative
+`week_*` field (`ResponseError`). It drops entries of unknown `kind` and
+unknown `overrode` values. The server answers `400` to a push with any
+of these faults, an unknown `kind` included (a push names one removal),
+and drops unknown `overrode` values.
+
+### 23.8 State schema v7
+
+**Decision: this work takes v7.** v7 grows additively only within this
+work and its review, and is frozen when it is done.
+
+#### 23.8.1 New fields
+
+```jsonc
+"settings": {
+  "max_sets_per_friend": 64,                  // 1..1024
+  "forwarder_first_port": 8431,               // 1024..65535
+  "alerts": { "...": "as v6",
+    "hold_burst_bytes": 10737418240,          // 0, or 1 MiB..2^53-1
+    "hold_burst_snapshots": 100,              // 0..1000000
+    "hold_burst_week_percent": 20,            // 0..100
+    "grace_ending_lead_days": 7 }             // 1..365
+},
+"pairings": [{ "...": "as v6",
+  "partner_max_sets": 0,                      // owner side: last max_sets in the partner's report; 0 = never seen
+  "removal_seq": 0,                           // storer side: last removal id used
+  "removals": [],                             // storer side, at most 8 (§23.2.5)
+  "partner_removal": null,                    // owner side: the newest notice learned (§23.2.5)
+  "unpair": { "...": "as v6", "override_freeze": false }
+}]
+```
+
+`partner_removal`: `{"id", "at", "learned_at", "kind", "files", "bytes",
+"overrode": [], "pairing_ended", "dismissed_at"}` (`dismissed_at`
+omitted while zero).
+
+Go: `Settings.MaxSetsPerFriend int`, `Settings.ForwarderFirstPort
+uint16`; `AlertSettings.HoldBurstBytes, HoldBurstSnapshots int64`,
+`HoldBurstWeekPercent, GraceEndingLeadDays int`. In a state built in
+code, 0 means the default for `MaxSetsPerFriend`, `ForwarderFirstPort`
+and `GraceEndingLeadDays`, which cannot be 0 on disk (as
+`UnpairGraceDays` does); for the burst settings 0 means off, as for
+`HoldBurstPercent`. `Pairing.PartnerMaxSets int`,
+`Pairing.RemovalSeq int64`, `Pairing.Removals []Removal`,
+`Pairing.PartnerRemoval *PartnerRemoval`; `Unpair.OverrideFreeze bool`.
+`Clone` copies the new slice and pointer.
+
+Constants: `SchemaVersion = 7`, `DefaultMaxSetsPerFriend = 64`,
+`MaxSetsPerFriendCeiling = 1024`, `LegacySetsPerFriend = 15`,
+`DefaultHoldBurstBytes = 10 << 30`, `MinHoldBurstBytes = 1 << 20`,
+`DefaultHoldBurstSnapshots = 100`, `MaxHoldBurstSnapshots = 1_000_000`,
+`DefaultHoldBurstWeekPercent = 20`, `DefaultGraceEndingLeadDays = 7`,
+`MaxRemovalRecords = 8`, `MaxScrubCorruptObjectsPerPairing = 1024`, and
+the bounds of §23.5.5. `FirstForwarderPort` is renamed
+`DefaultForwarderFirstPort` (8431).
+
+#### 23.8.2 `Validate` adds
+
+- The ranges of §23.6.2 and §23.3.1.
+- `removals`: at most 8; ids strictly increasing and each ≤
+  `removal_seq`; `kind` and `overrode` from their sets (`overrode`
+  without duplicates); counts ≥ 0; `at` set.
+- `partner_removal`: id ≥ 1, `kind` and `overrode` as above (it only
+  ever holds known values: the reader drops the others),
+  `learned_at` set.
+- `unpair.override_freeze` only together with `unpair.approved_at`.
+- `partner_max_sets` 0..1024.
+- The per-friend rules of §23.5.4 (the 15s are gone).
+- The new bounds of §23.5.5.
+
+#### 23.8.3 Migration v6→v7, rollback, fixture
+
+- `migrations[5] = migrateV6toV7`. Settings get the defaults above,
+  except that a file with `hold_burst_percent: 0` (the user turned burst
+  alerts off) gets `hold_burst_bytes`, `hold_burst_snapshots` and
+  `hold_burst_week_percent` 0 too, so that neither the new triggers nor
+  the key rule come back on.
+  Every pairing gets `partner_max_sets: 0`, `removal_seq: 0`,
+  `removals: []` and `partner_removal: null`. Every `unpair` gets
+  `override_freeze: false`. **Hold records are not touched** (§23.4:
+  `known: true` records keep their value and pending change). Nothing
+  else changes. The store keeps `state.json.v6.bak` (written atomically,
+  never replaced, as §9.4). Older files migrate through every step and
+  keep only the backup of their own version.
+- **Rollback to M7:** put `state.json.v6.bak` back. What is lost: the new
+  settings (the M7 defaults apply again: 15 sets per friend, 8431, the
+  fixed 7-day lead, burst at 20 %/24 h only), removal records and
+  partner removals, and `override_freeze`. An approved area that was
+  frozen is then kept until the freeze ends, as in M7; do the removal
+  again after updating. **M7 serves at most 15 set repositories per
+  area** (it logs the rest and does not serve them). Sets above 15 then
+  stay on disk unserved, still count against the quota, and the owner's
+  mirror to them gets `404`/`403`. Remove those friends' extra sets
+  before rolling back, or do not roll back a storer with more than 15
+  sets per friend. An M7 owner box refuses a status above 16 entries,
+  but a new storer never sends it one (§23.5.2).
+- **Fixture from a real M7 bwfd:** build `bwfd`, `bwf` and
+  `bwf-rendezvous` from commit `9ad306d` (M7 and its review, before any
+  §23 code) in a temporary `git worktree` outside the repository. Run a
+  loopback rendezvous and **three** daemons A, B and C (own `--data`
+  under `/tmp/bwf-fixture/`, fixed UDP ports `--udp-port 47011`, `47012`
+  and `47013`, each with `bwf settings --manual-endpoint LAN_IP:PORT`
+  (the machine's own LAN address) while pairing and cleared again before
+  stopping, `BWF_TEST_FAST_TIMERS=1`
+  and **no** `BWF_TEST_HOLD_DAY` (a short day would promote the pending
+  shortening and end C's grace before the copy), `--web 127.0.0.1:0` on A, `BWF_RESTIC`, and
+  the environment `USER=bwf`, `HOME=/tmp/bwf-fixture/home`; display
+  names set explicitly to "Box A", "Box B" and "Box C" before pairing,
+  because the default display name contains the host name). Pair A–B and
+  A–C. On A: create the household key and a set going to B, and run a
+  backup with restic 0.18.0 so that `sets[].run` and `run.mirrors` are
+  written. Have B set its hold for A to 14 days and A set 60 days (so
+  that one side has `known: true` with a pending shortening). Freeze A's
+  data on B from A. Set an alert webhook on `example.invalid` and an
+  SMTP password, and the web admin password. Unpair C from A (an
+  `unpair` record within grace). Stop everything. Copy A's `state.json`
+  to `internal/state/testdata/state-v6-m7.json` and B's to
+  `state-v6-m7-storer.json`. Grep both for the development machine's
+  host name, user name and home path (none may appear). Remove the
+  worktree and stop every process started. Restic repositories are not
+  committed. If any ever are, their key files carry a host and user name
+  in plain text, so they need `restic --host box-a` and `USER=bwf`.
+  *(Builder's fix: the recipe first said `--udp-port 0`. Through a
+  loopback rendezvous the daemons observe only 127.0.0.1, which a
+  production `bwfd` refuses as a peer address, so nothing connected (and
+  C was removed as never connected). Fixed ports with a manual endpoint
+  on the LAN address connect; the endpoint is a setting in
+  `state.json`, so it is cleared before the copy.)*
+  `TestV6StateFileMigrates`: loads as v7; the `.v6.bak` equals the input
+  byte for byte (0600); keys, pairings, sets, runs, mirrors, the
+  household key, the web admin hash, both alert secrets (compared with
+  `Reveal`), the hold records (value, since, pending, known) and the
+  unpair record are unchanged; the new fields have the defaults; it is
+  written back as v7; a second open makes no new backup. The older
+  fixture tests now expect v7. The §9.4 framework test pretends schema
+  8.
+
+### 23.9 Local API
+
+#### 23.9.1 Types (`internal/localapi`)
+
+```go
+// Settings gains (PUT: nil = unchanged; GET: the values in force)
+MaxSetsPerFriend   *int     `json:"max_sets_per_friend,omitempty"`
+ForwarderFirstPort *uint16  `json:"forwarder_first_port,omitempty"`
+Overridden         []string `json:"overridden,omitempty"` // GET only (§23.6.3)
+// AlertSettings gains
+HoldBurstBytes       *int64 `json:"hold_burst_bytes,omitempty"`
+HoldBurstSnapshots   *int64 `json:"hold_burst_snapshots,omitempty"`
+HoldBurstWeekPercent *int   `json:"hold_burst_week_percent,omitempty"`
+GraceEndingLeadDays  *int   `json:"grace_ending_lead_days,omitempty"`
+
+// HoldApprove and DeleteNowRequest gain
+OverrideFreeze bool `json:"override_freeze,omitempty"`
+
+type RemovalView struct {           // one removal record, storer side
+    ID           int64     `json:"id"`
+    At           time.Time `json:"at"`
+    Kind         string    `json:"kind"`     // "held" | "area"
+    Files        int64     `json:"files"`
+    Bytes        int64     `json:"bytes"`
+    Overrode     []string  `json:"overrode"` // never null
+    PairingEnded bool      `json:"pairing_ended"`
+    Notified     string    `json:"notified"` // "yes" | "pending" | "unsupported"
+}
+type PartnerRemovalView struct {    // friend side: what the partner removed of ours
+    ID, Kind, Files, Bytes, Overrode, PairingEnded  // as above
+    At          time.Time `json:"at"`         // the partner's clock, display only
+    LearnedAt   time.Time `json:"learned_at"`
+    DismissedAt time.Time `json:"dismissed_at,omitzero"`
+    Message     string    `json:"message"`    // worded by this box (§23.2.5 step 4)
+}
+// Partner gains
+Removals         []RemovalView       `json:"removals"`                     // never null
+RemovedByPartner *PartnerRemovalView `json:"removed_by_partner,omitempty"`
+// HoldActionResult and DeleteNowResult gain
+Overrode []string `json:"overrode,omitempty"`
+// HoldArea gains WeekMovedBytes, WeekWindowS int64 (json week_moved_bytes, week_window_s)
+// RepoStatus (both sides) gains week_moved_bytes
+// their_data gains max_sets (L) and max_sets_reason ("" | "older_partner": L is 15 because the partner's bwf is older)
+// UnpairView.CanDeleteNow: true whenever unpaired and not deleted (also while frozen: the UI then asks for the override)
+```
+
+No new top-level `Partner` key contains `liveness`, `my_data` or
+`their_data` (the §18.4 invariant holds).
+
+#### 23.9.2 Routes
+
+| Method and path | Body | Answer | Notes |
+|---|---|---|---|
+| `POST /v1/partners/{ref}/hold/approve` | `HoldApprove` + `override_freeze` | `HoldActionResult` | §23.2.2; `409` frozen without the override; `409` burst without `confirm_burst` |
+| `POST /v1/partners/{ref}/unpair/delete` | `DeleteNowRequest` + `override_freeze` | `DeleteNowResult`; `204` when (c) removed a never-connected empty pairing | §23.2.3 (unpaired), §23.2.4 (**active: ends and deletes**); was `409` on an active pairing |
+| `POST /v1/partners/{ref}/removal/dismiss` | `{}` | `Partner` | friend side; `404` when there is no partner removal |
+| `GET`/`PUT /v1/settings` | the fields of §23.9.1 | `Settings` | `400` out of range, naming the field and the range |
+
+Unknown keys in these bodies are refused (`400`), as the hold and
+lifecycle bodies are. `localapi.Client`: `ApproveHold` and `DeleteNow`
+take the new field; new `DismissRemoval(ref)`.
+
+### 23.10 CLI (`cmd/bwf`)
+
+| Command | Behaviour |
+|---|---|
+| `bwf hold FRIEND approve [--override-freeze] [--confirm-name NAME]` | prints what is released and §23.2.8's warnings (the burst warning too, if on), then asks for the typed name (§23.2.8). Frozen without `--override-freeze`: exit 1 with §23.2.2's message |
+| `bwf unpair FRIEND --delete-now [--override-freeze] [--confirm-name NAME]` | unpaired: as M7 (size, "cannot be undone"), then the typed name; `--override-freeze` when frozen. **Active:** ends the pairing and deletes (§23.2.4): prints what happens (sets that lose FRIEND, your data there kept by FRIEND's box, this cannot be undone), then the typed name |
+| `bwf partner FRIEND dismiss-removal` | `POST .../removal/dismiss` |
+| `bwf settings --sets-per-friend N` | 1..1024 |
+| `bwf settings --forwarder-port N` | 1024..65535; prints "new friends get ports from N; existing friends keep theirs" |
+| `bwf settings --alert-hold-burst-size SIZE` | the CLI's size syntax (`10GiB`, `0` = off) |
+| `bwf settings --alert-hold-burst-snapshots N` | 0 = off |
+| `bwf settings --alert-hold-burst-week N` | percent, 0 = off |
+| `bwf settings --alert-grace-lead DAYS` | 1..365 |
+
+`bwf settings` (no flags) prints the new values, each with "(set by
+bwfd's --flag)" when overridden. `bwf partner FRIEND` and `bwf status`
+show one line for a partner removal ("Bob removed your data held there
+on DATE (12 files, 48 MB), although you had frozen it") and, on the
+storer, for a removal not yet delivered ("Bob has not been told yet" /
+"Bob's bwf cannot be told (older version)"). `bwf hold FRIEND` shows
+"week: 6.1 GB deleted within 7 days". Usage text and `bwfd --help` list
+the new flags. Exit codes as before (0, 1, 2 for usage).
+
+`bwfd`: the flags of §23.6.3, documented in the `cmd/bwfd` package
+comment beside the others.
+
+### 23.11 Web UI
+
+The rules of §20.8 apply: POST/redirect/GET, CSRF on every POST, ids are
+32 hex, and GET handlers call only GET endpoints.
+
+| Method | Path | Auth | Calls | Result |
+|---|---|---|---|---|
+| GET | `/friends/{id}/hold/approve` | admin | `Partner` | `hold_approve.html` gains the field `confirm_name` and §23.2.8's warnings; while frozen, also who froze it and when and the checkbox `override_freeze` ("Delete anyway, although the data is frozen") |
+| POST | `/friends/{id}/hold/approve` | admin+pw | `ApproveHold` | `confirm_name` must match, and while frozen `override_freeze` must be ticked (otherwise the page is shown again with the error and **no API call is made**) |
+| GET | `/friends/{id}/unpair/delete` | admin | `Partner` | `unpair_delete.html` for an active pairing too: title "Remove Bob's data from this box", (c)'s warnings, the sets that lose Bob; the override block when frozen |
+| POST | `/friends/{id}/unpair/delete` | admin+pw | `DeleteNow` | typed name always; `override_freeze` when frozen; as above |
+| POST | `/friends/{id}/removal/dismiss` | admin | `DismissRemoval` | → `/friends/{id}` |
+| POST | `/settings/alerts` | admin | adds the burst fields and the grace lead | as §20.8 |
+| POST | `/settings/forwarder` | admin | adds `forwarder_first_port` | → `/settings#h-fwd` |
+| POST | `/settings/storing` (new) | admin | `max_sets_per_friend` | → `/settings#h-storing` |
+
+Pages:
+
+- **Friend page, "Delete protection" (`#hold`):** "Delete held files
+  now" is also shown while frozen (it leads to the approve page with the
+  override). "Held for you there" shows "Bob removed ... on DATE" from
+  `removed_by_partner`, with a Dismiss button.
+- **Friend page, "Lifecycle":** an active pairing gains "Remove Bob's
+  data from this box…" (a danger button, beside "End the pairing…"). An
+  unpaired pairing's "Delete now" is also shown while frozen. The storer
+  sees its removal records ("You removed ... on DATE; Bob was told /
+  Bob has not been told yet / Bob's bwf cannot be told (older version)").
+- **Home:** a partner removal appears through the existing warning
+  partial until dismissed.
+- **Settings:** the alert form gains "Also alert when more than [10 GiB]
+  is deleted within a day (0 turns it off)", "…when more than [100]
+  snapshot files of one backup are deleted within a day", "…when more
+  than [20] % of a backup's data is deleted within 7 days", and "Warn
+  [7] days before an ended pairing's data is deleted". Forwarder address
+  gains "First port for new friends [8431]" with "Existing friends keep
+  their ports." A new section "Storing for friends" (`id="h-storing"`)
+  has "Backup sets you accept per friend [64]" with "Lowering it keeps
+  the sets already here; it only refuses new ones. A friend running an
+  older bwf can use at most 15." An overridden field shows "Set by
+  bwfd's --flag for this run; the value you save here applies when it is
+  removed."
+
+No secret is involved in any of these forms.
+
+### 23.12 Alerts, warnings, events
+
+**Alert conditions:** no new condition. `hold_burst_their_data` and
+`hold_burst_my_data` follow §23.3.2. `grace_ending_*` use
+`grace_ending_lead_days`.
+
+**Notice (new):** `alert.EventNotice = "notice"`. An outbox notification
+with `event: "notice"`, `state: "notice"`, `condition:
+"removed_my_data"`, `repository: ""`, and the message of §23.2.5 step 4.
+It is queued in the same write that records the partner removal, once
+per removal id, for every destination configured then, and delivered
+and retried like alert edges (§18.5). It is also an event of kind
+`alert`. It has no active state, so nothing clears it. Webhook receivers
+see one more `event` value (schema 1, additive). The notice cannot be
+turned off by a setting (it is rare and each one needs a decision, like
+the M7 alerts).
+
+**Warnings** (`Partner.Warnings`, repository ""):
+
+| `code` | side | Shown when |
+|---|---|---|
+| `removed_by_partner` | my_data | a partner removal is not dismissed and is less than 30 `HoldDay`s old: the §23.2.5 message, "Dismiss" |
+| `removal_not_told` | their_data | a removal record with `notified_at` zero and `notify` `""` ("Bob has not been told yet that you removed his data; bwf keeps trying") |
+| `removal_unsupported` | their_data | a record with `notify = "unsupported"`, for 30 days ("Bob's bwf cannot be told (older version); tell Bob yourself") |
+| `sets_over_limit` | both | my_data: the partner holds more of our set ids than its `max_sets` ("Bob's box now accepts at most N of your backup sets and keeps the M already there; no new set can go there"); their_data: the area has more sets than L ("Bob has M backup sets here; you accept N: they are kept, new ones are refused") |
+| `sets_limit_older_partner` | their_data | `max_sets_per_friend` > 15 and `callerMax` is 16 in this run, after the partner's first status request ("Bob's bwf is older: this box accepts at most 15 of Bob's backup sets until Bob updates") |
+
+The `set_limit_reached` (my_data) and `set_limit` (set) texts lose "until
+deletion is supported" and name the friend's limit.
+
+**Events:** storer, kind `hold`: "You deleted 12 held files (48 MB) of
+Bob's data on this box now, although Bob had frozen it. Bob's box is
+being told."; "Bob's box was told that you deleted his held files." /
+"Bob's bwf cannot be told (older version)." Storer, kind `unpair`: "You
+ended the pairing with Bob and deleted his data on this box (12.3 GB),
+although Bob had frozen it." Friend, kinds `hold` / `unpair`: the §23.2.5
+message. Every event holds only what Info logs hold (§0.5).
+
+### 23.13 Threat analysis update (item 1; replaces the affected parts of §22.6)
+
+**Assets** are unchanged: the owner's off-site copies (ciphertext), the
+control over them, the household key, and the availability of the
+pairing.
+
+**What changes.** Before, a freeze by the owner bound the storer's own
+software: the storer's owner could not purge held files or delete an
+ended pairing's area while the owner had frozen it, short of deleting
+files by hand. Now the storer's owner can, through bwf, with a warning,
+a typed confirmation and a report to the owner. A box's disk was always
+under its owner's control, so the storer gains no capability it did not
+have. It gains a supported, visible way to use it, and the owner learns
+that it was used.
+
+**A compromised source box (ransomware on Alice's box): unchanged.** It
+can delete into the hold and unpair, as in M7. It cannot approve or
+purge (every removal of §23.2 is a local action on the storer), cannot
+shorten the hold faster than §21.2 allows except for a first value
+(below), and cannot clear the storer's freeze. The new endpoint
+`POST /v1/removal` only carries a claim **about the caller's own storage**
+of the answering box's data. Alice's compromised box can use it to send
+Bob false notices about Bob's data on Alice's box: a false alarm,
+nothing more (§23.2.5 Trust). `max_repositories` lets a caller raise its
+own area's set limit up to the storer's setting, never beyond it.
+
+**First hold value at once (§23.4).** A source box whose first push is
+`days 7` gets 7 applied on the storer at once, instead of after 30 days,
+but only down to the storer's own setting (the effective hold is the
+longer of the two). The window exists only before the first push: a new
+pairing, or a pairing whose partner never pushed (older than S3) and
+updates while compromised. After that, every later change follows C1 to
+C3. `known` is never reset (§23.4), so neither a replacement nor a
+stolen old box gets a second first value.
+
+**A compromised or careless storer (Bob's box, or someone with Bob's
+web password).** With the admin password and the friend's name it can
+now remove Alice's data at once, also over Alice's freeze: before, that
+needed shell access to Bob's box. Mitigations: the web UI listens on the
+home network by default (Let's Encrypt exposure is shelved), and every
+removal needs the password again, the typed name, the override box when
+frozen and the burst confirmation while the burst alert is on. Alice's
+box is told at once over the tunnel, or from the next status report,
+and raises a notice by webhook or e-mail, so Alice knows that this
+off-site copy is gone and can make another (her local repository and
+her other friends' copies are untouched). A storer that also suppresses
+the notice (a modified bwf) could always delete without telling. The
+removal record is a courtesy of honest software, not a proof.
+
+**Social engineering.** Someone who convinces Bob that he is Alice and
+asks Bob to "delete my data, my box is broken" can now get Alice's data
+removed over her freeze. Bob's page names the freeze ("Alice froze her
+data on this box on DATE. People do this when they think their own box
+was attacked") and warns that Alice may lose her copy. Alice is told at
+once. The owner accepted this trade-off: no data stranded on a friend's
+box outweighs a freeze that binds the friend (DECISIONS 2026-12-06).
+
+**A malicious friend (Bob)** was always able to delete or withhold
+Alice's data. Nothing changes except that bwf now tells Alice when Bob
+does it through bwf.
+
+**A malicious rendezvous, a network observer:** nothing new. The notice
+travels inside WireGuard, and the status query is inside WireGuard too.
+
+### 23.14 Test hooks
+
+| Hook | Effect |
+|---|---|
+| `Timing.HoldBurstWeekWindow` (default 7 d, FastTiming 7 d; `BWF_TEST_HOLD_WEEK_WINDOW`) | the week window |
+| `Timing.HoldDay` (exists) | also the unit of the removal records' 30 days, the `removed_by_partner` 30 days and `grace_ending_lead_days` |
+| `Timing.UnpairRetry` (exists) | also the first retry of `POST /v1/removal` |
+| `daemon.Config.M7Wire` (tests only) | the box behaves as an M7 box on the wire: its control server answers `/v1/removal` `404 unknown_api`; its status ignores `max_repositories` (callerMax 16, `max_sets` ≤ 15, ≤ 16 entries), omits `removals` and the `week_*` fields; its client sends no `max_repositories` and treats `max_sets` as M7 did (its own cap 15); it ignores `removals` in reports and never pushes a notice; `POST /v1/hold` uses `Change` for the first value (M7's delayed rule). With `LifecycleUnsupported` and `HoldUnsupported` it plays older boxes, as before |
+| `daemon.Config.ForwarderFirstPort`, `AlertOverrides` | §23.6.3 (also used by in-process tests) |
+| `daemon.Config.hooks.refuseRemovalPush` (tests in the package only) | the box answers every `POST /v1/removal` with `503`, so that a test sees the notice arrive through the status report (§23.2.5) |
+| `storage.MaxSetsCeiling` | a variable that tests may lower (for example to 20) to test the ceiling without 1024 directories, set before any area is added, never while a box runs (as `storage.MinPurgeHold`) |
+
+No hook skips the typed confirmation in the web UI or the CLI, and no
+hook lets a control call start a removal.
+
+### 23.15 Tests (definition of done)
+
+Each unit test must fail when the rule it names is broken (apply the
+mutant once, as in earlier reviews).
+
+- **`internal/state`:** `Learn` as a table (first value shorter, longer,
+  equal, `until_approved` at once; second value through C1 to C3; a
+  migrated `known: true` record with a pending shortening keeps it;
+  `known` survives Clone and a round trip). Mutant: `Learn` delegating to
+  `Change`. Also: every new `Validate` rule; `TestV6StateFileMigrates`
+  with both fixtures; `NextForwarderPort(base, skip)` (base, skip of the
+  web port, used ports, exhaustion); the §23.5.5 bounds derived as
+  stated.
+- **`internal/storage`:** `PurgeHeld` removes exactly the files held at
+  or before `through`, in a frozen area, in `until_approved`, with a
+  hold of 365 days and below the clock floor; it skips `.pending` files;
+  the ledger is exact; no slot is released while frozen (mutant:
+  `PurgeHeld` consulting the rule). Also: `Policy.MaxSets` gates
+  creation only (lowering keeps every existing set served and refuses
+  the next one with N in the text; `MaxSets` 0 is 15); `Add` serves up
+  to `MaxSetsCeiling` (lowered) and not beyond; the week window counts
+  bytes and is rebuilt at `Add`.
+- **`internal/control`:** the `max_repositories` query (absent, bad,
+  below 16, above 1025, clamped); the listing truncated to it, `default`
+  first; the client sends it and accepts 1025 entries and 4 MiB but not
+  1026 or more. The worst-case 1025-entry answer fits 4 MiB and the
+  16-entry one fits 64 KiB. Also: `POST /v1/removal` (validation, `404`
+  when `Removal` is nil, `403` unknown peer); the status `removals`
+  checks (9 entries refused, unknown kind and overrode dropped); the
+  `week_*` fields' format; the copied constants equal their sources.
+- **`internal/daemon`** (two daemons, short `HoldDay`):
+  - (a) refused while frozen without the override (each flag), allowed
+    with it, removing only files held ≤ `through`; `approved_through`
+    set and approval-waiting changes completed; the freeze stays and a
+    later delete stays held; `confirm_burst` still required. Mutant: the
+    freeze check dropped without the override.
+  - (b) over a freeze, including a crash between the approving write and
+    the deletion's write (the area is deleted at the next start: mutant
+    `override_freeze` not persisted or `grace()` checking frozen first).
+  - (c) on an active pairing: sets drop the friend, the partner learns
+    the unpair, the area is gone at once, undo is refused, `204` for a
+    never-connected empty pairing.
+  - The notice: pushed and recorded once; a second push of the same id
+    is a no-op; after a failed push, learned from the report; with
+    `M7Wire` on the friend: `notify = "unsupported"`, nothing alerted
+    there, and its view after (b) and (c) as in M7; dismiss; the notice
+    in the outbox exactly once across a restart.
+  - Burst: `TestBurstOn` extended with each criterion alone, each
+    setting 0, the key rule off only when all four are 0, the week rule
+    bytes only, snapshot count per repository only; started and cleared
+    once when criteria change places; an M7 storer's report (no
+    `week_window_s`) not evaluated for pct7.
+  - The set limit: L for a capable and an older caller, lowering, the
+    owner's pre-check from the report, from `partner_max_sets`, and with
+    nothing known; `all_friends` advisory.
+  - Overrides: flag over env over setting; `GET /v1/settings`
+    `overridden`; a port allocated under a flag persists.
+- **`internal/web`:** each §23.11 route (CSRF; password; a wrong or
+  missing typed name or override box gives **no API call**; GET handlers
+  call only GET endpoints); the friend page in each state (frozen,
+  active, unpaired, removal records, partner removal); settings fields
+  and override notes; templates parse.
+- **`cmd/bwf`, `cmd/bwfd`:** argument parsing; the typed-name prompt
+  (stdin, `--confirm-name`, wrong name, `--yes` not enough, for every
+  removal); the new
+  `settings` flags; `bwfd` flags and variables with their ranges and
+  precedence.
+- **End to end** (`test/e2e/followups_*`, real bwfd processes, local
+  rendezvous, restic, short `HoldDay` and windows) *(builder's note: the
+  daemons run inside the test process, as in every other e2e test of
+  `test/e2e` (§14.6), with the same `daemon.Config` and timers that
+  `bwfd` builds; `cmd/bwfd`'s flags are covered by its own tests)*:
+  1. Alice's box deletes much of its data (burst); Alice freezes there;
+     Bob deletes the held files over the freeze; Alice's fake webhook
+     gets the notice once; `restic check` of what is left on Bob's box
+     still runs (deleted held files were not served).
+  2. Alice unpairs and freezes; Bob deletes now with the override; the
+     area is gone; Alice gets the notice and sees `unpair.deleted`.
+  3. Bob ends and deletes an active pairing; both sides as §23.2.4.
+  4. 1 to 3 with `M7Wire` on Alice: nothing breaks; `notify =
+     "unsupported"`; M7 views.
+  5. Set limit 3 on Bob: Alice's fourth set is refused (`set_limit`),
+     then accepted after Bob raises it to 5; lowering to 2 keeps 4; with
+     `M7Wire` on Alice the limit shown is min(setting, 15).
+  6. Burst by fixed amount and by week window (short windows) on both
+     boxes; webhooks started and cleared once.
+  7. First hold value: on a new pairing Alice's first push of 90 days
+     applies on Bob's box at once (effective 90); her next push of 14 is
+     pending for 90 days (§21.2 C3). With `M7Wire` on Bob, a first push
+     of 7 days is pending for 30 days as in M7. *(Builder's fix: the
+     text said "the same first push", but 90 days is a lengthening, which
+     applies at once in M7 too; and a box pushes its own 30 days on
+     connect, so the deterministic check of `Learn` is the daemon test
+     `TestFirstHoldValue`, which calls the control handler while the
+     partner's record is still unknown.)*
+- **Existing tests to update** (contract changes, not regressions):
+  tests that assert 15 sets per friend or 16 repositories
+  (`test/e2e/sets_storage_test.go`, `sets_api_test.go`, the storage and
+  control unit tests of the cap, the §21.14 "a 16th set is accepted
+  afterwards" test, which now uses a lowered limit); tests that expect
+  `409` from `unpair/delete` on an active pairing; the state tests'
+  schema number (v7) and the older fixture tests; `cmd/bwfd`'s flag
+  tests; the `TestBurstOn` table (the key rule now also follows the
+  other settings).
+
+### 23.16 Superseded text and replacement texts
+
+This section wins over earlier text. The builder updates the sources in
+the same change.
+
+#### 23.16.1 Plan §15.5 (the text of §21.15, amended)
+
+"A partner's deletes on storage go to a holding area. Nothing a partner
+deletes is removed before the effective hold period has passed (the
+longer of both sides' settings, at least 7 days, or until the storing
+box's owner approves), and nothing is removed while either side has
+frozen it. **The one exception is the storing box's own owner, who can
+always remove a friend's data from their own box, also over a freeze
+and before a hold or grace period ends, after a warning and a typed
+confirmation; the friend's box is told.** A partner can never delete a
+repository's config."
+
+§21.15's §16 policy-test line gains: "the storing owner's removal works
+over a freeze and reports to the friend; no control call can remove
+anything".
+
+#### 23.16.2 Contracts
+
+- §21.2 G1 ("unless the storer's owner approves") → "unless the storer's
+  owner approves or removes it (§23.2)". G2 gains the first-value
+  exception (§23.4). The bullet "the first value learned is an ordinary
+  `change` ... applies on this box 30 days after it was first learned"
+  → §23.4.
+- §21.5.2 "Refused while frozen" → "refused while frozen unless
+  `override_freeze` (§23.2.2)"; "No control endpoint can approve"
+  stays.
+- §21.5.3 "An owner that froze and then vanished leaves its held files on
+  the friend ... until the owner unfreezes it; an ended pairing does not
+  lift it" → the storer's owner can remove them (§23.2.2, §23.2.3); the
+  freeze still binds every automatic purge.
+- §21.7: the settings line (three more settings), the condition
+  (§23.3.2), the known-gaps paragraph (§23.3.6), and "A threshold of 0
+  clears active burst alerts" → "all four burst settings at 0 clear
+  them".
+- §21.13 / §21.14 constants and the "16th set" test: §23.5, §23.15.
+- §21.16 item 5 (unknown counts as 30, first value a normal change) →
+  §23.4; item 9 ("an owner's freeze can be lifted only by the owner")
+  stays true for the flag, and the storer's removal goes past it
+  (§23.2); item 10 (burst) → §23.3.
+- §22 intro ("What changes in plan §15: nothing ... item 1 ... is not
+  built") → §23 intro; §22.17 item 1 is **decided**: §23.2 replaces
+  option (a).
+- §22.2 table "grace-ending lead 7 days" → `grace_ending_lead_days`
+  (default 7).
+- §22.3.5: the `due` rule (§23.2.3); "Frozen: never deleted while either
+  flag is set" → "... unless the storer's owner deletes now with the
+  override"; "Delete now ... allowed only while unpaired and not frozen"
+  → §23.2.3 and §23.2.4; "No override of the partner's freeze in M7:
+  §22.17 item 1" → deleted.
+- §22.3.4 "New invites" message ("delete it first (bwf unpair Bob
+  --delete-now ...)") stays. Its Replace row stays (an approval, now
+  also an override one, refuses replace).
+- §22.6: the parts of §23.13 replace the matching paragraphs ("A
+  malicious friend", "A compromised owner box") and add the storer and
+  social-engineering paragraphs.
+- §22.9: `grace_ending_*` "within 7 days" → the setting; the notice and
+  warnings of §23.12 are added.
+- §22.11: the `unpair/delete` row (also active; `override_freeze`).
+  §22.12: `--delete-now` (also active), `--override-freeze`,
+  `--confirm-name`. §22.13: the delete-now page (also active).
+- §18.1 / §19.6 "at most 16 entries", "`max_sets` ... (15)", §19.3.2
+  `MaxSetsPerPartner`, §19.5.3 "Cap" and its messages, §19.4.1 "Bob
+  already holds 15 ...", §21.3.1 "16 entries ... inside the 64 KiB
+  limit", §18.5 and §19.3.2 bounds `MaxInitializedSeen`,
+  `MaxActiveAlerts`, `MaxScrubRecords`, §21.9 `MaxSetPurgesPerPairing`
+  → §23.5.
+- §11.1 (bwfd configuration) and §18.8 ("No new bwfd flags") gain the
+  flags of §23.6.3. §1 (constants table) and §9.3's `FirstForwarderPort` → §23.6.2.
+- §22.10.4 and §21.9: "M7 uses v6" stays; **this work uses v7** (§23.8).
+
+#### 23.16.3 `docs/protocol.md`
+
+- §9.1, the status paragraph: "`max_sets` is how many set repositories
+  the answering box stores per partner (15)" → "...stores for the
+  caller: the storing owner's setting (64 by default), but at most 15
+  for a caller that does not say it can see more (the query
+  `max_repositories=1025`)"; "A reply listing more than 16 repositories
+  ... is refused" → "more than the asking box said it can see (16 for
+  older boxes, 1025 now)". Add a bullet for `removals`, `week_window_s`
+  and `week_moved_bytes`, and the new endpoint: "`POST /v1/removal`: the
+  storing box tells the partner that its owner removed some of the
+  partner's data (held files, or everything when ending the pairing),
+  with counts and what it went past (a freeze, the hold, the grace
+  period). The partner raises a notice. A box that does not know the
+  endpoint answers 404, and the storing box then stops trying."
+- §9.2, "Deletes are held": after "never while either side has frozen
+  the area" add "— except that the storing box's own owner can always
+  remove a partner's data from that box, also over a freeze, and the
+  partner's box is told (section 11.1)".
+- §11.1: add "The storing box's owner can also delete an ended pairing's
+  data at once, over a freeze, or end an active pairing and delete its
+  data at once. The other box is told." and change "never while either
+  side has frozen the area" accordingly.
+- §12.3, "Storage abuse": "...from where they are deleted after the hold
+  period, or by the storing box's owner's approval or removal (also over
+  a freeze, reported to the partner), and never while frozen otherwise. A
+  partner that deletes a large share of its data within 24 hours (more
+  than 20 % by default, more than 10 GiB, more than 100 snapshot files
+  of one backup, or any key file), or more than 20 % of its data within
+  7 days, raises an alert on both boxes."
+
+#### 23.16.4 `docs/design/product-model.md` §11.2
+
+Append to the "As built" bullet: "**Follow-ups after M7 (contracts
+§23):** the storing box's owner can always remove a friend's data from
+their own box (held files now, or everything, ending the pairing if it is
+active), also over a freeze and before the hold or grace period ends,
+after a warning and a typed confirmation; the friend's box is told and
+raises a notice. The first hold value a box learns from a friend applies
+at once; later shortenings wait as before. The burst alert also fires
+above a fixed amount (10 GiB or 100 snapshot files of one backup within
+a day) and above 20 % of a backup's data within 7 days, each
+configurable."
+
+#### 23.16.5 `DECISIONS.md`
+
+One entry "Owner follow-ups after M7 (built)": items 1 to 5 as built,
+with the decisions of §23.17 marked for the owner. The 2026-12-06 lines
+"Not built yet" and "are not configurable yet" point to §23. §22.17
+item 1 is marked decided.
+
+### 23.17 For the owner
+
+Decisions taken in this contract that the owner may want to change. Each
+is a contract edit, not a §15 change. The first five matter most.
+
+1. **The 7-day window counts bytes only** (§23.3.3), although the
+   decision says "default 20 %, plus the same floors". With the default
+   retention about 21 % to 24 % of the snapshot files leave within any 7
+   days, so a snapshot criterion at 20 % would be on all the time. A week
+   snapshot criterion would need its own threshold (50 % or more).
+2. **Item 3 is a narrow exception to "the source box cannot shorten a
+   hold".** A source box's first push applies at once, floored by the
+   storer's own setting. Before, it waited 30 days. The exception is
+   written into G2 (§21.2, §23.4) and §23.13, not into plan §15.5,
+   whose amendment covers only the storer's removal as decided. Also,
+   **"both pick 7 days" still applies 30 days for 30 days**, because
+   item 3 covers the friend's value only. Options: let a box set its own
+   value at once while the pairing is new (before its first connection,
+   or at invite and accept time), or accept it.
+3. **`max_sets` already exists, and M7 sends 15** (§23.5.4). A report
+   without it comes from a box older than M5b, which stores no sets, so
+   a missing field is not read as 15. "An M7 partner is treated as 15"
+   holds anyway. The new part is the storer learning, through
+   `?max_repositories=`, that the caller can see more than 16 entries.
+4. **Item 5 finding:** the 3-day and 7-day thresholds were already
+   settings, with CLI and web fields. This work adds `bwfd` flags for
+   them, and makes the one truly fixed alert threshold, the 7-day
+   grace-ending lead, a setting (1..365, never 0).
+5. **Ceiling 1024 sets per friend:** in the worst case a 1.9 MiB status
+   answer at every poll, and (with the new per-pairing bound) about 80 KB
+   of scrub names per pairing in `state.json`. A ceiling of 256 would
+   quarter the status size, if the owner prefers.
+6. **Every storer-initiated removal is reported**, also an approval in
+   `until_approved` mode, which is what the friend asked for (§23.2.5).
+   Notices are capped at 4 per pairing per day (later ones are delayed).
+7. **Every removal needs the typed name**, also an ordinary approval
+   (§23.2.8). This replaces M7's `--yes` for `bwf hold FRIEND approve`.
+8. **(c) ends the pairing both ways.** Emptying an active area without
+   ending the pairing is not offered, because the friend would upload it
+   again. **No per-set removal**: orphan sets of an active friend
+   (deleted there, never purged) can go only with (c).
+9. **`hold_burst_snapshots` is 100 per repository per day**. A
+   bring-your-own repository backed up every few minutes can exceed it.
+10. **The set limit is one value per box, applied to each friend.**
+    There is no per-friend override (the quota is per friend already).
+    It is easy to add later.
+11. **A v6 box with burst alerts turned off keeps them off** (the new
+    triggers migrate to 0, §23.8.3).
+12. **Known gaps:**
+    - An M7 friend is not told about a held purge. It is told only about
+      deletions, as in M7.
+    - A crash between a held purge and its record's write loses the
+      report of that purge (§23.2.2 step 6).
+    - A storer whose `state.json` was rolled back may reuse removal ids,
+      which the friend ignores.
+    - A notice is a courtesy of honest software: a modified storer could
+      delete without sending one.

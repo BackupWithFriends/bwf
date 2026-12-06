@@ -39,11 +39,11 @@ The owner approved the direction in `docs/design/product-model.md` (§11 there):
 
 ## Owner decisions after M7 (2026-12-06)
 
-- **A storing box's owner can always remove data from their own box, with a warning** (contracts §22.17 item 1). This overrides freezes and holds on the storing side, and the friend is alerted. Data must never be stranded on someone else's box in a way that needs manual work outside bwf. This amends plan §15.5. The protection stays against a compromised *source* box, which still cannot shorten, approve or bypass a hold. A storing box could always delete files on its own disk anyway. Not built yet.
-- **Burst alert:** add a fixed-amount trigger and a 7-day window next to the 20 %/24 h rule, all configurable. Not built yet.
+- **A storing box's owner can always remove data from their own box, with a warning** (contracts §22.17 item 1). This overrides freezes and holds on the storing side, and the friend is alerted. Data must never be stranded on someone else's box in a way that needs manual work outside bwf. This amends plan §15.5. The protection stays against a compromised *source* box, which still cannot shorten, approve or bypass a hold. A storing box could always delete files on its own disk anyway. Built: see "Owner follow-ups after M7 (built)" below and contracts §23.
+- **Burst alert:** add a fixed-amount trigger and a 7-day window next to the 20 %/24 h rule, all configurable. Built: contracts §23.3.
 - **Let's Encrypt exposure: shelved.** Users can supply their own certificate, which is enough for now.
 - **Household key rotation:** not now. To be revisited.
-- **Defaults confirmed, provided they are configurable:** ports and alert thresholds, grace and hold limits, retention and schedule. The forwarder base port and the 3/7-day alert thresholds are not configurable yet and will be made so.
+- **Defaults confirmed, provided they are configurable:** ports and alert thresholds, grace and hold limits, retention and schedule. The forwarder base port and the 3/7-day alert thresholds are not configurable yet and will be made so. Built: contracts §23.6.
 - **restic minimum 0.18.0: confirmed.**
 - **Web UI session, certificate renewal and recovery-word refill behaviour: confirmed.**
 - **Behaviour items confirmed:** an undo or replacement in progress may defer deletion; put back while frozen; a destination added during an alert gets only the "resolved" notice; sets may exist before the sheet is confirmed.
@@ -54,6 +54,20 @@ The owner approved the direction in `docs/design/product-model.md` (§11 there):
   - **(d) Set limit:** the storing friend sets the maximum number of sets per friend, default 64, replacing the fixed 15. The protocol change is additive.
   - **(e) Layout:** `repos/<pairing>/sets/<set>/` is kept.
   - **(f) Unpair rules:** "until approved" after unpair and the unpair rules are kept as built.
+
+## Owner follow-ups after M7 (built)
+
+Contracts §23; the owner's answers of 2026-12-06 above, items 1 to 5. Plan §15.5 is amended as approved (contracts §23.16.1, recorded in §21.15 where the earlier replacement of §15.5 lives; the plan file itself is unchanged, as for §21.15); contracts §22.17 item 1 is decided.
+
+1. **Storer removals** (§23.2). The storing box's owner can (a) delete held files now, also over either side's freeze; (b) delete an ended pairing's data now, also over a freeze and before the grace period ends; (c) end an active pairing and delete its data at once. Each needs the admin password (web), the friend's name typed (web and CLI; `--confirm-name` for scripts; `--yes` is not enough), the override box or `--override-freeze` when frozen, and the burst confirmation while the burst alert is on. Each writes a removal record (at most 8 per pairing, kept 30 days) that is pushed with `POST /v1/removal` and also listed in the status answer (`removals`), so a failed push arrives with the next report. The friend's box records `partner_removal`, raises one `removed_my_data` notice by webhook or e-mail, shows the warning `removed_by_partner` for 30 days until dismissed, and words the message itself. A friend running M7 answers 404 and the record is marked "cannot be told (older version)". No control call can start a removal.
+2. **Burst additions** (§23.3): `hold_burst_bytes` (10 GiB per 24 h), `hold_burst_snapshots` (100 snapshot files of one backup per 24 h), `hold_burst_week_percent` (20 % of a backup's data within 7 days, bytes only). The key-file rule is off only when all four settings are 0. A v6 file with burst alerts off keeps all four off.
+3. **First hold value at once** (§23.4): `state.HoldRecord.Learn`; later values still follow C1 to C3.
+4. **Set limit** (§23.5): `settings.max_sets_per_friend` (default 64, 1..1024). A caller says how many entries it can read (`?max_repositories=1025`); an older caller keeps at most 15 sets (`max_sets_reason: older_partner`). Lowering keeps the existing sets and refuses new ones. `all_friends` sets are no longer capped on the owner side (advisory per friend).
+5. **Configurable defaults** (§23.6): `settings.forwarder_first_port` (default 8431) and `alerts.grace_ending_lead_days` (default 7); `bwfd --forwarder-port`, `--alert-unreachable`, `--alert-snapshot-age`, `--alert-grace-lead` and their `BWF_*` variables, with flag over variable over setting over default. Flags never write `state.json`; `GET /v1/settings` lists them in `overridden`.
+
+Schema v7 (§23.8). The decisions of contracts §23.17 are for the owner: the week window counts bytes only; the first-value exception to G2; the 1024 ceiling; every storer removal is reported, also an ordinary approval; every removal needs the typed name; (c) ends the pairing both ways; 100 snapshot files per repository; one limit per box; known gaps (an M7 friend is not told; a crash between a held purge and its record loses that report; a rolled-back storer may reuse ids; a notice is a courtesy of honest software).
+
+Builder's notes: the §23.8.3 fixture recipe used `--udp-port 0`, which cannot connect three daemons on one host; fixed UDP ports with a `--manual-endpoint` on the LAN address (cleared before the copy) were used and the contract was corrected. A box run with `M7Wire` (tests) writes no removal records, as M7 did. The friend's notice uses neutral wording ("their", the friend's name) instead of "his"/"her".
 
 ## Public deployment (2026-12-04)
 

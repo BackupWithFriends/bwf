@@ -226,6 +226,16 @@ small as possible, option 3.
      pairing's bytes or snapshot files within 24 hours, or on any key
      file deleted. The owner's box propagates deletes to its mirrors
      only after its own prune, and repairs damaged copies on friends.
+     **Follow-ups after M7 (contracts §23):** the storing box's owner
+     can always remove a friend's data from their own box (held files
+     now, or everything, ending the pairing if it is active), also over
+     a freeze and before the hold or grace period ends, after a warning
+     and a typed confirmation; the friend's box is told and raises a
+     notice. The first hold value a box learns from a friend applies at
+     once; later shortenings wait as before. The burst alert also fires
+     above a fixed amount (10 GiB or 100 snapshot files of one backup
+     within a day) and above 20 % of a backup's data within 7 days, each
+     configurable.
 3. **Laptops get a bwf app** (option 2 in §7), not a copy-paste installer.
    It is planned as its own milestone after the web UI (§12).
 4. **Each backup set has its own destination list** (any subset of

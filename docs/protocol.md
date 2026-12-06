@@ -407,7 +407,7 @@ whole pairing:
 
 ```
 {"total":{"used_bytes":2221056,"quota_bytes":500000000000,"files":468,"max_files":7629394},
- "max_sets":15,
+ "max_sets":64,
  "repositories":[
   {"id":"default","used_bytes":123904,"quota_bytes":500000000000,
    "files":57,"max_files":7629394,"repo_initialized":true,
@@ -422,12 +422,30 @@ whole pairing:
   answering box, summed over all its repositories. In each entry,
   `used_bytes` and `files` are that repository's own, while `quota_bytes`
   and `max_files` are the pairing's (the same in every entry). `max_sets`
-  is how many set repositories the answering box stores per partner (15);
-  a box older than backup sets sends neither field, lists only
-  `"default"`, and stores no sets.
+  is how many set repositories the answering box stores for the caller:
+  the storing owner's setting (64 by default), but at most 15 for a
+  caller that does not say it can see more (the query
+  `max_repositories=1025`, which a current box sends:
+  `GET /v1/status?max_repositories=1025`); a box older than backup sets
+  sends neither field, lists only `"default"`, and stores no sets.
 - Set repositories are listed by id only: the storing box never learns a
   set's label (section 9.4).
-- A reply listing more than 16 repositories, an id outside
+- A current box also sends `removals` (at most 8: what its owner removed
+  of the caller's data there, each with an id, the time, the kind
+  `held` or `area`, file and byte counts, what it went past and whether
+  the pairing ended), and in `hold` the 7-day burst window
+  (`week_window_s`, `week_moved_bytes`; each repository entry has its
+  own `week_moved_bytes`). An older box sends none of them.
+- `POST /v1/removal`: the storing box tells the partner that its owner
+  removed some of the partner's data (held files, or everything when
+  ending the pairing), with counts and what it went past (a freeze, the
+  hold, the grace period). The partner raises a notice. A box that does
+  not know the endpoint answers 404, and the storing box then stops
+  trying. The same notice is also listed in the status answer, so a
+  failed push arrives with the next report; a notice the partner already
+  has changes nothing.
+- A reply listing more than the asking box said it can see (16 for
+  older boxes, 1025 now), an id outside
   `[a-z0-9_-]{1,64}`, or the same id twice is refused by the asking box.
   The asking box keeps state (alerts, "seen initialised") only for
   repositories it already knows the pairing has: `"default"` and the sets
@@ -552,7 +570,9 @@ area's, for all of the partner's repositories together.
   after the delete hold has passed (by default 30 days; the longer of
   the two boxes' settings for the pairing, or "until approved" by the
   storing box's owner), and never while either side has frozen the
-  area. A `DELETE` of something absent or already held answers `200`. A
+  area — except that the storing box's own owner can always remove a
+  partner's data from that box, also over a freeze, and the partner's
+  box is told (section 11.1). A `DELETE` of something absent or already held answers `200`. A
   `config` is never deleted (`403`). An upload of an object that is
   held is stored and verified as any upload, and then the held copy is
   dropped.
@@ -711,10 +731,15 @@ blob). Each box then deletes the other's data **on its own clock**,
 counted from when *it* recorded the end (never earlier than when the
 pairing was made or when it last saw the partner): after the longer of
 its grace period (30 days by default, 7 to 365) and the delete hold in
-force (section 9.2), never while either side has frozen the area, and,
-with "until approved", only when its owner chooses "delete now". It
-also waits while a replacement (section 11.2) or an undo is in progress.
-A time sent by the partner never shortens anything.
+force (section 9.2), never while either side has frozen the area unless
+its owner overrides the freeze (below), and, with "until approved", only
+when its owner chooses "delete now". It also waits while a replacement
+(section 11.2) or an undo is in progress. A time sent by the partner
+never shortens anything.
+
+The storing box's owner can also delete an ended pairing's data at once,
+over a freeze, or end an active pairing and delete its data at once. The
+other box is told (`POST /v1/removal`, section 9.1).
 
 The box that ended the pairing can undo it while nothing was deleted:
 it asks the partner (`POST /v1/unpair/cancel`), which agrees unless it
@@ -890,9 +915,12 @@ consequences are:
   so tiny files cannot use more disk or inodes than the quota allows. It
   cannot overwrite stored objects, and its deletes only move objects
   into the hold, from where they are deleted after the hold period, or
-  by the storing box's owner's approval, and never while frozen. A
-  partner that deletes a large share of its data within 24 hours (more
-  than 20 % by default, or any key file) raises an alert on both boxes.
+  by the storing box's owner's approval or removal (also over a freeze,
+  reported to the partner), and never while frozen otherwise. A partner
+  that deletes a large share of its data within 24 hours (more than 20 %
+  by default, more than 10 GiB, more than 100 snapshot files of one
+  backup, or any key file), or more than 20 % of its data within 7 days,
+  raises an alert on both boxes.
   It can
   hold at most 32 connections, and an upload that stalls for 2 minutes is
   dropped. It can read back only its own repository, which restic
