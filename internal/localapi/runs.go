@@ -248,6 +248,10 @@ type RemoteSet struct {
 type AdoptRequest struct {
 	Partner string `json:"partner"` // partner reference
 	SetID   string `json:"set_id"`
+	// Partners (M7, optional) are the friends the adopted set goes to;
+	// default: every active friend whose last report lists the set
+	// (contracts §22.5.6).
+	Partners []string `json:"partners,omitempty"`
 }
 
 // RunSet starts a backup of the set now (POST /v1/sets/{ref}/run).
@@ -309,5 +313,13 @@ func (c *Client) RecoveryRemoteSets(ctx context.Context) (RemoteSets, error) {
 func (c *Client) RecoveryAdopt(ctx context.Context, partner, setID string) (Set, error) {
 	var out Set
 	err := c.do(ctx, http.MethodPost, "/v1/recovery/adopt", AdoptRequest{Partner: partner, SetID: setID}, &out)
+	return out, err
+}
+
+// RecoveryAdoptWith is RecoveryAdopt with every field of the request (M7:
+// the friends the set goes to).
+func (c *Client) RecoveryAdoptWith(ctx context.Context, req AdoptRequest) (Set, error) {
+	var out Set
+	err := c.do(ctx, http.MethodPost, "/v1/recovery/adopt", req, &out)
 	return out, err
 }

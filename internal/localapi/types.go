@@ -66,6 +66,11 @@ type InviteInfo struct {
 	State      string    `json:"state"`                // one of the Invite* states
 	PartnerID  string    `json:"partner_id,omitempty"` // when paired
 	Error      string    `json:"error,omitempty"`      // when failed
+	// Replaces is the pairing id a replace invite is for, and
+	// WithoutProof whether it was made without a recovery identity to
+	// check (contracts §22.5.2).
+	Replaces     string `json:"replaces,omitempty"`
+	WithoutProof bool   `json:"without_proof,omitempty"`
 }
 
 // Connection states of a partner.
@@ -134,6 +139,15 @@ type Partner struct {
 	Alerts []Alert `json:"alerts"`
 	// Hold is the delete hold in both directions (contracts §21.10.1).
 	Hold HoldView `json:"hold"`
+
+	// The lifecycle (contracts §22.11). Status is StatusActive or
+	// StatusUnpaired; Unpair is set while unpaired; Replace while a
+	// replace is in progress or was done recently.
+	Status           string               `json:"status"`
+	Unpair           *UnpairView          `json:"unpair,omitempty"`
+	Replace          *ReplaceView         `json:"replace,omitempty"`
+	BlockedAt        time.Time            `json:"blocked_at,omitzero"`
+	RecoveryIdentity RecoveryIdentityView `json:"recovery_identity"`
 }
 
 // DataView is one direction of a pairing's storage: a list of
@@ -298,6 +312,9 @@ type Settings struct {
 	Alerts *AlertSettings `json:"alerts,omitempty"`
 	// Web are the web UI's settings (contracts §20.11); no secret.
 	Web *WebSettings `json:"web,omitempty"`
+	// UnpairGraceDays is how long an ended pairing's data is kept
+	// (contracts §22.2), 7 to 365.
+	UnpairGraceDays *int `json:"unpair_grace_days,omitempty"`
 }
 
 // AlertSettings is the alert part of Settings. In a PUT, fields present
@@ -418,6 +435,9 @@ type CreateInviteRequest struct {
 type AcceptRequest struct {
 	Invite     string `json:"invite"`
 	QuotaBytes uint64 `json:"quota_bytes"`
+	// WithoutProof accepts a replace invite whose inviter cannot check a
+	// recovery sheet (contracts §22.5.3).
+	WithoutProof bool `json:"without_proof,omitempty"`
 }
 
 // ErrorBody is the JSON form of every error answer.
@@ -467,6 +487,16 @@ type Set struct {
 	LocalRepo string `json:"local_repo"`
 	// Run is the set's backup state (contracts §19.9).
 	Run SetRun `json:"run"`
+	// The recovery onto a new box (contracts §22.5.6, §22.8): when the set
+	// was adopted, whether its copy must be brought home first, when and
+	// from which pairing it was, the pairings whose copies are not merged
+	// yet, and a running fetch or merge job.
+	AdoptedAt    time.Time `json:"adopted_at,omitzero"`
+	FetchNeeded  bool      `json:"fetch_needed"`
+	FetchedAt    time.Time `json:"fetched_at,omitzero"`
+	FetchedFrom  string    `json:"fetched_from,omitempty"`
+	MergePending []string  `json:"merge_pending,omitempty"`
+	FetchJob     string    `json:"fetch_job,omitempty"`
 	// Warnings are the set's own warnings and notes (Side ""): restic
 	// unavailable, backup_old, local_corrupt, mirrors_grow; never null.
 	Warnings []Warning `json:"warnings"`

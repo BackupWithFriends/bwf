@@ -78,6 +78,14 @@ type Policy struct {
 	// still go). Only daemon.Config.HoldUnsupported sets it, so that tests
 	// can play an older storer (contracts §21.13).
 	RefuseDeletes bool
+	// ReadOnly serves an ended pairing's area during its grace period
+	// (contracts §22.3.4, §22.10.3): reads and listings as before, POST
+	// and DELETE under locks/ allowed (restic takes a lock for every
+	// command, restore too), every other POST and DELETE answered 403
+	// with a text naming ReadOnlyUntil (zero: kept until this box's owner
+	// deletes it). Refused requests never reach the hold or the quota.
+	ReadOnly      bool
+	ReadOnlyUntil time.Time
 }
 
 // Repo is one partner's area on this box (contracts §19.1, §19.5): the
@@ -400,6 +408,56 @@ func (r *Repo) Dir() string { return r.dir }
 // Policy returns the current policy.
 func (r *Repo) Policy() Policy { return r.cur.Load().policy }
 
+// SetPolicy switches the area to policy p at once: requests that already
+// started finish under the old one (contracts §22.10.3). Only RefuseDeletes,
+// ReadOnly and ReadOnlyUntil change; the quota stays the one Add was given
+// (p.QuotaBytes is ignored).
+func (r *Repo) SetPolicy(p Policy) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	old := r.cur.Load()
+	next := old.clone()
+	next.policy.RefuseDeletes = p.RefuseDeletes
+	next.policy.ReadOnly = p.ReadOnly
+	next.policy.ReadOnlyUntil = p.ReadOnlyUntil
+	r.cur.Store(next)
+	if old.policy.ReadOnly != p.ReadOnly {
+		r.log.Info("the partner's area changed policy", "read_only", p.ReadOnly)
+	}
+}
+
+// readOnlyAllows reports whether a read-only area serves req: every GET
+// and HEAD, and POST and DELETE of a lock file (locks/<name>, in the
+// default repository or a set's), so that restic can restore.
+func readOnlyAllows(req *http.Request) bool {
+	switch req.Method {
+	case http.MethodGet, http.MethodHead:
+		return true
+	case http.MethodPost, http.MethodDelete:
+	default:
+		return false
+	}
+	p := req.URL.Path
+	if rest, ok := strings.CutPrefix(p, "/"+SetsDir+"/"); ok {
+		sid, inner, _ := strings.Cut(rest, "/")
+		if !ValidSetID(sid) {
+			return false
+		}
+		p = "/" + inner
+	}
+	name, ok := strings.CutPrefix(p, "/locks/")
+	return ok && name != "" && !strings.Contains(name, "/")
+}
+
+// readOnlyError answers a request that a read-only area refuses.
+func readOnlyError(w http.ResponseWriter, until time.Time) {
+	msg := "bwf: this pairing has ended; the repository is read-only; it is kept until this box's owner deletes it"
+	if !until.IsZero() {
+		msg = "bwf: this pairing has ended; the repository is read-only until " + until.UTC().Format("2006-01-02 15:04 UTC")
+	}
+	plainError(w, http.StatusForbidden, msg)
+}
+
 // SetIDs returns the ids of the set repositories served in this area,
 // sorted.
 func (r *Repo) SetIDs() []string {
@@ -523,6 +581,10 @@ func (r *Repo) Rescan() error {
 // and limits how long an upload body may stall.
 func (r *Repo) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	sv := r.cur.Load()
+	if sv.policy.ReadOnly && !readOnlyAllows(req) {
+		readOnlyError(w, sv.policy.ReadOnlyUntil)
+		return
+	}
 	if req.Method == http.MethodPost {
 		watchBody(w, req)
 	}

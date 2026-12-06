@@ -29,7 +29,20 @@ type EndpointBlob struct {
 	Candidates []Candidate
 	Timestamp  time.Time // encoded as Unix seconds; decoded as time.Unix(n, 0).UTC()
 	Counter    uint64
+	// Retired (contracts §22.7.2) is "" for an ordinary blob, or
+	// RetiredUnpaired / RetiredReplaced for the final blob of a pairing
+	// (or of a replaced key). A retired blob has no candidates.
+	Retired string
 }
+
+// Values of EndpointBlob.Retired (contracts §22.7.2).
+const (
+	// RetiredUnpaired: the writer removed the pairing after its unpair.
+	RetiredUnpaired = "unpaired"
+	// RetiredReplaced: the writer (the friend) replaced the reader's key
+	// with a new box's; this pair_id is finished.
+	RetiredReplaced = "replaced"
+)
 
 // wireCandidate and wireBlob are the JSON forms, in the field order of
 // contracts §5.1. Pointers tell a missing field from a zero value.
@@ -42,6 +55,7 @@ type wireBlob struct {
 	Candidates *[]wireCandidate `json:"candidates"`
 	Timestamp  *int64           `json:"timestamp"`
 	Counter    *uint64          `json:"counter"`
+	Retired    *string          `json:"retired,omitempty"` // M7, contracts §22.7.2
 }
 
 // Validate checks the rules of contracts §5.1: at most MaxCandidates
@@ -62,6 +76,15 @@ func (b EndpointBlob) Validate() error {
 	}
 	if b.Counter < 1 || b.Counter > maxJSONInt {
 		return invalidField(whatBlob, "counter")
+	}
+	switch b.Retired {
+	case "":
+	case RetiredUnpaired, RetiredReplaced:
+		if len(b.Candidates) > 0 {
+			return invalidField(whatBlob, "retired")
+		}
+	default:
+		return invalidField(whatBlob, "retired")
 	}
 	return nil
 }
@@ -142,7 +165,12 @@ func marshalBlob(b EndpointBlob) ([]byte, error) {
 	}
 	ts := b.Timestamp.Unix()
 	counter := b.Counter
-	pt, err := json.Marshal(wireBlob{Candidates: &cands, Timestamp: &ts, Counter: &counter})
+	w := wireBlob{Candidates: &cands, Timestamp: &ts, Counter: &counter}
+	if b.Retired != "" {
+		r := b.Retired
+		w.Retired = &r
+	}
+	pt, err := json.Marshal(w)
 	if err != nil {
 		return nil, errors.New("pairing: could not encode the endpoint blob")
 	}
@@ -182,6 +210,12 @@ func OpenEndpointBlob(key EndpointKey, pairID PairID, writer Slot, body []byte) 
 		Candidates: make([]Candidate, 0, len(*w.Candidates)),
 		Timestamp:  time.Unix(*w.Timestamp, 0).UTC(),
 		Counter:    *w.Counter,
+	}
+	if w.Retired != nil {
+		if *w.Retired == "" {
+			return EndpointBlob{}, invalidField(whatBlob, "retired")
+		}
+		b.Retired = *w.Retired
 	}
 	for i, wc := range *w.Candidates {
 		if wc.Addr == nil || wc.Source == nil {

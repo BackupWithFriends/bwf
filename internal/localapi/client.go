@@ -141,8 +141,14 @@ func (c *Client) CancelInvite(ctx context.Context, id string) error {
 // Accept calls POST /v1/accept. invite is a secret; it is sent only in the
 // request body.
 func (c *Client) Accept(ctx context.Context, invite string, quotaBytes uint64) (Partner, error) {
+	return c.AcceptWith(ctx, AcceptRequest{Invite: invite, QuotaBytes: quotaBytes})
+}
+
+// AcceptWith calls POST /v1/accept with every field of the request (M7:
+// without_proof for a replace invite).
+func (c *Client) AcceptWith(ctx context.Context, req AcceptRequest) (Partner, error) {
 	var p Partner
-	err := c.do(ctx, http.MethodPost, "/v1/accept", AcceptRequest{Invite: invite, QuotaBytes: quotaBytes}, &p)
+	err := c.do(ctx, http.MethodPost, "/v1/accept", req, &p)
 	return p, err
 }
 

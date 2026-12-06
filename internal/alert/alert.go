@@ -62,6 +62,19 @@ const (
 	// HoldShortening: the partner asked to shorten the delete hold of its
 	// data here; the change is pending. Pairing-wide.
 	HoldShortening = "hold_shortening"
+
+	// The lifecycle (contracts §22.9), pairing-wide; no threshold turns
+	// them off. Unpaired: the pairing has ended (both boxes). Grace
+	// ending: the storer deletes the partner's data within 7 days (their
+	// data here, or, as the partner's report says, our data there).
+	// ReplaceWaiting: a new box waits for the friend's confirmation.
+	// RecoveryIdentityConflict: the friend holds another recovery
+	// identity for this household.
+	Unpaired                 = "unpaired"
+	GraceEndingTheirData     = "grace_ending_their_data"
+	GraceEndingMyData        = "grace_ending_my_data"
+	ReplaceWaiting           = "replace_waiting"
+	RecoveryIdentityConflict = "recovery_identity_conflict"
 )
 
 // Notification states and events.

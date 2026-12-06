@@ -1,6 +1,7 @@
 package pairing
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -41,7 +42,19 @@ type Message struct {
 	ProtoVersions []int
 	KeyShare      KeyShare // the sender's ephemeral X25519 public key
 	Software      string
+	// ReplaceProofRequired (slot a of a replace message only, contracts
+	// §22.7.1): the inviter holds a recovery identity for the pairing and
+	// will refuse a reply without a valid proof.
+	ReplaceProofRequired bool
+	// ReplaceProof (slot b of a replace message only): the Ed25519
+	// signature over ReplaceTranscript made with the recovery identity
+	// (exactly ReplaceProofSize bytes), or nil for none.
+	ReplaceProof []byte
 }
+
+// ReplaceProofSize is the size of a replace proof: an Ed25519 signature
+// (contracts §22.4.3).
+const ReplaceProofSize = 64
 
 // wireMessage is the JSON form, with the fields in the order of contracts
 // §4.2. Pointers tell a missing field from a zero value. Secrets go in as
@@ -54,6 +67,10 @@ type wireMessage struct {
 	ProtoVersions []int   `json:"proto_versions"`
 	KeyShare      *string `json:"key_share"`
 	Software      *string `json:"software"`
+	// M7 (contracts §22.7.1): optional, omitted when unset, so a pair
+	// message is byte-for-byte what it was before M7.
+	ReplaceProofRequired *bool   `json:"replace_proof_required,omitempty"`
+	ReplaceProof         *string `json:"replace_proof,omitempty"`
 }
 
 // Validate checks the rules of contracts §4.2. SealMessage and OpenMessage
@@ -86,6 +103,25 @@ func (m Message) Validate() error {
 	}
 	if !validSoftware(m.Software) {
 		return invalidField(whatMessage, "software")
+	}
+	if (m.ReplaceProofRequired || m.ReplaceProof != nil) && m.Kind != KindReplace {
+		return invalidField(whatMessage, "replace_proof")
+	}
+	if m.ReplaceProof != nil && len(m.ReplaceProof) != ReplaceProofSize {
+		return invalidField(whatMessage, "replace_proof")
+	}
+	return nil
+}
+
+// validateSlot checks the slot rules of the replace fields (contracts
+// §22.7.1): replace_proof_required only in slot a, replace_proof only in
+// slot b. Errors name the field only, never the value.
+func (m Message) validateSlot(slot Slot) error {
+	if m.ReplaceProofRequired && slot != SlotA {
+		return invalidField(whatMessage, "replace_proof")
+	}
+	if m.ReplaceProof != nil && slot != SlotB {
+		return invalidField(whatMessage, "replace_proof")
 	}
 	return nil
 }
@@ -147,6 +183,9 @@ func SealMessage(key PairingKey, mailbox MailboxID, slot Slot, m Message) ([]byt
 	if err := m.Validate(); err != nil {
 		return nil, err
 	}
+	if err := m.validateSlot(slot); err != nil {
+		return nil, err
+	}
 	kind := string(m.Kind)
 	pub := m.PublicKey.String()
 	name := strings.TrimSpace(m.DisplayName)
@@ -161,6 +200,14 @@ func SealMessage(key PairingKey, mailbox MailboxID, slot Slot, m Message) ([]byt
 		ProtoVersions: m.ProtoVersions,
 		KeyShare:      &share,
 		Software:      &sw,
+	}
+	if m.ReplaceProofRequired {
+		t := true
+		w.ReplaceProofRequired = &t
+	}
+	if m.ReplaceProof != nil {
+		p := base64.StdEncoding.EncodeToString(m.ReplaceProof)
+		w.ReplaceProof = &p
 	}
 	pt, err := json.Marshal(w)
 	if err != nil {
@@ -222,7 +269,21 @@ func OpenMessage(key PairingKey, mailbox MailboxID, slot Slot, body []byte) (Mes
 	}
 	m.KeyShare = share
 	m.Software = *w.Software
+	if w.ReplaceProofRequired != nil {
+		m.ReplaceProofRequired = *w.ReplaceProofRequired
+	}
+	if w.ReplaceProof != nil {
+		// Never wrap the decoder's error: it could quote the input.
+		proof, err := base64.StdEncoding.DecodeString(*w.ReplaceProof)
+		if err != nil || len(proof) != ReplaceProofSize {
+			return Message{}, invalidField(whatMessage, "replace_proof")
+		}
+		m.ReplaceProof = proof
+	}
 	if err := m.Validate(); err != nil {
+		return Message{}, err
+	}
+	if err := m.validateSlot(slot); err != nil {
 		return Message{}, err
 	}
 	return m, nil

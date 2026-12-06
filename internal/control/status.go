@@ -48,7 +48,11 @@ type RepoStatus struct {
 	LastSnapshotAt *time.Time `json:"last_snapshot_at"`
 	// AppendOnly is the current policy: deletes are refused.
 	AppendOnly bool `json:"append_only"`
-	// PruneWindowUntil and GraceUntil are always nil until M7.
+	// PruneWindowUntil is always nil (the prune window was replaced by
+	// the delete hold, contracts §21). GraceUntil is the ended pairing's
+	// deletion time on the answering box (contracts §22.7.4: the unpair
+	// report's delete_at); nil while active, frozen, until approved, or
+	// deleted.
 	PruneWindowUntil *time.Time `json:"prune_window_until"`
 	GraceUntil       *time.Time `json:"grace_until"`
 	// Scrub is the answering box's last scrub pass over this repository
@@ -103,6 +107,16 @@ type StatusResponse struct {
 	// (contracts §21.3.1); nil from an older storer, whose presence is the
 	// capability.
 	Hold *HoldReport `json:"hold,omitempty"`
+	// Lifecycle is the M7 capability (contracts §22.7.4): Lifecycle (1)
+	// from a box that serves POST /v1/unpair, /v1/unpair/cancel and
+	// /v1/recovery-identity; 0 from an older box.
+	Lifecycle int `json:"lifecycle,omitempty"`
+	// Unpair is the ended pairing's state on the answering box; nil while
+	// the pairing is active there.
+	Unpair *UnpairReport `json:"unpair,omitempty"`
+	// RecoveryIdentity is what the caller registered on the answering box
+	// (contracts §22.4.2); nil when nothing is registered.
+	RecoveryIdentity *IdentityReport `json:"recovery_identity,omitempty"`
 }
 
 // Totals returns Total or, for a partner older than M5b, the sum of the
@@ -204,6 +218,16 @@ func (c *Client) Status(ctx context.Context, partner netip.Addr, version int) (S
 	}
 	if sr.Hold != nil {
 		if err := sr.Hold.check(); err != "" {
+			return StatusResponse{}, &ResponseError{Op: "status", Partner: partner, Status: resp.StatusCode, reason: err}
+		}
+	}
+	if sr.Unpair != nil {
+		if err := sr.Unpair.check(); err != "" {
+			return StatusResponse{}, &ResponseError{Op: "status", Partner: partner, Status: resp.StatusCode, reason: err}
+		}
+	}
+	if sr.RecoveryIdentity != nil {
+		if err := sr.RecoveryIdentity.check(); err != "" {
 			return StatusResponse{}, &ResponseError{Op: "status", Partner: partner, Status: resp.StatusCode, reason: err}
 		}
 	}

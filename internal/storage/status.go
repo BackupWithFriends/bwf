@@ -132,7 +132,7 @@ func (r *Repo) repoStatus(p Policy, sub *subRepo) Status {
 		QuotaBytes: p.QuotaBytes,
 		Files:      max(files, 0),
 		MaxFiles:   MaxFiles(p.QuotaBytes),
-		AppendOnly: p.RefuseDeletes,
+		AppendOnly: p.RefuseDeletes || p.ReadOnly,
 	}
 	st.HeldBytes, st.HeldFiles = r.ledger.heldUsage(sub.id)
 	st.HeldBytes, st.HeldFiles = max(st.HeldBytes, 0), max(st.HeldFiles, 0)

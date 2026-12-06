@@ -37,6 +37,18 @@ type ServerConfig struct {
 	// any other 503.
 	Hold    func(pairingID string, req HoldRequest) (HoldReport, error)
 	PutBack func(ctx context.Context, pairingID string, repos []string) (PutBackResult, error)
+	// Unpair handles POST /v1/unpair, CancelUnpair POST /v1/unpair/cancel
+	// and RegisterIdentity POST /v1/recovery-identity (contracts
+	// §22.7.4). With Unpair nil, POST /v1/unpair answers 501 (as since
+	// M2) and the other two 404 unknown_api: an older box, or
+	// daemon.Config.LifecycleUnsupported. CancelUnpair answers 409
+	// cannot_resume for an error wrapping ErrCannotResume (its text is
+	// the message); RegisterIdentity 409 identity_conflict for
+	// ErrIdentityConflict and 409 unpaired for ErrUnpaired. Any other
+	// error answers 503.
+	Unpair           func(pairingID string) (UnpairReport, error)
+	CancelUnpair     func(pairingID string) (resumed bool, err error)
+	RegisterIdentity func(pairingID string, pub []byte) (IdentityReport, error)
 	// Logger receives one debug line per refused request; nil discards.
 	Logger *slog.Logger
 }
@@ -59,7 +71,7 @@ func NewServer(cfg ServerConfig) http.Handler {
 	return &server{cfg: cfg, log: log.With("component", "control")}
 }
 
-// ServeHTTP routes by hand: there are only three paths.
+// ServeHTTP routes by hand: there are only a few paths.
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -94,7 +106,29 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !allowMethod(w, r, http.MethodPost) {
 			return
 		}
-		writeError(w, http.StatusNotImplemented, "not_implemented", "unpair is not implemented yet (milestone M7)")
+		if s.cfg.Unpair == nil {
+			writeError(w, http.StatusNotImplemented, "not_implemented", "this box cannot end a pairing (it runs an older bwf)")
+			return
+		}
+		s.unpair(w, r, pairingID)
+	case "/v1/unpair/cancel":
+		if s.cfg.CancelUnpair == nil {
+			writeError(w, http.StatusNotFound, "unknown_api", "unknown path or API version")
+			return
+		}
+		if !allowMethod(w, r, http.MethodPost) {
+			return
+		}
+		s.cancelUnpair(w, r, pairingID)
+	case "/v1/recovery-identity":
+		if s.cfg.RegisterIdentity == nil {
+			writeError(w, http.StatusNotFound, "unknown_api", "unknown path or API version")
+			return
+		}
+		if !allowMethod(w, r, http.MethodPost) {
+			return
+		}
+		s.registerIdentity(w, r, pairingID)
 	case "/v1/hold":
 		if s.cfg.Hold == nil {
 			writeError(w, http.StatusNotFound, "unknown_api", "unknown path or API version")
