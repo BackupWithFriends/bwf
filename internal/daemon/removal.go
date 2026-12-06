@@ -482,8 +482,18 @@ func (d *Daemon) removalInfo(p state.Pairing, info *localapi.Partner, now time.T
 		info.Removals = append(info.Removals, v)
 	}
 	if notTold {
-		info.Warnings = append(info.Warnings, localapi.Warning{Code: localapi.WarnRemovalNotTold, Side: localapi.SideTheirData,
-			Message: fmt.Sprintf("%s has not been told yet that you removed %s's data on this box; bwf keeps trying.", name, name)})
+		msg := fmt.Sprintf("%s has not been told yet that you removed %s's data on this box; bwf keeps trying.", name, name)
+		switch {
+		case !p.BlockedAt.IsZero():
+			// pushRemovals skips a blocked pairing, and a blocked box
+			// cannot fetch the report.
+			msg = fmt.Sprintf("%s has not been told yet that you removed %s's data on this box, and cannot be while %s's box is blocked: unblock it, or tell %s yourself.", name, name, name, name)
+		case p.Unpair != nil && !p.Unpair.DeletedAt.IsZero():
+			// The record goes with the ended pairing's record.
+			msg = fmt.Sprintf("%s has not been told yet that you removed %s's data on this box; bwf keeps trying until %s, when this ended pairing is removed. Tell %s yourself if %s's box does not come back by then.",
+				name, name, fmtDate(p.Unpair.DeletedAt.Add(lingerDays*d.timing.HoldDay)), name, name)
+		}
+		info.Warnings = append(info.Warnings, localapi.Warning{Code: localapi.WarnRemovalNotTold, Side: localapi.SideTheirData, Message: msg})
 	}
 	if unsupported {
 		info.Warnings = append(info.Warnings, localapi.Warning{Code: localapi.WarnRemovalUnsupported, Side: localapi.SideTheirData,

@@ -59,9 +59,10 @@ const (
 	// MaxRemovalID is the largest removal id (2^53-1: exact in JSON
 	// numbers everywhere).
 	MaxRemovalID = 1<<53 - 1
-	// RemovalKeepDays: a removal record (storer) is dropped, and a
-	// partner removal (friend) stops being shown, this many hold days
-	// after it was written or learned.
+	// RemovalKeepDays: a delivered removal record (storer) is dropped,
+	// and a partner removal (friend) stops being shown, this many hold
+	// days after it was written or learned. An undelivered record is
+	// kept until it is delivered.
 	RemovalKeepDays = 30
 
 	// Kinds: held files purged (removal (a)), or the whole area (b, c).
@@ -159,12 +160,16 @@ func (p *Pairing) AddRemoval(r Removal) (added Removal, dropped *Removal) {
 	return r, dropped
 }
 
-// ExpireRemovals drops the removal records written RemovalKeepDays hold
-// days or more before now. It reports whether anything was dropped.
+// ExpireRemovals drops the delivered removal records (told, or marked
+// unsupported) written RemovalKeepDays hold days or more before now. A
+// record not delivered yet stays however old it is, so that the partner
+// is told when its box comes back (contracts §23.2.5); MaxRemovalRecords
+// and the pairing's removal bound them. It reports whether anything was
+// dropped.
 func (p *Pairing) ExpireRemovals(now time.Time, day time.Duration) bool {
 	keep := time.Duration(RemovalKeepDays) * day
 	n := len(p.Removals)
-	p.Removals = slices.DeleteFunc(p.Removals, func(r Removal) bool { return !now.Before(r.At.Add(keep)) })
+	p.Removals = slices.DeleteFunc(p.Removals, func(r Removal) bool { return !r.Undelivered() && !now.Before(r.At.Add(keep)) })
 	return len(p.Removals) != n
 }
 

@@ -138,10 +138,19 @@ func TestRemovalRecords(t *testing.T) {
 	if !p.UndeliveredRemoval() {
 		t.Error("undelivered not seen")
 	}
-	// Dropped RemovalKeepDays hold days after their time.
+	// An undelivered record stays however old it is; a delivered one
+	// (told, or unsupported) goes RemovalKeepDays hold days after its
+	// time.
 	day := time.Minute
 	now := p.Removals[2].At.Add(RemovalKeepDays * day)
-	if !p.ExpireRemovals(now, day) || len(p.Removals) != MaxRemovalRecords-3 {
+	if p.ExpireRemovals(now.Add(1000*day), day) || len(p.Removals) != MaxRemovalRecords {
+		t.Fatalf("undelivered records expired: %d left", len(p.Removals))
+	}
+	p.Removals[0].NotifiedAt = now
+	p.Removals[1].Notify = RemovalNotifyUnsupported
+	p.Removals[2].NotifiedAt = now
+	p.Removals[3].NotifiedAt = now
+	if !p.ExpireRemovals(now, day) || len(p.Removals) != MaxRemovalRecords-3 || p.Removals[0].ID != 6 {
 		t.Errorf("expire: %d left", len(p.Removals))
 	}
 	for i := range p.Removals {
