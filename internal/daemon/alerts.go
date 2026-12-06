@@ -326,8 +326,9 @@ func storedActive(as []alert.Active) []state.ActiveAlert {
 // knows the pairing has, so that what is kept in the state file
 // (initialized_seen, active alerts, queued notices) is bounded by this
 // box, never by what a partner chooses to report: on the my_data side
-// "default" and state.SetsFor (at most 16), on the their_data side
-// "default" and the sets served in the partner's area here (at most 16).
+// "default" and state.SetsFor (at most 1 + state.MaxSets), on the
+// their_data side "default" and the sets served in the partner's area
+// here (at most 1 + state.MaxSetsPerFriendCeiling, contracts §23.5.5).
 // An alert on a repository that stops being known reads off, with a
 // message that says why, and its initialized_seen entry is forgotten.
 func (d *Daemon) observe(st *state.State, p state.Pairing, now time.Time) pairingObservation {

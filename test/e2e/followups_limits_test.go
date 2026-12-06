@@ -193,9 +193,16 @@ func TestFollowupsBurstAdditions(t *testing.T) {
 }
 
 // TestFollowupsFirstHoldValue (§23.15 scenario 7): on a new pairing
-// Alice's first push of 90 days applies on Bob's box at once; her next
-// push of 14 is pending for 90 days (§21.2 C3). With Bob's box playing
-// M7, a first push below 30 days waits as in M7.
+// Alice's 90 days apply on Bob's box at once; her next push of 14 is
+// pending for 90 days (§21.2 C3). With Dave's box playing M7, Carol's 7
+// days wait 30 days.
+//
+// Each box pushes its own setting (the default 30 days) as soon as the
+// pairing connects, so on a pairing made here that default is the first
+// value learned, and 90 days is a lengthening: this scenario does not
+// tell §23.4 from M7's rule (contracts §23.17). The daemon test
+// TestFirstHoldValueAfterUpgrade does: a first value of 7 days that
+// reaches a box which could not take a push before.
 func TestFollowupsFirstHoldValue(t *testing.T) {
 	w := newWorld(t)
 	a := w.startHoldBox("alice-nas", 2, nil)
