@@ -231,8 +231,13 @@ small as possible, option 3.
      now, or everything, ending the pairing if it is active), also over
      a freeze and before the hold or grace period ends, after a warning
      and a typed confirmation; the friend's box is told and raises a
-     notice. The first hold value a box learns from a friend applies at
-     once; later shortenings wait as before. The burst alert also fires
+     notice, also when it comes back after a long absence (a notice not
+     yet delivered is kept until it is). The first hold value a box
+     learns from a friend applies at once; later shortenings wait as
+     before. Each box sends its default (30 days) when a pairing first
+     connects, so in practice that default is the first value, and a
+     user's first choice of a shorter hold still waits (an open question
+     for the owner). The burst alert also fires
      above a fixed amount (10 GiB or 100 snapshot files of one backup
      within a day) and above 20 % of a backup's data within 7 days, each
      configurable.

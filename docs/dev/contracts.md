@@ -10277,6 +10277,14 @@ The swap, in **one** `store.Update` (this replaces §12.4's timing: the
   clear ("Resolved: Alice's box was replaced; checking again.");
   `health.last_seen_at` = now. `set_purges` for P stay: their next round
   finds the set missing on the new box and completes (§21.6.2).
+  *(§23: also reset are `partner_removal` and `partner_max_sets`, what
+  the lost box said about removals of Bob's data there and its set
+  limit. The new box numbers its removals from 1 and reports its own
+  limit; keeping the old box's last removal id would make every notice
+  of the new box look already learned, so Bob would never be told. The
+  in-memory rate bound of removal notices for P starts again. Bob's own
+  `removals` records about Alice's data here are kept: they are about
+  the same data, and the new box learns them from Bob's report.)*
 - `blocked_at` cleared, `replace_candidate = null`,
   `partner_replaced_at = now` (drives the `copies_lost` warning,
   §22.9).
@@ -11522,10 +11530,25 @@ FRIEND approve` (scripts use `--confirm-name`).
      consulted: frozen, "until approved", the hold period and the clock
      floor of §21.4.4 do not apply. `.pending` files are left alone, for
      crash recovery to finish.
+   The purge runs on the daemon's own context with a timeout of 30
+   minutes (`approvalPurgeTimeout`), **not on the request's**: a web
+   page that times out, a CLI interrupted with Ctrl-C or a client that
+   goes away does not cut it short once the approving write is stored.
 6. When step 5 removed at least one file, a second `store.Update`
-   appends the removal record (§23.2.5) with the real counts. A crash
-   between the purge and this write loses the record, so the friend is
-   not told (a known gap, §23.17).
+   appends the removal record (§23.2.5) with the real counts.
+   **Approved files the approval's own purge did not remove** (the
+   daemon stopped or the timeout ended it, a storage error, a crash
+   after step 4, or the hold pass purged them first) are still
+   reported: the hold pass's rule includes `approved_through`, and
+   `Repo.Purge` counts in `PurgeResult.ByApproval` the files it removed
+   only because of it (held "until approved", or not yet due by the hold
+   period). The hold pass appends a removal record for them (`overrode`:
+   `hold` in days mode, nothing "until approved"; a frozen rule purges
+   nothing). A file purged by the hold period alone is an automatic
+   purge and is not reported. So the friend may get two notices for one
+   approval (the request's part and the hold pass's part), never none.
+   A crash between a purge and its record still loses that record (a
+   known gap, §23.17).
 7. The answer is `HoldActionResult` with the real counts, as today, plus
    `overrode` (§23.2.5) and a message such as "Deleted 12 held files
    (48 MB) of Bob's data on this box now, although Bob had frozen it.
@@ -11672,7 +11695,19 @@ arrives, with a Warn log if it had not been delivered):
 - `pairing_ended`: the pairing was unpaired when the record was written
   (true for every (b) and (c)).
 - `notified_at`, `notify` (`""` | `"unsupported"`): the delivery state.
-- A record is dropped 30 `HoldDay`s after its `at`, or with the pairing.
+- A **delivered** record (`notified_at` set, or `notify`
+  `"unsupported"`) is dropped 30 `HoldDay`s after its `at`. **An
+  undelivered record is kept however old it is**, so that a friend
+  whose box is offline or broken for longer than that is still told
+  when it comes back (which is when the off-site copy matters most). It
+  goes only when it is delivered, when a ninth record pushes it out
+  (`MaxRemovalRecords`, with the Warn log), or with the pairing. While
+  a record is undelivered the storer's page shows `removal_not_told`:
+  "bwf keeps trying" on an active pairing; on a **blocked** pairing,
+  that the friend cannot be told while blocked (the push skips a blocked
+  pairing and a blocked box cannot fetch the report: unblock it, or
+  tell the friend yourself); on an ended pairing whose area is deleted,
+  the date the pairing's record is removed (the 30-day linger below).
   The automatic removal of an ended pairing's record because the partner
   said its data is gone (§22.3.6, first rule) waits while a removal
   record is still undelivered (`notified_at` zero, `notify` `""`), at
@@ -11787,7 +11822,11 @@ func (r *Repo) PurgeHeld(ctx context.Context, through time.Time) (PurgeResult, e
 ```
 
 `PurgeResult` is the existing type (`Purged`, `PurgedBytes`, `Released`;
-`NextPurgeAt` zero). The area deletions (b) and (c) use the existing
+`NextPurgeAt` zero), plus (review round) `ByApproval` and
+`ByApprovalBytes`: of `Purged`, the files a rule-based `Purge` removed
+only because of the rule's `ApprovedThrough` (held "until approved", or
+not yet due by the hold period). The hold pass reports them as a removal
+(§23.2.2 step 6). They are zero for `PurgeHeld`. The area deletions (b) and (c) use the existing
 daemon procedure (§22.3.5 steps 2 to 4). Storage gains nothing for them.
 
 #### 23.2.7 Against an M7 partner
@@ -11820,7 +11859,13 @@ ends and ignoring case. It is required:
 In the CLI the typed name is read from stdin after the prompt "Type
 FRIEND's name to confirm:" (on stderr), or given with `--confirm-name
 NAME`. `--yes` never replaces it; it remains accepted and skips nothing
-else. A wrong name exits 1 ("not confirmed").
+else. A wrong name exits 1 ("not confirmed"). **While the burst alert is
+on, `--confirm-name` is refused** (exit 1: "run bwf hold Bob approve
+without --confirm-name to see the warning and type the name"), as M7
+refused `--yes` then: a script must not pass the burst warning unseen.
+The name typed at the prompt, after the warning was printed, confirms
+the burst too (`confirm_burst: true`). The web page and the local API
+are unchanged.
 
 The local API takes no name. The typed name is a UI safeguard. The API's
 own guards are `through`, `confirm_burst` and `override_freeze`.
@@ -12034,6 +12079,33 @@ to 7 is a shortening of `mine`, delayed by C3 on the box that applies it.
 The effective hold is the longer of the two, so it stays 30 until that
 delay ends.
 
+**When the rule takes effect in practice (review finding; for the owner,
+§23.17).** Each box pushes its own `mine` to the partner at the first
+report after connecting (§21.3.4), and `mine` starts at the default 30
+days. So on a pairing made between two current boxes, the first value
+the storer learns is that **untouched default**, pushed within seconds
+of the first connection, before either user can choose anything. The
+user's first real choice is then a later change and follows C1..C3: a
+first choice of 14 days waits 30 days. The rule changes the outcome
+only when the first push carries a chosen value, which happens when:
+
+- the partner could not take a push before (a box older than S3 that
+  is updated, as in `TestFirstHoldValueAfterUpgrade`, or a pairing
+  migrated with `known: false`);
+- the owner's box changes its setting before the pairing first
+  connects (Bob's box offline after pairing);
+- Alice's replacement box (above).
+
+Making the user's first *choice* count (for example, not setting `known`
+from a push of the untouched default, or marking `mine` as chosen on the
+wire) would leave an at-once shortening open to the source box for as
+long as its user has not chosen, possibly for ever; that weakens "the
+source box still cannot shorten a hold" beyond the first-value exception
+as approved, and needs a state field and a wire flag. It is not built.
+E2E scenario 7 (§23.15) therefore checks only a lengthening and the M7
+storer; the daemon test `TestFirstHoldValueAfterUpgrade` checks a first
+value of 7 days that applies at once (and fails with `Change`).
+
 ### 23.5 Set limit per friend (item 4)
 
 #### 23.5.1 Values
@@ -12148,7 +12220,7 @@ per pairing; my_data side: up to 1 + 64):
 | `state.MaxInitializedSeen` | 32 | 1090 (1025 + 65) |
 | `state.MaxActiveAlerts` | 64 | 4457 = 4 × 1025 (their_data conditions per repository: quota, not_initialized, scrub_corrupt, hold_burst) + 5 × 65 (my_data: snapshot_old, quota, not_initialized, scrub_corrupt, hold_burst) + 32 (pairing-wide). The builder recounts the per-repository conditions in `internal/alert` and sets the constant from the count, with a test that derives it the same way |
 | `state.MaxSetPurgesPerPairing` | 16 | 1024 |
-| scrub corrupt names kept per pairing | 64 per repository (no pairing bound) | 64 per repository **and at most 1024 per pairing** (new `state.MaxScrubCorruptObjectsPerPairing`); beyond it scrub keeps counts only and clears `last_pass_at` as §21.8.4 does when the list is short. Without this bound one pairing's scrub records could reach about 5 MB of `state.json` |
+| scrub corrupt names kept per pairing | 64 per repository (no pairing bound) | 64 per repository **and at most 1024 per pairing** (new `state.MaxScrubCorruptObjectsPerPairing`); the names are kept in repository order (the area's order: "default", then the sets by id) up to the bound, and beyond it a record keeps its counts only (`recordScrub` cuts both the stored records and the in-memory ones the same way, so an unchanged pass is not written again). `last_pass_at` is not cleared for the cut (that would make scrub pass the same repositories again and again); §21.8.4's reset when a listed name is repaired and the list empties applies as before. Without this bound one pairing's scrub records could reach about 5 MB of `state.json` |
 
 Other places that assume 15 or 16, which the builder updates (`grep -rn
 'MaxSetsPerPartner\|MaxRepositories\|\b15\b\|\b16\b'`):
@@ -12484,8 +12556,8 @@ take the new field; new `DismissRemoval(ref)`.
 
 | Command | Behaviour |
 |---|---|
-| `bwf hold FRIEND approve [--override-freeze] [--confirm-name NAME]` | prints what is released and §23.2.8's warnings (the burst warning too, if on), then asks for the typed name (§23.2.8). Frozen without `--override-freeze`: exit 1 with §23.2.2's message |
-| `bwf unpair FRIEND --delete-now [--override-freeze] [--confirm-name NAME]` | unpaired: as M7 (size, "cannot be undone"), then the typed name; `--override-freeze` when frozen. **Active:** ends the pairing and deletes (§23.2.4): prints what happens (sets that lose FRIEND, your data there kept by FRIEND's box, this cannot be undone), then the typed name |
+| `bwf hold FRIEND approve [--override-freeze] [--confirm-name NAME]` | prints what is released and §23.2.8's warnings (the burst warning too, if on), then asks for the typed name (§23.2.8). Frozen without `--override-freeze`: exit 1 with §23.2.2's message. `--confirm-name` while the burst alert is on: exit 1 (§23.2.8) |
+| `bwf unpair FRIEND --delete-now [--override-freeze] [--confirm-name NAME]` | unpaired: as M7 (size, "cannot be undone"), then the typed name; `--override-freeze` when frozen. **Active:** ends the pairing and deletes (§23.2.4): prints what happens (sets that lose FRIEND, your data there kept by FRIEND's box, this cannot be undone), then the typed name. `--confirm-name` while the burst alert is on: exit 1 (§23.2.8) |
 | `bwf partner FRIEND dismiss-removal` | `POST .../removal/dismiss` |
 | `bwf settings --sets-per-friend N` | 1..1024 |
 | `bwf settings --forwarder-port N` | 1024..65535; prints "new friends get ports from N; existing friends keep theirs" |
@@ -12572,7 +12644,7 @@ the M7 alerts).
 | `code` | side | Shown when |
 |---|---|---|
 | `removed_by_partner` | my_data | a partner removal is not dismissed and is less than 30 `HoldDay`s old: the §23.2.5 message, "Dismiss" |
-| `removal_not_told` | their_data | a removal record with `notified_at` zero and `notify` `""` ("Bob has not been told yet that you removed his data; bwf keeps trying") |
+| `removal_not_told` | their_data | a removal record with `notified_at` zero and `notify` `""` ("Bob has not been told yet that you removed his data; bwf keeps trying"; on a blocked pairing "... and cannot be while Bob's box is blocked: unblock it, or tell Bob yourself"; on an ended pairing whose area is deleted, "bwf keeps trying until DATE, when this ended pairing is removed") |
 | `removal_unsupported` | their_data | a record with `notify = "unsupported"`, for 30 days ("Bob's bwf cannot be told (older version); tell Bob yourself") |
 | `sets_over_limit` | both | my_data: the partner holds more of our set ids than its `max_sets` ("Bob's box now accepts at most N of your backup sets and keeps the M already there; no new set can go there"); their_data: the area has more sets than L ("Bob has M backup sets here; you accept N: they are kept, new ones are refused") |
 | `sets_limit_older_partner` | their_data | `max_sets_per_friend` > 15 and `callerMax` is 16 in this run, after the partner's first status request ("Bob's bwf is older: this box accepts at most 15 of Bob's backup sets until Bob updates") |
@@ -12621,7 +12693,16 @@ longer of the two). The window exists only before the first push: a new
 pairing, or a pairing whose partner never pushed (older than S3) and
 updates while compromised. After that, every later change follows C1 to
 C3. `known` is never reset (§23.4), so neither a replacement nor a
-stolen old box gets a second first value.
+stolen old box gets a second first value. Each box pushes its untouched
+default (30 days) at the first connection, so on a new pairing between
+current boxes the window closes within seconds of that connection
+(§23.4).
+
+**A compromised old box that is then replaced** cannot mute the notices
+of its replacement: the last removal id learned (`partner_removal`) and
+the set limit are reset with the confirmed replace (§22.5.5), so the new
+box's ids, from 1, are learned. Before this fix, an old box that sent
+id 2^53−1 made every later notice of the pairing look already learned.
 
 **A compromised or careless storer (Bob's box, or someone with Bob's
 web password).** With the admin password and the friend's name it can
@@ -12771,6 +12852,24 @@ mutant once, as in earlier reviews).
   schema number (v7) and the older fixture tests; `cmd/bwfd`'s flag
   tests; the `TestBurstOn` table (the key rule now also follows the
   other settings).
+- **Review regression tests** (`internal/daemon/followups_review_test.go`
+  unless named; each fails on the mutant named):
+  `TestReplaceForgetsPartnerRemoval` (a confirmed replace keeps
+  `partner_removal`, `partner_max_sets` or the rate-bound slots);
+  `TestApprovalOutlivesRequest` (the approval's purge on the request's
+  context); `TestHoldPassReportsApprovedFiles` (the hold pass ignores
+  `ByApproval`); storage `TestPurgeCountsApprovals` (`ByApproval` counts
+  files due by time, or counts in `PurgeHeld`); `TestUndeliveredRemovalKept`
+  and state `TestRemovalRecords` (undelivered records expire; the blocked
+  wording); `TestFirstHoldValueAfterUpgrade` (`Learn` replaced by
+  `Change`); `TestGraceLeadMovesAlert` (a fixed 7-day lead);
+  `TestUnreachableOverride` (`observe` reads the stored settings, not
+  the overrides); `TestAcceptForwarderPort` (the accepting box ignores
+  its setting); `TestAreaRemovalFromReport` (no `removals` in the
+  deleted area's report); `TestScrubNamesBoundPerPairing` (no cut, so
+  the write is refused); `TestBurstStartsAndClearsOnce` (a criterion
+  change starts a new alert); `cmd/bwf` `TestCLIApproveBound` and
+  `TestDeleteNowTypedName` (`--confirm-name` passes a burst).
 
 ### 23.16 Superseded text and replacement texts
 
@@ -12916,7 +13015,14 @@ is a contract edit, not a §15 change. The first five matter most.
    **"both pick 7 days" still applies 30 days for 30 days**, because
    item 3 covers the friend's value only. Options: let a box set its own
    value at once while the pairing is new (before its first connection,
-   or at invite and accept time), or accept it.
+   or at invite and accept time), or accept it. **And in practice the
+   first value learned is the untouched default** (§23.4 "When the rule
+   takes effect in practice"): each box pushes its default 30 days at
+   the first connection, so a user's first choice is a later change.
+   Should the first value be the first one the friend's *user* chose?
+   That keeps an at-once shortening open to the source box until its
+   user chooses (possibly for ever) and needs a state field and a wire
+   flag; or limit it to a window (the pairing's first N days).
 3. **`max_sets` already exists, and M7 sends 15** (§23.5.4). A report
    without it comes from a box older than M5b, which stores no sets, so
    a missing field is not read as 15. "An M7 partner is treated as 15"
@@ -12935,6 +13041,9 @@ is a contract edit, not a §15 change. The first five matter most.
    Notices are capped at 4 per pairing per day (later ones are delayed).
 7. **Every removal needs the typed name**, also an ordinary approval
    (§23.2.8). This replaces M7's `--yes` for `bwf hold FRIEND approve`.
+   While the burst alert is on, `--confirm-name` is refused, as M7
+   refused `--yes`: the name must be typed after the warning. Should
+   scripts get an explicit `--confirm-burst` instead?
 8. **(c) ends the pairing both ways.** Emptying an active area without
    ending the pairing is not offered, because the friend would upload it
    again. **No per-set removal**: orphan sets of an active friend
@@ -12950,7 +13059,18 @@ is a contract edit, not a §15 change. The first five matter most.
     - An M7 friend is not told about a held purge. It is told only about
       deletions, as in M7.
     - A crash between a held purge and its record's write loses the
-      report of that purge (§23.2.2 step 6).
+      report of that purge (§23.2.2 step 6). An approval whose own purge
+      did not finish is reported by the hold pass instead (possibly as
+      two notices), so only the crash window between a purge and its
+      record remains.
+    - An undelivered record is kept until it is delivered, but it goes
+      with the pairing: a removal on an ended pairing whose friend's box
+      does not come back within the 30-day linger (§22.3.6), or on a
+      pairing the storer forgets, is never told (an area removal is
+      still told by M7's `unpair.deleted` if the friend connects
+      before). Nine or more undelivered removals drop the oldest
+      (`MaxRemovalRecords`). While a pairing is blocked nothing can be
+      told; the storer's page says so.
     - A storer whose `state.json` was rolled back may reuse removal ids,
       which the friend ignores.
     - A notice is a courtesy of honest software: a modified storer could

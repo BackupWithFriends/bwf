@@ -443,7 +443,12 @@ whole pairing:
   not know the endpoint answers 404, and the storing box then stops
   trying. The same notice is also listed in the status answer, so a
   failed push arrives with the next report; a notice the partner already
-  has changes nothing.
+  has changes nothing. The storing box keeps a notice that was not
+  delivered until it is (it goes only with the pairing), so a partner
+  that is offline for weeks is still told when it comes back; it cannot
+  be told while the storing box blocks it. Files that the storing
+  owner's approval released are reported even when that approval's own
+  purge did not finish (the next purge pass reports the rest).
 - A reply listing more than the asking box said it can see (16 for
   older boxes, 1025 now), an id outside
   `[a-z0-9_-]{1,64}`, or the same id twice is refused by the asking box.
@@ -789,7 +794,9 @@ Alice by phone, within 24 hours. Then Bob's box, in one step:
   and keeps Alice's repository, quota and hold settings;
 - removes the old key from WireGuard, so the old box can no longer connect;
 - writes a retired blob `"replaced"` at the old `pair_id`, so the old box,
-  if it comes back, learns that it was replaced.
+  if it comes back, learns that it was replaced;
+- forgets what the old box told it about removals of Bob's data there and
+  its set limit: the new box numbers its removal notices from 1 again.
 
 Alice's new box adopts the hold setting and freeze her old box had asked
 for, brings each backup set's copy home (section 9.5), and only then
