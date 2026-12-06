@@ -269,9 +269,13 @@ func TestMirrorQuota(t *testing.T) {
 	})
 	// The friend frees nothing by itself, so the round keeps failing with
 	// the same message and does not loop on uploads: bounded retries.
+	// The backup's snapshot never reached B. (last_complete_at alone
+	// says nothing here: a round may run between the repository's init
+	// and the backup's first pack, copy the config and the key, and be
+	// complete; under load that happens.)
 	d := destOf(a.getSet(id), a.partner(b.name).ID, b.name)
-	if !mirrorTime(d, "last_complete_at").IsZero() {
-		t.Errorf("a round that hit the quota is shown complete: %v", dump(d))
+	if snap, _ := mirrorOf(d)["newest_snapshot_mirrored"].(string); snap != "" || !mirrorTime(d, "newest_snapshot_mirrored_at").IsZero() {
+		t.Errorf("a snapshot is shown on B although every round hit the quota: %v", dump(d))
 	}
 }
 
