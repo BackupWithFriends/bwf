@@ -184,7 +184,7 @@ func TestCLIHold(t *testing.T) {
 
 // TestCLIApproveBound: the approval sends the as_of of the view it showed
 // (later deletes stay held); with the burst alert on, the prompt warns and
-// the answer confirms it, and --yes refuses; pending shortenings that the
+// the answer confirms it, and --yes and --confirm-name refuse; pending shortenings that the
 // approval lets take effect are named (review finding: the approval was
 // not bound to what the user saw).
 func TestCLIApproveBound(t *testing.T) {
@@ -205,6 +205,12 @@ func TestCLIApproveBound(t *testing.T) {
 	if code != 1 || !strings.Contains(errs, "burst alert is on") || !strings.Contains(errs, "not confirmed") {
 		t.Fatalf("approve --yes during a burst: %d %q", code, errs)
 	}
+	// --confirm-name does not pass the burst warning unseen (as --yes
+	// did not in M7).
+	code, _, errs = runCLI(t, env, "", "hold", "Bob", "approve", "--confirm-name", "Bob")
+	if code != 1 || !strings.Contains(errs, "burst alert is on") || !strings.Contains(errs, "without --confirm-name") {
+		t.Fatalf("approve --confirm-name during a burst: %d %q", code, errs)
+	}
 	code, out, errs := runCLI(t, env, "Bob\n", "hold", "Bob", "approve")
 	if code != 0 || !strings.Contains(out, "Approved") {
 		t.Fatalf("approve: %d %q %q", code, out, errs)
@@ -216,6 +222,7 @@ func TestCLIApproveBound(t *testing.T) {
 		}
 	}
 	want := []string{
+		"GET /v1/partners/Bob",
 		"GET /v1/partners/Bob",
 		"GET /v1/partners/Bob",
 		`POST /v1/partners/Bob/hold/approve {"through":"2026-12-05T11:30:00Z","confirm_burst":true}`,

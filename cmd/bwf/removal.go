@@ -43,6 +43,17 @@ func (c *cli) confirmName(in *bufio.Reader, p localapi.Partner, given *string) e
 	return nil
 }
 
+// burstNeedsPrompt refuses a removal confirmed by --confirm-name while the
+// burst alert is on (contracts §23.10): as M7 refused --yes, a script must
+// not pass the burst warning unseen. Typing the name at the prompt, after
+// the warning, confirms both. cmd is the command to run instead.
+func burstNeedsPrompt(p localapi.Partner, given *string, cmd string) error {
+	if given == nil || !p.Hold.BurstHere {
+		return nil
+	}
+	return fmt.Errorf("%s's box deleted much of its data on this box recently (the burst alert is on); run %s without --confirm-name to see the warning and type the name", p.Name, cmd)
+}
+
 // freezeWarnings are §23.2.8's lines about the freezes the removal goes
 // past.
 func freezeWarnings(p localapi.Partner) []string {

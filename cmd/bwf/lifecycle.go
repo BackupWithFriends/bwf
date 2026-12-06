@@ -152,6 +152,9 @@ func (c *cli) unpair(g globals, args []string) error {
 		for _, l := range areaWarnings(p, sets) {
 			fmt.Fprintln(c.errw, l)
 		}
+		if err := burstNeedsPrompt(p, confirmName, "bwf unpair "+p.Name+" --delete-now"); err != nil {
+			return err
+		}
 		if err := c.confirmName(in, p, confirmName); err != nil {
 			return err
 		}

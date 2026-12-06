@@ -150,7 +150,7 @@ func TestDeleteNowTypedName(t *testing.T) {
 	}
 	asOf := time.Date(2026, 12, 5, 11, 30, 0, 0, time.UTC)
 	active := localapi.Partner{ID: "p1", Name: "Bob", DisplayName: "Bob", Status: localapi.StatusActive, StorageUsedBytes: 12_300_000_000,
-		Hold: localapi.HoldView{AsOf: asOf}}
+		Hold: localapi.HoldView{AsOf: asOf, BurstHere: true}}
 	ended := localapi.Partner{ID: "p2", Name: "Carol", DisplayName: "Carol", Status: localapi.StatusUnpaired,
 		Unpair:   &localapi.UnpairView{At: asOf.Add(-time.Hour), By: "me", CanDeleteNow: true},
 		Hold:     localapi.HoldView{AsOf: asOf, Here: localapi.HoldArea{FrozenByStorer: true, FrozenByStorerAt: asOf.Add(-2 * time.Hour)}},
@@ -193,8 +193,14 @@ func TestDeleteNowTypedName(t *testing.T) {
 		!strings.Contains(errs, "all of Bob's data on this box now (12.3 GB)") {
 		t.Fatalf("--yes alone: %d %q", code, errs)
 	}
+	// While the burst alert is on, --confirm-name is refused: the name is
+	// typed after the warning (contracts §23.10).
+	code, _, errs = runCLI(t, env, "", "unpair", "Bob", "--delete-now", "--confirm-name", "Bob")
+	if code != 1 || !strings.Contains(errs, "burst alert is on") || !strings.Contains(errs, "bwf unpair Bob --delete-now without --confirm-name") {
+		t.Fatalf("--confirm-name during a burst: %d %q", code, errs)
+	}
 	code, out, errs := runCLI(t, env, " bob\n", "unpair", "Bob", "--delete-now")
-	if code != 0 || !strings.Contains(out, "Deleted 12.3 GB of Bob's data") {
+	if code != 0 || !strings.Contains(out, "Deleted 12.3 GB of Bob's data") || !strings.Contains(errs, "Warning: Bob's box deleted much") {
 		t.Fatalf("end and delete: %d %q %q", code, out, errs)
 	}
 	code, _, errs = runCLI(t, env, "Carol\n", "unpair", "Carol", "--delete-now")
@@ -218,7 +224,8 @@ func TestDeleteNowTypedName(t *testing.T) {
 	want := []string{
 		"GET /v1/partners/Bob", "GET /v1/sets",
 		"GET /v1/partners/Bob", "GET /v1/sets",
-		`POST /v1/partners/p1/unpair/delete {"through":"2026-12-05T11:30:00Z","confirm_burst":false}`,
+		"GET /v1/partners/Bob", "GET /v1/sets",
+		`POST /v1/partners/p1/unpair/delete {"through":"2026-12-05T11:30:00Z","confirm_burst":true}`,
 		"GET /v1/partners/Carol",
 		"GET /v1/partners/Carol",
 		"GET /v1/partners/Carol",

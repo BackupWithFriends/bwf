@@ -252,10 +252,13 @@ func (c *cli) hold(g globals, args []string) error {
 		for _, l := range approvalPromotes(p.Hold, p.Name) {
 			fmt.Fprintln(c.errw, l)
 		}
+		if err := burstNeedsPrompt(p, confirmName, "bwf hold "+p.Name+" approve"); err != nil {
+			return err
+		}
 		if err := c.confirmName(bufio.NewReader(c.stdin), p, confirmName); err != nil {
 			return err
 		}
-		req.ConfirmBurst = p.Hold.BurstHere // it was shown above
+		req.ConfirmBurst = p.Hold.BurstHere // shown above, and the name typed after it
 		res, err := c.api.ApproveHold(cx, ref, req)
 		if err != nil {
 			return err
