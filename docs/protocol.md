@@ -1,6 +1,6 @@
 # Backup With Friends: protocol description
 
-Status: first version, written alongside milestones M1 to M4. It describes
+Status: first version, written alongside milestones M1 to M7. It describes
 protocol version 1 of every part. The engineering contract with exact Go
 APIs is `docs/dev/contracts.md`. Where the two differ, the contract is
 authoritative until this document is corrected.
@@ -152,6 +152,11 @@ object:
 | `proto_versions` | pair protocol versions the sender supports, currently `[1]` |
 | `key_share` | the sender's X25519 key share for this exchange (base64 of 32 bytes; section 5) |
 | `software` | for example `bwf/0.1.0` |
+| `replace_proof_required` | optional, slot `a` of a `replace` message only: `true` when the inviter holds a recovery identity for the pairing (section 11.2) |
+| `replace_proof` | optional, slot `b` of a `replace` message only: base64 of a 64-byte Ed25519 signature (section 11.2) |
+
+A `pair` message carrying either of the last two fields, or a proof that
+is not 64 bytes, is rejected. Older readers ignore them.
 
 It is sealed as:
 
@@ -288,6 +293,17 @@ ad   = "bwf-endpoint-blob" || 0x00 || 0x01 || writer slot || pair_id (32 bytes)
   never lets anyone else in.
 - Boxes republish every 10 minutes and whenever their addresses change.
   Entries expire at the rendezvous after 30 days.
+- **Retired blobs.** The plaintext may carry `"retired": "unpaired"` or
+  `"retired": "replaced"`, with an empty candidate list. A box writes one
+  as its last blob when it removes a pairing, and a box that replaced
+  its partner writes one at the old `pair_id` (section 11). It is sealed
+  and countered like any blob, so only the partner can write it and an
+  older blob cannot be replayed over it. A box that reads one never
+  installs it: the pairing ends (section 11.1). An unknown value is
+  rejected. An older reader sees an empty candidate list (the partner
+  shows as not connected). No endpoint is ever deleted at the
+  rendezvous: after the retired blob nothing more is published, and the
+  entry expires after 30 days.
 
 ## 8. UDP address echo and hole punching
 
@@ -464,7 +480,38 @@ whole pairing:
   seconds; the caller calls again while `remaining` is above 0.
   `failed` files could not be moved (an error on the answering box)
   and stay held.
-- `POST /v1/unpair` comes in a later milestone (501 until then).
+- **Lifecycle** (section 11). A box that knows the calls below adds
+  `"lifecycle": 1` at the top level of its status answer; a partner
+  whose report lacks it is never sent them (an older box answers `501`
+  to `POST /v1/unpair` and `404` to the others). The status answer then
+  also carries, about the caller's area:
+  - `unpair`: `null` while the pairing is active; otherwise `{"at",
+    "by", "reason", "delete_at", "deleted", "frozen",
+    "waiting_approval"}`: when the answering box recorded the end (its
+    own clock), who ended it (`"owner"`: the caller, `"storer"`: the
+    answering box), `"unpaired"` or `"replaced"`, when the caller's data
+    there will be deleted (`null` while frozen, waiting for approval, or
+    deleted), and the three flags. Each repository's `grace_until` is
+    `delete_at`. After the deletion the answer lists no repositories and
+    a zero total. The caller only shows these: no time sent by a partner
+    enters any of its own deletion rules;
+  - `recovery_identity`: `{"public_key", "registered_at"}`, what the
+    caller registered there, or `null`.
+- `POST /v1/unpair` with `{}`: the caller ends the pairing. Answers
+  `{"unpair": {...}}` (the object above); idempotent.
+- `POST /v1/unpair/cancel` with `{}`: the caller, which ended the
+  pairing, asks to resume it. `{"resumed": true}` when the answering box
+  is active again (it agrees only if it decided nothing itself: it did
+  not end the pairing, its owner did not choose "delete now", and
+  nothing was deleted); `409 cannot_resume` otherwise.
+- `POST /v1/recovery-identity` with `{"public_key": "<base64 of 32
+  bytes>"}`: registers the caller's recovery identity (section 11.2)
+  once. The same key again changes nothing; another key is `409
+  identity_conflict` and is never stored; `409 unpaired` after the end.
+- Through these calls the caller can end the pairing (as it always
+  could by going away), ask to resume a pairing it ended, and register
+  its own identity once. It cannot delete, approve, shorten anything,
+  or change a registered identity.
 
 ### 9.2 Storage (port 8000)
 
@@ -609,6 +656,23 @@ friend's copy through the forwarder (section 9.3) with `--no-lock` and
 `--no-cache`: nothing is written on the friend, and nothing is read from
 the owner's local cache instead of the copy.
 
+**Bringing a copy home** (after a box was replaced, section 11.2). The
+new box first downloads one friend's copy of a set with plain `GET`s of
+the storage protocol, into a work directory of its own for that friend:
+`config`, then `keys`, `data`, `index`, `snapshots`, each object checked
+against its SHA-256 name and listed size. After a damaged or missing
+object nothing of a later type is fetched. The result must pass `restic
+check` before it becomes the set's repository; a work directory that
+fails it is removed (an object can have the right hash name and still
+not be restic's). The other friends' copies of the same set, which may
+hold newer snapshots, are then **merged**: their objects the local
+repository lacks are fetched into a staging copy of it (hard links), the
+staging copy must pass `restic check`, and only then are the new
+objects moved into the local repository, keys and data before index
+before snapshots. A friend whose copy does not pass stays "not merged",
+and no delete is propagated to it until it does, so nothing newer than
+what the owner has is ever deleted on a friend.
+
 ## 10. Rendezvous HTTP API
 
 | Request | Result |
@@ -634,22 +698,86 @@ the owner's local cache instead of the copy.
 - The server logs no request paths, IDs or client IP addresses. It logs
   only hourly aggregate counts.
 
-## 11. Replacing a lost box
+## 11. Ending a pairing, replacing a lost box
+
+### 11.1 Unpair and the grace period
+
+Either box can end a pairing on its own, also while the partner is
+unreachable. From then on each box keeps the other's data **read-only**
+(uploads and deletes are refused with `403`; reads, so restores, still
+work), sends it nothing more, and tells the partner (`POST /v1/unpair`,
+retried; or the partner learns it from the status report or a retired
+blob). Each box then deletes the other's data **on its own clock**,
+counted from when *it* recorded the end (never earlier than when the
+pairing was made or when it last saw the partner): after the longer of
+its grace period (30 days by default, 7 to 365) and the delete hold in
+force (section 9.2), never while either side has frozen the area, and,
+with "until approved", only when its owner chooses "delete now". It
+also waits while a replacement (section 11.2) or an undo is in progress.
+A time sent by the partner never shortens anything.
+
+The box that ended the pairing can undo it while nothing was deleted:
+it asks the partner (`POST /v1/unpair/cancel`), which agrees unless it
+decided something itself. Once either side deleted, there is no way back
+but a new pairing. When both sides have deleted (or 30 days after a box's
+own deletion), the record is removed, the box writes a retired blob
+(section 7) as its last blob, and stops publishing.
+
+### 11.2 Replacing a lost box
 
 The surviving partner (Bob) opens Alice's entry and chooses "Replace
 device". This creates an ordinary-looking invite. Its slot `a` message has
 `kind: "replace"`, and Bob's box remembers locally which pairing it
 replaces. Alice pastes it into her new box and the exchange in section 6
-runs.
+runs. Replacing is also allowed while the pairing is in its grace period
+after Alice's old box ended it, until anything was deleted.
 
-Bob's box then:
+**Recovery identity.** Each box with a household key (the key printed on
+its recovery sheet) derives, for each friend, an Ed25519 key pair from
+that key and the friend's public key (HKDF-SHA-256), and registers the
+public key with that friend once (`POST /v1/recovery-identity`). Two
+friends get different keys and cannot tell that they store for the
+same household. The new box, which imported the sheet, derives the same
+key pair and signs, in slot `b`'s `replace_proof`, the transcript
+
+```
+"bwf-replace-proof-v1" || 0x00 || mailbox_id || inviter public key
+  || key_share_a || acceptor public key || key_share_b        (181 bytes)
+```
+
+so the proof is good for one invite only, binds both key shares (a man in
+the middle who replaces a key share breaks the signature, so the
+verification phrase's limit in section 12.2 does not apply), and binds
+the key Bob will install. When Bob's box holds an identity it says so
+(`replace_proof_required`) and refuses a reply without a valid proof; it
+never lets a registered identity be skipped, also when the identity was
+registered after the reply arrived. A pairing with no registered identity
+(an older box, or one without a household key) can only be replaced
+explicitly "without proof", where Bob's confirmation and the six words
+are the only check.
+
+**Confirmation.** A valid reply is stored as a candidate; nothing changes
+until Bob confirms it on his box, after comparing the six words with
+Alice by phone, within 24 hours. Then Bob's box, in one step:
 
 - puts the new public key and the new `pair_secret` in the existing pairing,
-  and keeps Alice's repository and quota;
-- removes the old key from WireGuard, so the old box can no longer connect.
+  and keeps Alice's repository, quota and hold settings;
+- removes the old key from WireGuard, so the old box can no longer connect;
+- writes a retired blob `"replaced"` at the old `pair_id`, so the old box,
+  if it comes back, learns that it was replaced.
 
-Alice's box sees `kind: "replace"` and shows the restore command. Her
-restic repository password is never involved and never known to bwf.
+Alice's new box adopts the hold setting and freeze her old box had asked
+for, brings each backup set's copy home (section 9.5), and only then
+resumes backups. Bob's own copies on Alice's lost box are uploaded again
+to her new box. Alice's restic repository password is never involved and
+never known to bwf.
+
+### 11.3 Block
+
+For a stolen box, Bob can block the pairing at once: the old key is
+removed from WireGuard, one blob with no candidates is published, and
+nothing more until he unblocks it or confirms a replacement. Alice's data
+on his box is kept.
 
 ## 12. Security properties and limits
 
@@ -779,15 +907,16 @@ consequences are:
 |---|---|---|
 | Invite string | prefix `bwf1:` | `bwf<N>:` gives "this invite uses invite format N, but this version of bwf understands format 1; update bwf on this box" |
 | Pairing message and endpoint blob envelope | leading format byte `0x01`, bound in the AD | an unknown byte is rejected with a message naming it |
-| Pair protocol (key schedule after pairing, blob format) | `proto_versions` in the pairing message | highest common version; a clear error naming both lists |
-| Control API | `control_versions` in `POST /v1/hello` | highest common version; 409 naming both lists |
+| Pair protocol (key schedule after pairing, blob format) | `proto_versions` in the pairing message | highest common version; a clear error naming both lists. Additions within version 1 (the replace fields, the retired blob) are optional fields older readers ignore |
+| Control API | `control_versions` in `POST /v1/hello` | highest common version; 409 naming both lists. Features within version 1 are announced in the status answer (`hold`, `lifecycle`) |
 | Rendezvous API | path prefix `/v1/`; `api_versions` from `/v1/info` (kept at that path forever) | the box checks for 1 and otherwise names both lists |
 | State file | `schema_version` | automatic migration forward, with a backup; a newer file is refused |
 
 ## 14. Test vectors
 
 Known-answer vectors for every derivation and both envelopes are in
-`docs/dev/contracts.md` §16. They come from the Go standard library HKDF and
+`docs/dev/contracts.md` §16; those for the recovery identity and the
+replace proof are in §22.16. They come from the Go standard library HKDF and
 X25519 (the key shares are the RFC 7748 §6.1 test keys) and
 `x/crypto` XChaCha20-Poly1305, and the unit tests check them. An
 independent implementation should reproduce them byte for byte.

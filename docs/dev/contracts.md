@@ -12,6 +12,12 @@ Reference documents: `backup-with-friends-plan.md` (cited as "plan §N"),
 The user- and auditor-facing description is `docs/protocol.md`. It is derived
 from this file, and this file wins where the two differ.
 
+**Status (M7):** §22 adds the lifecycle: unpair with a grace period
+(read-only partner areas, deletion held to the delete hold's rules,
+undo), replace device with a recovery identity proof and the friend's
+confirmation, block, bringing an adopted set's copy home (fetch), and
+state schema v6.
+
 **Status (M6):** §20 adds the web UI (HTTPS with a self-signed
 certificate, admin password, sessions and CSRF, the first-run wizard, the
 pages) and state schema v4. M7 now uses schema v5 (*S3:* superseded by
@@ -460,7 +466,8 @@ The inviter links a replace invite to an existing pairing locally: its
 `state.PendingInvite` has `Kind: "replace"` and `ReplacesPairingID: <local
 pairing id>` (§9.2). Nothing on the wire names the old pairing. When slot b
 arrives, the inviter checks that the acceptor also sent `kind: "replace"`
-and then rewrites that pairing (§12.4).
+and then rewrites that pairing (§12.4). *(M7: the pairing is rewritten
+only when the friend confirms, §22.5.5; slot b only makes a candidate.)*
 
 ---
 
@@ -747,8 +754,8 @@ cap is full).
 `GET /v1/endpoints/{pair_id}/{slot}`: `200` with the body, or `404`. There is
 no long poll, and `wait` is ignored.
 
-There is no DELETE for endpoints in v1. Entries expire. Unpairing (M7) may
-add one later as `DELETE /v1/endpoints/{pair_id}`.
+There is no DELETE for endpoints in v1. Entries expire. *(M7 did not add
+one: an ended pairing publishes a retired blob instead, §22.7.3.)*
 
 ### 6.4 Info
 
@@ -1382,8 +1389,8 @@ Field rules:
   stores for us.
 - `forwarder_port`: allocated when the pairing is created. It is the
   smallest port ≥ 8431 not used by another pairing, and it never changes.
-- `status`: `"active"` in M2. M7 adds `"unpaired"` with grace fields. A
-  future status string is a schema change.
+- `status`: `"active"` or, since M7 (schema v6), `"unpaired"` with the
+  `unpair` record (§22.10). A future status string is a schema change.
 - `first_connected_at`: omitted (`omitzero`) until the first successful
   `hello`.
 - `setup`: null, or, on the acceptor only, until its slot b PUT succeeds
@@ -1615,7 +1622,7 @@ Errors are JSON `{"error":"<code>","message":"..."}`, the same as in §6.1:
 | 409 | `no_common_version` | no common version. The body also carries `"control_versions":[...]` (the server's list), so the client can build the two-sided message |
 | 404 | `unknown_api` | any other path |
 | 413 | `too_large` | body over 4096 bytes |
-| 501 | `not_implemented` | `GET /v1/status`, `POST /v1/unpair` until M5 and M7 (the message names the milestone) |
+| 501 | `not_implemented` | `GET /v1/status` until M5 (the message names the milestone). `POST /v1/unpair` is served since M7 (§22.7.4); an older box still answers `501` |
 
 `Identify` runs before anything else, so an unknown caller gets 403 for
 every path. The client checks that the agreed version is in both lists and
@@ -1852,9 +1859,9 @@ logic.
 | `DELETE /v1/invites/{id}` | sync: reads slot b once, then cancels and DELETEs the mailbox (§12.2) | none | 204; 409 `conflict` "this invite has already been used: <name> accepted it and is now paired with this box" when a reply was already there (the pairing is then complete) |
 | `POST /v1/accept` | sync for the exchange (GET a, persist, PUT b). The connectivity check continues in the background | `{"invite":"bwf1:...","quota_bytes":N}` | `Partner` |
 | `GET /v1/partners/{ref}` | sync | none | `Partner` |
-| `POST /v1/partners/{ref}/replace` | sync (M7; 501 in M2) | `{}` | `InviteInfo` with `kind: "replace"` |
-| `POST /v1/partners/{ref}/allow-prune` | M7; 501 | `{"hours":24}` | `Partner` |
-| `POST /v1/partners/{ref}/unpair` | M7; 501 | `{}` | `Partner` |
+| `POST /v1/partners/{ref}/replace` | sync (since M7, §22.11; was 501) | `{"without_proof": false}` | `InviteInfo` with `kind: "replace"` |
+| `POST /v1/partners/{ref}/allow-prune` | replaced (§21.10.2): 400 | `{"hours":24}` | |
+| `POST /v1/partners/{ref}/unpair` | sync (since M7, §22.11; was 501) | `{}` | `Partner` |
 | `GET /v1/settings` | sync | none | `Settings` |
 | `PUT /v1/settings` | sync. Fields present are set; absent fields are unchanged | `Settings` (partial) | `Settings` |
 | `GET /v1/diagnose` | sync, may take up to 10 s (as built: up to about 15 s, a fresh rendezvous check plus echo probes) | none | `Diagnosis` |
@@ -2061,7 +2068,7 @@ parse in a loop that collects positional arguments and parses again.
 | `bwf invite --cancel <id>` | cancels a pending invite |
 | `bwf accept [<invite>\|-] --quota 500G [--no-wait]` | if `<invite>` is missing or `-`, reads it from stdin, which keeps it out of `ps`. Prints partner name, phrase and quotas, then polls the partner every 2 s for up to 95 s and prints "Connected" or the diagnosis summary |
 | `bwf partner <ref>` | partner detail, phrase, and the repo URL with a `restic -r <url> init` example (or `restore` for kind `replace`) |
-| `bwf partner <ref> allow-prune\|replace\|unpair` | calls the action. 501 prints "not available in this version yet" |
+| `bwf partner <ref> allow-prune\|replace\|unpair` | calls the action (since M7 `replace` and `unpair` are aliases of `bwf replace` and `bwf unpair`, §22.12). A 501 (an older daemon) prints "not available in this version yet" |
 | `bwf settings [--display-name S] [--manual-endpoint H:P] [--forwarder-bind IP] [--rendezvous A] [--udp-port N]` | with no flags, prints the settings |
 | `bwf diagnose [--json]` | prints `Summary` and the details (as built, M3: then each partner's `Message`, the per-family lines with the observed addresses, the partners' connection lines and the recent events) |
 | `bwf version` | prints `version.Software()` |
@@ -2160,9 +2167,11 @@ cancelled:
      rendezvous from the invite, quotas (offered = the invite's quota,
      received = `msgB.OfferedQuota`), the next forwarder port, status
      active;
-   - for `replace`, see §12.4.
+   - for `replace`, see §12.4 (M7: the proof is checked and a candidate
+     is stored instead; the pairing changes at the friend's confirmation,
+     §22.5.4–§22.5.5).
 6. Configure the tunnel: `AddPeer`. For a replace, `RemovePeer(old key)`
-   first.
+   first (M7: at confirmation, §22.5.5).
 7. `DELETE mailbox`, best effort, up to 3 tries. If it fails, the mailbox
    expires within 24 h anyway.
 8. Record the outcome `paired` and start (or restart) the pairing manager.
@@ -2277,7 +2286,10 @@ invite and recording its outcome happen under one lock, so `GET
 /v1/invites/{id}` never sees an invite that is neither pending nor
 finished.
 
-### 12.4 Replace (M7; the contract is fixed now)
+### 12.4 Replace (M7; superseded in parts by §22.5)
+
+*(M7: the changes below happen at the friend's confirmation, §22.5.5,
+not when slot b arrives; §22.5 extends the field list. §22 wins.)*
 
 Bob has a pairing P with Alice. Alice's box is gone.
 
@@ -3001,7 +3013,8 @@ Use `httptest.NewServer(srv)` with a fake clock through `Config.Now`.
 - Hello over an in-memory `net.Pipe` dialer or httptest: an agreed version;
   no common version gives 409 and a client `VersionError` naming both lists;
   an unknown peer gives 403; malformed JSON gives 400; a body over 4 KiB is
-  rejected; status and unpair give 501.
+  rejected; status and unpair give 501 (M2; since M7 unpair is served,
+  §22.7.4).
 - Over a real tunnel pair (copy the M0 test helpers): hello across
   WireGuard, `Identify` gets the partner's tunnel address, and `OnHello` is
   called.
@@ -3713,7 +3726,8 @@ v1 (501 until now), so no version bump is needed. The client calls
   Cached by the storage service and re-read only when the `snapshots/`
   directory's own mtime changes (or after 1 min).
 - `append_only`: the current policy. `prune_window_until` and
-  `grace_until`: always `null` until M7.
+  `grace_until`: `null` (M7: `grace_until` is set on an ended pairing,
+  §22.7.4).
 - Readers ignore unknown fields (a newer partner may add some).
 - The client refuses (`ResponseError`, which still counts as an answer)
   a response with more than `control.MaxRepositories` (16) entries, an
@@ -3725,7 +3739,7 @@ v1 (501 until now), so no version bump is needed. The client calls
 Errors (JSON `{"error","message"}` as in §10.1): `403 unknown_peer`,
 `405 method_not_allowed`, `503 unavailable` when the caller's repository is
 not being served yet (the walk at start is running, or `Add` failed and is
-being retried, §17.3). `POST /v1/unpair` stays `501` until M7.
+being retried, §17.3). `POST /v1/unpair` was `501` until M7 (§22.7.4).
 
 ```go
 package control
@@ -4010,7 +4024,10 @@ partner that cannot be asked never clears or restarts an alert.
 | `not_initialized_their_data` | id | the partner's repository on this box has no `config` after it had one | not being served |
 
 (Plan §10's "partner's repository on my box reports not initialised" is
-read both ways, as the two `not_initialized_*` conditions.) A threshold of
+read both ways, as the two `not_initialized_*` conditions.) *(M7 adds
+`unpaired`, `grace_ending_their_data`, `grace_ending_my_data`,
+`replace_waiting` and `recovery_identity_conflict`, §22.9; an unpaired
+pairing evaluates only those and the two burst alerts.)* A threshold of
 0 turns its alert off (an active alert of that kind then clears).
 
 - **Hysteresis.** A quota alert starts at `quota_percent` and, once
@@ -5645,6 +5662,8 @@ while `tunnelUp`). No password is involved.
   the adopted set is resumed without one, the runner initialises a new
   local repository whose config differs from the friend's copy, and the
   mirror then stops with the config error instead of overwriting it.
+  *(M7: closed; an adopted set is `fetch_needed` and resume is refused
+  until a friend's copy is fetched, §22.8.)*
 - **As built after review (S2):**
   - Restores and listings from a friend also pass `--no-cache`, so
     restic reads the friend's copy itself and never answers from a
@@ -5670,7 +5689,7 @@ while `tunnelUp`). No password is involved.
   - Recovery import with only words 41 and 42 wrong tries the key the
     sheet spells (not a key from state, which the box does not have
     yet) on a partner's set repository.
-- **Depends on M7 for a new box:** a new box reaches its old area on a
+- **Depends on M7 for a new box** *(done: §22.5.6)*: a new box reaches its old area on a
   friend's box only after M7's "replace device" maps its new key to the
   old pairing. Until then S2 proves the flow on a box whose household key
   and sets were removed from state with its pairing kept, and the offline
@@ -6457,7 +6476,8 @@ when complete.
     "Your friends' boxes still know your old box. Connecting this box to
     them again ('replace device') comes in a later version; until then
     a friend's copy can be read with plain restic from a copy of the
-    files and `bwf recovery password`." (§19.12 depends on M7.)
+    files and `bwf recovery password`." (§19.12 depends on M7.) *(M7:
+    the page asks each friend to replace the old box, §22.13.)*
 
   A `409` from `CreateSet` or `RecoveryInit` because old set
   repositories exist without a key (§19.9.1) is shown with a link to
@@ -7732,7 +7752,7 @@ Each `repositories[]` entry gains:
   sorted; the owner repairs them (§21.8.4). Omitted when empty.
 - `append_only` is **false** from an S3 storer (deletes are accepted
   into the hold); `prune_window_until` stays `null` for ever (the window
-  is replaced); `grace_until` stays M7's.
+  is replaced); `grace_until` is M7's (§22.7.4).
 - Size: 16 entries with 16 names each stay below 30 KiB, inside the
   64 KiB limit. The client additionally refuses (`ResponseError`) a
   `corrupt_objects` list longer than 16 or a name that does not match
@@ -7899,7 +7919,7 @@ bwf only `/sets/<32 hex>/...`), and it is per area.
 - **Inside the area, outside every served tree**: the same file system
   as the served file for sure (an atomic `rename`, also when
   `<data>/repos` is a separate mount), and removed together with the
-  area (M7's grace period). A set's repository directory
+  area (after the grace period, §22.3.5). A set's repository directory
   (`sets/<sid>/`) never contains it. The area root **is** the `default`
   repository's root, so `.bwf-hold/` sits there beside `sets/` (as
   `sets/` already does); it cannot collide with restic's root entries
@@ -8174,7 +8194,8 @@ While frozen:
 - put back is allowed (§21.5.4).
 
 An owner that froze and then vanished leaves its held files on the
-friend, counted in its quota, until M7's unpair (**for the owner**).
+friend, counted in its quota, until the owner unfreezes it (**for the
+owner**); an ended pairing does not lift it (§22.3.5, §22.17 item 1).
 
 #### 21.5.4 Put back (addition)
 
@@ -8423,8 +8444,12 @@ there (§21.8.1 P5); "run a check of this set".
   `mirror_extra_objects` warning.
 - **P6** The set is defined here and still goes to that friend (a set
   being purged uses §21.6.2 instead).
+- **P7** (M7, §22.8.2) The friend is not in the set's `merge_pending`:
+  an adopted set's copy on that friend is merged first. Otherwise
+  `delete_skipped` is "its copy is not merged yet" (repairs are not sent
+  either).
 
-When P1..P6 hold, the deletion set is `remote ∖ local` per type, taken
+When P1..P7 hold, the deletion set is `remote ∖ local` per type, taken
 from this round's listings (local listings under the set's shared lock,
 after the prune that held the exclusive lock, §19.10).
 
@@ -8756,7 +8781,7 @@ type SetPurgeList struct { Purges []SetPurge `json:"purges"` } // never null
 | `GET /v1/set-purges` | none | `SetPurgeList` |
 | `POST /v1/set-purges` | `{"set_id", "partners": [refs]}` | `SetPurgeList`; `409`/`400` as §21.6.2 |
 | `DELETE /v1/set-purges/{set_id}?partner=REF` | none | `SetPurgeList`; `404` when there is none |
-| `POST /v1/partners/{ref}/allow-prune` | | `400 bad_request`: "allow-prune was replaced by the delete hold: see bwf hold (deletes are held on the storing box)". `replace` and `unpair` stay `501` (M7) |
+| `POST /v1/partners/{ref}/allow-prune` | | `400 bad_request`: "allow-prune was replaced by the delete hold: see bwf hold (deletes are held on the storing box)". `replace` and `unpair`: served since M7 (§22.11) |
 
 Unknown keys in hold requests are refused (`400`), as set requests
 (§19.4.1). `GET /v1/settings` and `PUT /v1/settings` carry
@@ -9363,7 +9388,7 @@ lines follow from it):
   effective period, never while frozen, and in until-approved mode only
   after the storing owner's approval; a config delete is refused; a
   write over the quota is rejected, held objects included;
-  grace-period deletion (M7)."
+  grace-period deletion (§22.3.5; a frozen area stays until unfrozen)."
 
 **Legacy names:** `storage.Policy.AppendOnly`, `Repo.SetAppendOnly` and
 `daemon.setAppendOnly` are deleted; `append_only` (control) and
@@ -9417,7 +9442,8 @@ are released (§21.6.1); §19.10 "No deletes are propagated until S3" and
    **For the owner.**
 9. **Freeze stops the owner's own deletes too** (propagation, set
    purges, repairs), so a put back stays; an owner's freeze can be lifted
-   only by the owner, also if that box is gone (until M7's unpair).
+   only by the owner, also if that box is gone (an unpair does not lift
+   it; a box that replaced the owner can, §22.5.6, §22.17 item 1).
    **For the owner.**
 10. **Burst alert** on bytes **or** snapshot files moved within 24 h,
     with floors 16 MiB and 3 snapshots, per repository and per pairing,
@@ -9481,3 +9507,1766 @@ are released (§21.6.1); §19.10 "No deletes are propagated until S3" and
     objects, pacing below the threshold) and whether an absolute
     threshold is wanted (§21.7); `bwf hold FRIEND approve --yes` is
     refused while the burst alert is on.
+
+---
+
+## 22. M7: lifecycle (unpair with a grace period, replace device, recovery onto a new box)
+
+Plan §9.2, §11, §12.1 page 4, §12.2, §15.8, §16 (grace-period and
+replace-device tests), §17 M7 and §18 ("If one box is destroyed, its
+owner can restore everything onto a new machine with their friend's help
+and their restic password"). Plan §17 M7 names "prune window, unpair
+with grace period, replace device, recovery sheet": the prune window is
+replaced by the delete hold (§21, owner-approved) and the recovery sheet
+exists since M5b (§19.2), so M7 is **unpair, grace period, replace
+device and recovery onto a new box**. Owner decisions that bind this
+section: `DECISIONS.md` "Product model (owner decisions, 2026-12-04)",
+"Owner decisions after M6 (2026-12-05)" (deletion protection option (a):
+neither box alone can shorten the protection) and the M5b slice 3
+entries.
+
+**What changes in plan §15: nothing.** §15.5 as replaced in §21.15 holds
+unchanged: the grace-end deletion is a delete of everything and follows
+its rules (no earlier than the effective hold, never while either side
+has frozen it, "until approved" only by the storer's approval; §22.3.5).
+§15.8 holds: the old key is revoked at the moment a replacement takes
+effect (§22.5.5), or earlier by an explicit block (§22.5.9). Two
+choices need the owner (§22.17): item 1 (letting the storer delete over
+the owner's freeze) **would** change §15.5 and is **not built**; item 2
+(the recovery identity, §22.4, and the explicit `without_proof` path)
+gives friends new verifier material and **is built as specified**,
+pending the owner's confirmation, with the fallback written in §22.17
+if the owner refuses it.
+
+**Owner of the milestone:** the M7 builder (`internal/pairing`,
+`internal/household`, `internal/state` (schema v6), `internal/control`,
+`internal/storage`, `internal/mirror`, `internal/daemon`,
+`internal/localapi`, `internal/alert`, `internal/web`, `cmd/bwf`,
+`cmd/bwfd`). End-to-end tests: `test/e2e/lifecycle_*` (another
+engineer) plus the updates of existing e2e tests listed in §22.15.
+
+**Out of scope:** the bwf app and roaming laptops (next milestone);
+packaging (M8); any change to the rendezvous server or its API (the
+public server runs API v1 and is not touched: §22.7.3); household key
+rotation (§22.6, known gap).
+
+**Dependencies.** No new Go module. New standard-library package:
+`crypto/ed25519` (the recovery identity, §22.4). `crypto/hkdf` and
+`crypto/sha256` are already used. One `DECISIONS.md` line records it.
+
+**Import rules (§0.2):** unchanged between bwf packages.
+`internal/household` gains the identity derivation (it already imports
+nothing that would cycle); `internal/pairing` gains the proof transcript
+and the new message fields, and does **not** import `internal/household`
+(the daemon derives the key pair and hands `pairing` an
+`ed25519.PrivateKey` to sign with, or a public key to verify with).
+`internal/mirror` (fetch, §22.8) still imports no bwf package.
+
+### 22.1 Names
+
+| Name | Meaning |
+|---|---|
+| **unpair** | Either side ending a pairing. The pairing's `status` becomes `unpaired` on the box that records it (§22.3) |
+| **initiator** / **other side** | The box whose owner asked for the unpair (`unpair.by = "me"` there) / the box that learned it from the partner (`by = "partner"`) |
+| **grace period** | The time an unpaired pairing is kept: the storer keeps the partner's data **read-only** (restores work, uploads do not), the tunnel stays up. Its length on a box is that box's setting `unpair_grace_days` (default 30) **or longer** (§22.3.5) |
+| **deletion (of an area)** | The storer removing the whole partner area `<data>/repos/<pairing_id>/` (served files, `sets/`, `.bwf-hold/`) at the end of the grace period, or earlier by its owner's "delete now" |
+| **removal (of a pairing)** | The pairing record leaving `state.json` (peer removed, forwarder port freed, publishing ended) after its deletion (§22.3.6) |
+| **undo** | The initiator taking its unpair back during the grace period (§22.3.7) |
+| **recovery identity** | An Ed25519 key pair derived from the household key **and one friend's WireGuard public key**. The owner's box registers its public half with that friend (write-once); a replacement box proves the sheet with it (§22.4) |
+| **replace** (plan §11) | The friend's box ("Bob") moving its pairing with "Alice" from her old box's key to a new box's key, keeping the pairing's local id, Alice's area and quota (§22.5) |
+| **replace invite** | An invite of kind `replace` made by the friend for one pairing (§3.4, `ReplacesPairingID`) |
+| **candidate** | The new box that answered a replace invite, stored on the friend's box until the friend confirms or declines it |
+| **confirm** | The friend's explicit approval of a candidate, after comparing the verification phrase; the swap happens then |
+| **block** | The friend cutting an old box off at once (peer removed) without a replacement yet (§22.5.9) |
+| **fetch** | The new box downloading a set's copy from a friend into its local repository, hash-verified, so that the set can resume (§22.8) |
+| **retired blob** | A final endpoint blob with `"retired"` set and no candidates, sealed with the pairing's keys, that tells the partner the pairing (or this key) is finished (§22.7.2) |
+
+### 22.2 States and timings
+
+**Pairing status** (`pairings[].status`): `active` or `unpaired`. Two
+sub-states of `active` are recorded beside it: a replace in progress
+(a pending replace invite or a stored candidate, §22.5) and `blocked`
+(§22.5.9).
+
+```
+ active ──unpair (local, or POST /v1/unpair from the partner, or a retired blob)──▶ unpaired
+   ▲                                                                                │
+   └────────────── undo (initiator asks, other side agrees, nothing deleted) ───────┤
+                                                                                    │ deletion of the
+                                                                                    │ partner's area here
+                                                                                    ▼
+                                                                         unpaired, deleted_at set
+                                                                                    │ partner's data of ours
+                                                                                    │ gone (or 30 days), or forget
+                                                                                    ▼
+                                                                               (removed)
+```
+
+| Value | Default | Rule |
+|---|---|---|
+| grace period G | `settings.unpair_grace_days` = 30 | 7..365 whole days (`MinGraceDays`, `MaxGraceDays`); read once, when the unpair is recorded, and kept in the record (`unpair.grace_days`); plan §9.2's 30 days, provisional (plan §20.5) |
+| deletion due | — | §22.3.5: on the storer's clock, from when **it** recorded the unpair (never before the pairing was made), after the longer of G and the effective hold in force, never while frozen, not while a replacement or an undo is in progress, and in `until_approved` only by its owner's "delete now" |
+| grace-ending lead | 7 days | `grace_ending_*` alerts start this long before the deletion time (§22.9) |
+| linger after deletion | 30 days | a record is removed at the latest this long after its own deletion, also when the partner never says that our data there is gone (§22.3.6) |
+| unpair notification retry | 30 s doubling to `Timing.StatusPoll` | plus at once on every connect (§22.3.2) |
+| replace invite lifetime | 24 h | `pairing.InviteTTL`, single use (plan §15.7) |
+| candidate waiting for confirmation | 24 h after it arrived | then dropped; within the new box's 48 h unconfirmed rule (§12.3), because a replace invite lives at most 24 h |
+| fetch | — | resumable; no backup, retention, check or propagation of the set before it completed and passed `restic check` (§22.8) |
+
+One "day" in every value above is `Timing.HoldDay` (24 h; tests shrink
+it, §22.14), the unit §21 already uses, so that grace, hold and lead
+times move together in tests.
+
+### 22.3 Unpair
+
+#### 22.3.1 Starting it (the initiator)
+
+`POST /v1/partners/{ref}/unpair` (§22.11; also `bwf unpair FRIEND`, the
+reserved `bwf partner REF unpair`, and the friend page). Allowed only for
+an `active` pairing (`409` otherwise: "the pairing with Bob has already
+ended (on DATE)"). In **one** `store.Update`:
+
+1. `status = "unpaired"`, `unpair = {at: now, by: "me", reason:
+   "unpaired", grace_days: G, dropped_sets: [...]}`. *(Review round,
+   §22.18: `at` is never earlier than the pairing's `created_at` or its
+   `health.last_seen_at`, the clock floor of §21.4.4: a clock that is
+   behind when the unpair is recorded cannot shorten the grace period.)*
+2. **Sets drop the friend:** every set whose `destinations` names the
+   pairing loses that entry; the set ids are recorded in
+   `unpair.dropped_sets` (for undo). `all_friends` sets need no change:
+   from M7 `all_friends` means every **active** pairing (`GoesTo`,
+   `SetsFor`, the effective destination list and the per-friend caps
+   ignore unpaired pairings). A set left with no destination and not
+   `all_friends` gets the set warning `no_offsite` ("Photos no longer
+   goes to any friend: the pairing with Bob has ended.") and one event.
+3. The pairing's `set_purges` are removed (its whole area is deleted
+   anyway).
+4. A pending replace invite for the pairing is cancelled (its mailbox
+   DELETEd after the write, best effort) and a candidate is dropped
+   (§22.5). Only for an unpair made **here**: an unpair received from the
+   partner (§22.3.3) keeps both, because a replacement may be the answer
+   to it (§22.5.2).
+5. **Alerts:** every active alert of the pairing **except**
+   `hold_burst_their_data` and `hold_burst_my_data` clears in this write
+   (one "cleared" notice each, message "Resolved: the pairing with Bob
+   has ended."), and `unpaired` starts (§22.9). The burst alerts keep
+   being evaluated through the grace period (§21.7): a mass delete
+   followed by an unpair is exactly what the storer must still see.
+   *(Review round: an unpair from the partner, which keeps a waiting
+   candidate by step 4, also keeps its `replace_waiting` alert; no
+   "cleared" notice is sent for a replacement that still waits.)*
+
+After the write: the storage service switches the partner's area to
+read-only (`SetPolicy`, §22.3.4), the mirror worker for that friend
+stops at the end of its current request (a round in flight is
+cancelled), the manager starts the notification (§22.3.2), and an event
+`unpair` is recorded. The tunnel, the peer, the forwarder, the endpoint
+publishing and the liveness ping stay as they were.
+
+Works with the partner unreachable or blocked: nothing above needs the
+partner.
+
+#### 22.3.2 Telling the partner
+
+While `unpair.by == "me"`, `notified_at` is zero, `cancel_requested_at`
+is zero and the partner is connected, the manager sends `POST /v1/unpair`
+(§22.7.4) at once on every connect and after a failure every 30 s
+doubling to `Timing.StatusPoll`. A `200` sets `unpair.notified_at` and
+stores what the answer says about our data there (§22.3.6). A `404
+unknown_api` or `501` (an older partner, which also lacks `lifecycle` in
+its status) sets `unpair.notify = "unsupported"`: nothing more is sent,
+and the warning `unpair_unsupported` says "Bob's bwf cannot end a
+pairing (it runs an older version): your data stays on Bob's box until
+Bob removes it by hand; this box deletes Bob's data here as usual." A
+partner that is never reachable learns it from the status report if it
+connects later (its `GET /v1/status` answer from us carries `unpair`,
+§22.7.4), or from the retired blob at removal (§22.3.6).
+
+#### 22.3.3 Receiving it (the other side)
+
+`POST /v1/unpair` from the partner, a report from the partner whose
+`unpair.by` is `"storer"` (the partner ended it), or a retired blob
+(§22.7.2), on an `active` pairing: the same write as §22.3.1 with
+`by: "partner"` (`reason` from a retired blob, else `"unpaired"`) and
+**this box's own** clock and `grace_days` (§21.2 G5: no time sent by the
+partner enters any rule), except step 4 of §22.3.1 (a replace invite and
+a candidate stay). Event `unpair`, alert `unpaired` ("Bob ended
+the pairing on DATE. Bob's data on this box will be deleted on DATE2;
+your data on Bob's box is kept until DATE3, as Bob's box reports.").
+
+On a pairing that is already `unpaired`, nothing changes except
+`unpair.partner_unpaired_at` (first time only) and, if the partner says
+so, `partner_deleted_at` (§22.3.6). The answer is the same `200` either
+way (idempotent).
+
+*(Review round, §22.18.)* A report is acted on only if it is still the
+current one when the unpair is written: a resume drops the cached report
+and bumps a generation counter, and neither a status answer to a request
+sent before that nor a report read before it can record an unpair.
+**Resync:** an `active` box whose partner reports `unpair.by = "owner"`
+(the partner records that this box ended the pairing, which this box
+does not) sends `POST /v1/unpair/cancel`, as an undo does; the partner
+resumes when it decided nothing itself (§22.3.7). A `cannot_resume`
+answer gives one Warn log and one event ("… End the pairing here as
+well …"); nothing else changes.
+
+#### 22.3.4 During the grace period
+
+| What | Rule |
+|---|---|
+| Tunnel, liveness, endpoint publishing, forwarder | unchanged, so restores work across address changes |
+| Storage for the partner's area | **read-only** (`storage.Policy.ReadOnly`, §22.10.3): `GET`/`HEAD` and listings as before; `POST` and `DELETE` under `locks/` allowed (restic writes and removes one lock per command, also for `restore`; bwf's own friend reads use `--no-lock`); every other `POST` (objects, `config`, `?create=true`) and every other `DELETE` answers `403`, `text/plain`, "bwf: this pairing has ended; the repository is read-only until DATE" (or "...read-only; it is kept until Bob's owner deletes it"). Nothing goes to the hold. Lock files count against the quota as before |
+| Hold (§21) | purges of files held **before** the unpair continue by §21.5.1; freeze, unfreeze and put back work from both sides (`POST /v1/hold` and `/v1/hold/put-back` are served for unpaired pairings); the hold setting can still be changed and pushed (it can lengthen the grace, §22.3.5) |
+| Mirror, propagation, repair, set purge | none towards an unpaired friend (it is in no destination list). *(Review round: `DELETE /v1/sets/{ref}?purge_friends=true` and an automatic `POST /v1/set-purges` skip unpaired friends, an explicit one answers `409`, and the purge rounds skip an unpaired pairing.)* |
+| Restore and snapshot lists from the friend | allowed (`from=<partner ref>`, §19.12), while connected; `remote-sets` lists unpaired pairings too, marked |
+| Scrub of the partner's area | stops (the area is kept only to be read or deleted) |
+| Control API | `hello`, `status`, `hold`, `hold/put-back`, `unpair`, `unpair/cancel` served; `recovery-identity` answers `409 unpaired` |
+| Alerts | only `unpaired`, `grace_ending_their_data`, `grace_ending_my_data` and the two hold burst alerts are evaluated for the pairing (§22.9); `unreachable`, quota, snapshot and scrub alerts are not |
+| New invites | a pairing with a box whose key belongs to an unpaired pairing is refused (`409`, "you are still in the grace period of an earlier pairing with Bob (until DATE); undo it (bwf unpair Bob --undo), or delete it first (bwf unpair Bob --delete-now, then --forget)"), on both the inviter (§12.2 step 3) and the acceptor (§12.3 step 5). `Validate` rejects two pairings with one key and storage refuses two areas per tunnel address, so an undo is the only way back to the same pairing (§22.3.7) |
+| Replace | allowed on the **storer's** side when the partner ended it (`by: "partner"`) and nothing was approved or deleted here (`approved_at`, `deleted_at` zero): the owner's box may have sent the unpair just before it died, or a thief or ransomware may have sent it; a confirmed swap resumes the pairing (§22.5.5). Refused when this box ended it (`409`, "you ended the pairing with Alice; undo it first (bwf unpair Alice --undo)") or after a delete now or the deletion (`409`, "Alice's data here was deleted; pair with her new box instead") |
+
+#### 22.3.5 Deleting the partner's data
+
+The grace-end deletion removes everything the partner stores here, so it
+is held to the delete hold's guarantees as if every file had been
+deleted at the moment this box recorded the unpair. With `a =
+max(unpair.at, created_at)` (the clock floor, review round), `G =
+unpair.grace_days`, the hold records of §21.2 promoted at `t`, and
+`frozen` = `hold.frozen_here_at` or `hold.frozen_by_partner_at` set:
+
+```
+eff(t)     = effective(t) on this box for this pairing     (§21.2: the longer of mine and theirs, in force)
+deferred   = a replace candidate waits, or a replace invite for the pairing is pending,
+             or this box ended it and asked to undo (cancel_requested_at set)
+due(t)     = not frozen and
+             ( unpair.approved_at is set                           # the storer's owner chose "delete now"
+               or ( eff(t) is days E  and  t >= a + max(G, E) * HoldDay  and not deferred ) )
+delete_at(t) = a + max(G, E) * HoldDay   when eff(t) is days E and not frozen and not deleted
+             = null                       otherwise (frozen, until_approved, deleted)
+```
+
+*(Review round, §22.18: `deferred` only lengthens the time the data is
+kept, so §15.5 is unchanged. A replacement in progress lives at most a
+day (the invite) plus a day (the candidate); a deletion that fell due
+meanwhile happens when it is confirmed (the pairing is then active
+again), declined or expired. A pending undo waits for the partner's
+answer; "delete now" is the way out and drops the undo.)*
+
+- **G1/G2/G5 kept** for every deletion the partner can cause: never
+  before the effective hold; a shortening of either side's setting after
+  the unpair counts only once it is in force (§21.2 C3), a lengthening
+  at once (G4); every time is this box's. The one earlier deletion is
+  the storer's own "delete now" below, which is the §21.5.2 approval
+  (the same exception §21 makes for "delete held files now") with the
+  same safeguards.
+- **`until_approved`:** the area is deleted only by "delete now"
+  (`unpair.approved_at`); warning `unpair_waiting_approval` ("Bob's data
+  here is kept until you delete it: you chose hold until approved").
+- **Frozen:** never deleted while either flag is set (§15.5 as
+  replaced). Warning `unpair_frozen` names who froze it. When the last
+  flag is cleared, deletion is due at once if `t >= delete_at`.
+- **"Delete now"** (`POST /v1/partners/{ref}/unpair/delete`, admin and
+  password in the web UI, a prompt in the CLI; plan §9.2 "the storing
+  user can delete earlier, behind a confirmation"): allowed only while
+  unpaired and not frozen (`409` naming who froze it: "Bob froze his data
+  on this box; only Bob can unfreeze it" / "you froze it; unfreeze it
+  first"). Its body is §21.5.2's: `{"through": "<as_of>",
+  "confirm_burst": bool}`; `through` (required, `400` without it) is the
+  `as_of` of the `Partner.Hold` view the user saw, and the request is
+  refused (`409`, "Bob's data changed since you looked; look again")
+  when any file entered the hold after `through`; while
+  `hold_burst_their_data` is on, `confirm_burst: true` is required
+  (`409` otherwise, with the burst text). It sets `unpair.approved_at =
+  now` and deletes at once (the handler waits for the deletion and
+  answers its size). It is the storer's approval for the whole area, so
+  no control call can trigger it. *(Review round: the approving write
+  also drops a waiting candidate and cancels a pending replace invite
+  for the pairing, with `replace_waiting` cleared; a pending undo ends
+  with the deletion (below). The size answered is the area's usage,
+  held files counted once.)*
+- **No override of the partner's freeze** in M7: §22.17 item 1.
+
+**Deletion procedure** (the hold loop checks `due` at every
+`Timing.HoldPurge` pass, after an unfreeze, and at start; crash-safe,
+it can only end with the area gone). *(Review round, §22.18: the write
+comes first and decides; before, the area was renamed first, and a
+write refused by `Validate` (a waiting candidate) left the area gone
+with no `deleted_at`.)*
+
+1. `store.Update`, the commit point: `due` is checked **again under
+   the write** (a freeze, an undo or a replacement that arrived since
+   the hold pass wins: nothing happens); a replace invite for the
+   pairing still pending defers a grace-end deletion (above). Then:
+   a waiting candidate and pending replace invites are dropped (only
+   reachable after "delete now"), `unpair.deleted_at = now`, a pending
+   undo ends (`cancel_requested_at` cleared, `cancel_error` "The pairing
+   cannot be resumed: Bob's data on this box was deleted."), the scrub
+   records and `initialized_seen` `their_data/*` entries of the pairing
+   are dropped, alert `grace_ending_their_data` clears.
+2. `storage.Service.Remove(id)` (stop serving; open connections closed).
+3. `rename(<data>/repos/<id>, <data>/repos/.deleting-<id>)` (one
+   atomic step; an existing `.deleting-<id>` from a crash is removed
+   first), then `Remove(id)` again (a storage retry may have added it).
+4. `os.RemoveAll(.deleting-<id>)` in the background. At start, before
+   any area is served, bwfd renames and removes the area of every
+   pairing recorded as deleted (a crash after step 1), then removes
+   every `<data>/repos/.deleting-*` it finds (names that are not 32 hex
+   are never served, §19.5). The hold loop does the same for a recorded
+   deletion whose area is still there (a failed rename). An unpaired
+   pairing with `due` true and no area at start gets `deleted_at` set.
+5. Event `unpair` ("Deleted Bob's data on this box (12.3 GB): the
+   pairing ended 30 days ago."). The pairing's offered quota is no
+   longer used by anything; it disappears with the record (§22.3.6).
+
+After deletion the control status for that pairing answers `200` with
+`repositories: []`, a zero `total` and `unpair.deleted: true` (not
+`503`), so the partner learns it.
+
+#### 22.3.6 Removing the pairing record
+
+A record is removed by the hold loop when `unpair.deleted_at` is set
+**and** one of:
+
+- `unpair.partner_deleted_at` is set: our data on the partner's box is
+  gone, as the partner said (its `POST /v1/unpair` or
+  `/v1/unpair/cancel` answer, or a report, with `unpair.deleted: true`;
+  or a retired blob from it, which it publishes only at its own removal,
+  and removal follows its own deletion);
+- `now >= unpair.deleted_at + 30 days` (the partner is silent, older, or
+  keeps our data until approved: we stop waiting; the warning before
+  that says "Your data on Bob's box is still there; restore what you
+  need before DATE");
+- the user asks: `POST /v1/partners/{ref}/forget` (only after our own
+  deletion, `409` before: "delete Bob's data here first").
+
+Removal, in order:
+
+1. One `store.Update`: `RemovePairing` (§19.3.2: destinations, mirror
+   records and set purges of the pairing go with it); the active alerts
+   it still has (`unpaired`, `grace_ending_my_data`) get their "cleared"
+   notices in the same write ("Resolved: the pairing with Bob is
+   removed.").
+2. The **retired blob** (§22.7.2) `{"retired": "unpaired",
+   "candidates": []}` for our slot at the pairing's rendezvous is sealed
+   **before** step 1 and stored in that same write in the top-level
+   `retired_blobs` outbox (§22.10.1: rendezvous, `pair_id`, slot, the
+   sealed bytes; no key). A sender publishes each outbox entry and
+   removes it on success; on failure it retries with the publish back-off
+   for 7 days, then drops it (Warn log). So a crash after the write
+   loses nothing; the old keys are not needed any more.
+3. Stop the manager (no more publishing or fetching), `RemovePeer`, the
+   forwarder closes (its port is free for a new pairing).
+4. Event `unpair` ("The pairing with Bob is removed.").
+
+The rendezvous keeps our last blob (the retired one) for its
+`EndpointTTL` (30 days) and then forgets the `pair_id`; API v1 has no
+endpoint DELETE and none is added (§6.3).
+
+#### 22.3.7 Undo
+
+Only the **initiator** can undo, and only by asking the other side,
+which agrees automatically when it has not decided anything itself:
+
+- `POST /v1/partners/{ref}/unpair/cancel` (CLI `bwf unpair FRIEND
+  --undo`, web "Undo") is allowed while `by == "me"`, `approved_at` and
+  `deleted_at` are zero; it sets `unpair.cancel_requested_at` (`409`
+  otherwise: "Bob ended the pairing; ask Bob to undo it" / "Bob's data
+  here was already deleted").
+- While `cancel_requested_at` is set and the partner is connected, the
+  manager sends `POST /v1/unpair/cancel` (§22.7.4; same retry as
+  §22.3.2). No `POST /v1/unpair` is sent meanwhile. *(As built: the
+  control status report leaves out `unpair` meanwhile too, so a partner
+  that never learned the unpair does not learn it from a report just
+  before the cancel; without this it would record an unpair and a
+  resume.)*
+- **The other side** answers `200 {"resumed": true}` and becomes
+  `active` when its pairing is `active` already (it never learned the
+  unpair) or its record has `by == "partner"` with `approved_at` and
+  `deleted_at` zero. It answers `409 cannot_resume` when it ended the
+  pairing itself too (`by == "me"`: "Bob ended the pairing too") or
+  deleted or approved the deletion of our data.
+- **Resuming** (either box, one `store.Update`; the in-memory report
+  of the partner is dropped first, so that a cached report with
+  `unpair` cannot unpair it again; reports fetched after the resume
+  have none): `status = "active"`,
+  `unpair = null`, the storage policy back to normal, the destinations
+  in `dropped_sets` restored (each `added_at` = now) for sets that still
+  exist and where the per-friend cap allows (the others are named in an
+  event and in the answer's message), the `unpaired` and
+  `grace_ending_*` alerts clear ("Resolved: the pairing with Bob is
+  active again."), event `unpair`. Mirroring resumes with the next
+  round.
+- On `409` the initiator clears `cancel_requested_at`, stores the
+  message as `unpair.cancel_error` and stays unpaired. *(As built: the
+  stored text is worded by this box, "Bob's box did not agree to resume:
+  it ended the pairing too, or already deleted your data there.", not
+  the partner's message, which is partner-controlled text.)*
+- An older partner (`notify` `"unsupported"`, or it never got the
+  notification because it was never reachable) is the same as a
+  partner that never learned it: once it is connected and answers
+  anything but `200`/`409` to the cancel (`404`, `501`), the initiator
+  resumes alone (it never told that box anything).
+- There is no undo after either side deleted, and none by the other
+  side; the way back is a new pairing after removal (a new pairing
+  starts empty; the mirror re-uploads).
+- *(Review round, §22.18.)* While the undo is pending the grace-end
+  deletion waits (§22.3.5 `deferred`); "delete now" ends the undo with
+  the deletion. Resuming refuses a pairing whose `deleted_at` or
+  `approved_at` is set (`409`), whoever asks, and no cancel is sent for
+  one; so an undo answered late, or a partner that never learned the
+  unpair, can never make a pairing active over deleted data.
+
+#### 22.3.8 Interactions
+
+| With | Rule |
+|---|---|
+| Replace invite or candidate (§22.5) | a local unpair cancels them (§22.3.1 step 4); an unpair from the partner keeps them; replace of a pairing the partner ended is allowed until anything is deleted (§22.3.4) |
+| Block (§22.5.9) | unpair of a blocked pairing works; the notification waits for an unblock or is never sent; the retired blob at removal still goes out |
+| Set purges (§21.6.2) | dropped at unpair (step 3) |
+| Crossed invites (§12.7) | unchanged; an unpaired pairing is never "the losing half" (it has connected) |
+| A pairing that never connected | when `first_connected_at` is zero (this covers an acceptor pairing with `setup` and an unconfirmed one, §12.3) **and** the area holds no file, unpair removes the pairing at once (`RemovePairing`, the §12.3 clean-up, `RemoveDirIfEmpty`), with no grace and no notification: nothing was stored and the partner may not even know it. With any file in the area the normal grace applies |
+| `pending_invites` of kind `pair` | unaffected |
+| Hold settings changed during grace | apply to `due` through `eff(t)` (§22.3.5) |
+| Recovery sheet | lists active pairings only |
+
+### 22.4 Recovery identity
+
+Plan §11 rests replace on "Bob recognising Alice, and the restic
+password". The owner's requirement for M7 is stronger: a friend must not
+accept a replacement without **the owner's recovery sheet and the
+friend's explicit approval**. The friend holds no key material of the
+owner's today, so the sheet can only be checked against something the
+owner's box gave the friend **before** the disaster: a public verifier,
+registered over the tunnel, write-once.
+
+#### 22.4.1 Derivation
+
+```
+seed     = HKDF-SHA256(ikm  = household key (32 bytes),
+                       salt = "bwf/v1/recovery-identity" (ASCII, 24 bytes),
+                       info = the friend's WireGuard public key (32 raw bytes),
+                       length = 32)
+key pair = ed25519.NewKeyFromSeed(seed)         (crypto/ed25519, RFC 8032)
+```
+
+- One identity **per friend**: the friend's key is the `info`, so two
+  friends hold different public keys and cannot tell (or show anyone)
+  that they store for the same household. The friend's key does not
+  change when the *owner's* box is replaced, so a replacement box with
+  the same sheet derives the same identity for that friend.
+- The seed and the private key are never stored, logged or sent: they
+  are derived from the household key when needed (§19.2.1 rules) and
+  dropped. `household.RecoveryIdentity(k Key, friend tunnel.PublicKey)
+  (ed25519.PublicKey, household.IdentityKey, error)` (as built: the
+  private key is returned already wrapped, and the HKDF error is
+  returned rather than ignored); the wrapper gets the §0.3 treatment
+  (printing as "(recovery identity)").
+- The public key (32 bytes) is sent **to that friend only**, and is
+  shown nowhere else. What it lets the friend do: check a proof
+  (§22.4.3). What it does not: it reveals nothing about the household
+  key (HKDF and Ed25519 are one-way), and it cannot decrypt anything.
+- Vectors: §22.16.
+
+#### 22.4.2 Registration (owner → friend, write-once)
+
+`POST /v1/recovery-identity` (§22.7.4) with `{"public_key": "<base64,
+32 bytes>"}`.
+
+- **Push rule** (owner's manager, like the hold push §21.3.4): while
+  connected, the pairing `active` and not blocked, this box has a
+  household key, and the partner's last report has `lifecycle`: send it
+  when the report's `recovery_identity` is null or differs from ours;
+  right after the household key is created or imported (the key event
+  wakes every manager); and on the first report after connecting. A
+  failure retries after 30 s doubling to `Timing.StatusPoll`.
+- **Friend (storer):** stores it in `pairings[].partner_identity =
+  {public_key, registered_at}` when there is none (`200`, event
+  `replace`: "Alice's box registered its recovery identity."). The same
+  key again: `200`, nothing changes. **A different key: `409
+  identity_conflict`**, nothing changes, one event and a Warn log per
+  run. A box that answers `409` keeps its record for ever (until the
+  pairing is removed); M7 has no way to clear it (§22.17 item 2).
+  *(Review round, §22.18: a newly stored identity drops a waiting
+  candidate that came without a proof (`replace_waiting` clears, one
+  event): it could no longer be confirmed, §22.5.5.)*
+- **Owner on `409`:** warning and alert `recovery_identity_conflict`
+  ("Bob's box holds a different recovery identity for your household:
+  replacing this box at Bob's will be refused. This happens when the
+  household key changed after the first registration; to fix it, unpair
+  from Bob and pair again."); retried once a day, not faster.
+- **Pairings made before M7** register on the first connection after
+  both boxes run M7. A pairing whose owner box has **no household key**
+  (bring-your-own only, a box set up by the CLI before any set) registers
+  nothing until a key exists.
+- **An older friend** (no `lifecycle` in its report) cannot store it:
+  warning `recovery_identity_unsupported` on the owner ("Bob's bwf
+  cannot check your recovery sheet (it runs an older version): if this
+  box is lost, Bob can only replace it without that check.").
+- Status on both sides: `Partner.RecoveryIdentity` (§22.11): the
+  owner's view `there` (`"registered"`, `"pending"`, `"conflict"`,
+  `"unsupported"`, `"no_key"`) and the friend's view `here` (`true` /
+  `false`) with `registered_at`.
+
+#### 22.4.3 Proof (new box → friend, inside the replace exchange)
+
+The new box, answering a replace invite, signs the exchange with the
+identity it derives for the inviter's key (from slot a's
+`wg_public_key`):
+
+```
+transcript = "bwf-replace-proof-v1"   (20 ASCII bytes)
+          || 0x00
+          || mailbox_id                (32 raw bytes, §2.1)
+          || inviter wg_public_key     (32, from slot a)
+          || key_share_a               (32, from slot a)
+          || acceptor wg_public_key    (32, the new box's key, as sent in slot b)
+          || key_share_b               (32, as sent in slot b)
+                                       = 181 bytes
+proof      = ed25519.Sign(identity private key, transcript)    (64 bytes)
+```
+
+carried in slot b's message as `replace_proof` (base64, §22.7.1). The
+friend recomputes the transcript from its own `mailbox_id`, its own key,
+its own `key_share_a` and slot b's fields, and checks it with
+`ed25519.Verify(partner_identity, transcript, proof)`.
+
+What the binding buys:
+
+- a proof is good for **one** mailbox (one invite), so it cannot be
+  replayed into another invite or to another friend (another friend has
+  another identity, another key and another mailbox);
+- it binds **both key shares**: a man in the middle who reads the
+  invite must replace `key_share_b` (or `key_share_a` towards the new
+  box) to learn the pair secret, and the signature then fails. So with a
+  proof, the §2.2 phrase weakness does not apply to replace;
+- it binds the new box's WireGuard key: the friend installs exactly the
+  key that was signed for.
+
+`pairing.ReplaceTranscript(mailbox MailboxID, inviter tunnel.PublicKey,
+shareA KeyShare, acceptor tunnel.PublicKey, shareB KeyShare) []byte`;
+signing and verifying use `crypto/ed25519` directly in the daemon.
+
+### 22.5 Replace device
+
+Scenario (plan §11): Alice's box is gone. Bob stores her data. Alice has
+her recovery sheet and a new box with bwf installed.
+
+#### 22.5.1 Flow
+
+```
+Alice's new box                       Rendezvous                    Bob's box (inviter, slot a)
+---------------                       ----------                    ---------------------------
+recovery import (42 words) ─ she phones Bob ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─▶ "Replace device" on Alice's page
+                                                                      (one pending replace invite for P;
+                                                                       msgA kind replace, proof_required)
+            ◀─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ (chat app) ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─  invite string
+accept: GET slot a, open, kind replace;
+derive identity for Bob's key; sign transcript;
+persist acceptor pairing (kind replace, setup)
+PUT slot b (msgB + replace_proof) ──────▶ store b ──────────────────▶ open B, checks, VERIFY PROOF,
+                                                                      derive new pair secret, store CANDIDATE
+                                                                      (old key still active), DELETE mailbox
+"waiting for Bob to confirm;                                          alert replace_waiting;
+ read him these six words"     ◀─ ─ ─ ─ ─ phone: compare the six words ─ ─ ─ ─▶ "Confirm" (key + words match)
+                                                                      SWAP (one store.Update, §22.5.5):
+                                                                      new key, new pair secret, resets;
+                                                                      RemovePeer(old), AddPeer(new);
+                                                                      retired blob at the old pair_id
+both: publish/fetch at the new pair_id, connect (connectivity check)
+first report: adopt hold setting and freeze wish (§22.5.6)
+remote-sets → adopt → fetch → check → resume backups and mirroring
+                                                                      Bob's own sets: the mirror re-uploads
+                                                                      everything to Alice's new box
+```
+
+#### 22.5.2 Bob: starting (the replace invite)
+
+`POST /v1/partners/{ref}/replace` (the reserved route; body
+`{"without_proof": false}`; CLI `bwf replace FRIEND`, reserved `bwf
+partner REF replace`; web "Replace Alice's box"). This is §12.2 with:
+
+- `kind: "replace"`, `ReplacesPairingID = P.ID`, offered quota =
+  `P.QuotaOfferedBytes` (unchanged), the effective rendezvous;
+- msgA gains `replace_proof_required` (§22.7.1): `true` when
+  `P.partner_identity` is set;
+- **preconditions** (`409` with the reason otherwise): P is `active`,
+  or `unpaired` with `by: "partner"` and `approved_at`, `deleted_at`
+  zero (§22.3.4); no other replace invite is pending for P and no
+  candidate waits ("confirm or decline the waiting replacement first");
+  the 10-invite cap (§12.2);
+- **without a registered identity** (`P.partner_identity` null): the
+  request must say `without_proof: true` (`409` otherwise: "Alice's old
+  box never registered a recovery identity with this box (it had no
+  recovery sheet, ran an older bwf, or was lost before it could), so bwf
+  cannot check that the new box holds Alice's sheet. Continue only if
+  Alice is on the phone with you, and compare the six words before you
+  confirm."). With an identity, `without_proof: true` is refused (`400`):
+  a registered identity can never be skipped. The flag is stored on the
+  pending invite (`without_proof`) and shown on every later step;
+- the old box keeps working (no revocation yet; §22.5.9 is the explicit
+  early cut-off). If P is connected right now the page and the CLI say
+  so: "Alice's box is connected right now. Replace it only if Alice asked
+  you to."
+- answer: `InviteInfo` with `kind: "replace"` and the invite string
+  (only in this answer, §11.3). Event `replace`.
+
+Cancelling it is the ordinary `DELETE /v1/invites/{id}` (§12.2): if a
+reply was already there it is processed (§22.5.4) and the answer is
+`409` "this invite has already been used: Alice's new box is waiting for
+your confirmation".
+
+#### 22.5.3 Alice's new box: accepting
+
+`POST /v1/accept` (§12.3), with these additions when slot a's `kind` is
+`replace` (all checked **before** slot b is written, so a refused accept
+leaves the invite unused):
+
+1. **Household key.** With a key, the new box derives the identity for
+   the inviter's key and puts `replace_proof` into msgB. Without a key:
+   - slot a has `replace_proof_required: true` → `409` "This is a
+     replace invite from Bob. Bob's box needs your recovery sheet: import
+     it first (bwf recovery import, or Recover in the web UI), then
+     accept this invite again; it stays valid until TIME.";
+   - otherwise the request must carry `without_proof: true` (`409`
+     without it: "Bob's box cannot check your recovery sheet; continue
+     only while you are on the phone with Bob.").
+2. The pairing is stored with `kind: "replace"` as §12.4 already says
+   (the restore-first commands of plan §11 step 5 stay).
+3. The answer's `Partner` has `connection: "connecting"` and
+   `replace.waiting_confirmation: true`; the unconfirmed message
+   (§12.3) for a replace pairing reads: "Waiting for Bob to confirm the
+   replacement on his box. Read him these six words: PHRASE." The 48 h
+   unconfirmed rule removes the pairing if Bob never confirms.
+
+Nothing else differs. The new box offers Bob the quota in the request
+(Bob's old data on Alice's lost box is gone; §22.5.8).
+
+#### 22.5.4 Bob: the reply arrives (candidate)
+
+`completeInvite` for a replace invite (§12.2 step 3, extended); every
+failure fails the invite with the message, leaves P exactly as it was,
+and DELETEs the mailbox:
+
+- `kind` must be `replace`; the key must not be our own, P's current
+  key, or any other partner's key;
+- versions as §12.2;
+- **proof:** if P has `partner_identity`, msgB must carry
+  `replace_proof` and it must verify (§22.4.3), else "the new box could
+  not prove that it holds Alice's recovery sheet; nothing was changed"
+  (event `replace`, Warn). If P has none, the invite must have been made
+  `without_proof` (it was, §22.5.2); a proof that is sent anyway is
+  ignored (there is nothing to check it against);
+- then, in one `store.Update` (under `inviteMu` as §12.2): remove the
+  pending invite, and store `P.replace_candidate = {public_key,
+  display_name, software, pair_secret, proto_version,
+  quota_received_bytes, rendezvous (the invite's), received_at, proof:
+  "verified"|"none"}`. Outcome `confirm_needed` (a new `InviteInfo.State`,
+  kept 24 h in memory like the others). DELETE the mailbox.
+- The candidate starts the alert `replace_waiting` ("Alice's new box
+  (\"bwf on new-box\") is waiting for you to confirm the replacement.
+  Compare the six words with Alice: PHRASE. Confirm or decline before
+  TIME."); event `replace`.
+
+The candidate is persisted (its pair secret is a `state.PairSecret`,
+§0.3), so a restart loses nothing; it is dropped 24 h after
+`received_at` (event, the alert clears).
+
+#### 22.5.5 Bob: confirm, decline
+
+**Confirm:** `POST /v1/partners/{ref}/replace/confirm` with
+`{"public_key": "<base64 of the candidate's key as shown>",
+"words_match": true}` (both required, `400` otherwise). `409` when there
+is no candidate, it has expired, or `public_key` differs from the
+stored candidate (a newer reply cannot be confirmed by an older page).
+The web form needs the admin password and a ticked "Alice read me these
+six words and they match"; `bwf replace FRIEND --confirm` prints the
+candidate and the phrase and asks "Do these six words match what Alice
+reads to you? [y/N]" (answer from stdin; there is no `--yes`).
+
+*(Review round, §22.18.)* The candidate is checked again **inside**
+the swap's write, so that nothing that happened since it arrived is
+skipped: §22.3.4's Replace row (`409` after a "delete now" or the
+deletion) and the proof rule (`409` "Alice's box registered its recovery
+identity after this replacement arrived, and the new box did not prove
+that it holds Alice's recovery sheet: decline it, and make a new replace
+invite" when the pairing has a `partner_identity` now and the
+candidate's `proof` is `none`; a registered identity can never be
+skipped, §22.5.2). The reply's own write (§22.5.4) refuses a proof-less
+reply the same way when an identity was registered after the invite was
+made.
+
+The swap, in **one** `store.Update` (this replaces §12.4's timing: the
+§12.4 changes happen at confirmation, not when slot b arrives):
+
+- §12.4's list: `PartnerPublicKey`, `PairSecret` from the candidate;
+  `Slot = "a"`; `Rendezvous` = the candidate's; display name, software,
+  `ProtoVersion`, `QuotaReceivedBytes` from it; `PartnerBlobCounter =
+  OurBlobCounter = 0`; `FirstConnectedAt` zero. Kept: `ID`, `Kind`,
+  `QuotaOfferedBytes`, `ForwarderPort`, `Alias`, `CreatedAt`, the area
+  and its files.
+- **Kept on purpose:** `hold` (both records, both freeze flags,
+  `approved_through`): Alice's wishes stay in force for her data here
+  (§22.5.6 makes her new box adopt them); `partner_identity` (the same
+  household and Bob's unchanged key give the same identity, §22.4.1);
+  the scrub records and `initialized_seen` `their_data/*` (Alice's data
+  on Bob's box is unchanged).
+- **Reset, because Bob's data on Alice's lost box is gone:**
+  `initialized_seen` entries `my_data/<set id>` are removed (the mirror
+  starts those copies again, an alert would be noise); `my_data/default`
+  is **kept**, so `not_initialized_my_data` fires for a bring-your-own
+  repository (plan §11 "must raise an alert telling Bob to initialise
+  and re-upload"); every set's `run.mirrors[]` entry for P is reset to a
+  new copy (no last mirrored snapshot, not complete,
+  `last_propagated_at` zero, no damage known); the active `my_data`
+  alerts, the per-set `snapshot_old` alerts for P and `unreachable`
+  clear ("Resolved: Alice's box was replaced; checking again.");
+  `health.last_seen_at` = now. `set_purges` for P stay: their next round
+  finds the set missing on the new box and completes (§21.6.2).
+- `blocked_at` cleared, `replace_candidate = null`,
+  `partner_replaced_at = now` (drives the `copies_lost` warning,
+  §22.9).
+- **An unpaired P is resumed** in the same write (§22.3.7's "Resuming":
+  `status = "active"`, `unpair = null`, the storage policy back to
+  normal, `dropped_sets` restored, the `unpaired` and `grace_ending_*`
+  alerts clear). The old box learns nothing new from this (it is cut
+  off); the retired blob below tells it it was replaced.
+
+Then: the in-memory report cache of P is dropped; the **retired
+blob** `{"retired": "replaced", "candidates": []}` for the **old**
+`pair_id` in Bob's old slot, sealed with the old keys (counter
+`NextCounter` of the old `OurBlobCounter`), was sealed before the write
+and stored in the `retired_blobs` outbox in it (as §22.3.6 step 2), and
+is published from there; `RemovePeer(old key)` unless
+already blocked; `AddPeer(new key, new psk)`; restart P's manager (the
+connectivity check starts); the alert `replace_waiting` clears; event
+`replace` ("Alice's box was replaced by \"bwf on new-box\". Her old box
+can no longer connect."). Plan §15.8: the old key can no longer complete
+a handshake from this moment.
+
+**Decline:** `POST /v1/partners/{ref}/replace/decline` (`{}`): the
+candidate is dropped, the old key stays as it was (blocked or not),
+the alert clears, event. Alice's new box removes its pairing after 48 h
+(§12.3) or when she removes it. Bob may make another replace invite.
+
+#### 22.5.6 Alice's new box after the swap
+
+- **Connecting:** Bob publishes at the new `pair_id` after the swap; the
+  new box's 48 h unconfirmed rule ends with the first blob (§12.3), the
+  connectivity check connects, the identity push finds the same identity
+  registered (no `409`).
+- **Adopting the old wishes (hold and freeze).** Under §21.3.4 the new
+  box would push its defaults (30 days, no freeze), which would start a
+  pending shortening of an `until_approved` or longer setting and clear a
+  freeze the old box had set. So, for a pairing with `kind: "replace"`
+  and `hold_adopted_at` zero, **no hold push is sent** until the first
+  report with `hold` arrived; then, in one write: `mine.value =
+  target(report.hold.owner)`, `since` = now, no pending (so the next push
+  is a no-op there, §21.2 C1), `freeze_there_at` = now (this box's
+  clock, G5; the report's own time is only shown) when
+  `report.hold.frozen_by_owner_at` is set, and `hold_adopted_at = now`; event `hold` ("Kept the delete protection your old box asked
+  Bob for: 60 days; frozen since DATE."). From then on, the ordinary
+  rules: the new box owns the owner flag and can unfreeze it, which
+  closes the slice 3 gap "an owner's freeze outlives its box" for a
+  replaced box.
+- **Sets:** `GET /v1/recovery/remote-sets` (§19.12) lists the set ids
+  that friends report and this box has no definition for. **Adopt**
+  (`POST /v1/recovery/adopt`) gains `partners` (refs; default: **every
+  active friend whose last report lists the set**), so a set mirrored to
+  Bob and Carol comes back with both as destinations; the source of the
+  label and paths is still `partner`. Adopt sets `sets[].adopted_at`,
+  keeps the set paused, and sets `fetch_needed` when the box has no
+  local repository for the set (`<data>/sets/<id>/repo/config` absent).
+- **Fetch** (§22.8) brings the copy home into the local repository, so
+  that the local repository **is** the friends' copy (same config, same
+  keys); `restic check` runs on it; then `fetch_needed` clears and the
+  set can be resumed. While `fetch_needed` is set: no backup, retention,
+  check, mirror round or propagation runs for the set; resume (`paused:
+  false`) answers `409` ("bring the copy home first: bwf set fetch SET
+  --from Bob"); the set shows the warning `fetch_needed`. This closes the
+  S2 known gap "an adopted set resumed without its local repository
+  gets a new local repository whose config differs".
+- **Restore** needs neither: `bwf restore SET --from Bob` works as soon
+  as the set is adopted (§19.12), so files can be restored before the
+  fetch finishes.
+- **Bring-your-own:** the `kind: "replace"` pairing shows the restore
+  command first (plan §11 step 5, already built in the web UI and CLI).
+
+#### 22.5.7 Alice's old box, if it comes back
+
+- Bob's box no longer has its key as a peer: its handshakes get no
+  answer, and the control and storage ports cannot be reached (WireGuard
+  drops the packets before any bwf code runs).
+- It reads Bob's old slot at the rendezvous and finds the retired blob
+  `"replaced"`: its pairing becomes `unpaired` with `by: "partner"`,
+  `reason: "replaced"` and `partner_deleted_at` = now (its data there is
+  no longer its own), §22.3.3. Its sets drop Bob, Bob's data on it is
+  deleted after its grace period, and it shows the warning
+  `replaced_elsewhere`: "Bob replaced this box with another one on DATE;
+  Bob's box no longer accepts this one." If the retired blob has expired
+  at the rendezvous (more than 30 days), the old box only sees an
+  unreachable partner.
+- It cannot register a new identity (it is not a peer) and cannot undo
+  anything.
+
+#### 22.5.8 Bob's own data that was on Alice's lost box
+
+It is lost with the box (plan §11). Bob's box notices first through the
+`unreachable` alert (3 days). After the swap:
+
+- Bob's sets keep P in their destinations (P's id did not change), so
+  **the mirror re-uploads every set** to Alice's new box with its next
+  rounds, from the first stage (the new area is empty; §19.10). Nothing
+  needs a click. The friend page shows the warning `copies_lost` ("Your
+  copies on Alice's old box were lost with it. bwf is copying your
+  backup sets to her new box again: 2 of 3 done.") until every set going
+  to P had one complete round after `partner_replaced_at`.
+- Bob's bring-your-own default repository: `not_initialized_my_data`
+  fires (kept `initialized_seen`, above) and the page shows the init
+  command again.
+- `snapshot_old` for P counts from the new `first_connected_at` until
+  the first copy is complete (§18.5's rule with the reset field).
+
+#### 22.5.9 Block (explicit early cut-off)
+
+For a stolen box, waiting for Alice's new box is too slow. `POST
+/v1/partners/{ref}/block` (`{}`; admin and password in the web UI; CLI
+`bwf block FRIEND`) on an `active` pairing:
+
+- sets `blocked_at`; `RemovePeer(key)` at once; the manager stops
+  publishing and fetching after publishing **one** blob with no
+  candidates (so a thief holding the old pair secret no longer learns
+  Bob's addresses from the rendezvous); storage and control cannot be
+  reached;
+- Alice's area and everything in it are kept; the hold loop runs as
+  usual; Bob's mirror rounds to P stop (P counts as not connected, its
+  sets keep P as a destination, nothing is lost); `unreachable`, the
+  `my_data` alerts and `snapshot_old` for P are not evaluated while
+  blocked (they clear at the block), the hold burst alerts are (the
+  warning `blocked` says "You blocked Alice's box on DATE. Her data here
+  is kept. Replace her box, or unblock it.");
+- `POST /v1/partners/{ref}/unblock` (`{}`) re-adds the peer and restarts
+  the manager; a confirmed replacement clears the block (§22.5.5);
+  unpair of a blocked pairing works (§22.3.8). Event `replace` for each.
+
+Blocking is never automatic: making a replace invite does not block
+(a mistaken or tricked invite must not cut off a working box).
+
+### 22.6 Threat analysis
+
+Assets: the owner's off-site copies on the friend's box (ciphertext),
+the control over them (delete into the hold, freeze, put back, unpair),
+the household key, and availability of the pairing.
+
+**An attacker with the replace invite string only** (it read the chat).
+It can read slot a (and learns the friend's key and display name) and
+post a slot b before Alice. Without the household key it cannot make a
+proof, so Bob's box refuses at once ("could not prove"), nothing changes
+on Bob's box, and the invite is used up; Alice's own accept then fails
+with "already used by another box", which tells both that the chat was
+read: Bob makes a new invite and sends it another way. A man in the
+middle on both slots fails the same way (the proof binds both key
+shares). Cost to the owner: a new invite. **Without a registered
+identity** (§22.5.2 `without_proof`), the only barriers are Bob's
+explicit confirmation and the six words: the same as pairing (§2.2: an
+attacker who wins the race shows Bob a different phrase; matching
+Alice's phrase is a deliberate 2^48 search), plus the fact that Bob has
+to tick that the words match while on the phone with Alice.
+
+**An attacker with the sheet only** (it found the printed sheet). It
+can read any copy of the household's data it gets hold of (that is what
+the sheet is, §19.2.1), but it gets no copy from Bob: a proof needs a
+mailbox that only Bob's replace invite creates, and the swap needs Bob's
+confirmation. To get those it must convince Bob, on the phone, that it
+is Alice and that her box is gone, and read him matching words: the
+social engineering of the plan's original model ("Bob recognising
+Alice"). The sheet alone does nothing on the wire.
+
+**An attacker with both** (the sheet and the chat): passes the proof;
+stopped only by Bob comparing the six words with the real Alice before
+confirming. This is why the confirmation is a separate step after the
+exchange and is bound to the key shown (§22.5.5).
+
+**A stolen old box.** It holds the WireGuard key, the pair secrets and
+the household key (`state.json`). Until Bob blocks it or confirms a
+replacement, it **is** Alice to Bob's box: it can read her copies,
+delete into the hold (held for the effective period; a burst raises the
+alert on Bob's box; Bob can freeze), unfreeze her owner freeze, unpair
+(her data is then kept read-only for max(grace, hold), on Bob's clock,
+§22.3.5, and Alice can still replace the box from that state, §22.3.4;
+a mass delete before the unpair keeps its burst alert on Bob's box,
+§22.3.1 step 5). It cannot approve a purge (the storer approves, §21.5.2),
+cannot shorten the hold faster than §21.2 allows, and cannot change the
+registered identity (write-once). After the block or the swap it cannot
+complete a handshake (plan §15.8) and it learns that from the retired
+blob. It keeps the household key: **any copy it obtains later stays
+readable**, and it could try to talk Bob into another replacement (it
+can make proofs). There is no household key rotation in v1 (a new key
+would orphan every repository): known gap, §22.17. Bob's page shows
+"Alice's box was replaced on DATE" for 30 days after a swap, so a second
+replacement request soon after is visibly unusual.
+
+**A malicious friend (Bob).** Bob could always delete or withhold
+Alice's data and refuse to confirm; M7 adds nothing there. He cannot
+replace Alice at another friend (Carol holds another identity; a proof
+is bound to Bob's key and Bob's mailbox), cannot learn the household key
+from the identity or from a proof, and cannot link Alice's identity at
+his box with the one at Carol's (per-friend derivation). Swapping keys
+in his own `state.json` gives some box of his access to data he already
+stores. A `POST /v1/unpair` from Bob makes Alice's sets drop him: Alice
+is told (alert `unpaired`, set warning `no_offsite`), and her data on
+his box is his to keep or delete as before.
+
+**A compromised owner box (ransomware on Alice's box).** It can unpair;
+Bob's box then keeps her data for max(grace, effective hold) on Bob's
+clock, or until Bob deletes it in `until_approved`, and never while
+either side froze it; Bob's box raises `unpaired` (by e-mail or webhook
+when configured) and keeps a hold burst alert on, so Bob can call Alice
+and freeze; Alice can still replace the box at Bob's during the grace
+period (§22.3.4). It can replace nothing (only a friend's invite starts
+a replace). It cannot change a
+registered identity. If no identity was registered yet (a pairing older
+than M7 with one box not yet updated), it could register one derived
+from a different key and so make the real sheet's proof fail later;
+remedy: unpair and pair again (§22.17 item 2).
+
+**A malicious rendezvous.** It sees a replace mailbox like any other
+and can withhold or delay it. It cannot forge or alter a proof (sealed
+in the pairing message, signed), a retired blob (sealed with the pair's
+endpoint keys) or an unpair (control API, inside WireGuard). Replaying
+an older blob after a retired one is refused by the counter rule
+(§5.3). Withholding the retired blob delays only the partner's
+knowledge; the record is removed after its linger time anyway.
+
+**A network observer:** nothing new; every new message travels inside
+the sealed pairing message or WireGuard.
+
+### 22.7 Wire changes
+
+Every change is additive. The pairing protocol stays version 1, the
+control API version 1, the rendezvous API version 1.
+
+#### 22.7.1 Pairing message (§4.2 table gains two optional fields)
+
+| Field | JSON type | Rules |
+|---|---|---|
+| `replace_proof_required` | boolean | slot a of a `replace` message only; absent = false. True when the inviter holds a recovery identity for the pairing (§22.5.2) |
+| `replace_proof` | string | slot b of a `replace` message only; standard base64 of exactly 64 bytes (an Ed25519 signature, §22.4.3); absent = no proof |
+
+A `pair` message carrying either field, a `replace_proof` that is not 64
+bytes, or `replace_proof_required` in slot b, is `ErrInvalidMessage`
+("invalid replace_proof", never the value). Readers older than M7 ignore
+both (unknown fields, §4.1); they could not complete a replace anyway
+(§12.2 refused it before M7). The sealed size stays far below 4096
+bytes. Go: `pairing.Message` gains `ReplaceProofRequired bool` and
+`ReplaceProof []byte` (validated with the slot by `SealMessage` and
+`OpenMessage`); `pairing.ReplaceProofSize = 64`;
+`pairing.ReplaceTranscript(...)` (§22.4.3).
+
+#### 22.7.2 Endpoint blob (§5.1 table gains one optional field)
+
+| Field | Type | Rules |
+|---|---|---|
+| `retired` | string | absent, `"unpaired"` or `"replaced"`. When present, `candidates` must be `[]` |
+
+- Writers: the removal of a pairing (§22.3.6, `"unpaired"`) and the
+  friend's swap (§22.5.5, `"replaced"`, at the **old** `pair_id`),
+  both through the persisted `retired_blobs` outbox. It
+  is sealed, countered and published like any blob (§5.2, §5.3), so only
+  the partner can write it and an older blob cannot be replayed over it.
+- Readers (M7): after the counter rule accepts it, a retired blob is
+  never installed; on an `active` pairing it is an unpair from the
+  partner (§22.3.3, with `reason` from the field) and sets
+  `partner_deleted_at`; on an `unpaired` pairing it sets
+  `partner_deleted_at`. An unknown value is `ErrInvalidMessage`
+  ("invalid retired").
+- Older readers ignore the field and see an empty candidate list ("I am
+  alive but know no address", §5.1): the partner shows as not connected.
+- Go: `pairing.EndpointBlob.Retired string` with the constants
+  `RetiredUnpaired`, `RetiredReplaced`.
+
+#### 22.7.3 Rendezvous (no change)
+
+The rendezvous server and API v1 are not changed (the public server is
+not touched in M7). What M7 does there:
+
+- unpair: the endpoint blobs keep being published during the grace
+  period (restores need the tunnel to survive address changes); the
+  last blob at removal is the retired one; after removal nothing is
+  published or fetched for that `pair_id`, and the server forgets it
+  after `EndpointTTL` (30 days). No endpoint DELETE is added (§6.3's
+  "may add one later" is not taken up);
+- replace: the invite uses a mailbox like any pairing (§6.2); after the
+  swap the friend publishes at the new `pair_id` and writes the retired
+  blob at the old one;
+- block: one blob with no candidates, then nothing until unblocked.
+
+#### 22.7.4 Control API (version 1)
+
+**Capability.** An M7 box adds `"lifecycle": 1` at the top level of its
+`GET /v1/status` answer and serves the three endpoints below. A partner
+whose report has no `lifecycle` is older: it is never sent them, and
+`POST /v1/unpair` on such a box answers `501` (as since M2) and the other
+two `404 unknown_api`.
+
+**`GET /v1/status` additions** (about the caller's area on the
+answering box, the storer):
+
+```json
+"lifecycle": 1,
+"unpair": {
+  "at": "2027-01-01T10:00:00Z",
+  "by": "owner",
+  "reason": "unpaired",
+  "delete_at": "2027-01-31T10:00:00Z",
+  "deleted": false,
+  "frozen": false,
+  "waiting_approval": false
+},
+"recovery_identity": {"public_key": "<base64, 32 bytes>", "registered_at": "2026-12-20T10:00:00Z"}
+```
+
+- `unpair`: absent or `null` while the pairing is active. `at` is when
+  the answering box recorded it (its clock), `by` is `"owner"` (the
+  caller ended it) or `"storer"` (the answering box did), `delete_at` is
+  §22.3.5's `delete_at(t)` (`null` while frozen, `until_approved`, or
+  deleted), `deleted` true after the deletion, `frozen` either freeze
+  flag, `waiting_approval` the `until_approved` case.
+- Each `repositories[]` entry's `grace_until` (plan §8.2, reserved
+  since M5) is `delete_at`; it stays `null` while active.
+- `recovery_identity`: what the caller registered here, or `null`.
+- After the deletion the answer is `200` with `repositories: []`, a
+  zero `total`, and `unpair.deleted: true` (§22.3.5).
+- The owner's box uses these for display and for `grace_ending_my_data`
+  only; they enter no deletion rule on the owner's box (G5).
+
+**`POST /v1/unpair`** (the reserved endpoint, plan §8.2). Body `{}`
+(a JSON object; unknown fields ignored; at most 4 KiB). `200`:
+`{"unpair": <the object above>}` after the change. Idempotent. Effect:
+§22.3.3.
+
+**`POST /v1/unpair/cancel`.** Body `{}`. `200 {"resumed": true}` when
+the answering box is active (already, or now, §22.3.7); `409
+cannot_resume` with a message otherwise.
+
+**`POST /v1/recovery-identity`.** Body `{"public_key": "<standard
+base64 of 32 bytes>"}`. `200 {"public_key", "registered_at"}` (stored or
+already the same); `400 bad_request` (not 32 bytes, all zero); `409
+identity_conflict` (another key is stored); `409 unpaired`.
+
+Common errors: `403 unknown_peer`, `405`, `413`, `503 unavailable`
+(state could not be written). Client timeouts 30 s.
+
+```go
+package control
+
+const Lifecycle = 1
+
+type UnpairReport struct {
+    At              time.Time  `json:"at"`
+    By              string     `json:"by"`     // "owner" | "storer"
+    Reason          string     `json:"reason"` // "unpaired" | "replaced"
+    DeleteAt        *time.Time `json:"delete_at"`
+    Deleted         bool       `json:"deleted"`
+    Frozen          bool       `json:"frozen"`
+    WaitingApproval bool       `json:"waiting_approval"`
+}
+type IdentityReport struct {
+    PublicKey    []byte    `json:"public_key"` // 32 bytes, base64 in JSON
+    RegisteredAt time.Time `json:"registered_at"`
+}
+// StatusResponse gains:
+//   Lifecycle        int             `json:"lifecycle,omitempty"`         (0: an older box)
+//   Unpair           *UnpairReport   `json:"unpair,omitempty"`
+//   RecoveryIdentity *IdentityReport `json:"recovery_identity,omitempty"`
+// ServerConfig gains (nil: the older answers above):
+//   Unpair           func(pairingID string) (UnpairReport, error)
+//   CancelUnpair     func(pairingID string) (resumed bool, err error)   // ErrCannotResume → 409 cannot_resume
+//   RegisterIdentity func(pairingID string, pub []byte) (IdentityReport, error) // ErrIdentityConflict, ErrUnpaired → 409
+var ErrCannotResume, ErrIdentityConflict, ErrUnpaired error
+func (c *Client) Unpair(ctx context.Context, partner netip.Addr, version int) (UnpairReport, error)
+func (c *Client) CancelUnpair(ctx context.Context, partner netip.Addr, version int) (bool, error)
+func (c *Client) RegisterIdentity(ctx context.Context, partner netip.Addr, version int, pub []byte) (IdentityReport, error)
+```
+
+The client refuses (`ResponseError`) an `unpair` with an unknown `by` or
+`reason`, and a `recovery_identity` whose key is not 32 bytes.
+
+**Trust.** As for every control call, the caller is identified by its
+tunnel address. It can end the pairing (as it always could by going
+away), ask to resume a pairing **it** ended, and register its own
+identity once. It cannot delete, approve, shorten, or change a
+registered identity.
+
+### 22.8 Fetch: bringing a set's copy home
+
+An adopted set's copies on its friends are copies of **one** lost
+repository taken at different times (same `config`, content-addressed
+objects). The new box brings one home as its local repository (first
+fetch), then **merges** the objects every other friend holds and the
+local repository lacks. Without the merge, the first local prune after
+resuming would satisfy §21.8.1 P5 and the next round would propagate
+`remote ∖ local` to a friend whose copy is newer than the one fetched,
+deleting (into its hold) the newest snapshots.
+
+#### 22.8.1 First fetch
+
+`POST /v1/sets/{ref}/fetch` with `{"from": "<partner ref>"}` starts a
+`FetchJob` (async; one per set and one per friend at a time). `409`
+unless the set has `fetch_needed` ("this set already has a local
+repository; bwf never overwrites one"), the friend is connected and its
+last report lists the set, and restic is available (for the check).
+Works with an `unpaired` friend during the grace period (reads only).
+The UI and the CLI suggest as `from` the friend whose report shows the
+newest `last_snapshot_at` for the set.
+
+`mirror.Fetch(ctx, FetchConfig) (FetchResult, error)` (new; the same
+REST client, timeouts and listing bounds as a round, §19.10.1):
+
+1. Work directory `<data>/sets/<id>/repo.fetch-<pairing id>/` (0700),
+   one per friend, kept across restarts and job failures, so a later job
+   from the same friend resumes; `<data>/sets/<id>/repo` must hold no
+   file (an empty directory is removed first). *(Review round, §22.18:
+   per friend, so that what one friend served never counts as present
+   for a fetch from another; removed when `restic check` fails (step 4:
+   a hash-named object that is not restic's passes the hash check, so
+   what is there cannot be trusted for a resume) or when the friend's
+   config differs from the one in the work directory; the other
+   friends' work directories are removed when a fetch is done. A
+   `repo` that already holds a `config` while `fetch_needed` is set (a
+   crash between the rename and the write of step 4) is checked with
+   `restic check` and, if it passes, the fetch is recorded as done;
+   otherwise the job fails and nothing is overwritten.)*
+2. `GET config` (written as is; restic checks it in step 4). Then, in
+   the order `keys`, `data`, `index`, `snapshots`: list the remote type
+   (names `^[0-9a-f]{64}$` only), and for each name that is not already
+   in the work directory with a matching hash: `GET` into `<name>.tmp`,
+   compare the SHA-256 with the name and the size with the listing,
+   `rename` into `<type>/[<2 hex>/]<name>` (restic's layout, data
+   fanned out). A mismatch (or a listed object that answers `404`) is
+   counted `damaged` and not kept; the job then ends before the next
+   type (review round: no index or snapshot is fetched after a damaged
+   pack). A transport error or a deadline ends the job (`failed`,
+   resumable).
+3. The job fails ("the copy on Bob has N damaged objects; bring it home
+   from another friend, or ask Bob's box to scrub it") when any object
+   was damaged.
+4. `restic check` (no `--read-data`) with the set's derived password on
+   the work directory (stdin, §19.9); on success `rename(repo.fetch,
+   repo)`, then `store.Update`: `fetch_needed = false`, `fetched_at`,
+   `fetched_from`, `merge_pending` = every other pairing the set goes
+   to; event `fetch` ("Backup set Photos was brought home from Bob's box
+   (412 GB, 98 211 objects). Resume it to continue its backups."). The
+   set stays paused; resuming it is the user's step.
+
+#### 22.8.2 Merge from the other friends
+
+For each pairing in `merge_pending`, as soon as it is connected and its
+report lists the set (automatic, no click; `POST /v1/sets/{ref}/fetch`
+with that friend as `from` starts it at once), a merge job:
+
+- takes the set's **exclusive** lock (as retention does, §19.10), so no
+  backup, prune or mirror round runs meanwhile;
+- `GET config` and compares it byte for byte with the local one; a
+  different config (a copy that was re-initialised) is not merged: the
+  pairing leaves `merge_pending` with the set warning
+  `merge_config_differs` (and §21.8.1 P3 already keeps propagation to it
+  off);
+- for `keys`, `data`, `index`, `snapshots` in that order: downloads the
+  names the friend lists and the local repository lacks, with the
+  hash and size checks of §22.8.1 step 2 (and its stop before the next
+  type after a damaged object). *(Review round, §22.18: never straight
+  into the local repository. A hash check proves only that an object is
+  the one its name says: an index naming a pack the friend lost, or a
+  hash-named junk index, would break the local repository, the next
+  backup would refer to data that is not there, and the next rounds
+  would copy the damage to every friend.)* The merge works on a
+  **staging clone**, `<data>/sets/<id>/repo.merge/` (removed before and
+  after; same file system): the local repository's `config` and objects
+  as hard links, `locks/` empty. The friend's objects are fetched into
+  the clone; then `restic check` (no `--read-data`, the set's password)
+  runs on the clone; only if it passes are the new objects renamed into
+  the local repository, keys and data before index before snapshots,
+  so the repository is valid after every rename (also after a crash).
+  A failed check is `merge_failed` ("… did not pass restic check
+  together with the local repository (a pack it names is missing, or an
+  object is not restic's), so nothing of it was added …"): the local
+  repository is unchanged (nothing of the friend's copy, data objects
+  included, leaves the clone) and the friend stays in `merge_pending`;
+- damaged objects: the job fails and the pairing stays in
+  `merge_pending` (the set warning `merge_failed` names it);
+  *(as built: the `merge_config_differs` and `merge_failed` warnings are
+  kept in memory by the daemon, not in state: after a restart
+  `merge_failed` comes back with the next automatic try, and
+  `merge_config_differs` is gone, the friend having left
+  `merge_pending`; the event of the first time stays in the log)*
+- on success the pairing leaves `merge_pending` (event `fetch`: "Merged
+  3 newer snapshots from Carol's copy of Photos.").
+
+**Precondition P7** (added to §21.8.1 for adopted sets): no delete is
+sent to a friend that is still in the set's `merge_pending`. A friend
+removed from the set's destinations leaves `merge_pending`; an unpaired
+friend is merged like the others during its grace period.
+
+#### 22.8.3 Common rules
+
+Nothing is written on the friend (no lock, no request other than `GET`).
+Bytes count against nothing on the friend. A full local disk ends the job
+with the system's error text. `FetchJob{id, set_id, from, kind
+("fetch"|"merge"), state ("running"|"done"|"failed"), started_at,
+ended_at, files, bytes, damaged, error}`; the last 20 in memory, like
+restore jobs; `GET /v1/fetches/{id}`, `POST /v1/fetches/{id}/cancel`.
+
+After the fetch the local repository equals the friend's copy, so the
+next mirror round to that friend has nothing to upload; to the set's
+other friends it uploads what they lack. Propagation waits for the
+first local prune after the fetch (§21.8.1 P5, `last_propagated_at` is
+zero on the new box) and for the merges (P7).
+
+### 22.9 Alerts, warnings, events
+
+**Alert conditions** (edges persisted and delivered as §18.5):
+
+| `condition` | Box | repository | On when | Unknown when |
+|---|---|---|---|---|
+| `unpaired` | both | "" | the pairing is `unpaired` (started in the unpair's write, cleared at undo or removal) | never |
+| `grace_ending_their_data` | storer | "" | `delete_at(t)` is set, the area is not deleted, and `delete_at(t) − t ≤ 7 days` | the area is not served yet (walk at start) |
+| `grace_ending_my_data` | owner | "" | the report's `unpair.delete_at` is set, not `deleted`, and within 7 days of this box's clock | no report in this run |
+| `replace_waiting` | friend | "" | a candidate waits for confirmation | never |
+| `recovery_identity_conflict` | owner | "" | the friend answered `409 identity_conflict` | before the first push of a run (keeps the stored state) |
+
+Messages: "Bob ended the pairing on DATE. Bob's data on this box will be
+deleted on DATE2; your data on Bob's box is kept until DATE3, as Bob's
+box reports." / "Bob's data on this box will be deleted on DATE (in 7
+days)." / "Your data on Bob's box will be deleted on DATE (in 7 days):
+restore what you need before then." / the `replace_waiting` text of
+§22.5.4 / §22.4.2's conflict text. Threshold-less: these alerts cannot
+be turned off by a setting (they are rare and each needs a decision).
+
+**Warnings** (`Partner.Warnings`, repository "" unless noted):
+
+| `code` | side | Shown when |
+|---|---|---|
+| `grace_period` (reserved since M5) | their_data / my_data | unpaired: "Bob's data here is read-only and will be deleted on DATE." / "Your data on Bob's box is read-only and kept until DATE." |
+| `unpair_frozen` | their_data | unpaired and frozen: "Not deleted while frozen (by Bob on DATE)." |
+| `unpair_waiting_approval` | their_data | unpaired and `until_approved` |
+| `unpair_notify_pending` | my_data | `by: me`, not notified yet |
+| `unpair_unsupported` | my_data | §22.3.2 |
+| `unpair_undo_pending` | my_data | `cancel_requested_at` set; or `cancel_error` |
+| `replace_in_progress` | their_data | a replace invite is pending for the pairing |
+| `blocked` | their_data | §22.5.9 |
+| `replaced_recently` | their_data | within 30 days after `partner_replaced_at` |
+| `copies_lost` | my_data | §22.5.8 |
+| `replaced_elsewhere` | my_data | §22.5.7 |
+| `recovery_identity_unsupported`, `recovery_identity_conflict` | my_data | §22.4.2 |
+
+Set warnings: `no_offsite` (§22.3.1), `fetch_needed` (§22.5.6),
+`merge_pending` ("Photos still has to merge the copy on Carol's box
+before it deletes anything there"), `merge_config_differs` and
+`merge_failed` (§22.8.2).
+Box warning: none new.
+
+**Events**, new kinds: `unpair` (unpaired by whom, notified, undo asked,
+resumed, refused, deleted, removed), `replace` (invite made, refused
+proof, candidate stored, confirmed, declined, expired, blocked,
+unblocked, identity registered or in conflict), `fetch` (started, done,
+failed). They hold what Info logs hold (§0.5): names, local pairing ids and
+public keys; never a pair secret, an invite string, a proof, an identity
+key or a sheet word.
+
+### 22.10 State, storage, schema v6
+
+#### 22.10.1 New fields
+
+```jsonc
+"settings": {
+  "unpair_grace_days": 30                     // 7..365; absent in older files = 30
+},
+"pairings": [{
+  "status": "active",                         // "active" | "unpaired"
+  "unpair": null,                             // or the object below; non-null exactly when status is "unpaired"
+  "partner_identity": null,                   // {"public_key": "<b64 32>", "registered_at": "..."}: the partner's recovery identity, stored here as storer (§22.4.2)
+  "identity_push": "",                        // owner side: "" | "registered" | "conflict" | "unsupported" (last answer, for display and the conflict alert)
+  "replace_candidate": null,                  // §22.5.4
+  "partner_replaced_at": null,                // friend side, set at a confirmed swap
+  "blocked_at": null,                         // §22.5.9
+  "hold_adopted_at": null                     // §22.5.6; set to the migration time for every existing pairing
+}],
+"retired_blobs": [{                           // outbox of sealed retired blobs (§22.3.6, §22.5.5); ciphertext only
+  "rendezvous": "https://...", "pair_id": "<64 hex>", "slot": "a", "blob": "<base64 sealed>", "since": "..."
+}],
+"pending_invites": [{ "without_proof": false }],
+"sets": [{ "adopted_at": null, "fetch_needed": false, "fetched_at": null, "fetched_from": "",
+           "merge_pending": [] }]                // pairing ids whose copy is not merged yet (§22.8.2)
+```
+
+`unpair` object:
+
+```jsonc
+{
+  "at": "2027-01-01T10:00:00Z",        // this box's clock, when it recorded the unpair
+  "by": "me",                          // "me" | "partner"
+  "reason": "unpaired",                // "unpaired" | "replaced"
+  "grace_days": 30,                    // the setting when recorded
+  "dropped_sets": ["<set id>"],        // for undo (§22.3.7)
+  "notified_at": null,                 // by "me": the partner answered 200 to POST /v1/unpair
+  "notify": "",                        // "" | "unsupported"
+  "partner_unpaired_at": null,         // by "me": the partner reported it ended it too
+  "cancel_requested_at": null,
+  "cancel_error": "",
+  "approved_at": null,                 // "delete now"
+  "deleted_at": null,                  // the partner's area here is gone
+  "partner_deleted_at": null           // our data on the partner's box is gone, as it said (or a retired blob)
+}
+```
+
+`replace_candidate` object: `public_key`, `display_name`, `software`,
+`pair_secret` (base64, a `state.PairSecret`), `proto_version`,
+`quota_received_bytes`, `rendezvous`, `received_at`, `proof`
+(`"verified"` | `"none"`).
+
+#### 22.10.2 Rules (`Validate`)
+
+- `status` is `active` or `unpaired`; `unpair` is non-null exactly when
+  `unpaired`, with `by`, `reason` from their sets, `grace_days` within
+  range, `at` non-zero. A candidate's key differs from every pairing's
+  key and from our own. *(Corrected in M7's build: `replace_candidate`
+  may also sit on a pairing the **partner** ended, until anything is
+  deleted (`approved_at` and `deleted_at` zero), because §22.17 allows
+  replace there; never on one this box ended. `blocked_at` may stay on
+  an unpaired pairing, because a blocked pairing can be unpaired. The
+  earlier "only on an `active` pairing" contradicted both.)*
+- Unique partner keys and unique forwarder ports **over every pairing,
+  active or unpaired** (unchanged rule; it is what refuses a re-pairing
+  during the grace period).
+- `set.destinations` names only `active` pairings; `run.mirrors` may
+  keep entries for unpaired ones until removal (they are ignored).
+- `fetch_needed` only on a set with `adopted_at`.
+- `BackupSet.GoesTo(p)` and every "friends of a set" helper are true
+  only for `active` pairings (an `all_friends` set does not go to an
+  unpaired friend); `State.ActivePairings()` is new.
+
+#### 22.10.3 Storage
+
+`storage.Policy` gains `ReadOnly bool` and `ReadOnlyUntil time.Time`
+(zero: "kept until deleted", for the message). With `ReadOnly`, the
+service answers as §22.3.4's table; `RefuseDeletes` and the hold are
+not consulted for refused requests. `SetPolicy` switches it at once
+(requests in flight finish). `storage.Service.Remove` is unchanged (it
+stops serving and keeps the files); the deletion of the directory is
+the daemon's (§22.3.5). Scrub skips read-only areas.
+
+#### 22.10.4 Schema v6
+
+`state.SchemaVersion = 6`, `migrations[4] = migrateV5toV6`:
+
+- every pairing: `status` stays `"active"`, `unpair`,
+  `partner_identity`, `replace_candidate`, `partner_replaced_at`,
+  `blocked_at` absent (null), `identity_push` `""`, `hold_adopted_at` =
+  the migration time (an existing pairing has nothing to adopt);
+- `settings.unpair_grace_days` = 30;
+- pending invites: `without_proof` false; sets: `adopted_at` = null
+  (also for sets adopted under M5b: they have a local repository or
+  the S2 gap already hit them; `fetch_needed` false).
+
+The store keeps `state.json.v5.bak` before writing v6 (as §9.4). A
+file with a newer schema is refused as before. Fixture
+`internal/state/testdata/state-v5-s3.json`, written by a real `bwfd`
+built from commit `8f8dc62` (the slice 3 state, schema v5; not a later
+`HEAD`) in a temporary worktree, two
+boxes paired through a local rendezvous, one set mirrored, a hold
+setting and a freeze on one side, a household key; display names "Box
+A" and "Box B", paths under `/tmp/bwf-fixture/`, a webhook host of
+`example.invalid`; then grepped for the development machine's host
+name, user name and home path (none may appear). Every process the
+generation starts is stopped. The migration test loads it, checks every
+field above and that the `.v5.bak` file equals the input byte for byte.
+
+### 22.11 Local API
+
+New routes (all `POST` bodies JSON, `{}` when empty; the §11 rules for
+errors; secrets only where stated):
+
+| Method and path | Body | Answer | Notes |
+|---|---|---|---|
+| `POST /v1/partners/{ref}/unpair` | `{}` | `Partner`; `204` (no body) when the pairing never connected and was removed at once (§22.3.1, as built) | reserved since M2 (was `501`); §22.3.1 |
+| `POST /v1/partners/{ref}/unpair/cancel` | `{}` | `Partner` | undo; §22.3.7 (asks the partner; the pairing shows `unpair.cancel_requested_at` until it answers) |
+| `POST /v1/partners/{ref}/unpair/delete` | `{"through": "<as_of>", "confirm_burst": false}` | `{"deleted_bytes": N, "partner": Partner}` | "delete now"; §22.3.5 (§21.5.2's bindings) |
+| `POST /v1/partners/{ref}/forget` | `{}` | `204` | §22.3.6 |
+| `POST /v1/partners/{ref}/replace` | `{"without_proof": false}` | `InviteInfo` (`kind: "replace"`, with `invite`) | reserved since M2 (was `501`); §22.5.2 |
+| `POST /v1/partners/{ref}/replace/confirm` | `{"public_key": "<b64>", "words_match": true}` | `Partner` | §22.5.5 |
+| `POST /v1/partners/{ref}/replace/decline` | `{}` | `Partner` | §22.5.5 |
+| `POST /v1/partners/{ref}/block` | `{}` | `Partner` | §22.5.9 |
+| `POST /v1/partners/{ref}/unblock` | `{}` | `Partner` | §22.5.9 |
+| `POST /v1/accept` | gains `"without_proof": false` | as before | §22.5.3 |
+| `POST /v1/recovery/adopt` | gains `"partners": ["<ref>", ...]` (optional) | as before; `BackupSet` has the new fields | §22.5.6 |
+| `POST /v1/sets/{ref}/fetch` | `{"from": "<partner ref>"}` | `202 FetchJob` | §22.8 |
+| `GET /v1/fetches/{id}` | | `FetchJob` | |
+| `POST /v1/fetches/{id}/cancel` | `{}` | `FetchJob` | |
+| `PUT /v1/settings` | gains `"unpair_grace_days": N` | `Settings` | `400` out of range |
+
+`GET /v1/partners` lists unpaired pairings too (until removal), after
+the active ones. A `{ref}` matches unpaired pairings as well (so undo,
+delete and forget can name them); for an alias or display name that
+fits an active and an unpaired pairing, the active one wins.
+`InviteInfo.State` gains `"confirm_needed"`; a replace invite shows
+`replaces: "<pairing id>"` and `without_proof`.
+
+`Partner` gains:
+
+```go
+Status  string       `json:"status"`            // "active" | "unpaired"
+Unpair  *UnpairView  `json:"unpair,omitempty"`
+Replace *ReplaceView `json:"replace,omitempty"`
+BlockedAt time.Time  `json:"blocked_at,omitzero"`
+RecoveryIdentity RecoveryIdentityView `json:"recovery_identity"`
+
+type UnpairView struct {
+    At, By, Reason             // as the state record ("me"|"partner")
+    GraceDays        int
+    TheirDataDeleteAt *time.Time `json:"their_data_delete_at"` // §22.3.5 delete_at on this box; null: frozen, until approved, or deleted
+    TheirDataDeleted  bool
+    TheirDataFrozen   string     `json:"their_data_frozen"`    // "" | "here" | "partner" | "both"
+    MyDataDeleteAt   *time.Time  `json:"my_data_delete_at"`    // from the partner's last report; display only
+    MyDataDeleted     bool
+    Notified          string     `json:"notified"`             // "yes" | "pending" | "unsupported" | "n/a" (by partner)
+    CancelRequestedAt time.Time  `json:"cancel_requested_at,omitzero"`
+    CancelError       string     `json:"cancel_error,omitempty"`
+    CanUndo, CanDeleteNow, CanForget bool
+}
+type ReplaceView struct {
+    InviteID      string    `json:"invite_id,omitempty"`   // a pending replace invite
+    WithoutProof  bool      `json:"without_proof"`
+    Candidate     *CandidateView `json:"candidate,omitempty"`
+    ReplacedAt    time.Time `json:"replaced_at,omitzero"`  // partner_replaced_at
+    WaitingConfirmation bool `json:"waiting_confirmation"` // on the new box: Bob has not confirmed yet
+}
+type CandidateView struct {
+    PublicKey          string    `json:"public_key"`
+    DisplayName        string    `json:"display_name"`
+    Software           string    `json:"software,omitempty"`
+    VerificationPhrase string    `json:"verification_phrase"`
+    Proof              string    `json:"proof"`     // "verified" | "none"
+    ReceivedAt, ExpiresAt time.Time
+}
+type RecoveryIdentityView struct {
+    There        string    `json:"there"`  // owner side: "registered"|"pending"|"conflict"|"unsupported"|"no_key"
+    Here         bool      `json:"here"`   // storer side: the partner registered one here
+    RegisteredAt time.Time `json:"registered_at,omitzero"`
+}
+```
+
+`BackupSet` gains `adopted_at`, `fetch_needed`, `fetched_at`,
+`fetched_from`, and a running `fetch` job id. `Settings` gains
+`unpair_grace_days`. `localapi.Client` gains one method per route.
+Events (`GET /v1/events`) gain the kinds of §22.9. The candidate's pair
+secret never appears in any answer.
+
+### 22.12 CLI
+
+| Command | Route |
+|---|---|
+| `bwf unpair FRIEND` | unpair; prints what happens and when, asks "End the pairing with Bob? [y/N]" (`--yes` skips) |
+| `bwf unpair FRIEND --undo` | `unpair/cancel` |
+| `bwf unpair FRIEND --delete-now` | `unpair/delete`; always asks, with the size (`--yes` skips) |
+| `bwf unpair FRIEND --forget` | `forget` |
+| `bwf replace FRIEND [--without-proof]` | `replace`; prints the invite string once and how to send it |
+| `bwf replace FRIEND --confirm` | shows the candidate (name, key, proof, phrase) and asks whether the six words match; then `replace/confirm` with the shown key. No `--yes`: the question is the point |
+| `bwf replace FRIEND --decline` | `replace/decline` |
+| `bwf replace FRIEND --cancel` | `DELETE /v1/invites/{id}` of the pending replace invite |
+| `bwf block FRIEND`, `bwf unblock FRIEND` | `block` (asks, `--yes`), `unblock` |
+| `bwf accept INVITE [--without-proof]` | as before; for a replace invite prints "waiting for Bob to confirm; read him these six words: ..." |
+| `bwf set fetch SET --from FRIEND [--wait]` | `sets/{ref}/fetch`; `--wait` polls and prints progress |
+| `bwf settings --unpair-grace DAYS` | `PUT /v1/settings` |
+| `bwf recovery adopt SET [--from FRIEND] [--to FRIEND,...]` | adopt with `partners` (as built: the M5b form `bwf recovery adopt FRIEND SET_ID` is still accepted, as `--from FRIEND`) |
+
+The reserved `bwf partner REF unpair` and `bwf partner REF replace`
+are aliases of the first and fifth rows. `bwf status` and `bwf partners`
+show the lifecycle line of each pairing ("ended by Bob on DATE; Bob's
+data here deleted on DATE2", "replacement waiting for your
+confirmation", "blocked since DATE"). Exit codes as before (0, 1, 2 for
+usage).
+
+### 22.13 Web UI
+
+Server-rendered as §20 (CSRF on every form; the **admin password** on
+unpair, delete now, replace, confirm, block and the grace setting;
+one-time secrets only in the `POST` answer page):
+
+| Route | Page |
+|---|---|
+| `GET /friends/{id}` | the friend page gains a **Lifecycle** section, replacing "Replace device and unpair are not available in this version yet": the state (active, unpaired with both dates, replacement waiting, blocked), the identity line ("Alice's box registered its recovery identity on DATE" / "...has not registered a recovery identity"), and the buttons below |
+| `GET`/`POST /friends/{id}/unpair` | what will happen (sets that lose Bob, `no_offsite` sets named; Bob's data here kept read-only until DATE or longer; your data on Bob's box kept as Bob's box decides), confirmation checkbox, password |
+| `POST /friends/{id}/unpair/undo` | undo (button on the friend page) |
+| `GET`/`POST /friends/{id}/unpair/delete` | "delete now": size, "this cannot be undone", the burst warning and its checkbox while the burst alert is on, typed confirmation of the friend's name, password; the form carries the view's `as_of` (as the approve page, §21) |
+| `POST /friends/{id}/forget` | after deletion |
+| `GET`/`POST /friends/{id}/replace` | explains plan §11 in three sentences; the `without_proof` checkbox only when no identity is stored, with §22.5.2's text; password. The answer page shows the invite once (like `/invite`) |
+| `GET`/`POST /friends/{id}/replace/confirm` | the candidate: name, software, key fingerprint, "proof checked" or "NOT checked", the six words large, the "Alice read me these six words and they match" checkbox, password; Confirm and Decline buttons (decline needs no password) |
+| `POST /friends/{id}/block`, `/unblock` | block asks for the password |
+| `GET /recovery/remote` | each remote set gains "Adopt" (with the friends that hold it, all ticked) and, once adopted, "Bring home from ..." |
+| `POST /sets/{id}/fetch`, `GET /fetches/{id}` | the fetch job page (auto-refresh like restore jobs) |
+| `GET`/`POST /settings` | gains the grace period field |
+| `GET /accept` | a replace invite shows "This invite replaces your box at Bob's"; the waiting page shows the six words and "Read these to Bob" |
+
+The texts in `recovery_import.html` and `recovery_remote.html` that
+say replace comes later are replaced by links to the steps above; the
+recovery sheet's last line becomes "To recover on a new box: bwf
+recovery import, then ask each friend to replace your box (bwf accept
+their invite)."
+
+### 22.14 Test hooks
+
+| Hook | Effect |
+|---|---|
+| `Timing.HoldDay` (`BWF_TEST_HOLD_DAY`) | also the unit of the grace period, the 7-day lead, the 30-day linger and the 30-day `replaced_recently` |
+| `Timing.HoldPurge` (`BWF_TEST_HOLD_PURGE`) | also the interval of the deletion and removal checks |
+| `Timing.ReplaceConfirm` (default 24 h; `BWF_TEST_REPLACE_CONFIRM`) | how long a candidate waits |
+| `Timing.UnpairRetry` (default 30 s) | first retry of unpair, cancel and identity pushes |
+| `daemon.Config.LifecycleUnsupported` | the box behaves as an older one: no `lifecycle` in its report, `501`/`404` on the new control routes, no identity push, and (as built) it ignores the partner report's `unpair` and the blob's `retired` field, as an older reader does (tests of §22.3.2, §22.3.7, §22.4.2 against an older partner) |
+| `mirror.FetchConfig.afterObject` (package test hook) | interrupt a fetch after N objects (resume test) |
+| `daemon.Config.Now` (exists) | clock for the grace arithmetic in unit tests |
+
+`settings.unpair_grace_days` keeps its 7..365 range in tests; tests
+shrink the day instead. No hook bypasses the proof or the confirmation.
+
+### 22.15 Tests (definition of done)
+
+Unit (builder): the v6 migration with the fixture; `Validate` rules;
+`GoesTo`; the `due`/`delete_at` table (hold shorter, longer, pending
+shortening, `until_approved`, each freeze flag, approve, unfreeze after
+due); the crash-safe deletion (crash after each step); the read-only
+storage policy (each method and path); the message fields (pair with
+proof field refused, wrong size, slot a/b placement); the retired blob
+(valid, unknown value, candidates not empty, counter); the transcript
+and identity vectors (§22.16); the control routes (each status, the
+older-box behaviour); the swap's field list (each kept and reset field);
+fetch (hash mismatch, resume, check failure, non-empty `repo`); merge
+(older first copy, newer second copy: after merge, prune and a round,
+nothing newer is deleted on the second friend; P7 holds deletes while
+pending; a different config is skipped); delete now with a stale
+`through` and during a burst; the burst alert surviving an unpair;
+replace of a pairing the partner unpaired (resumed by the swap); the
+`retired_blobs` outbox across a restart.
+
+End-to-end (`test/e2e/lifecycle_*`, two or three real bwfd processes,
+local rendezvous, restic, short `HoldDay`):
+
+1. **Unpair, reachable partner:** A unpairs B; B learns it at once;
+   both sets drop the friend; uploads from A to B and from B to A are
+   refused (`403` read-only); a restore from B's copy on A works during
+   grace; after grace both areas are gone, both records removed, the
+   retired blobs published; the alerts start and clear (fake webhook).
+2. **Unpair, unreachable partner:** B stopped; A unpairs; B started
+   after some days; B learns it from A's report; deletion times on each
+   box count from its own recording.
+3. **Grace with hold and freeze:** a hold longer than G delays deletion;
+   a freeze by the owner keeps the area past `delete_at`; unfreeze
+   deletes; `until_approved` waits for delete now; delete now refused
+   while frozen.
+4. **Undo:** before the partner learned it; after (auto resume); refused
+   after the other side's delete now; destinations restored.
+5. **Replace with proof:** A has a sheet, B stores two sets of A's; A's
+   data directory is deleted; a new box imports the sheet, accepts B's
+   replace invite, B confirms; the old box's key fails to handshake; the
+   new box adopts B's hold setting and A's old freeze, adopts both sets,
+   fetches, checks, resumes, and its next backup mirrors to B (with a
+third box C holding a newer copy: the merge brings C's newer snapshots
+home before anything is deleted on C); B's own
+   set is re-uploaded to the new box automatically (`copies_lost` shown
+   then cleared). The old box, restarted with its saved data directory,
+   finds the retired blob, shows `replaced_elsewhere`, and cannot
+   connect.
+6. **Unpair, then replace:** A unpairs B, A's data directory is then
+   lost; a new box with A's sheet replaces it at B during grace; B's
+   pairing is active again with the data intact.
+7. **Replace attacks:** a box without the sheet answers the replace
+   invite: refused, nothing changed on B; a box with a different
+   household key: refused; a proof replayed into a second invite:
+   refused; a candidate confirmed with the wrong `public_key`: `409`;
+   a candidate not confirmed in time expires; `without_proof` refused
+   when an identity exists; identity re-registration with another key:
+   `409`.
+8. **Older partner:** with `LifecycleUnsupported` on B: unpair is local
+   with the warning; no identity; replace only `without_proof`.
+9. **Block:** B blocks A; A cannot connect; B's data of A kept; unblock
+   restores the tunnel.
+
+Existing e2e tests that assert `501` on unpair or replace are updated
+(contract change, not a regression).
+
+### 22.16 Test vectors
+
+Computed with a stand-alone program from §22.4 (stdlib `crypto/hkdf`,
+`crypto/sha256`, `crypto/ed25519`). If an implementation disagrees,
+stop and report rather than change the vectors. Inputs (raw bytes):
+household key 0x00..0x1f; friend WireGuard key 0x20..0x3f; mailbox id
+0x40..0x5f; key share a 0x60..0x7f; acceptor WireGuard key 0x80..0x9f;
+key share b 0xa0..0xbf. The friend key is also the transcript's inviter
+key.
+
+```
+identity seed      dc03197db423d6e4706f79e881cda45b7bb98a36cffd57ed8e3f158541e10982
+identity public    7d17d47cf3e19b00b63e128d74a5723046b7506b28bffe5c095e1903e9c1a2a7
+                   (base64 fRfUfPPhmwC2PhKNdKVyMEa3UGsov/5cCV4ZA+nBoqc=)
+transcript         181 bytes, SHA-256 6ae1992b0ad1cdf3d17266173ef9922084efc3782a0f6b7b06781c2b82b8d7f9
+proof (Ed25519)    e79daa40a55228d3f2c04e30495c34cdf9cb083ac87bb24556a3cd423791ccf6
+                   dcdf699d5e14230ef3910b39664542e42ddea22ca20b2ca2398172266f259e0a
+friend key 0x21..0x40 instead: identity public
+                   cb9f2da397a6828217ecd6dff5cfce45cf3e9fd0c707d64572cc78a182957f95
+```
+
+### 22.17 Owner items, known gaps, superseded text
+
+**Need an owner decision before they are built** (M7 does not build
+them; the text above works without them):
+
+1. **The storer's "delete now" over the owner's freeze.** Today (and in
+   M7) an unpaired owner that is gone for good, or that froze its data
+   and then ended the pairing, leaves the storer holding that area until
+   the owner unfreezes it. §15.5 as replaced (§21.15) says "nothing is
+   removed while either side has frozen it", so an override would change
+   §15. M7 resolves the slice 3 gap only where §15.5 allows: a
+   **replaced** box inherits the owner role and can unfreeze (§22.5.6);
+   an owner that unpaired can still unfreeze over the tunnel during the
+   grace period. Options for the owner: (a) keep it (a frozen area of an
+   ended pairing stays until unfrozen; the storer's page says so); (b)
+   let the storer's "delete now" ignore the owner's freeze after the
+   pairing ended and an extra waiting time (for example 90 days after
+   the unpair), with a §15.5 amendment. The builder implements (a).
+2. **Recovery identity: new verifier material at friends, and the
+   without-proof path.** The identity (§22.4) gives each friend a
+   public key derived from the household key; nothing in plan §15 or
+   DECISIONS covers giving friends anything derived from it. And a
+   pairing without a registered identity (pre-M7 box lost before both
+   updated, a box without a household key, an older friend) can only be
+   replaced `without_proof`, where the friend's confirmation and the
+   six words are the only barrier (plan §11's original model). Also: an
+   identity is write-once and M7 offers no way to reset it short of
+   unpairing. Decisions wanted: accept the identity; accept the explicit
+   `without_proof` path (or refuse replacement without a proof, leaving
+   unpair and a new pairing as the only way, with a full re-upload);
+   whether a reset is wanted. **M7 builds §22.4 and `without_proof` as
+   written.** Fallback if the owner refuses the identity: drop §22.4, the
+   two message fields and `/v1/recovery-identity` (they are additive;
+   nothing else depends on them), and every replace runs as
+   `without_proof` does now (the sheet is then needed only to read the
+   data). Fallback if the owner refuses only `without_proof`: §22.5.2
+   answers `409` without an identity, and such a pairing can only be
+   unpaired and paired again (a full re-upload).
+
+**Defaults and choices to confirm** (built as written; changing them
+is a contract edit, not a §15 change): grace 30 days, range 7..365
+(plan §20.5 provisional); deletion at max(grace, effective hold) and
+never by the partner's time; undo only by the initiator and only with
+the other side's agreement; the friend's explicit confirmation as a
+separate, blocking step after the exchange (plan §11 has the phrase as
+information only); revocation at confirmation (§15.8 "immediately"),
+with block as the early cut-off; the per-friend identity (trust on
+first registration); fetch before resume (closes the S2 gap); the
+retired-blob field and its outbox; behaviour towards an older partner
+(§22.3.2, §22.4.2); replace allowed on a pairing the partner ended
+(until anything is deleted), so a dying or compromised owner box cannot
+foreclose recovery; the merge of every friend's copy before any delete
+propagates (P7); a pairing that never connected and stores nothing is removed
+at once without grace.
+
+**Known gaps:**
+
+- Retired blobs older than the rendezvous's 30-day `EndpointTTL` are
+  gone: an old box that comes back later learns nothing (it only sees
+  an unreachable partner).
+
+- **No household key rotation.** A stolen old box keeps the household
+  key: copies it obtains stay readable, and it can make valid proofs
+  (only the friend's confirmation and the six words stop a second
+  replacement). Rotating would mean new set passwords for every
+  repository (restic `key add`/`key remove` on every copy) and is not
+  in v1 (§19.2.1).
+- An identity registered by a compromised owner box before the real one
+  (only possible for a pairing that had none) blocks proofs from the
+  real sheet until unpair and a new pairing.
+- `set_purges` of a replaced pairing complete without deleting anything
+  (the new box has no such set); a set that the owner adopts later and
+  deletes again starts a new purge.
+- *(Review round.)* A merge from a friend whose copy does not pass
+  `restic check` together with the local repository (it lost a pack,
+  or serves junk) fails at every try and keeps that friend in
+  `merge_pending`, so no delete is ever propagated to it (P7), until
+  its copy is repaired (its scrub and the mirror's repair) or it is
+  removed from the set's destinations. Each try downloads the friend's
+  newer objects again (the staging clone is not kept).
+- *(Review round.)* A leftover `repo.merge/` after a crash in a merge
+  is removed by the next merge of that set, not at start.
+- *(Review round.)* The clock floor of the grace period is the
+  pairing's creation and the last contact with the partner, as for the
+  hold (§21.4.4): a clock that is wrong but later than both is not
+  detected.
+- *(Review round.)* A replacement in progress (an invite up to a day,
+  a candidate up to a day) defers a due grace-end deletion by at most
+  about two days; a pending undo defers it until the partner answers
+  or the storer chooses "delete now".
+
+**Superseded text** (this section wins; the builder updates the
+sources in the same change):
+
+- §3.4 / §12.4 "M7; the contract is fixed now": the §12.4 changes happen
+  at confirmation (§22.5.5), not when slot b arrives; the field list is
+  extended. §12.2's "replace invites are not implemented yet" ends.
+- §6.3 "Unpairing (M7) may add one later": not taken up (§22.7.3).
+- §9.2 / §9.4 "`status` is always `active`", "M7 adds unpaired with
+  grace fields": §22.10.
+- §10.1, §11.3 and §21.10.2 rows answering `501` for unpair and replace:
+  §22.7.4 and §22.11.
+- §18.1 "`grace_until` null until M7": §22.7.4. §18.5 alert table:
+  §22.9 adds rows.
+- §19.12 "replace depends on M7" and the S2 note that an adopted set
+  resumed without its local repository gets a new config: §22.5.6 and
+  §22.8 (resume is refused until the fetch).
+- §21.4 ("removed together with the area (M7's grace period)"),
+  §21.5.3 ("until M7's unpair") and the §21.15 replacement text's
+  "grace-period deletion (M7)": the area's deletion follows §22.3.5;
+  a frozen area of an ended pairing stays until unfrozen (§22.17
+  item 1).
+- Web templates `friend.html`, `recovery_import.html`,
+  `recovery_remote.html` and the sheet's last line: §22.13.
+- §21.8.1 gains P7 (§22.8.2).
+- `DECISIONS.md`: one line for `crypto/ed25519`; the slice 3 gap entry
+  "until M7's unpair" points to §22.17 item 1; the M2 entry about `501`
+  and `status`.
+
+### 22.18 Review round (M7 review)
+
+The review of the built M7 found these; each fix has a regression test
+that was checked to fail against the mutant named (the change undone by
+hand), and the text above is updated where marked "review round".
+Guards added without a test of their own: the proof re-check in the
+reply's write (§22.5.4; only a registration racing the reply reaches
+it), the automatic set-purge paths and the purge rounds' guard (R10),
+and the `canReplace` re-check inside the confirm's write (below).
+
+| # | Finding | Fix | Test (mutant killed) |
+|---|---|---|---|
+| R1 | A merge wrote the friend's objects straight into the live local repository with no `restic check`: an index naming a pack the friend lost, or a hash-named junk index, broke the repository and spread to the other friends | `mirror.Merge`: staging clone of hard links, `restic check` on it, then rename into place (§22.8.2); `mirror.Fetch` stops before the next type after a damaged object (§22.8.1) | `internal/mirror` `TestMergeVerified`, `TestMergeMissingPack`, `TestMergeDamagedPack` (404 and flipped byte; no index or snapshot is requested after the damaged pack), `TestMergeJunkIndex` (a round to an honest friend stays clean) (verify skipped; stop removed) |
+| R2 | The first fetch's work directory was per set: one friend's junk counted as present for another, and a failed check left it for ever | `repo.fetch-<pairing id>`, removed on a failed check or a changed config, the others removed when done; a `repo` left by a crash is checked and adopted (§22.8.1) | `TestAdoptFetchMerge` (no removal on check failure; no removal of the others; no crash adoption: the review's separate finding on the crash between the rename and the state write) |
+| R3 | The grace-end deletion with a replace candidate waiting renamed the area, then its write failed `Validate`: the data was gone, `deleted_at` never recorded, and a confirm could resume over an empty area; "delete now" answered `500` | The deletion's write comes first and re-checks `due`; a waiting candidate or a pending replace invite defers a grace-end deletion; "delete now" drops them in its approving write; the area is removed after the write, finished at start or by the hold loop after a crash (§22.3.5) | `TestDeletionWaitsForReplacement`, `TestGraceRule` rows, `TestDeleteNowEndsReplaceAndUndo/replacement`, `TestReconcileDeletions` (deferral, invite check, re-check under the write, drop in delete now, start-up removal) |
+| R4 | An undo pending while the partner was away survived the deletion; when the partner came back, both boxes resumed over the deleted area | A pending undo defers the grace-end deletion; the deletion (also "delete now") ends the undo with `cancel_error`; resuming refuses a pairing with `deleted_at` or `approved_at`; no cancel is sent for one (§22.3.7) | `TestGraceRule` row, `TestDeleteNowEndsReplaceAndUndo/undo`, `TestResumeRefusedAfterDeletion` |
+| R5 | `unpair.at` had no clock floor: a clock that was behind when the unpair was recorded made the deletion due at once when corrected | `at` ≥ `created_at` and `health.last_seen_at` when recorded; `grace()` counts from ≥ `created_at` (§22.3.1, §22.3.5) | `TestUnpairClockFloor`, `TestGraceRule` row |
+| R6 | A proof-less candidate could be confirmed after the partner registered an identity | Proof re-checked in the confirm (before and inside the write) and in the reply's write; a registration drops such a candidate (§22.4.2, §22.5.5); `canReplace` re-checked inside the confirm's write | `TestConfirmReplaceChecks`, `TestIdentityDropsProoflessCandidate` |
+| R7 | A status answer to a request sent before a resume could unpair the pairing again on one side only | Report generation counter: a dropped report's answer is not stored, and an unpair from a report dropped meanwhile is not written; an active box that sees `unpair.by = "owner"` asks the partner to resume (§22.3.3) | `TestStaleReportDiscarded`, `TestResyncAfterStaleUnpair`, `TestResyncRefused` |
+| R8 | An unpair from the partner sent a "cleared" notice for `replace_waiting` while the candidate still waited | Kept (§22.3.1 step 5) | `TestPartnerUnpairKeepsReplaceWaiting` |
+| R9 | `deleted_bytes` counted held files twice | The area's `UsedBytes` alone | `TestUnpairFlow` (with a held file) |
+| R10 | A set purge could be created for, and run against, an unpaired friend | Skipped or refused (§22.3.4 Mirror row) | `TestSetPurgeNotToEndedPairing` (explicit friend; the automatic paths and the purge rounds are guarded but have no test of their own) |
+| T1 | No test that the old box is no WireGuard peer after a confirmed replacement (§22.5.7) | — | `TestReplaceFlow`: `PeerStats(old key)` is `ErrUnknownPeer`, also after a restart (`RemovePeer` skipped) |
+| T2 | No test that `bwf replace FRIEND --confirm` asks | — | `cmd/bwf` `TestReplaceConfirmAsks` (prompt skipped) |
+| T3 | No test of the expiry check in the confirm itself | — | `TestConfirmReplaceChecks` (expiry check removed) |
+| T4 | No test that an unpair cancels the mirror round in flight | — | `TestUnpairCancelsMirrorRound` (`stopMirrors` removed) |
+| T5 | No test that a deleted area stops being served | — | `TestUnpairFlow`, `TestDeleteNowEndsReplaceAndUndo`: `storage.Repo` is nil after the deletion (both `Remove` calls removed) |
+| F1 | `internal/state` `TestSecretsRedacted` failed when the log line's time contained "0100" (pre-existing) | The test's handler drops the time | — |
+| F2 | `test/e2e` `TestMirrorQuota` failed under load: a round of the still empty repository (config and key only, between the init and the backup's first pack) completes, so `last_complete_at` is set | The test asserts that no snapshot reached the friend instead (root cause from reading the code, not reproduced) | — |
+
+Rejected or not changed: the review's equivalent mutants (a defensive
+proof branch in the reply that only a state with a proof-required
+invite and no identity could reach; `applyPolicy` called twice; the
+single `Remove` of T5, the second one covering it). A
+`canReplace` re-check inside the confirm's write cannot be reached in a
+test (`Validate` forbids a candidate on a deleted or approved pairing),
+so its mutant survives by construction.
