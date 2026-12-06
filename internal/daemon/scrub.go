@@ -170,6 +170,19 @@ func (d *Daemon) recordScrub(p state.Pairing, repos []scrub.Repo, res []scrub.Re
 			recs = append(recs, rec)
 		}
 	}
+	// At most MaxScrubCorruptObjectsPerPairing names in all (contracts
+	// §23.5.5), kept in repository order; beyond it a record keeps its
+	// counts only. The same cut each time, so an unchanged pass is not
+	// written again, and memory holds what the state file holds.
+	budget := state.MaxScrubCorruptObjectsPerPairing
+	for i := range recs {
+		n := min(len(recs[i].CorruptObjects), budget)
+		if n < len(recs[i].CorruptObjects) {
+			recs[i].CorruptObjects = slices.Clone(recs[i].CorruptObjects[:n])
+			m[recs[i].Repository] = recs[i]
+		}
+		budget -= n
+	}
 	d.scrub.mu.Unlock()
 
 	countsChanged := false
