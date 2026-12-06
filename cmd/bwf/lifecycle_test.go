@@ -1,7 +1,14 @@
 package main
 
 import (
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -60,5 +67,67 @@ func TestLifecycleUsage(t *testing.T) {
 		if code != 2 || !strings.Contains(errs, tc.want) {
 			t.Errorf("%v: %d %q", tc.args, code, errs)
 		}
+	}
+}
+
+// TestReplaceConfirmAsks: bwf replace FRIEND --confirm shows the
+// candidate and its six words and confirms only after the user's yes on
+// stdin; with no (or nothing) it exits non-zero and confirms nothing.
+func TestReplaceConfirmAsks(t *testing.T) {
+	dir, err := os.MkdirTemp("", "bwf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "bwfd.sock")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Skipf("unix sockets unavailable: %v", err)
+	}
+	cand := &localapi.CandidateView{PublicKey: "Y2FuZGlkYXRlLWtleS1jYW5kaWRhdGUta2V5LTMyYj0=", DisplayName: "Alice's new box",
+		VerificationPhrase: "tiger noodle tractor tennis cotton violin", Proof: "verified"}
+	partner := localapi.Partner{ID: "p1", Name: "Alice", DisplayName: "Alice", Replace: &localapi.ReplaceView{Candidate: cand}}
+	var mu sync.Mutex
+	var confirms []string
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == "GET" && r.URL.Path == "/v1/partners/Alice":
+			json.NewEncoder(w).Encode(partner)
+		case r.Method == "POST" && r.URL.Path == "/v1/partners/p1/replace/confirm":
+			b, _ := io.ReadAll(r.Body)
+			mu.Lock()
+			confirms = append(confirms, strings.TrimSpace(string(b)))
+			mu.Unlock()
+			json.NewEncoder(w).Encode(partner)
+		default:
+			w.WriteHeader(404)
+			json.NewEncoder(w).Encode(localapi.ErrorBody{Error: "unknown_api", Message: "unknown"})
+		}
+	})}
+	go srv.Serve(ln)
+	t.Cleanup(func() { srv.Close() })
+	env := map[string]string{"BWF_SOCKET": socket}
+
+	for _, answer := range []string{"n\n", ""} {
+		code, _, errs := runCLI(t, env, answer, "replace", "Alice", "--confirm")
+		if code == 0 || !strings.Contains(errs, cand.VerificationPhrase) || !strings.Contains(errs, "not confirmed") {
+			t.Errorf("answer %q: exit %d, %q", answer, code, errs)
+		}
+	}
+	mu.Lock()
+	if len(confirms) != 0 {
+		t.Fatalf("confirmed without a yes: %v", confirms)
+	}
+	mu.Unlock()
+	code, out, errs := runCLI(t, env, "y\n", "replace", "Alice", "--confirm")
+	if code != 0 || !strings.Contains(out, "is replaced") {
+		t.Fatalf("yes: exit %d, %q %q", code, out, errs)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	want := `{"public_key":"` + cand.PublicKey + `","words_match":true}`
+	if len(confirms) != 1 || confirms[0] != want {
+		t.Errorf("confirm requests %v, want [%s]", confirms, want)
 	}
 }
