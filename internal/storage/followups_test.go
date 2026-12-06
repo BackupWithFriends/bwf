@@ -255,3 +255,45 @@ func itoa(n int) string {
 	}
 	return string(b)
 }
+
+// TestPurgeCountsApprovals: a rule-based Purge counts, in ByApproval,
+// the files it removed only because of ApprovedThrough (contracts
+// §23.2.2): "until approved", or before their hold period ended. Files
+// due by the period alone, and PurgeHeld, count nothing there.
+func TestPurgeCountsApprovals(t *testing.T) {
+	start := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	clk := &fakeClock{t: start}
+	floor := start.Add(-day)
+	s, r, _ := holdArea(t, clk, HoldRule{Hold: 7 * day, NotBefore: floor}, 1<<24, nil)
+	var names []string
+	for i, seed := range []string{"a", "b", "c", "d"} {
+		_, n := upload(t, s, addrA, "", "data", seed, 300)
+		names = append(names, n)
+		clk.Advance(time.Duration(i+1) * day)
+		do(t, s, addrA, "DELETE", "/data/"+n, nil, 0)
+	}
+	// Held at start+1d, +3d, +6d, +10d.
+	ctx := context.Background()
+	// Days mode at +9d: the first is due by time (8 days held); the
+	// second and third only by the approval through +7d; the fourth not.
+	r.SetHoldRule(HoldRule{Hold: 7 * day, ApprovedThrough: start.Add(7 * day), NotBefore: floor})
+	res, err := r.Purge(ctx, start.Add(9*day))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Purged != 3 || res.ByApproval != 2 || res.ByApprovalBytes != 2*res.PurgedBytes/3 {
+		t.Fatalf("days mode: %+v", res)
+	}
+	// Until approved: every file the approval releases counts.
+	r.SetHoldRule(HoldRule{UntilApproved: true, ApprovedThrough: start.Add(11 * day), NotBefore: floor})
+	if res, err = r.Purge(ctx, start.Add(400*day)); err != nil || res.Purged != 1 || res.ByApproval != 1 {
+		t.Fatalf("until approved: %+v %v", res, err)
+	}
+	// PurgeHeld is the explicit removal: never ByApproval.
+	_, n := upload(t, s, addrA, "", "data", "e", 300)
+	do(t, s, addrA, "DELETE", "/data/"+n, nil, 0)
+	r.SetHoldRule(HoldRule{UntilApproved: true, Frozen: true, NotBefore: floor})
+	if res, err = r.PurgeHeld(ctx, clk.Now()); err != nil || res.Purged != 1 || res.ByApproval != 0 {
+		t.Fatalf("PurgeHeld: %+v %v", res, err)
+	}
+}

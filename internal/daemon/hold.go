@@ -186,6 +186,15 @@ func (d *Daemon) holdPass(ctx context.Context) {
 			d.log.Warn("purging held files failed", "partner", p.PartnerDisplayName, "err", err)
 		}
 		d.reportPurge(p, rule, res)
+		if res.ByApproval > 0 {
+			// Files released only by the storer owner's approval that
+			// its own purge did not remove (it was cut short, failed or
+			// lost the race to this pass): still a removal the partner
+			// is told about (contracts §23.2.2). A frozen rule purges
+			// nothing, so no freeze was gone past.
+			d.recordHeldRemoval(p.ID, storage.PurgeResult{Purged: res.ByApproval, PurgedBytes: res.ByApprovalBytes},
+				overrodeOf(p, now, !rule.UntilApproved, false))
+		}
 		changed = changed || res.Purged > 0 || len(res.Released) > 0
 	}
 	if changed {

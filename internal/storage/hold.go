@@ -90,6 +90,12 @@ func (r HoldRule) due(h, t time.Time) bool {
 	if !r.ApprovedThrough.IsZero() && !h.After(r.ApprovedThrough) {
 		return true
 	}
+	return r.dueByTime(h, t)
+}
+
+// dueByTime reports whether a file held since h is due at t by the hold
+// period alone, approvals aside.
+func (r HoldRule) dueByTime(h, t time.Time) bool {
 	return !r.UntilApproved && !t.Before(h.Add(r.Hold))
 }
 
@@ -116,6 +122,13 @@ type PurgeResult struct {
 	// FloorReset counts held files whose time was before the clock floor
 	// and was set to now instead of purging them (§21.4.4).
 	FloorReset int64
+	// ByApproval, ByApprovalBytes: of Purged, the files a rule-based
+	// Purge removed only because of the rule's ApprovedThrough (not yet
+	// due by the hold period, or "until approved"). The daemon reports
+	// them as a removal by the storer's owner (contracts §23.2.2), so an
+	// approval whose own purge did not finish is still reported. Zero for
+	// PurgeHeld.
+	ByApproval, ByApprovalBytes int64
 }
 
 // PutBackResult is what one PutBack call did (contracts §21.5.4).
@@ -602,6 +615,10 @@ func (r *Repo) purgeDir(dir, ledgerID string, rule HoldRule, now time.Time, remo
 			r.ledger.dropHeld(ledgerID, Charge(fi.Size()))
 			res.Purged++
 			res.PurgedBytes += fi.Size()
+			if remove == nil && !rule.dueByTime(h, now) {
+				res.ByApproval++
+				res.ByApprovalBytes += fi.Size()
+			}
 			continue
 		}
 		if oldest.IsZero() || h.Before(*oldest) {

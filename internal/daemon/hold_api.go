@@ -234,6 +234,19 @@ func (d *Daemon) handleSetHold(_ http.ResponseWriter, r *http.Request) (any, err
 	return d.holdViewOf(np), nil
 }
 
+// approvalPurgeTimeout bounds the purge of an approval or a held removal
+// (it runs on past the request).
+const approvalPurgeTimeout = 30 * time.Minute
+
+// lifetimeCtx is the daemon's run context, or a background one in a
+// daemon that was not started (tests of bare handlers).
+func (d *Daemon) lifetimeCtx() context.Context {
+	if d.runCtx != nil {
+		return d.runCtx
+	}
+	return context.Background()
+}
+
 // handleApproveHold is POST /v1/partners/{ref}/hold/approve (§21.5.2,
 // §23.2.2): releases every file held at or before the request's through
 // time (the as_of of the hold view the user was shown, at most now) and
@@ -306,12 +319,20 @@ func (d *Daemon) handleApproveHold(_ http.ResponseWriter, r *http.Request) (any,
 				pr   storage.PurgeResult
 				perr error
 			)
+			// The purge does not end with the request (a web page's
+			// timeout, a CLI interrupted, a client gone): what the
+			// approving write released is removed and reported now.
+			// Only the daemon's own end, or approvalPurgeTimeout, cuts
+			// it short; the hold pass then removes the rest and reports
+			// it (PurgeResult.ByApproval).
+			pctx, cancel := context.WithTimeout(d.lifetimeCtx(), approvalPurgeTimeout)
 			if frozen {
 				// Over the freeze: the explicit removal (§23.2.6).
-				pr, perr = repo.PurgeHeld(r.Context(), through)
+				pr, perr = repo.PurgeHeld(pctx, through)
 			} else {
-				pr, perr = repo.Purge(r.Context(), now)
+				pr, perr = repo.Purge(pctx, now)
 			}
+			cancel()
 			if perr != nil {
 				d.log.Warn("purging after an approval failed", "partner", name, "err", perr)
 			}
