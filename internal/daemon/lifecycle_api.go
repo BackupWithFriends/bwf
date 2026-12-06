@@ -4,6 +4,7 @@ package daemon
 // part of the Partner view.
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -121,6 +122,10 @@ func (d *Daemon) handleDeleteNow(_ http.ResponseWriter, r *http.Request) (any, e
 	}
 	name := p.PartnerDisplayName
 	now := d.now().UTC()
+	var (
+		cancelled []state.PendingInvite
+		edges     []lcEdge
+	)
 	err = d.store.Update(func(s *state.State) error {
 		q, ok := s.Pairing(p.ID)
 		if !ok {
@@ -145,13 +150,23 @@ func (d *Daemon) handleDeleteNow(_ http.ResponseWriter, r *http.Request) (any, e
 				"delete again confirming the alert, or freeze the data: bwf freeze %s --here.", name, name))
 		}
 		u.ApprovedAt = now
-		return nil
+		// The approval ends a waiting replacement and its invites (they
+		// would resume the pairing over deleted data; contracts
+		// §22.3.5); a pending undo ends with the deletion (markDeleted).
+		var err error
+		cancelled, edges, err = dropReplace(s, q, now, fmt.Sprintf("Resolved: you deleted %s's data on this box; the replacement is dropped.", name))
+		return err
 	})
 	if err != nil {
 		return nil, err
 	}
+	d.afterCancelledInvites(cancelled)
+	d.reportEdges(edges)
 	d.event(evUnpair, p.ID, name, "You chose to delete %s's data on this box now.", name)
 	size, err := d.deleteArea(p.ID)
+	if errors.Is(err, errNotDue) {
+		return nil, conflict(fmt.Sprintf("%s's data here was frozen meanwhile; look again", name))
+	}
 	if err != nil {
 		return nil, err
 	}

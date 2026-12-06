@@ -57,6 +57,29 @@ type graceState struct {
 	frozen   bool // either freeze flag
 	waiting  bool // until_approved and not approved
 	deleted  bool
+	// deferred: delete_at has passed, but a replacement waits for this
+	// box's confirmation or this box asked to undo the unpair; the
+	// deletion waits for that to end (contracts §22.3.5). It only ever
+	// lengthens the time the data is kept.
+	deferred string // "" or deferReplace or deferUndo
+}
+
+// Reasons a due grace-end deletion waits.
+const (
+	deferReplace = "replace"
+	deferUndo    = "undo"
+)
+
+// unpairStart is the time the grace period of p counts from: unpair.at,
+// but never before the pairing was made (the delete hold's clock floor,
+// contracts §21.4.4): a clock that was behind when the unpair was
+// recorded must not make the deletion due at once when it is corrected.
+func unpairStart(p state.Pairing) time.Time {
+	a := p.Unpair.At
+	if a.Before(p.CreatedAt) {
+		a = p.CreatedAt
+	}
+	return a
 }
 
 func (d *Daemon) grace(p state.Pairing, t time.Time) graceState {
@@ -79,9 +102,57 @@ func (d *Daemon) grace(p state.Pairing, t time.Time) graceState {
 		return g
 	}
 	days := max(u.GraceDays, eff.Days)
-	g.deleteAt = u.At.Add(time.Duration(days) * d.timing.HoldDay)
+	g.deleteAt = unpairStart(p).Add(time.Duration(days) * d.timing.HoldDay)
 	g.due = !t.Before(g.deleteAt)
+	switch {
+	case p.ReplaceCandidate != nil:
+		g.deferred = deferReplace
+	case u.By == state.UnpairByMe && !u.CancelRequestedAt.IsZero():
+		g.deferred = deferUndo
+	}
+	if g.deferred != "" {
+		g.due = false
+	}
 	return g
+}
+
+// errNotDue: the deletion of an area is no longer due when its write
+// runs (a freeze, an undo or a replacement arrived meanwhile).
+var errNotDue = errors.New("the deletion is no longer due")
+
+// replaceInvitePending reports whether a replace invite for pairing id is
+// pending in s: like a waiting candidate, it defers the grace-end
+// deletion (the invite lives at most a day).
+func replaceInvitePending(s *state.State, id string) bool {
+	return slices.ContainsFunc(s.PendingInvites, func(pi state.PendingInvite) bool { return pi.ReplacesPairingID == id })
+}
+
+// dropReplace removes pairing p's waiting candidate and its pending
+// replace invites in the state being written, with replace_waiting
+// cleared as msg; the invites are returned for afterCancelledInvites.
+func dropReplace(s *state.State, p *state.Pairing, now time.Time, msg string) ([]state.PendingInvite, []lcEdge, error) {
+	var cancelled []state.PendingInvite
+	s.PendingInvites = slices.DeleteFunc(s.PendingInvites, func(pi state.PendingInvite) bool {
+		if pi.ReplacesPairingID == p.ID {
+			cancelled = append(cancelled, pi)
+			return true
+		}
+		return false
+	})
+	p.ReplaceCandidate = nil
+	edges, err := applyAlertEdges(s, p, clearAlerts(p, func(c string) bool { return c == alert.ReplaceWaiting }), now, msg)
+	return cancelled, edges, err
+}
+
+// afterCancelledInvites ends replace invites removed from the state: the
+// worker stops, the outcome is "cancelled", the mailbox is deleted.
+func (d *Daemon) afterCancelledInvites(invs []state.PendingInvite) {
+	for _, pi := range invs {
+		d.stopInviteWorker(pi.ID)
+		d.recordOutcome(pi, localapi.InviteCancelled, "", "")
+		mailbox, _ := pairing.DeriveInviteKeys(pairing.InviteSecret(pi.InviteSecret))
+		d.spawn(func() { d.deleteMailbox(pi.Rendezvous, mailbox) })
+	}
 }
 
 // storagePolicy is the storage policy of pairing p's area at t: read-only
@@ -219,8 +290,17 @@ func (d *Daemon) unpairedMessage(p state.Pairing, now time.Time) string {
 // replace in progress, step 4).
 func (d *Daemon) markUnpaired(s *state.State, p *state.Pairing, by, reason string, now time.Time, local bool) (unpairChange, error) {
 	var ch unpairChange
+	// The clock floor (contracts §22.3.5): never before this box made the
+	// pairing or last heard from the partner, so that a clock that is
+	// behind now cannot shorten the grace period.
+	at := now
+	for _, t := range []time.Time{p.CreatedAt, p.Health.LastSeenAt} {
+		if at.Before(t) {
+			at = t
+		}
+	}
 	p.Status = state.StatusUnpaired
-	p.Unpair = &state.Unpair{At: now.UTC(), By: by, Reason: reason, GraceDays: s.Settings.GraceDays()}
+	p.Unpair = &state.Unpair{At: at.UTC(), By: by, Reason: reason, GraceDays: s.Settings.GraceDays()}
 	// 2. Sets drop the friend; all_friends sets need no change.
 	for i := range s.Sets {
 		b := &s.Sets[i]
@@ -248,8 +328,12 @@ func (d *Daemon) markUnpaired(s *state.State, p *state.Pairing, by, reason strin
 		p.ReplaceCandidate = nil
 	}
 	// 5. Every active alert except the hold bursts clears; unpaired
-	// starts.
-	obs := clearAlerts(p, func(c string) bool { return c != alert.HoldBurstTheirData && c != alert.HoldBurstMyData })
+	// starts. A replacement kept by an unpair from the partner keeps its
+	// replace_waiting alert: it is still waiting.
+	obs := clearAlerts(p, func(c string) bool {
+		keep := c == alert.HoldBurstTheirData || c == alert.HoldBurstMyData || (!local && c == alert.ReplaceWaiting && p.ReplaceCandidate != nil)
+		return !keep
+	})
 	cleared, err := applyAlertEdges(s, p, obs, now, fmt.Sprintf("Resolved: the pairing with %s has ended.", p.PartnerDisplayName))
 	if err != nil {
 		return ch, err
@@ -282,12 +366,7 @@ func (d *Daemon) afterUnpair(p state.Pairing, ch unpairChange) {
 	for _, label := range ch.noOffsite {
 		d.event(evSets, p.ID, name, "Backup set %q no longer goes to any friend: the pairing with %s has ended.", label, name)
 	}
-	for _, pi := range ch.cancelledInvs {
-		d.stopInviteWorker(pi.ID)
-		d.recordOutcome(pi, localapi.InviteCancelled, "", "")
-		mailbox, _ := pairing.DeriveInviteKeys(pairing.InviteSecret(pi.InviteSecret))
-		d.spawn(func() { d.deleteMailbox(pi.Rendezvous, mailbox) })
-	}
+	d.afterCancelledInvites(ch.cancelledInvs)
 	d.reportEdges(ch.edges)
 	if m := d.managerFor(p.ID); m != nil {
 		m.kickLifecycle()
@@ -363,8 +442,10 @@ func (d *Daemon) areaEmpty(id string) bool {
 // receiveUnpair records that the partner ended pairing id (its POST
 // /v1/unpair, a report, or a retired blob; contracts §22.3.3). On a
 // pairing already unpaired only partner_unpaired_at (and partnerDeleted)
-// change. It returns the pairing after the change.
-func (d *Daemon) receiveUnpair(id, reason string, partnerDeleted bool) (state.Pairing, error) {
+// change. valid, if not nil, is asked inside the write: false (the
+// report this comes from was dropped meanwhile) changes nothing. It
+// returns the pairing after the change.
+func (d *Daemon) receiveUnpair(id, reason string, partnerDeleted bool, valid func() bool) (state.Pairing, error) {
 	now := d.now()
 	var (
 		ch    unpairChange
@@ -375,6 +456,10 @@ func (d *Daemon) receiveUnpair(id, reason string, partnerDeleted bool) (state.Pa
 		q, ok := s.Pairing(id)
 		if !ok {
 			return errPairingGone
+		}
+		if valid != nil && !valid() {
+			after = *q
+			return errNoChange
 		}
 		changed := false
 		if q.Unpair == nil {
@@ -428,7 +513,7 @@ func (d *Daemon) unpairReport(p state.Pairing, now time.Time) *control.UnpairRep
 
 // controlUnpair handles POST /v1/unpair from the partner.
 func (d *Daemon) controlUnpair(pid string) (control.UnpairReport, error) {
-	p, err := d.receiveUnpair(pid, state.ReasonUnpaired, false)
+	p, err := d.receiveUnpair(pid, state.ReasonUnpaired, false, nil)
 	if err != nil {
 		return control.UnpairReport{}, err
 	}
@@ -487,6 +572,10 @@ func (d *Daemon) resumePairing(s *state.State, p *state.Pairing, now time.Time, 
 	return refused, edges, err
 }
 
+// errResumeDeleted: a pairing whose partner's data here was deleted (or
+// whose deletion was approved) is never resumed.
+var errResumeDeleted = conflict("the partner's data on this box was deleted; the pairing cannot be resumed")
+
 // resume makes pairing id active again (undo agreed by both, or a
 // replacement on an ended pairing). byUs is true when this box asked.
 func (d *Daemon) resume(id string, byUs bool) ([]string, error) {
@@ -507,6 +596,11 @@ func (d *Daemon) resume(id string, byUs bool) ([]string, error) {
 			return errNoChange
 		}
 		name = p.PartnerDisplayName
+		if !p.Unpair.DeletedAt.IsZero() || !p.Unpair.ApprovedAt.IsZero() {
+			// Never resume over a deletion (contracts §22.3.7): the
+			// partner's data here is gone or about to go.
+			return errResumeDeleted
+		}
 		var err error
 		refused, edges, err = d.resumePairing(s, p, now, fmt.Sprintf("Resolved: the pairing with %s is active again.", name))
 		return err
@@ -555,11 +649,16 @@ func (d *Daemon) lifecyclePass(ctx context.Context, now time.Time) {
 		if u.DeletedAt.IsZero() {
 			d.applyPolicy(p.ID)
 			if d.grace(p, now).due {
-				if _, err := d.deleteArea(p.ID); err != nil {
+				if _, err := d.deleteArea(p.ID); err != nil && !errors.Is(err, errNotDue) {
 					d.log.Warn("could not delete an ended pairing's data", "partner", p.PartnerDisplayName, "err", err)
 				}
 			}
 			continue
+		}
+		// Recorded deleted: the directory must be gone (a rename that
+		// failed, or a storage retry that made it again).
+		if err := d.finishDeletion(p.ID); err != nil {
+			d.log.Warn("could not delete an ended pairing's data", "partner", p.PartnerDisplayName, "err", err)
 		}
 		if !u.PartnerDeletedAt.IsZero() || !now.Before(u.DeletedAt.Add(lingerDays*d.timing.HoldDay)) {
 			if err := d.removeEnded(p.ID); err != nil {
@@ -569,9 +668,13 @@ func (d *Daemon) lifecyclePass(ctx context.Context, now time.Time) {
 	}
 }
 
-// deleteArea deletes pairing id's area here (contracts §22.3.5 steps 1 to
-// 5) and returns the bytes it held. It can only end with the area gone:
-// stop serving, rename, record, remove.
+// deleteArea deletes pairing id's area here (contracts §22.3.5) and
+// returns the bytes it held. The write that records the deletion comes
+// first and decides: it checks again, under the write, that the deletion
+// is due (a freeze, an undo or a replacement that arrived meanwhile wins:
+// errNotDue) and drops a pending replace invite. Only then does the area
+// stop being served and go: a crash after the write is finished at
+// start (reconcileDeletions), so it can only end with the area gone.
 func (d *Daemon) deleteArea(id string) (int64, error) {
 	st := d.store.Get()
 	p, ok := st.Pairing(id)
@@ -582,39 +685,91 @@ func (d *Daemon) deleteArea(id string) (int64, error) {
 	var size int64
 	if d.storage != nil {
 		if r := d.storage.Repo(id); r != nil {
-			as := r.Status()
-			size = int64(as.UsedBytes) + as.HeldBytes
+			// UsedBytes counts held files already (storage.AreaStatus).
+			size = int64(r.Status().UsedBytes)
 		}
-		d.storage.Remove(id) // 1.
 	}
-	repos := filepath.Join(d.cfg.DataDir, ReposDir)
-	dir, gone := filepath.Join(repos, id), filepath.Join(repos, deletingPrefix+id)
 	if size == 0 {
-		size = dirSize(dir)
+		size = dirSize(filepath.Join(d.cfg.DataDir, ReposDir, id))
 	}
-	// 2. One atomic step; an earlier crash's leftover goes first.
-	if err := os.RemoveAll(gone); err != nil {
-		return 0, err
-	}
-	if err := os.Rename(dir, gone); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return 0, err
-	}
-	// 3. Record it.
+	// 1. Record it.
 	now := d.now()
-	var edges []lcEdge
+	var (
+		edges     []lcEdge
+		cancelled []state.PendingInvite
+		undone    bool
+		at        time.Time
+	)
 	err := d.store.Update(func(s *state.State) error {
 		q, ok := s.Pairing(id)
 		if !ok || q.Unpair == nil || !q.Unpair.DeletedAt.IsZero() {
 			return errNoChange
 		}
-		markDeleted(q, now)
+		if !d.grace(*q, now).due {
+			return errNotDue
+		}
+		// The grace end itself is deferred while a replace invite is
+		// pending; "delete now" (approved) cancels it.
+		if q.Unpair.ApprovedAt.IsZero() && replaceInvitePending(s, id) {
+			return errNotDue
+		}
 		var err error
-		edges, err = applyAlertEdges(s, q, clearAlerts(q, func(c string) bool { return c == alert.GraceEndingTheirData }), now,
+		cancelled, edges, err = dropReplace(s, q, now, fmt.Sprintf("Resolved: %s's data on this box was deleted.", name))
+		if err != nil {
+			return err
+		}
+		undone = !q.Unpair.CancelRequestedAt.IsZero()
+		markDeleted(q, now)
+		at = unpairStart(*q)
+		es, err := applyAlertEdges(s, q, clearAlerts(q, func(c string) bool { return c == alert.GraceEndingTheirData }), now,
 			fmt.Sprintf("Resolved: %s's data on this box was deleted.", name))
+		edges = append(edges, es...)
 		return err
 	})
-	if err != nil && !errors.Is(err, errNoChange) {
+	if errors.Is(err, errNoChange) {
+		return 0, nil
+	}
+	if err != nil {
 		return 0, err
+	}
+	d.afterCancelledInvites(cancelled)
+	// 2. to 4. Stop serving, rename, remove.
+	if err := d.finishDeletion(id); err != nil {
+		// Recorded: the hold loop finishes it at its next pass.
+		d.log.Warn("could not remove a deleted partner area yet; will retry", "partner", name, "err", err)
+	}
+	d.reportEdges(edges)
+	days := int(now.Sub(at) / d.timing.HoldDay)
+	d.event(evUnpair, id, name, "Deleted %s's data on this box (%s): the pairing ended %d days ago.", name, localapi.FormatQuota(uint64(size)), days)
+	if undone {
+		d.event(evUnpair, id, name, "Your request to resume the pairing with %s is dropped: its data here was deleted.", name)
+	}
+	d.log.Info("deleted an ended pairing's data", "partner", name, "partner_id", id, "bytes", size)
+	if m := d.managerFor(id); m != nil {
+		m.kickLifecycle()
+	}
+	d.wakeAlertCheck()
+	return size, nil
+}
+
+// finishDeletion makes the area of pairing id, recorded as deleted, go:
+// it stops being served, is renamed to .deleting-<id> in one atomic step
+// (an earlier crash's leftover goes first) and is removed in the
+// background. A missing area is nothing to do.
+func (d *Daemon) finishDeletion(id string) error {
+	if d.storage != nil {
+		d.storage.Remove(id)
+	}
+	repos := filepath.Join(d.cfg.DataDir, ReposDir)
+	dir, gone := filepath.Join(repos, id), filepath.Join(repos, deletingPrefix+id)
+	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err := os.RemoveAll(gone); err != nil {
+		return err
+	}
+	if err := os.Rename(dir, gone); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
 	if d.storage != nil {
 		d.storage.Remove(id) // a storage retry may have added it meanwhile
@@ -622,18 +777,12 @@ func (d *Daemon) deleteArea(id string) (int64, error) {
 	d.scrub.mu.Lock()
 	delete(d.scrub.recs, id)
 	d.scrub.mu.Unlock()
-	// 4. In the background.
 	d.spawn(func() {
 		if err := os.RemoveAll(gone); err != nil {
-			d.log.Warn("could not remove a deleted partner area", "partner", name, "err", err)
+			d.log.Warn("could not remove a deleted partner area", "dir", filepath.Base(gone), "err", err)
 		}
 	})
-	d.reportEdges(edges)
-	days := int(now.Sub(p.Unpair.At) / d.timing.HoldDay)
-	d.event(evUnpair, id, name, "Deleted %s's data on this box (%s): the pairing ended %d days ago.", name, localapi.FormatQuota(uint64(size)), days)
-	d.log.Info("deleted an ended pairing's data", "partner", name, "partner_id", id, "bytes", size)
-	d.wakeAlertCheck()
-	return size, nil
+	return nil
 }
 
 // markDeleted records the deletion of p's area in the state being
@@ -641,6 +790,11 @@ func (d *Daemon) deleteArea(id string) (int64, error) {
 // initialized_seen entries go.
 func markDeleted(p *state.Pairing, now time.Time) {
 	p.Unpair.DeletedAt = now.UTC()
+	if !p.Unpair.CancelRequestedAt.IsZero() {
+		// An undo cannot follow a deletion (contracts §22.3.7).
+		p.Unpair.CancelRequestedAt = time.Time{}
+		p.Unpair.CancelError = "The pairing cannot be resumed: " + p.PartnerDisplayName + "'s data on this box was deleted."
+	}
 	p.Health.Scrub = nil
 	p.Health.InitializedSeen = slices.DeleteFunc(p.Health.InitializedSeen, func(k string) bool {
 		return strings.HasPrefix(k, localapi.SideTheirData+"/")
@@ -662,11 +816,25 @@ func dirSize(dir string) int64 {
 }
 
 // reconcileDeletions runs at start, before any area is served (contracts
-// §22.3.5 step 4): leftovers of deletions are removed, and an unpaired
-// pairing whose due deletion was cut off between the rename and the write
+// §22.3.5): the area of a pairing recorded as deleted (a deletion cut off
+// after its write) and the leftovers of earlier deletions are removed,
+// and an unpaired pairing whose deletion is due and whose area is missing
 // is recorded as deleted.
 func (d *Daemon) reconcileDeletions() {
 	repos := filepath.Join(d.cfg.DataDir, ReposDir)
+	for _, p := range d.store.Get().Pairings {
+		if p.Unpair == nil || p.Unpair.DeletedAt.IsZero() {
+			continue
+		}
+		dir := filepath.Join(repos, p.ID)
+		if _, err := os.Lstat(dir); err == nil {
+			gone := filepath.Join(repos, deletingPrefix+p.ID)
+			os.RemoveAll(gone)
+			if err := os.Rename(dir, gone); err != nil {
+				d.log.Warn("could not remove a deleted partner area", "partner", p.PartnerDisplayName, "err", err)
+			}
+		}
+	}
 	ents, _ := os.ReadDir(repos)
 	for _, e := range ents {
 		if strings.HasPrefix(e.Name(), deletingPrefix) {

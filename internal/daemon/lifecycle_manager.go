@@ -71,6 +71,7 @@ func (m *manager) wakeMirror() {
 func (m *manager) dropReport() {
 	m.mu.Lock()
 	m.report = nil
+	m.reportGen.Add(1)
 	m.mu.Unlock()
 }
 
@@ -117,13 +118,56 @@ func (m *manager) lifecycleStep(ctx context.Context) error {
 		switch {
 		case u.By != state.UnpairByMe:
 		case !u.CancelRequestedAt.IsZero():
+			if !u.DeletedAt.IsZero() || !u.ApprovedAt.IsZero() {
+				return nil // never ask to resume over a deletion (markDeleted clears it)
+			}
 			return m.sendCancel(cctx, *p, version)
 		case u.NotifiedAt.IsZero() && u.Notify == "":
 			return m.sendUnpair(cctx, *p, version)
 		}
 		return nil
 	}
+	if err := m.resync(cctx, *p, version); err != nil {
+		return err
+	}
 	return m.pushIdentity(cctx, st, *p, version)
+}
+
+// resync handles a partner whose report says this box ended the pairing
+// while it is active here (the two disagree, for example after a report
+// from before an undo was acted on, or a state restored from a backup):
+// this box asks it to resume, as an undo does. A partner that cannot
+// resume (it deleted our data, or ended the pairing itself) is warned
+// about once.
+func (m *manager) resync(ctx context.Context, p state.Pairing, version int) error {
+	d := m.d
+	report, _, _ := m.reportSnapshot()
+	if report == nil || report.Unpair == nil || report.Unpair.By != control.UnpairByOwner {
+		return nil
+	}
+	name := p.PartnerDisplayName
+	resumed, err := d.control.CancelUnpair(ctx, m.addr, version)
+	switch {
+	case err == nil && resumed:
+		m.dropReport()
+		d.log.Warn("the partner had recorded an unpair from this box that this box does not have; it resumed the pairing", "partner", name)
+		d.event(evUnpair, m.id, name, "%s's box had recorded that this box ended the pairing; it is active here, so %s's box resumed it.", name, name)
+		return nil
+	case control.Conflict(err) == "cannot_resume":
+		m.mu.Lock()
+		first := !m.resyncWarned
+		m.resyncWarned = true
+		m.mu.Unlock()
+		if first {
+			d.log.Warn("the partner records that this box ended the pairing and cannot resume it", "partner", name)
+			d.event(evUnpair, m.id, name, "%s's box records that this box ended the pairing, and cannot resume it (it deleted your data there, "+
+				"or ended the pairing too). End the pairing here as well, and pair again if you want to.", name)
+		}
+		return nil
+	case err != nil && !control.Unsupported(err):
+		return err
+	}
+	return nil
 }
 
 // sendUnpair tells the partner that this box ended the pairing.
@@ -317,7 +361,9 @@ func (m *manager) afterReport() {
 	if d.cfg.LifecycleUnsupported {
 		return // a box older than M7 reads none of this (tests only)
 	}
-	report, _, _ := m.reportSnapshot()
+	m.mu.Lock()
+	report, gen := m.report, m.reportGen.Load()
+	m.mu.Unlock()
 	if report == nil {
 		return
 	}
@@ -325,6 +371,8 @@ func (m *manager) afterReport() {
 	if !ok {
 		return
 	}
+	// A report dropped meanwhile (a resume) must not unpair again.
+	current := func() bool { return m.reportGen.Load() == gen }
 	if u := report.Unpair; u != nil {
 		var (
 			newUnpair  = p.Unpair == nil && u.By == control.UnpairByStorer
@@ -332,7 +380,7 @@ func (m *manager) afterReport() {
 			newDeleted = p.Unpair != nil && u.Deleted && p.Unpair.PartnerDeletedAt.IsZero()
 		)
 		if newUnpair || theirsToo || newDeleted {
-			if _, err := d.receiveUnpair(m.id, state.ReasonUnpaired, u.Deleted); err != nil {
+			if _, err := d.receiveUnpair(m.id, state.ReasonUnpaired, u.Deleted, current); err != nil {
 				d.log.Warn("could not record the partner's unpair", "partner", p.PartnerDisplayName, "err", err)
 			}
 		}

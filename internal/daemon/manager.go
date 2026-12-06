@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/bwf/bwf/internal/control"
@@ -161,6 +162,15 @@ type manager struct {
 	reportAt      time.Time
 	reportAskedAt time.Time
 	reportErr     string
+	// reportGen counts the drops of the cached report (dropReport): a
+	// status request asked before a drop must not store its answer
+	// (contracts §22.3.7: a report from before a resume could unpair the
+	// pairing again). Atomic: it is read inside state writes, where
+	// m.mu must not be taken.
+	reportGen atomic.Uint64
+	// resyncWarned: the partner's "cannot resume" to a resync was
+	// reported once (lifecycle_manager.go).
+	resyncWarned bool
 }
 
 // startManager starts (or restarts) the manager for a pairing.

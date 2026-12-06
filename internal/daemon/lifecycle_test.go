@@ -44,6 +44,7 @@ func TestGraceRule(t *testing.T) {
 		deleteAt time.Time
 		frozen   bool
 		waiting  bool
+		deferred string
 	}
 	cases := []struct {
 		name string
@@ -76,6 +77,20 @@ func TestGraceRule(t *testing.T) {
 			p.Hold.Theirs.Value = state.HoldValue{Days: 90}
 			p.Hold.Theirs.Pending = &state.HoldPending{Value: state.HoldValue{Days: 7}, EffectiveAt: a.Add(100 * day)}
 		}, a.Add(80 * day), want{deleteAt: a.Add(90 * day)}},
+		{"a waiting replacement defers the deletion", func(p *state.Pairing) {
+			p.Unpair.By = state.UnpairByPartner
+			p.ReplaceCandidate = &state.ReplaceCandidate{ReceivedAt: a.Add(31 * day)}
+		}, a.Add(31 * day), want{deleteAt: a.Add(30 * day), deferred: deferReplace}},
+		{"a pending undo defers the deletion", func(p *state.Pairing) {
+			p.Unpair.CancelRequestedAt = a.Add(day)
+		}, a.Add(31 * day), want{deleteAt: a.Add(30 * day), deferred: deferUndo}},
+		{"delete now is not deferred", func(p *state.Pairing) {
+			p.Unpair.CancelRequestedAt = a.Add(day)
+			p.Unpair.ApprovedAt = a.Add(2 * day)
+		}, a.Add(3 * day), want{due: true}},
+		{"clock floor: an unpair recorded before the pairing was made counts from then", func(p *state.Pairing) {
+			p.CreatedAt = a.Add(400 * day)
+		}, a.Add(401 * day), want{deleteAt: a.Add(430 * day)}},
 	}
 	for _, tc := range cases {
 		p := unpairedPairing(a, 30)
@@ -83,7 +98,7 @@ func TestGraceRule(t *testing.T) {
 			tc.mod(&p)
 		}
 		g := d.grace(p, tc.at)
-		got := want{due: g.due, deleteAt: g.deleteAt, frozen: g.frozen, waiting: g.waiting}
+		got := want{due: g.due, deleteAt: g.deleteAt, frozen: g.frozen, waiting: g.waiting, deferred: g.deferred}
 		if got != tc.want {
 			t.Errorf("%s: got %+v, want %+v", tc.name, got, tc.want)
 		}
@@ -335,7 +350,12 @@ func TestReconcileDeletions(t *testing.T) {
 	due.ID = strings.Repeat("d", 32)
 	notDue := unpairedPairing(d.now(), 30)
 	notDue.ID = strings.Repeat("e", 32)
-	for i, p := range []*state.Pairing{&due, &notDue} {
+	// Recorded deleted, but its area is still there (cut off after the
+	// write): it goes before anything is served.
+	recorded := unpairedPairing(a, 30)
+	recorded.ID = strings.Repeat("f", 32)
+	recorded.Unpair.DeletedAt = d.now().Add(-time.Minute)
+	for i, p := range []*state.Pairing{&due, &notDue, &recorded} {
 		k, _ := tunnel.GeneratePrivateKey()
 		p.PartnerPublicKey = k.PublicKey()
 		p.Kind, p.Slot, p.Rendezvous, p.ProtoVersion = state.KindPair, state.SlotA, "https://rv.example", 1
@@ -345,7 +365,7 @@ func TestReconcileDeletions(t *testing.T) {
 		rand.Read(p.PairSecret[:])
 	}
 	if err := d.store.Update(func(s *state.State) error {
-		s.Pairings = append(s.Pairings, due, notDue)
+		s.Pairings = append(s.Pairings, due, notDue, recorded)
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -355,7 +375,12 @@ func TestReconcileDeletions(t *testing.T) {
 	os.MkdirAll(filepath.Join(gone, "data"), 0o700)
 	os.WriteFile(filepath.Join(gone, "data", "x"), []byte("x"), 0o600)
 	os.MkdirAll(filepath.Join(repos, notDue.ID), 0o700)
+	os.MkdirAll(filepath.Join(repos, recorded.ID, "data"), 0o700)
+	os.WriteFile(filepath.Join(repos, recorded.ID, "data", "x"), []byte("x"), 0o600)
 	d.reconcileDeletions()
+	if _, err := os.Stat(filepath.Join(repos, recorded.ID)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the area of a pairing recorded deleted is kept: %v", err)
+	}
 	if _, err := os.Stat(gone); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("leftover kept: %v", err)
 	}

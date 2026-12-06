@@ -144,6 +144,16 @@ func TestUnpairFlow(t *testing.T) {
 		return code == 200
 	})
 
+	// One file goes to the hold on Bob's box (held files count once in
+	// the size the deletion reports).
+	hd, hn := blob("held", 5000)
+	if code, st := call(t, fwd, "POST", "/data/"+hn, hd); code != 200 {
+		t.Fatalf("save: %s", st)
+	}
+	if code, st := call(t, fwd, "DELETE", "/data/"+hn, nil); code != 200 {
+		t.Fatalf("delete into the hold: %s", st)
+	}
+
 	// Bob ends it; "delete now" on his box.
 	ended, err := b.api.Unpair(ctx, alice)
 	if err != nil {
@@ -167,6 +177,10 @@ func TestUnpairFlow(t *testing.T) {
 	if err := b.api.Forget(ctx, alice); apiStatus(err) != 409 {
 		t.Errorf("forget before the deletion: %v", err)
 	}
+	as := b.d.storage.Repo(alice).Status()
+	if as.HeldBytes == 0 {
+		t.Fatalf("no held file on Bob's box: %+v", as)
+	}
 	res, err := b.api.DeleteNow(ctx, alice, localapi.DeleteNowRequest{Through: ptr(time.Now())})
 	if err != nil {
 		t.Fatal(err)
@@ -176,6 +190,13 @@ func TestUnpairFlow(t *testing.T) {
 	}
 	if code, _ := tryCall(fwd, "GET", "/data/"+name); code == 200 {
 		t.Error("the data is still served after the deletion")
+	}
+	if r := b.d.storage.Repo(alice); r != nil {
+		t.Error("the storage service still serves the deleted area")
+	}
+	if res.DeletedBytes != int64(as.UsedBytes) {
+		// Held files count once (storage.AreaStatus.UsedBytes has them).
+		t.Errorf("deleted_bytes %d, want the area's usage %d (held %d)", res.DeletedBytes, as.UsedBytes, as.HeldBytes)
 	}
 	pollUntil(t, 30*time.Second, "Alice's box learns her data there is gone", func() bool {
 		q, _ := a.api.Partner(ctx, bob)
@@ -312,6 +333,20 @@ func TestReplaceFlow(t *testing.T) {
 	}
 	if q.PublicKey != cand.PublicKey || q.ID != alice || q.Replace == nil || q.Replace.ReplacedAt.IsZero() {
 		t.Errorf("after the swap: %+v %+v", q, q.Replace)
+	}
+	// Plan §15.8: the old key can no longer complete a handshake: it is
+	// no WireGuard peer of Bob's box, also after a restart.
+	oldKey, err := tunnel.ParsePublicKey(a.status().Box.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.d.tun.PeerStats(oldKey); !errors.Is(err, tunnel.ErrUnknownPeer) {
+		t.Errorf("Alice's old box is still a WireGuard peer of Bob's: %v", err)
+	}
+	b.stop()
+	b.start()
+	if _, err := b.d.tun.PeerStats(oldKey); !errors.Is(err, tunnel.ErrUnknownPeer) {
+		t.Errorf("Alice's old box is a WireGuard peer of Bob's after a restart: %v", err)
 	}
 	a2.waitConnected(60 * time.Second)
 	pollUntil(t, 30*time.Second, "the new box adopted the hold", func() bool {
@@ -657,4 +692,123 @@ func partnerID(t *testing.T, b *testBox, ref string) string {
 		t.Fatal(err)
 	}
 	return p.ID
+}
+
+// TestDeleteNowEndsReplaceAndUndo: "delete now" drops a waiting
+// replacement and its pending replace invite (it used to answer 500 on
+// the state's rules), and a pending undo; the area goes, the storage
+// service no longer serves it.
+func TestDeleteNowEndsReplaceAndUndo(t *testing.T) {
+	ctx := context.Background()
+	t.Run("replacement", func(t *testing.T) {
+		a, b, _ := holdPair(t)
+		bob, alice := a.onlyPartner().ID, b.onlyPartner().ID
+		if _, err := a.api.Unpair(ctx, bob); err != nil {
+			t.Fatal(err)
+		}
+		pollUntil(t, 30*time.Second, "Bob's box learns the unpair", func() bool {
+			q, _ := b.api.Partner(ctx, alice)
+			return q.Status == localapi.StatusUnpaired
+		})
+		k, _ := tunnel.GeneratePrivateKey()
+		var secret state.PairSecret
+		rand.Read(secret[:])
+		now := time.Now()
+		if err := b.d.store.Update(func(s *state.State) error {
+			p, _ := s.Pairing(alice)
+			p.ReplaceCandidate = &state.ReplaceCandidate{PublicKey: k.PublicKey(), DisplayName: "new", PairSecret: secret, ProtoVersion: 1,
+				Rendezvous: "https://127.0.0.1:1", ReceivedAt: now, Proof: state.ProofNone}
+			id, _ := state.NewID()
+			s.PendingInvites = append(s.PendingInvites, state.PendingInvite{ID: id, Kind: state.KindReplace, ReplacesPairingID: alice,
+				InviteSecret: state.InviteSecret{1}, SecretShare: state.SecretShare{1}, Rendezvous: "https://127.0.0.1:1",
+				CreatedAt: now, ExpiresAt: now.Add(24 * time.Hour)})
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.api.DeleteNow(ctx, alice, localapi.DeleteNowRequest{Through: ptr(time.Now()), ConfirmBurst: true}); err != nil {
+			t.Fatalf("delete now with a waiting replacement: %v", err)
+		}
+		st := b.d.store.Get()
+		p, _ := st.Pairing(alice)
+		if p.Unpair.DeletedAt.IsZero() || p.ReplaceCandidate != nil || len(st.PendingInvites) != 0 || b.d.storage.Repo(alice) != nil {
+			t.Errorf("after delete now: deleted_at %v, candidate %v, invites %d", p.Unpair.DeletedAt, p.ReplaceCandidate != nil, len(st.PendingInvites))
+		}
+	})
+	t.Run("undo", func(t *testing.T) {
+		a, b, _ := holdPair(t)
+		alice := b.onlyPartner().ID
+		a.stop() // the undo cannot reach Alice's box
+		if _, err := b.api.Unpair(ctx, alice); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.api.UndoUnpair(ctx, alice); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.api.DeleteNow(ctx, alice, localapi.DeleteNowRequest{Through: ptr(time.Now()), ConfirmBurst: true}); err != nil {
+			t.Fatalf("delete now with an undo pending: %v", err)
+		}
+		p, _ := b.d.store.Get().Pairing(alice)
+		if !p.Unpair.CancelRequestedAt.IsZero() || p.Unpair.CancelError == "" || p.Unpair.DeletedAt.IsZero() {
+			t.Errorf("after delete now: %+v", p.Unpair)
+		}
+	})
+}
+
+// TestResyncAfterStaleUnpair: when the partner's box records that this
+// box ended the pairing while it is active here (a report from before an
+// undo, a restored state), this box asks it to resume, and both are
+// active again.
+func TestResyncAfterStaleUnpair(t *testing.T) {
+	a, b, _ := holdPair(t)
+	ctx := context.Background()
+	bob, alice := a.onlyPartner().ID, b.onlyPartner().ID
+	var ch unpairChange
+	if err := b.d.store.Update(func(s *state.State) error {
+		p, _ := s.Pairing(alice)
+		var err error
+		ch, err = b.d.markUnpaired(s, p, state.UnpairByPartner, state.ReasonUnpaired, time.Now(), false)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_ = ch
+	pollUntil(t, 30*time.Second, "both sides active again", func() bool {
+		x, _ := a.api.Partner(ctx, bob)
+		y, _ := b.api.Partner(ctx, alice)
+		return x.Status == localapi.StatusActive && y.Status == localapi.StatusActive
+	})
+	if ev := eventsText(t, a); !strings.Contains(ev, "resumed it") {
+		t.Errorf("no event about the resync: %s", ev)
+	}
+}
+
+// TestResyncRefused: the partner records that this box ended the
+// pairing and its owner already chose "delete now", so it cannot
+// resume: this box stays active and says so once (contracts §22.3.3).
+func TestResyncRefused(t *testing.T) {
+	a, b, _ := holdPair(t)
+	ctx := context.Background()
+	bob, alice := a.onlyPartner().ID, b.onlyPartner().ID
+	if err := b.d.store.Update(func(s *state.State) error {
+		p, _ := s.Pairing(alice)
+		if _, err := b.d.markUnpaired(s, p, state.UnpairByPartner, state.ReasonUnpaired, time.Now(), false); err != nil {
+			return err
+		}
+		p.Unpair.ApprovedAt = time.Now()
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	pollUntil(t, 30*time.Second, "the refusal reported", func() bool {
+		return strings.Contains(eventsText(t, a), "cannot resume it")
+	})
+	if x, _ := a.api.Partner(ctx, bob); x.Status != localapi.StatusActive {
+		t.Errorf("Alice's pairing is %s, want active (only the partner ended it)", x.Status)
+	}
+	a.d.managerFor(bob).kickLifecycle()
+	time.Sleep(time.Second)
+	if n := strings.Count(eventsText(t, a), "cannot resume it"); n != 1 {
+		t.Errorf("the refusal was reported %d times, want once", n)
+	}
 }

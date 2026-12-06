@@ -145,6 +145,9 @@ func (d *Daemon) handleDeleteSetPurging(_ http.ResponseWriter, r *http.Request) 
 	id := b.ID
 	var pids []string
 	for _, p := range st.Pairings {
+		if !p.Active() {
+			continue // an ended pairing's whole area is deleted anyway (contracts §22.3.4)
+		}
 		if listed, _ := d.reportLists(p.ID, id); listed || b.GoesTo(&p) {
 			pids = append(pids, p.ID)
 		}
@@ -196,6 +199,9 @@ func (d *Daemon) handleCreateSetPurge(_ http.ResponseWriter, r *http.Request) (a
 	var pids []string
 	if len(req.Partners) == 0 {
 		for _, p := range st.Pairings {
+			if !p.Active() {
+				continue // an ended pairing's whole area is deleted anyway (contracts §22.3.4)
+			}
 			if listed, _ := d.reportLists(p.ID, req.SetID); listed {
 				pids = append(pids, p.ID)
 			}
@@ -208,6 +214,10 @@ func (d *Daemon) handleCreateSetPurge(_ http.ResponseWriter, r *http.Request) (a
 			p, err := findPartner(st, ref)
 			if err != nil {
 				return nil, err
+			}
+			if !p.Active() {
+				return nil, conflict(fmt.Sprintf("the pairing with %s has ended; its data there is deleted with the rest of your data on %s's box",
+					p.PartnerDisplayName, p.PartnerDisplayName))
 			}
 			pids = append(pids, p.ID)
 		}
@@ -272,6 +282,9 @@ func purgeRecordDone(listed bool, reportAskedAt, requestedAt time.Time) bool {
 func (d *Daemon) purgeRounds(ctx context.Context, m *manager, client *http.Client) (wait time.Duration) {
 	wait = d.timing.MirrorInterval
 	st := d.store.Get()
+	if p, ok := st.Pairing(m.id); !ok || !p.Active() {
+		return wait // no set purge towards an ended pairing (contracts §22.3.4)
+	}
 	report, askedAt := m.reportAsked()
 	if report == nil {
 		return wait

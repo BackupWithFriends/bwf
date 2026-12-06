@@ -153,7 +153,7 @@ func (m *manager) statusLoop(ctx context.Context) {
 // next fetch can wait a full StatusPoll (false: retry sooner).
 func (m *manager) fetchStatus(ctx context.Context) bool {
 	m.mu.Lock()
-	version := m.controlVersion
+	version, gen := m.controlVersion, m.reportGen.Load()
 	m.mu.Unlock()
 	fctx, cancel := context.WithTimeout(ctx, statusFetchTimeout)
 	defer cancel()
@@ -178,7 +178,18 @@ func (m *manager) fetchStatus(ctx context.Context) bool {
 		}
 		return false
 	}
-	m.report, m.reportAt, m.reportAskedAt, m.reportErr = &sr, now, asked, ""
+	return m.storeReportLocked(&sr, gen, asked, now)
+}
+
+// storeReportLocked stores a status answer asked for at asked, when the
+// report generation was gen; m.mu is held. A report dropped while the
+// request was out (a resume, dropReport) makes the answer stale: it may
+// be from before, so it is not stored, and false asks again soon.
+func (m *manager) storeReportLocked(sr *control.StatusResponse, gen uint64, asked, now time.Time) bool {
+	if m.reportGen.Load() != gen {
+		return false
+	}
+	m.report, m.reportAt, m.reportAskedAt, m.reportErr = sr, now, asked, ""
 	return true
 }
 

@@ -56,6 +56,8 @@ func (d *Daemon) controlRegisterIdentity(pid string, pub []byte) (control.Identi
 		name     string
 		new      bool
 		conflict bool
+		dropped  bool
+		edges    []lcEdge
 	)
 	now := d.now().UTC()
 	err := d.store.Update(func(s *state.State) error {
@@ -78,6 +80,18 @@ func (d *Daemon) controlRegisterIdentity(pid string, pub []byte) (control.Identi
 		copy(stored.PublicKey[:], pub)
 		p.PartnerIdentity = &stored
 		new = true
+		if c := p.ReplaceCandidate; c != nil && c.Proof != state.ProofVerified {
+			// A candidate without a proof can no longer be confirmed
+			// (proofStillValid): drop it.
+			p.ReplaceCandidate = nil
+			var err error
+			edges, err = applyAlertEdges(s, p, clearAlerts(p, func(c string) bool { return c == alert.ReplaceWaiting }), now,
+				fmt.Sprintf("Resolved: %s's box registered its recovery identity; the replacement without a recovery sheet check is dropped.", name))
+			if err != nil {
+				return err
+			}
+			dropped = true
+		}
 		return nil
 	})
 	if err != nil && !errors.Is(err, errNoChange) {
@@ -96,6 +110,11 @@ func (d *Daemon) controlRegisterIdentity(pid string, pub []byte) (control.Identi
 	}
 	if new {
 		d.event(evReplace, pid, name, "%s's box registered its recovery identity.", name)
+	}
+	if dropped {
+		d.reportEdges(edges)
+		d.event(evReplace, pid, name, "The waiting replacement of %s's box, made without a recovery sheet check, is dropped: %s's box "+
+			"registered its recovery identity. A new replacement must prove the sheet.", name, name)
 	}
 	return control.IdentityReport{PublicKey: slices.Clone(stored.PublicKey[:]), RegisteredAt: stored.RegisteredAt}, nil
 }
@@ -125,6 +144,18 @@ func (d *Daemon) lifecycleStatus(p state.Pairing, now time.Time, resp *control.S
 }
 
 // ---- The replace invite (contracts §22.5.2)
+
+// proofStillValid refuses a candidate that did not prove the recovery
+// sheet on a pairing that has a registered recovery identity now: a
+// registered identity can never be skipped (contracts §22.5.2), also when
+// it was registered after the replace invite was made.
+func proofStillValid(p *state.Pairing) error {
+	if p.PartnerIdentity != nil && p.ReplaceCandidate != nil && p.ReplaceCandidate.Proof != state.ProofVerified {
+		return conflict(fmt.Sprintf("%s's box registered its recovery identity after this replacement arrived, and the new box did not prove "+
+			"that it holds %s's recovery sheet: decline it, and make a new replace invite", p.PartnerDisplayName, p.PartnerDisplayName))
+	}
+	return nil
+}
 
 // canReplace reports why pairing p cannot be replaced now, or nil.
 func canReplace(p *state.Pairing) error {
@@ -231,6 +262,10 @@ func (d *Daemon) completeReplace(pi state.PendingInvite, mailbox pairing.Mailbox
 		}
 		proof = state.ProofVerified
 	} else if !pi.WithoutProof {
+		// Defensive: an invite is made without without_proof only when
+		// the pairing has an identity, and an identity is never removed,
+		// so this branch cannot be reached today. It stays so that a
+		// future change cannot turn "no identity" into "no check".
 		fail("this invite needs a recovery sheet check, but there is nothing to check it against")
 		return
 	}
@@ -257,6 +292,10 @@ func (d *Daemon) completeReplace(pi state.PendingInvite, mailbox pairing.Mailbox
 		}
 		if err := canReplace(q); err != nil {
 			return err
+		}
+		if proof != state.ProofVerified && q.PartnerIdentity != nil {
+			return conflict(fmt.Sprintf("%s's box registered its recovery identity meanwhile; the new box did not prove that it holds %s's "+
+				"recovery sheet; nothing was changed", name, name))
 		}
 		s.PendingInvites = slices.Delete(s.PendingInvites, i, i+1)
 		q.ReplaceCandidate = &state.ReplaceCandidate{
@@ -376,6 +415,9 @@ func (d *Daemon) confirmReplace(id, publicKey string, wordsMatch bool) error {
 	case c.PublicKey.String() != strings.TrimSpace(publicKey):
 		return conflict("the waiting replacement has another key than the one you confirmed; look again")
 	}
+	if err := proofStillValid(p); err != nil {
+		return err
+	}
 	old := *p
 	name := old.PartnerDisplayName
 	// The old manager stops first: nothing may publish at the old pair_id
@@ -391,6 +433,15 @@ func (d *Daemon) confirmReplace(id, publicKey string, wordsMatch bool) error {
 		q, ok := s.Pairing(id)
 		if !ok || q.ReplaceCandidate == nil || q.ReplaceCandidate.PublicKey != c.PublicKey {
 			return conflict("the replacement changed meanwhile; look again")
+		}
+		// Checked again under the write: the pairing's data here may have
+		// been deleted, or its identity registered, since the candidate
+		// arrived (contracts §22.3.4, §22.5.2).
+		if err := canReplace(q); err != nil {
+			return err
+		}
+		if err := proofStillValid(q); err != nil {
+			return err
 		}
 		rb, err := retiredBlob(*q, pairing.RetiredReplaced, now)
 		if err != nil {
