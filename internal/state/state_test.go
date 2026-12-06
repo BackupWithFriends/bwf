@@ -185,7 +185,14 @@ func TestSecretsRedacted(t *testing.T) {
 	var ps PairSecret
 	ps[0] = 1
 	var buf strings.Builder
-	slog.New(slog.NewJSONHandler(&buf, nil)).Info("x", "s", ps, "i", InviteSecret{1}, "h", SecretShare{1})
+	// No time in the line: its digits could contain "0100" by chance.
+	noTime := &slog.HandlerOptions{ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
+		if len(groups) == 0 && a.Key == slog.TimeKey {
+			return slog.Attr{}
+		}
+		return a
+	}}
+	slog.New(slog.NewJSONHandler(&buf, noTime)).Info("x", "s", ps, "i", InviteSecret{1}, "h", SecretShare{1})
 	out := fmt.Sprintf("%v %+v %#v %s %x %d", ps, ps, ps, ps, ps, ps) + buf.String()
 	j, _ := json.Marshal(struct{ P PairSecret }{ps})
 	out += string(j)
