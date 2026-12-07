@@ -847,3 +847,65 @@ Unit tests per package for the state (v7 validation, migration from the two v6 f
 - **Item 3:** should the "first value" be the first value the friend's *user* chose, or the first within a window after pairing? And "both pick 7 days" (§23.17 item 2).
 - **Scripts during a burst:** `--confirm-name` is refused while the burst alert is on (as M7 refused `--yes`); add an explicit `--confirm-burst`?
 - The rest of contracts §23.17: the week window counts bytes only; the 1024 ceiling; every storer removal reported, also an ordinary approval; the typed name for every removal; (c) ends the pairing both ways; 100 snapshot files per repository; one limit per box; a v6 box with burst alerts off keeps them off.
+
+### Laptop app, slice 1 — device mode
+
+Engineering contract: `docs/dev/contracts.md` §24 (§24.22: items for the owner and known gaps). Public description: `docs/protocol.md` sections 11A, 12.4 and 13; user page `docs/laptops.md`; `docs/design/product-model.md` §11.3 and §12 "as built". **Plan §15 does not change.** Plan §2's non-goal "No travelling-laptop support" is reversed by the owner (2026-12-05); the plan file itself is unchanged, as for earlier reversals.
+
+#### Decisions and departures
+
+1. **Laptop app, slice 1** (contracts §24): `bwfd --mode device` with a stored `role`; enrolment by a 10-character code (50 bits, Argon2id, 15 min) over the pairing mailbox, X25519 device secret, six words confirmed on both sides; the set password only inside the tunnel, per run, never stored on the laptop; devices are WireGuard peers of their box through the rendezvous, with local candidates on device links only, persisted candidates for the LAN without a rendezvous, and network-event rechecks; device sets append-only for the device and gated by sessions; box-planned retention over arrival times.
+2. **Plan §15 unchanged.** Plan §2 "No travelling-laptop support" reversed (owner, 2026-12-05). Product-model §4 "the laptop stores its password": departed from (contracts §24.22 item 4).
+3. **No new Go module.** `internal/pairing` imports `golang.org/x/crypto/argon2` (existing module). New package `internal/retention` (restic 0.18's `forget` keep rules, checked against restic itself).
+4. **Schema v8** (migration keeps `state.json.v7.bak`; fixture `internal/state/testdata/state-v7-followups.json` from a real `bwfd` built from `ac332e7` in a temporary worktree, neutral names).
+5. **Wire:** additive. Friends see nothing new. `local` and `revoked` only on device links. Control version 1 gains device routes answered only to device peers. Rendezvous unchanged.
+
+#### Builder's departures from the contract text (the contract is updated where it was wrong)
+
+- `pairing.SealEndpointBlob` / `OpenEndpointBlob` take a variadic `...BlobOptions` (`DeviceLink` admits `local` and `revoked`), so every existing caller is unchanged.
+- `SetRun` gains `last_snapshot_arrived_at` and `time_mismatch` (v8, additive), so the alert and the views need no restic run.
+- An expired session is recorded as `failed` (the contract's `DeviceRun.Result` listed `expired`; corrected in §24.11).
+- `OldBoxWire` keeps `IdentifyDevice` (so the device's hello is answered as by an older box, which knows the peer) and leaves the device handlers nil: device routes answer `404 unknown_api`, which is what the `box_unsupported` warning needs.
+- `control.DeviceSession` has a `LogValue` that redacts the password: slog's JSON handler would otherwise call its `MarshalJSON`, which writes the password for the wire.
+- The device storage policy lets small lock files (at most 4 KiB, while fewer than 64 exist) past the quota and cap (still counted), so listings and restores work on a full repository; and uploads of one object are serialised (two concurrent POSTs are counted once).
+- A `Role` or `Source` left empty in a state built in code means `box`; the file always carries the value.
+- A device link whose slot b is not yet posted (`setup` present) cannot be confirmed: confirm answers `409` until the post succeeded.
+- `pairing.EndpointBlob.ValidateFor(BlobOptions)` added beside `Validate`.
+- The box does not persist a device's candidates: at start it installs from the device's last blob when that is younger than `DeviceKeepaliveWindow`.
+- A device set adopted in recovery is **not paused** (the box never backs it up; a device enrolled for it must not find it paused).
+- Device sets get the periodic `check` and read check after a session that added a snapshot, under the exclusive lock (the box's runner never runs them a backup).
+- `docs/protocol.md`: the devices section is numbered **11A**, so that sections 12 to 14, which DECISIONS and the contracts cite, keep their numbers.
+- The box runs the arrival pass (and the mirror round) after any backup session that left more snapshot files than before, **whatever the device reported** at the end: a thief's restic that reports nothing still gets its forgeries flagged. The pass for a reported success runs before the end call is answered (bounded to 5 s), so the box's views agree with the device's "backed up" at once.
+- **The box installs a newer device blob also while the device still counts as connected**, unless the device's control requests are fresh and its endpoint is among the blob's candidates; the fetch cadence is the fast one whenever those requests are not fresh. The contract's "while not connected" made the box wait out the 180 s up window and a `FetchUp` interval before punching to a laptop that had moved (netsim `TestDeviceRoaming`); contract §24.5.1 corrected.
+- `bwf device add` prints `On the laptop, run: bwf enrol <the code>` (the contract's text said `CODE`; contract updated).
+- A device learns of its revoke from the box's retired blob after its liveness misses (the box removes the peer at once, so the device's key is cut off at once; only the device's own notice waits, up to about 2 minutes with production liveness).
+
+#### Test approach
+
+Unit tests per package: `pairing` (§24.19.4 vectors, code parsing, envelopes), `retention` (against restic 0.18 `forget --dry-run`), `state` (v8 validation, migration from the v7 fixture with `.v7.bak`, conversion, secrets not printed), `storage` (the device policy table, device and partner isolation, another device's set, quota and cap, concurrent uploads, locks at full quota), `control` (routes, partner/device separation, `SecretString`), `forwarder` (token), `tunnel` (keepalive), `restic` (`URLInEnv` keeps the token off argv). In-process daemon tests run a real box and real devices over a rendezvous with restic: enrolment with words, backups, snapshots and `ls`, the device set's rules, raw HTTP deletes and overwrites from the device with a session (403), the device's tunnel address listening on nothing, a wrong code, revoke (also with a live session and an open storage connection), two devices' sessions isolated, retention with forged future and back-dated snapshot times, fetched snapshots backdated, role at start, box-only settings refused on a device, no session token in logs, events or run records. CLI tests against real daemons in both roles.
+
+#### Known gaps
+
+- Web UI for devices (§24.13): built in the integration round (see "Integration, round 1" below). The device's pages have no unit tests with a fake local API: `internal/web` tests the two route tables and the path and exclude helpers, and `test/e2e` drives every page of both roles against real daemons.
+- §24.21's edits of the earlier contract sections are not repeated in place; §24.21 itself states that it wins over them.
+- The device's run state is never `unavailable` (a missing restic shows as the `restic_unavailable` warning and a failed run).
+- The device's default schedule is chosen at enrolment, not when the folders are first saved.
+- macOS and Windows build but device mode is tested on Linux only (contracts §24.22).
+- The rest of contracts §24.22's known gaps.
+
+#### Items for the owner
+
+Contracts §24.22 items 1 to 12, unchanged; the first four matter most (the code is not a PAKE; retention over arrival times and its residual; no default device caps; the laptop does not store its password).
+
+#### Integration, round 1
+
+- **Web UI for devices (contracts §24.13) built.** `internal/web` takes `Config.Role` and registers one route table per role, so a page of the other role is a 404 (§24.13.1). A device serves its own pages (wizard D1 enrol and D2 folders, home with "Back up now", backup settings, history, snapshots with browsing and restore, settings with "Forget this box", diagnostics) on `127.0.0.1:8420` by default, behind the same setup token, admin password, sessions, CSRF and Host checks as a box; Let's Encrypt is off on a device. The box gains the Devices pages (list, add with the one-time code page, the enrolment with the six words and the confirm form, a device's page with rename, alert days and quota, revoke), "Devices" in the nav, devices with warnings on Home, "Backed up by NAME" and arrival times on device sets' pages, and a Devices part of Settings. The builder's stopgap (a device started no web server) is removed.
+- Two routes the §24.13 tables do not name: `POST /settings/devices` on a box (local endpoint, cap on all device sets, default alert days: the fields §24.13.3 adds to Settings), and `GET /devices/{a}/{b}`, one ServeMux pattern for `GET /devices/enrolments/{id}` and `GET /devices/{id}/revoke`, which overlap as patterns (neither is more specific) and are told apart in the handler.
+- The device's enrolment page reads `GET /v1/enrol`'s `404` (no link, §24.11.3) as the state `none`.
+- The web listen fallback is by role: with no `--web`/`BWF_WEB` and an empty stored `settings.web.listen` (it can be cleared from Settings or `bwf settings`), a device listens on `127.0.0.1:8420`, not on every address as a box does (§24.13.1).
+- Test fixes in the test builder's files (each a wrong expectation of the test, not of the product; no assertion was weakened):
+  - `TestDeviceReconnectWithoutRendezvous`: its rendezvous hook waited only on the request context, which the server does not cancel while the body is unread, so cleanup hung; it now also returns when a gate closes at cleanup, as `holdWaits` does.
+  - `TestDeviceEnrolReusedCode`: the rogue still held its unconfirmed link, and a device with a link answers `409` before it reads a code (§24.3.6); the rogue now cancels its link first, and the spent code must still be refused with `422`.
+  - `TestDeviceIsolation`: `probeForeign` ends with its own control upload to the caller's repository; the check now requires that exactly those uploads (computed from their bodies) and nothing else appeared, instead of an unchanged file count.
+  - `TestDeviceAppendOnly`: restic 0.18's plain `forget` prints "unable to remove snapshot/ID" after the box's `403` and exits 0. The test now requires, for plain `forget`, a non-zero exit or the box's `403` refusal in restic's output, and for both `forget` and `forget --prune` that the snapshot is still listed through the same session afterwards; `forget --prune` must still exit non-zero.
+  - `TestDeviceWebFlows`: it picked the first non-directory entry of the source folder to restore, which is the dangling symbolic link the helper makes; it now picks a regular file.

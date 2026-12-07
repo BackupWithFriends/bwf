@@ -243,6 +243,16 @@ small as possible, option 3.
      configurable.
 3. **Laptops get a bwf app** (option 2 in §7), not a copy-paste installer.
    It is planned as its own milestone after the web UI (§12).
+   - **As built (slice 1, contracts §24):** the app is `bwfd` in device
+     mode (`bwfd --mode device`) with the `bwf` command and its own web
+     pages on loopback; no tray yet (slice 2). A laptop is enrolled
+     with a 10-character code from the box and six words compared on
+     both screens; it is a WireGuard peer of its box, found through the
+     rendezvous or directly on the home LAN, and backs up from anywhere
+     into one device set on the box. The device can only add to that
+     set (session-gated, append-only); the box plans its retention over
+     arrival times. The laptop does not store the set's password: it
+     receives it inside the tunnel for each run (a departure from §4).
 4. **Each backup set has its own destination list** (any subset of
    friends, possibly empty for home only). This replaces the fixed
    protection levels. The UI may offer "all friends" as a shortcut, and a
@@ -260,3 +270,10 @@ small as possible, option 3.
   support". **Confirmed by the owner on 2026-12-05.**
 - **Enrolment:** a short code from the box UI, using the same mailbox
   exchange as pairing, within the household.
+
+**As built (slice 1, contracts §24):** platforms as assumed (Linux is
+tested; macOS and Windows build). Shape: a background `bwfd`, the
+`bwf` command and the same browser UI as the box, with the device's own
+pages, on 127.0.0.1 only by default; the tray is later work (slice 2). Away from home: built (§24.5). Enrolment: built as proposed, with
+the code stretched by Argon2id and the six words confirmed on both
+sides (§24.3).

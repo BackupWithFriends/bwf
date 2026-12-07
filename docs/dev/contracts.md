@@ -12,6 +12,16 @@ Reference documents: `backup-with-friends-plan.md` (cited as "plan §N"),
 The user- and auditor-facing description is `docs/protocol.md`. It is derived
 from this file, and this file wins where the two differ.
 
+**Status (laptop app, slice 1):** §24 adds device mode: a stored role
+per data directory (`bwfd --mode device`), enrolment of a laptop with
+its home box by a short code and six words confirmed on both sides, the
+device as a WireGuard peer of its box found through the rendezvous (and
+directly on the home LAN) with quick reconnects after sleep and network
+changes, one append-only device set per laptop on the box with
+session-gated access and box-planned retention, the local API and CLI
+for both roles, the web pages of both roles (§24.13), and state schema
+v8.
+
 **Status (after M7):** §23 adds the owner follow-ups: the storing box's
 owner can always remove a friend's data from their own box (also over a
 freeze, reported to the friend), a fixed-amount and a 7-day burst alert,
@@ -13078,3 +13088,2682 @@ is a contract edit, not a §15 change. The first five matter most.
       which the friend ignores.
     - A notice is a courtesy of honest software: a modified storer could
       delete without sending one.
+
+## 24. Laptop app, slice 1: device mode
+
+Owner decisions that bind this section: `docs/design/product-model.md`
+§11.3 and §12; `DECISIONS.md` "Owner decisions after M6 (2026-12-05)"
+(laptops may connect to the home box away from home, which reverses the
+plan §2 non-goal "No travelling-laptop support") and "Owner decisions
+after M7 (2026-12-06)" item (a): the laptop app is **`bwfd` in device
+mode plus the `bwf` CLI**, pure Go on every platform, and later a
+separate `bwf-tray` manager that talks only to the local daemon.
+
+Slice 1 builds:
+
+1. a **role** for each `bwfd` data directory, `box` or `device`, and
+   device mode itself (§24.2);
+2. **enrolment**: the box makes a short code; the device uses it; both
+   users compare six words; the box records the device and gives it its
+   set's password only inside the tunnel (§24.3);
+3. the device as a **WireGuard peer of its home box**, found through the
+   rendezvous like a friend, directly on the home LAN, with quick
+   reconnects after sleep, wake and network changes (§24.4, §24.5);
+4. a **device set** per device on the box, written by the device's own
+   restic over the tunnel, **append-only** for the device and gated by
+   sessions, mirrored to friends by the box like any set (§24.6 to
+   §24.8);
+5. the device's **schedule, folders, history, snapshots and restore**
+   (§24.9), and **retention on the box** that client-supplied snapshot
+   times cannot steer (§24.10);
+6. local API, CLI and web UI for both roles, schema v8, alerts and
+   events, and the documentation (§24.11 to §24.20).
+
+**What changes in plan §15: nothing.** Item by item: §15.1, the
+rendezvous never receives the enrolment code, the enrolment root, the
+device secret, a WireGuard private key or a set password (§24.3.3,
+§24.4). §15.2: enrolment messages and device-link endpoint blobs are
+AEAD-sealed, with the §5.3 counter rule. §15.3: every device peer has a
+preshared key derived from its device secret. §15.4: a device reaches
+only the box's storage and control ports, and on them only its own set
+and the device routes (§24.6, §24.7, isolation tests in §24.19). §15.5:
+the device's storage is append-only. It is stricter than a friend's area,
+because nothing but lock files can ever be deleted; friends' delete holds
+are unchanged. §15.6: device storage has its own accounting and optional
+caps (§24.7.5). §15.7: codes are single-use and expire after 15 minutes.
+§15.8: a revoke removes the peer at once. §15.9: the device's web UI
+listens on loopback by default. §15.10: no secret is logged (§24.18).
+§15.11 and §15.12: unchanged (no new primitive: Argon2id, HKDF, X25519
+and XChaCha20-Poly1305 from the standard library and
+`golang.org/x/crypto`).
+
+**Plan items that change, all approved by the owner:** plan §2 "No
+travelling-laptop support" (reversed 2026-12-05) and "No backup engine"
+(reversed 2026-12-04; bwf now also runs restic on laptops, product-model
+§11.1). **Not changed:** plan §6.1, the invite string between boxes
+(enrolment codes are a separate format, used only between a box and its
+own devices, §24.3.2); plan §14's "short spoken pairing codes using a
+PAKE" (not built: the enrolment code is protected by Argon2id, its short
+lifetime and the blocking words instead, and it never pairs two boxes;
+§24.22 item 1).
+
+**Owner of the work:** the builder (`internal/pairing`,
+`internal/state` (schema v8), `internal/tunnel` (one function,
+§24.5.6), `internal/storage`, `internal/control`, `internal/forwarder`,
+`internal/retention` (new), `internal/daemon`, `internal/localapi`,
+`internal/web`, `cmd/bwf`, `cmd/bwfd`), and the documentation of
+§24.20. End-to-end tests: `test/e2e/device_*`; network simulation:
+`test/netsim` (the roaming scenario of §24.19).
+
+**Out of scope:** the `bwf-tray` manager (slice 2; it will use only the
+local API of §24.11), OS service installers and packaging (M8),
+household key rotation, any change to the rendezvous server or its API,
+battery and metered-network awareness, Windows volume shadow copies, a
+device with more than one set or more than one box, and a device talking
+to another device.
+
+**Dependencies.** No new Go module. `internal/pairing` imports
+`golang.org/x/crypto/argon2`, a package of the existing module
+`golang.org/x/crypto` (version unchanged; `internal/web` already uses it
+for the admin password). `cmd/bwfd` and `cmd/bwf` build with
+`CGO_ENABLED=0` for linux, darwin and windows on amd64 and arm64.
+
+**Import rules (§0.2):** unchanged, plus one row:
+
+| Package | May import (internal) |
+|---|---|
+| `internal/retention` (new: box-time retention planning, §24.10) | none |
+
+`internal/daemon` imports it. `internal/storage` and `internal/control`
+still import no bwf package; constants they share are copied with a test
+that compares them.
+
+**Compatibility.** Nothing new reaches a friend (§24.17): device sets are
+ordinary sets to friends, pairing messages and pairing blobs are
+unchanged, and the control routes a partner may call are unchanged. The
+two new enum values, the candidate source `local` and the retired value
+`revoked`, are written and accepted **only in the blobs of a device
+link**, whose two ends both run this version or later (§24.5.3). The
+pairing protocol, the control API and the rendezvous API stay at
+version 1. Enrolment has its own version list (`[1]`, §24.3.4).
+
+### 24.1 Names
+
+| Name | Meaning |
+|---|---|
+| **role** | What a `bwfd` data directory is: `box` (as before) or `device`. Stored in `state.json` (§24.2) |
+| **box** | In this section, the device's **home box**: the box the device is enrolled with. A device has exactly one |
+| **device** | A laptop (or any computer) running `bwfd` with role `device`. It backs up to its box, has no friends and no backup sets of its own |
+| **device link** | The relationship between one box and one device: a WireGuard peer on each side, a device secret, a rendezvous slot pair, a device set. On the box: `devices[]`; on the device: `device_link` (§24.14) |
+| **enrolment** | Making a device link: a code, one mailbox exchange, two confirmations (§24.3) |
+| **enrolment code** | The short secret the box shows and the device's user types: 10 characters, plus `@host[:port]` when the box does not use the default rendezvous (§24.3.2) |
+| **enrolment root** | Argon2id of the code: the key material the mailbox id and the message key come from (§24.3.3) |
+| **device secret** | The device link's 32-byte root secret, made by an X25519 exchange during enrolment. It plays the role of a pairing's `pair_secret` (§24.3.3) |
+| **device set** | The backup set on the box that holds one device's backups: `sets[].source = "device"` (§24.8). Its restic password is derived from the household key on the box, as for every set |
+| **session** | A lease on the box that lets a device's restic use its set, `backup` or `read` (§24.7.4). The set password reaches the device only in a session answer |
+| **arrival time** | When a snapshot file reached the box: its modification time on the box's disk, set by the box's file system, never by the device (§24.10) |
+| **local candidate** | An address on the writer's own LAN or interfaces, published only to the other end of a device link (§24.5.3) |
+| **network event** | On the device: an interface address change, or a wake from sleep (§24.5.5) |
+
+### 24.2 Roles and device mode
+
+#### 24.2.1 Choosing the role
+
+- `state.json` gains `role`: `"box"` or `"device"` (§24.14). It is
+  written when the state file is first created and **never changes
+  afterwards**, with one exception below.
+- `bwfd --mode box|device`, variable `BWF_MODE`. A flag wins over the
+  variable.
+  - **No `state.json` yet:** the flag, else the variable, else `box`
+    (every existing installation and the Docker image stay boxes).
+  - **`state.json` exists:** its `role` decides. A flag or variable
+    that names the other role is refused at start (exit status 1):
+    "this data directory belongs to a box (or: a device); use another
+    --data directory". **Exception:** `--mode device` on a box state that
+    is *empty* (no pairings, pending invites, sets, devices or pending
+    enrolments, and no household key) converts it: `role` becomes
+    `device`, the box-only settings are reset to their device defaults
+    (§24.14), an Info log line and an event (kind `device`) say so. This
+    covers a laptop on which `bwfd` was first started without the flag.
+    Nothing converts a device back to a box (start a new data directory).
+- `GET /v1/status` answers `role` (§24.11). An older daemon has no
+  `role`: the CLI then treats it as a box.
+- On the device the data directory default is the same per-OS directory
+  as a box's (§11.1, `localapi.DefaultDataDir`). `bwfd` runs as the
+  user whose files it backs up (it must be able to read them); running
+  it as a service is M8.
+
+#### 24.2.2 What each role runs
+
+| Part | Box | Device |
+|---|---|---|
+| Tunnel, shared UDP socket, discovery (echo probes) | yes | yes (from the device link's rendezvous) |
+| Storage service, `[tunnel]:8000` | partners' areas and enrolled devices' sets | none |
+| Control service, `[tunnel]:8001` | partners, and devices (§24.6) | none |
+| Anything listening inside the tunnel | 8000 and 8001 | **nothing**: the device's netstack has no listener, so neither its box nor anything else can open a connection into the device |
+| Restic forwarders | one per partner (§17.3) | one per session, on `127.0.0.1`, token-protected (§24.5.2) |
+| restic | box-run sets (§19.9), device sets' init, retention and checks (§24.10) | the device's own backups, listings and restores (§24.9) |
+| Mirror, scrub, hold, unpair, replace | yes | no |
+| Alert outbox (webhook, e-mail) | yes, also for devices (§24.15) | no: warnings and events only (the tray of slice 2 will show them) |
+| Web UI, local API, CLI | yes | yes, with the device's own routes (§24.11 to §24.13) |
+
+#### 24.2.3 Routes refused per role
+
+- **On a device**, every local API route that only makes sense on a box
+  answers `409 wrong_role`: invites, accept, partners and everything
+  under them (hold, unpair, replace, block, removal), sets, recovery
+  (sheet, challenge, confirm, import, adopt, remote sets), devices and
+  enrolments of the box, `POST /v1/sets/{ref}/run`, and the settings
+  `forwarder_bind`, `forwarder_first_port`, `manual_endpoint`,
+  `local_endpoint`, `rendezvous`, `max_sets_per_friend`,
+  `unpair_grace_days`, the alert destinations and thresholds. Message:
+  "This is a device: it backs up to its home box and has no friends or
+  backup sets of its own." A device therefore never creates a household
+  key.
+- **On a box**, the device-role routes (`/v1/enrol...`, `/v1/device...`,
+  `/v1/device/snapshots...` and the device restore of §24.11.3) answer
+  `409 wrong_role`: "This is a box. Run this on the device."
+- The web UI builds only its own role's routes (§24.13); the other
+  role's paths are `404`.
+
+#### 24.2.4 Caps
+
+`state.MaxDevices = 32` enrolled devices per box;
+`state.MaxPendingEnrolments = 4` enrolments waiting at once; enrolled
+plus pending at most 32. Device sets count towards `state.MaxSets` (64)
+and towards each friend's set limit like every set (§23.5).
+
+### 24.3 Enrolment
+
+#### 24.3.1 Flow
+
+```
+Box (slot a)                                Rendezvous                    Device (slot b)
+------------                                ----------                    ---------------
+"Add a device" NAME: code, root = Argon2id(code),
+mailbox_id, enrol_key; share_a; seal A
+persist pending enrolment (sealed A)
+PUT mailbox/a ────────────────────────────▶ store a
+show the code ─ ─ ─ ─ ─ ─ ─ (the user types it on the laptop) ─ ─ ─ ─ ─ ─ ─ ─▶ bwf enrol CODE
+GET mailbox/b?wait=60 (loop) ─────────────▶ parked              ◀─────────── GET mailbox/a (wait=0)
+                                                                            root = Argon2id(code); open A;
+                                                                            check role, kind, versions
+                                                                            share_b; seal B; device secret;
+                                                                            persist link (confirm_needed)
+                                            store b             ◀─────────── PUT mailbox/b
+                    ◀────────────────────── 200 body b                       show box name, device name, WORDS
+open B, checks, device secret,                                               "Do these words match the box? [y/N]"
+store CANDIDATE, DELETE mailbox                                              y: waiting_box (nothing sent before)
+show WORDS: "Confirm" (admin password,      ◀ ─ the user compares the two screens ─ ▶
+ "the words on the laptop match")
+ONE WRITE: device set, device record;
+AddPeer(device), storage, manager;
+publish blob (local + observed + manual) ─▶ endpoints/{pair_id}/a
+                                                                            AddPeer(box); publish blob b;
+                                            endpoints/{pair_id}/b ◀──────── fetch a every 2 s; install; handshake
+                    ◀═══════════════════ WireGuard ═══════════════════════▶ POST /v1/hello; GET /v1/device/config
+                                                                            link active: set id, names;
+                                                                            first backup when folders are set
+```
+
+**Order is load-bearing**, as in §12.1: the device reads slot a before it
+writes slot b, and only the box deletes the mailbox. In addition:
+
+- **The set password never travels in a mailbox message.** The device
+  receives it only in a session answer over WireGuard (§24.6), so it
+  needs both confirmations and a working tunnel with the right keys.
+- **The device sends nothing but slot b before its own user confirms**:
+  no endpoint blob, no WireGuard packet, no backup data. Slot b holds
+  only public values (§24.3.4).
+- **The box adds the peer and publishes its blob only after its admin
+  confirms.** Until then the device cannot complete a handshake.
+
+The two confirmations may happen in either order.
+
+#### 24.3.2 The enrolment code
+
+- **Value:** 50 random bits from `crypto/rand`, written as 10
+  characters of the alphabet `0123456789abcdefghjkmnpqrstvwxyz`
+  (Crockford's base32: no `i`, `l`, `o`, `u`), first character most
+  significant. 5 bits per character, no check character.
+- **Shown** lowercase in two groups of five, `k7qpm-x2rta`, followed by
+  `@host[:port]` when the box's effective rendezvous (§11.1) is not
+  `pairing.DefaultRendezvousHost` on port 443, for example
+  `k7qpm-x2rta@rv.example.org`. The host part follows §3.1 (grammar)
+  and §3.3 (scheme): the device uses `http://` only if its own
+  configured rendezvous (`--rendezvous`, `BWF_RENDEZVOUS`; a device has
+  no rendezvous setting) is exactly `http://<same host>:<same port>`
+  (tests).
+- **Parsing** (`pairing.ParseEnrolCode`), lenient with typing and strict
+  otherwise: remove every `unicode.IsSpace` rune, `-`, and the
+  zero-width runes of §3.2 step 1; split at the first `@` (host as §3.2
+  steps 5 and 6); ASCII-lowercase the code part; map `i` and `l` to `1`
+  and `o` to `0`; then it must be exactly 10 characters of the alphabet.
+  Errors name no character and never contain the input
+  (`ErrNotEnrolCode`, "this is not a device code: it has 10 letters and
+  digits, like k7qpm-x2rta"). A string starting `bwf1:` (any case) gives
+  `ErrIsInvite`: "this is an invite for pairing two boxes, not a device
+  code. Enter it on a box (bwf accept), or ask your box for a device code
+  (Devices, Add a device)". On the box, `pairing.ParseInvite` of a
+  device code returns `ErrNotInvite` as today, and the box's accept
+  message adds: "A device code is entered on the device (bwf enrol)."
+- **Canonical form** for the key schedule: the 10 lowercase characters,
+  ASCII, no group separator.
+- **Single use and lifetime:** the code is valid while its pending
+  enrolment waits for slot b, at most `Timing.EnrolCode` (15 min) from
+  its creation. The box DELETEs the mailbox when the reply has been read,
+  on cancel and on expiry (tombstone, §6.2), so a second use gets `410`.
+- **Secret:** `pairing.EnrolCode` follows §0.3 (placeholder
+  `"(enrolment code)"`, explicit `SecretString()`). The code appears only
+  in the answer of `POST /v1/devices` and on the page that shows it
+  (§24.13). It is not stored: the pending enrolment keeps the enrolment
+  root instead (§24.14). A lost code means cancel and add again.
+
+**Strength.** An online guess must find a mailbox that exists at the
+rendezvous, which takes one rate-limited request per guess (§6.7: 5 per
+second per address) against 2^50 values within 15 minutes. An offline
+guess, by a rendezvous operator who sees `mailbox_id` and the sealed
+slot a, costs one Argon2id evaluation with 64 MiB of memory per guess
+(§24.3.3), about 2^50 such evaluations for the whole space. That is
+millions of CPU-years, and the memory cost limits GPUs. And even a
+correct guess does not complete an attack: the attacker must then win
+the race to slot b and also match the six words on both screens
+(§24.3.7). The plan's rule that the rendezvous never receives the
+invite secret (plan §15.1) holds for the code: the rendezvous receives
+only an id derived from the stretched code. §24.22 item 1 gives the
+fallback (an invite-strength code) if the owner prefers no stretching.
+
+#### 24.3.3 Key schedule
+
+| Output | Input | Function and parameters | Length | Leaves the box or device |
+|---|---|---|---|---|
+| enrolment root | the canonical code, 10 ASCII bytes | Argon2id (`argon2.IDKey`), salt `bwf-enrol-salt-v1` (17 ASCII bytes), time 3, memory 65536 KiB, threads 4 | 32 | never |
+| `mailbox_id` | enrolment root | HKDF-SHA256 as §2.1 (no salt), info `bwf-enrol-mailbox-id-v1` | 32 | hex, in rendezvous paths |
+| `enrol_key` | enrolment root | HKDF-SHA256, info `bwf-enrol-key-v1` | 32 | never |
+| device secret | `X25519(own share, other key_share) \|\| key_share_a \|\| key_share_b` (96) | HKDF-SHA256, info `bwf-device-v1` | 32 | never |
+| `pair_id`, `endpoint_key_a_to_b`, `endpoint_key_b_to_a`, `wg_psk` | device secret | exactly §2.1's rows (`pairing.DerivePairKeys`), with the device secret in place of `pair_secret` | 32 each | as §2.1 |
+| verification words | the two WireGuard public keys | §2.2 unchanged (`pairing.VerificationPhrase`) | 6 words | shown to the users |
+
+- The Argon2id parameters are **part of the protocol** (both ends must
+  derive the same root). They equal `internal/web`'s `DefaultKDF`
+  (64 MiB, 3 passes, 4 lanes); about 0.1 to 1 s on a laptop or a
+  Raspberry Pi 4. The result does not depend on the number of CPUs.
+  Tests may pass lighter parameters to both ends (§24.18), never in
+  production. The salt is fixed: there is nothing per-code both ends
+  know except the code, and a precomputed table over 2^50 Argon2id
+  evaluations is not a practical threat.
+- The box is slot a and the device slot b, in the exchange and for the
+  endpoint blobs (box seals with `endpoint_key_a_to_b`).
+- Reusing §2.1's infos for the per-link keys is safe because their root
+  differs: a device secret comes from `bwf-device-v1`, a pair secret from
+  `bwf-pair-v1`, so no pairing and device link share a key even with the
+  same key shares. It lets the daemon's publish, fetch and install code
+  serve device links unchanged.
+- An all-zero X25519 output fails as in §2.1 (`ErrInvalidMessage`).
+- Go (`internal/pairing`): `EnrolCode`, `ParseEnrolCode(s string)
+  (EnrolCode, host string, port uint16, err error)`, `NewEnrolCode()
+  (EnrolCode, error)`, `(EnrolCode) Display(host string, port uint16)
+  string`, `EnrolRoot` (secret, §0.3), `StretchEnrolCode(c EnrolCode, p
+  EnrolKDFParams) EnrolRoot`, `DefaultEnrolKDF`, `DeriveEnrolKeys(r
+  EnrolRoot) (MailboxID, PairingKey)`, `DeriveDeviceSecret(own
+  SecretShare, ownSlot Slot, other KeyShare) (PairSecret, error)`.
+  Vectors in §24.19.4.
+
+#### 24.3.4 Enrolment messages
+
+**Envelope:** as §4.1 (format byte `0x01`, XChaCha20-Poly1305 with
+`enrol_key`, random nonce, sealed size at most 4096), with its own
+associated data, 48 bytes:
+
+```
+ad = "bwf-enrol-msg"   (13 ASCII bytes)
+  || 0x00
+  || format            (0x01)
+  || slot              ('a' or 'b')
+  || mailbox_id        (32 raw bytes)
+```
+
+The label keeps enrolment messages apart from pairing messages
+(`bwf-pairing-msg`) and endpoint blobs: a pairing message never opens as
+an enrolment message under any key, and the reverse (test). Opening
+errors are §4.1's, worded for a device code.
+
+**Plaintext:** a UTF-8 JSON object, fields in this order; unknown fields
+are ignored (later versions add fields that way).
+
+| Field | Slot | Rules |
+|---|---|---|
+| `kind` | both | `"enrol"` |
+| `role` | both | `"box"` in slot a, `"device"` in slot b; any other combination is `ErrInvalidMessage` |
+| `wg_public_key` | both | as §4.2 |
+| `display_name` | a only | the box's display name (§4.2 rules) |
+| `device_name` | a only | the name the box gave this device (§4.2 display-name rules, also a valid set label, §19.3.2) |
+| `proto_versions` | both | the **enrolment protocol** versions, 1 to 16 integers; this version sends `[1]` (`pairing.EnrolProtoVersions`). Version 1 fixes this section's key schedule, messages and the device-link control routes of §24.6 |
+| `key_share` | both | as §4.2 |
+| `software` | both | as §4.2 |
+| `os` | b only | `runtime.GOOS` of the device, `[a-z0-9_]{1,16}` |
+| `arch` | b only | `runtime.GOARCH`, `[a-z0-9_]{1,16}` |
+
+A field in the wrong slot, or a missing required field, is
+`ErrInvalidMessage` naming the field. Nothing else is sent: no quota,
+no host name, no user name, no path. Go: `pairing.EnrolMessage`,
+`SealEnrolMessage(key PairingKey, mailbox MailboxID, slot Slot, m
+EnrolMessage) ([]byte, error)`, `OpenEnrolMessage(...)
+(EnrolMessage, error)`.
+
+**Version negotiation:** as §4.3 with `NegotiateVersion` and the
+protocol name "enrolment protocol". The device that finds no common
+version still posts slot b (so the box can show the same error) and
+then fails without storing anything.
+
+#### 24.3.5 The box: add, reply, confirm, cancel
+
+**Add** (`POST /v1/devices`, §24.11.2; web "Add a device"; CLI `bwf
+device add NAME`). Request `{"name", "set", "all_friends",
+"destinations", "home_only"}`. In order, `4xx` with the message on the
+first failure:
+
+1. Role `box`. `name`: the §19.3.2 label rule, trimmed; unique,
+   case-insensitively, among the enrolled devices, the pending
+   enrolments and the set labels (`409`), except the label of the set
+   named in `set`.
+2. Caps (§24.2.4, `409`). A new set also needs room under
+   `state.MaxSets` (`409`).
+3. `set` (optional, a set ref): **reattach** to an existing device set
+   that has no device (revoked, or adopted from a friend, §24.8.6). Not
+   `fetch_needed` (`409` "bring this set's copy home first", §22.8).
+   With `set`, `all_friends`, `destinations` and `home_only` are refused
+   (`400`): the set keeps its destinations.
+4. Destinations of a new set: `all_friends` (default **true** when none
+   of the three is given, like the wizard's set, §20.7 W2),
+   `destinations` (partner refs, §19.4.1 rules), or `home_only: true`.
+   Combinations are `400`. The per-friend checks of §19.4.1 and §23.5
+   apply.
+5. No household key yet: one is generated in the enrolment's write (as
+   the first `POST /v1/sets` does, event `recovery`); the recovery
+   warning (§19.2.4) then applies.
+6. The effective rendezvous (§11.1); `GET /v1/info` and `CheckVersion`
+   (`502 rendezvous_error`, `422`).
+7. `NewEnrolCode`; `StretchEnrolCode` (outside every lock); keys;
+   `share_a`; seal slot a.
+8. `store.Update`: append the pending enrolment (§24.14) with
+   `expires_at = now + Timing.EnrolCode`.
+9. `PUT mailbox/a`; on failure remove the pending enrolment and answer
+   `502`.
+10. Start the enrolment worker. Answer `Enrolment` with the code
+    (§24.11.2). Event `devices`: "A device code for NAME was made; it
+    is valid until TIME."
+
+**Worker:** as §12.2's inviter worker (re-PUT slot a, long poll slot b
+with backoff, never past `expires_at`). On slot b:
+
+- `OpenEnrolMessage`. Undecryptable: fail ("the reply to this device
+  code could not be read"). Then: `role` `device`; the key is not this
+  box's, not a partner's, not an enrolled device's, not another pending
+  candidate's (`"this device is already enrolled as NAME"` when it is an
+  enrolled device's); `NegotiateVersion`; `DeriveDeviceSecret`.
+- `store.Update` (under the enrolment lock): store the **candidate**
+  in the pending enrolment: `public_key`, `device_secret`,
+  `proto_version`, `software`, `os`, `arch`, `received_at`; state
+  `confirm_needed`; `expires_at = received_at + Timing.EnrolConfirm`
+  (15 min). `DELETE mailbox` (3 tries). Event `devices`: "A device
+  answered the code for NAME. Compare the six words on both screens and
+  confirm on this box."
+- Any failure: `DELETE mailbox`, remove the pending enrolment, record
+  outcome `failed` with the message (in memory, 24 h, as invites).
+
+**Confirm** (`POST /v1/devices/enrolments/{id}/confirm`, body
+`{"public_key": "<base64>", "words_match": true}`; both required,
+`400` otherwise). `409` when there is no candidate, it has expired, or
+`public_key` differs from the candidate (an older page cannot confirm a
+newer reply). The web form needs the admin password and the ticked box
+"The six words on the device match these" (§24.13); `bwf device confirm`
+prints the words and asks `[y/N]` on stdin (no `--yes`). Then, in
+**one** `store.Update`, after checking again the caps, the name's
+uniqueness, the key's uniqueness and (for `set`) that the set still has
+no device:
+
+- a new device set (§24.8.1), or the reattached set gets `device_id`
+  and loses `device_revoked_at`;
+- the device record (§24.14): new local id (`state.NewID`), name,
+  public key, device secret, rendezvous (the enrolment's), proto
+  version, software, os, arch, set id, `created_at`, `enrolled_at`;
+- the pending enrolment removed; outcome `done`.
+
+Then `AddPeer` (no address, keepalive off), `storage.AddDevice`, start
+the device manager (§24.5.1; it publishes at once), and in the
+background `restic init` of the set's repository if it has none and
+restic is usable (otherwise the first session does it, §24.7.4). Event
+`devices`: "NAME was added as a device. Its backups go to the set NAME
+(to every friend | to Bob, Carol | on this box only)."
+
+**Cancel or decline** (`DELETE /v1/devices/enrolments/{id}`): removes
+the pending enrolment; if still `waiting`, `DELETE mailbox` first (an
+enrol that starts later gets `410`). Outcome `cancelled` (waiting) or
+`declined` (candidate). Nothing reaches the device: it sees only that
+the box never answers (§24.3.6).
+
+**Expiry:** a `waiting` enrolment at `expires_at`: removed, `DELETE
+mailbox`, outcome `expired`. A candidate at its `expires_at`: removed,
+outcome `expired`, event. Requests that notice an expiry record it
+first, as §12.2.
+
+**Restart:** pending enrolments and candidates are persisted; the worker
+resumes for `waiting` ones (§12.6 inviter rows).
+
+#### 24.3.6 The device: enrol, confirm, connect
+
+**Enrol** (`POST /v1/enrol {"code"}`; CLI `bwf enrol CODE`; web
+`/welcome/enrol` or Settings). Role `device`; `409` when a device link
+exists that is not `revoked` ("this device is already enrolled with
+BOX; run bwf enrol --forget first"). Then:
+
+1. `ParseEnrolCode` (`422` with its message).
+2. The rendezvous from the code (§24.3.2); `GET /v1/info`,
+   `CheckVersion`.
+3. `StretchEnrolCode`, keys. `GET mailbox/a?wait=0`. `404`: "device code
+   not found: it may have expired (codes last 15 minutes) or been
+   cancelled; make a new one on the box". `410`: "this device code has
+   already been used, cancelled or has expired".
+4. `OpenEnrolMessage`; failure: "could not read the box's message; check
+   the code". `role` `box`; the key is not our own.
+5. `NegotiateVersion`; none: `PUT mailbox/b` best effort, `422`.
+6. `share_b`, seal slot b, `DeriveDeviceSecret` (failure: "the box's
+   message is invalid").
+7. `store.Update`: `device_link` = `{state: "confirm_needed", box key,
+   box name, device name (slot a's), device secret, rendezvous,
+   proto_version, created_at, expires_at = now + Timing.EnrolConfirm,
+   setup: {message_b}}`. Persisted before the PUT, as §12.3 step 8.
+8. `PUT mailbox/b`: `200`/`201` clears `setup`; `409` or `410` removes
+   the link and answers `422` "this device code has already been used";
+   a network error, `429` or `503` keeps it and retries in the
+   background (30 s doubling to 5 min, honouring `Retry-After`) until
+   `expires_at`, and answers `502` "saved; bwfd keeps trying to reach the
+   rendezvous".
+9. Answer `DeviceEnrolment` (§24.11.3) with `box_name`, `device_name`,
+   `box_public_key`, `words`, `expires_at`. Event `device`.
+
+**Confirm** (`POST /v1/enrol/confirm {"box_public_key", "words_match":
+true}`, both required): `409` unless the link is `confirm_needed`, not
+expired, with that box key. `store.Update`: state `waiting_box`,
+`confirmed_at`. Then `AddPeer(box key, wg_psk)` with no address, start
+the device-side manager: publish the device's blob (§24.5.3), fetch the
+box's slot every `Timing.FetchChecking` (2 s) while `waiting_box`, and
+install and run the connectivity check as §12.5 once a blob arrives.
+
+**Connected:** after the first successful `POST /v1/hello`, the device
+calls `GET /v1/device/config` (§24.6) and in one write stores `set_id`,
+the names, `first_connected_at`, state `active`. Event `device`: "This
+device is now backed up by BOX." If folders are set, a run starts at once
+(§24.9.4); otherwise status shows `no_sources`.
+
+**Cancel** (`POST /v1/enrol/cancel`, before `active`): removes the link
+and the peer. The box's candidate, if any, expires there.
+
+**Timeouts:** a `confirm_needed` link is removed at `expires_at` (event:
+"The enrolment was not confirmed on this device in time"); a
+`waiting_box` link that has not connected `Timing.EnrolWait` (1 h) after
+`created_at` is removed (event: "BOX did not confirm this device within
+an hour; make a new code on the box").
+
+**Forget** (`POST /v1/enrol/forget`, an `active` or `revoked` link; CLI
+`bwf enrol --forget` asks `[y/N]`): removes the link and the peer and
+keeps the device's folders, schedule and history, so a new enrolment
+(for example with a new box after a disaster, §24.16.8) continues with
+the same settings. It does not tell the box; the box's owner revokes
+there.
+
+#### 24.3.7 What the users compare, and why both sides block
+
+The six words are `pairing.VerificationPhrase(box key, device key)`
+(§2.2): the same function, word list and order-independence as pairing.
+The box shows them as soon as the candidate exists; the device shows them
+right after its slot b is posted (it knows both keys then). The texts:
+
+- device: "Your box BOX_NAME shows six words. They must be exactly
+  these: WORDS. Do they match? [y/N]" (web: a "They match" and a "They
+  do not match" button; "do not match" cancels);
+- box: "A device answered the code for NAME (OS/ARCH, SOFTWARE). Check
+  that the device shows exactly these six words: WORDS. Confirm only if
+  they match and you are enrolling this device yourself."
+
+| Attack | Stopped by |
+|---|---|
+| Someone who saw the code enrols their own computer first | the box's confirmation: the admin sees words that the real laptop does not show (and the real laptop's enrol fails with "already used", a second warning) |
+| A malicious rendezvous that also guessed the code (§24.3.2) plays the device towards the box and the box towards the device | both confirmations: each side's words come from different key pairs. The attacker moves last towards the box (as §2.2), so it needs a second preimage over 48 bits within 15 minutes, *after* breaking the code |
+| A laptop enrolled with the wrong box (a man in the middle) would hand that box its files, readable with a password the attacker controls | the device's confirmation, which is blocking for this reason: the device's stakes are higher than the box's, because a device backs up everything in its folders |
+
+Neither confirmation can be skipped by a flag or a hook. Like pairing,
+the words raise an attack's cost; they are not a proof (§2.2).
+
+### 24.4 Rendezvous use
+
+The rendezvous server and API v1 do not change, and the public server is
+not touched. A device link uses three things the API already has:
+
+| Use | When | Bearer id |
+|---|---|---|
+| Mailbox (§6.2) | one per enrolment, slot a by the box, slot b by the device, deleted by the box | `mailbox_id` from the enrolment root |
+| Endpoints (§6.3) | for the life of the device link: slot a written by the box, slot b by the device | `pair_id` from the device secret |
+| UDP echo (§5.1) | the device's own discovery probes, from the shared socket | none |
+
+**Request rates per device link** (all intervals are `Timing` fields,
+§24.18; ±10 % jitter on the slow ones, as §12.5):
+
+| Who | Request | Interval |
+|---|---|---|
+| box | publish its slot a | `Publish` (10 min) and when its candidates change (local addresses are re-read every `LocalAddrWatch`, 60 s) |
+| box | fetch the device's slot b while the device is **not connected** | `DeviceFetchDown` (30 s) for `LongDownAfter` (1 h) after the device was last seen, then `DeviceFetchLongDown` (60 s), never slower |
+| box | fetch slot b while connected | `FetchUp` (10 min), counter only (§5.3) |
+| device | publish its slot b | `Publish` and at every network event (§24.5.5), at most once per 30 s |
+| device | fetch the box's slot a | §12.5's schedule (2 s during a check, 30 s while down, 5 min after an hour down), and at once at every network event |
+| device | echo probes | §13's schedule, and at once at every network event (at most once per 10 s) |
+
+A box with 32 devices that are all away fetches about 32 slots a
+minute (0.53 requests per second) plus its publishes: well below §6.7's
+5 requests per second per address (burst 60). Each device link adds two
+endpoint entries at the rendezvous. An endpoint entry lives 30 days
+(`EndpointTTL`): a device switched off for longer has no blob until it
+starts again, which is when it publishes.
+
+The box's fetch interval of a device's slot is the floor of the
+reconnect time when both sides are behind NAT (§24.5.5), because
+endpoints have no long poll. A faster path would need a rendezvous
+change ("doorbell"), which is out of scope (§24.22 item 5).
+
+At revoke the box publishes a retired blob `{"retired": "revoked",
+"candidates": []}` in its slot a through the `retired_blobs` outbox
+(§22.7.2 mechanism), then stops publishing and fetching for that
+`pair_id`.
+
+### 24.5 Tunnel and peers
+
+#### 24.5.1 On the box
+
+- Each enrolled device is one WireGuard peer: its public key, the
+  link's `wg_psk`, `AllowedIPs` = the device's derived `/128` (plan §4).
+  Added at confirmation and at every start (no address, keepalive off,
+  as §11.2 starts partners), removed at revoke.
+- **Identification.** The storage and control services map a source
+  address to a device id through a map of their own, separate from the
+  pairings' (§24.6, §24.7). A device's address never identifies a
+  pairing and a pairing's never identifies a device (test).
+- **The box never dials a device.** It sends no hello, no liveness ping
+  and no status poll to a device. A device is **connected** while its
+  last handshake is within `TunnelUpWindow` (180 s, measured with the
+  manager's monotonic `handshakeClock`, §12.5) or its last control
+  request is less than 60 s old. `last_seen_at` is the latest of the
+  two; it is persisted at most every 10 minutes, at revoke and at stop.
+- **Device manager** (one per device, the §12.5 manager with these
+  differences): publish as §12.5 (candidates per §24.5.3); fetch as
+  §24.4; install the device's candidates (order: the endpoint in use
+  if the device is connected, else the last confirmed endpoint; the
+  device's local candidates, IPv6, IPv4; at most 8) when a blob with a
+  **newer** counter arrives, **unless** the device's control requests
+  reached the box within `LivenessInterval` + 5 s **and** its current
+  endpoint is one of the blob's candidates; and once at start from the
+  device's last accepted blob if it is less than
+  `DeviceKeepaliveWindow` old; no connectivity check, no hello, no
+  first-install yield (§24.5.4). The counter is stored only when the
+  blob is installed, so a skipped blob is still newer at the next
+  fetch. The fetch cadence is `FetchUp` only while those control
+  requests are fresh, otherwise `DeviceFetchDown` /
+  `DeviceFetchLongDown`. *(Builder's correction: the earlier text
+  installed only "while the device is not connected", but a laptop
+  that left its network stays "connected" for `TunnelUpWindow` after
+  its last handshake and was fetched only every `FetchUp`, so the
+  punch of the third row of §24.5.5 waited minutes; netsim
+  `TestDeviceRoaming` found it.)*
+- **No packets to stale addresses.** The box's persistent keepalive for
+  a device peer is **on only** while the device is connected, and for
+  `DeviceKeepaliveWindow` (10 min) after the box installed candidates
+  from a newer blob. Otherwise it is off (`tunnel.SetPeerKeepalive(pub,
+  0)`, §24.5.6), so a laptop that left a hotel network does not get
+  handshake initiations sent to that network's addresses for ever. Within
+  a window the box sends at most one initiation per 5 s
+  (`RekeyTimeout`) to at most 8 addresses (148 bytes each).
+- When the box accepts a newer device blob while that device is not
+  connected, it also wakes its discovery loop (probe now, republish if
+  its observed addresses changed), so its own published address is fresh
+  for the punch. Devices do **not** count for the 25 s `ProbeDown`
+  cadence of §13 (laptops are away or asleep most of the time; counting
+  them would keep every box at the fast probe rate).
+
+#### 24.5.2 On the device
+
+- One peer, the box: its key, `wg_psk`, `AllowedIPs` = the box's derived
+  `/128`. Keepalive as §12.5 (off until an address is known, then the
+  default 25 s).
+- **Nothing listens in the device's netstack.** The device only dials
+  `[box]:8000` and `[box]:8001`.
+- **UDP port:** `--udp-port` / `BWF_UDP_PORT` / the setting, default
+  41820 as on a box; `0` picks a random port at each start (allowed, but
+  a fixed port keeps NAT mappings stable across restarts).
+- **Rendezvous:** the one stored in the device link (from the code).
+  The device's discovery probes ask that rendezvous's echo.
+- **Session forwarder.** For each session (§24.7.4) the device opens a
+  forwarder (§17.3) on `127.0.0.1:0` to `[box]:8000`, which lives only as
+  long as the session. It requires a token: the first HTTP request on
+  each accepted connection must carry `Authorization: Basic
+  base64("bwf:" + token)` (token: 32 bytes from `crypto/rand`, base64url
+  without padding, new per session). The forwarder reads that request's
+  head (at most 8 KiB, 5 s), compares the token in constant time, and on
+  a match forwards the bytes already read and splices the rest of the
+  connection as today; otherwise it answers `401` (minimal response, as
+  the forwarder's own errors) and closes. One check per connection is
+  enough: an HTTP/1.1 connection belongs to one client process. restic
+  gets the token in its repository URL `rest:http://bwf:TOKEN@127.0.0.1:PORT/`,
+  passed through the child's environment (`RESTIC_REPOSITORY`), never in
+  argv, so another local user cannot read it from the process list. A
+  test checks that the token never appears in a log, an event, `last_error`
+  or argv (restic prints such URLs with the password replaced; the
+  builder checks it with 0.18.0 and redacts in bwf as well).
+  `forwarder.Config` gains `Token string` ("" = no check, the partner
+  forwarders as today).
+
+#### 24.5.3 Endpoint blobs on a device link
+
+- Format, envelope and counter rule: §5 unchanged. Keys from
+  `DerivePairKeys(device secret)`; the box writes slot a, the device
+  slot b.
+- **New candidate source `"local"`**: an address of one of the writer's
+  own interfaces (or the box's `local_endpoint` setting), as an IP
+  literal `host:port`, unmapped, passing `discovery.Usable`, not
+  loopback (a test hook admits loopback, §24.18).
+- **Only on device links.** `pairing.OpenEndpointBlob` gains an options
+  argument (`pairing.BlobOptions{DeviceLink bool}`); with `DeviceLink`
+  false, `local` and the retired value `revoked` stay `ErrInvalidMessage`
+  exactly as today. The daemon passes `DeviceLink: true` only for device
+  links, and never writes either value into a pairing's blob (tests: a
+  pairing blob with a `local` candidate is refused; the box's pairing
+  blobs never contain one, also while devices are enrolled).
+- **What each side publishes**, at most 8 (`MaxCandidates`):
+  - box: its manual endpoint, its observed addresses (at most 4), its
+    local candidates (at most 3);
+  - device: its observed addresses, its local candidates (at most 3).
+    Devices have no manual endpoint.
+- **Local candidates:** the box's `settings.local_endpoint` (an IP
+  literal `host:port`, box only, for Docker bridge networking or a box
+  with many interfaces) replaces the automatic list. Otherwise: up to
+  two IPv4 private (RFC 1918) addresses, then one IPv6 address (unique
+  local or global unicast), from interfaces that are up, not loopback,
+  not point-to-point, and whose name does not start with `docker`,
+  `br-`, `veth`, `virbr`, `vmnet`, `vboxnet`, `utun`, `tun`, `tap`,
+  `wg`, `tailscale` or `zt`, in interface index order, with the port the
+  shared socket is bound to. Re-read every `LocalAddrWatch` (box) or
+  `NetWatch` (device); a change republishes.
+- **Retired value `"revoked"`**: written by the box at revoke (§24.4).
+  A device that accepts it (counter rule first) sets its link to
+  `revoked`, removes the peer, stops its manager and schedule, and shows
+  "BOX removed this device. Its backups stay on BOX. To back up again,
+  ask for a new device code and run bwf enrol --forget, then bwf enrol
+  CODE." Event `device`.
+- §13.3's rule "a box never publishes its LAN or interface addresses"
+  stays for pairings. A device link's blob is read only by the
+  household's own device, and the rendezvous sees ciphertext only.
+
+#### 24.5.4 Candidates on the device, and the LAN without a rendezvous
+
+- The device persists, in `device_link`, the candidates of the box's
+  last accepted blob (`box_candidates`, at most 8, with their sources)
+  and the last endpoint that authenticated (`confirmed_endpoint`).
+- **At start**, before any rendezvous answer, the device installs the
+  persisted set at once. So on the home LAN the device reaches its box
+  even when the internet or the rendezvous is down, as long as the box's
+  LAN address has not changed. (A box whose LAN address changed while
+  the rendezvous was unreachable cannot be found: §24.22 known gaps.)
+- **Order:** the confirmed endpoint, the box's local candidates, its
+  IPv6, its IPv4 candidates (observed and manual, names resolved as
+  §5.1); at most 8.
+- **When to install:** §13.3's rule (while the tunnel is down), and in
+  addition at every network event even while it looks up (§24.5.5): after
+  a network change, the confirmed endpoint may be unreachable from the
+  new network. Installing makes WireGuard send to every candidate until
+  one authenticates, which costs a few packets on a path that still
+  works.
+- The device does not wait a first-install yield: the box adds no
+  address of its own for a device until a device blob arrives, so their
+  initiations rarely cross; the box's install after a newer device blob
+  is what punches when both are behind NAT.
+
+#### 24.5.5 Liveness, network events and reconnect times
+
+**The device's net watch** runs every `Timing.NetWatch` (5 s):
+
+- **Interface change:** the sorted list of (interface name, usable
+  unicast addresses) of the up interfaces differs from the last tick.
+- **Wake:** with `w` the wall-clock difference since the last tick
+  (both readings taken with `time.Now().Round(0)`, which strips the
+  monotonic reading) and `m` the monotonic difference, a wake is
+  `w − m > Timing.WakeGap` (10 s; on Linux and Windows the monotonic
+  clock stops during suspend) or `m > NetWatch + WakeGap` (the process
+  was stopped, or the platform's monotonic clock counts suspend). A
+  step of the system clock (NTP) also looks like a wake; that costs one
+  needless recheck.
+- Both are **network events**, coalesced to at most one per tick.
+
+**On a network event** the device:
+
+1. re-reads its local candidates and wakes discovery (an echo probe at
+   once); either change republishes its blob;
+2. fetches the box's slot at once;
+3. installs the candidate set (§24.5.4), also while the tunnel looks up;
+4. sends one `POST /v1/hello` with `Timing.EventHelloTimeout` (3 s). An
+   answer ends it. No answer marks the tunnel down at once, as three
+   liveness misses would (§18.2), and starts the down path: the
+   connectivity check (hello every `HelloInterval`, 5 s) and box-slot
+   fetches every `FetchChecking` (2 s) for `Timing.EventFastWindow`
+   (2 min), then §12.5's schedule;
+5. after a wake, runs the schedule's catch-up rule (§24.9.4).
+
+A run in progress is not stopped by a network event; restic's requests
+fail through the forwarder (`503 bwf tunnel to the box is down`) only
+while the tunnel is down, and restic retries them (§24.7.6).
+
+**Liveness:** the device pings the box with `POST /v1/hello` as §18.2
+(25 s, 3 misses). The box has no liveness loop for devices (§24.5.1).
+
+**Reconnect targets** (the tests of §24.19 check them). `E ≤ NetWatch`
+is the time to notice the change or wake (5 s); `R` is WireGuard's
+`RekeyTimeout` (5 s), the most a handshake waits for its next attempt.
+
+| Situation | Worst case | Typical |
+|---|---|---|
+| Home LAN, the box's local candidate right | `E + EventHelloTimeout + R` ≈ 13 s | 1 to 6 s |
+| Away; the box reachable directly (public IPv4, a port forward, or IPv6 that the box's firewall admits) | as above ≈ 13 s (the persisted set holds the box's observed and manual addresses) | 1 to 6 s |
+| Away; both behind ordinary NAT (a punch is needed) | `E + 5 s` (probe and publish) `+ DeviceFetchLongDown` (60 s) `+ 2R` ≈ 80 s; with the device seen within the last hour, `DeviceFetchDown` (30 s) instead: ≈ 50 s. A laptop that moves **while connected** (home to hotel): the box notices its pings stopped after at most `LivenessInterval + 5 s` (30 s) and fetches at the next `UpPoll` (5 s), or a slow-cadence fetch just before the new blob delays it by `DeviceFetchDown`: ≈ 55 s (builder's correction, §24.5.1; netsim measured 46 s and 54 s against its 60 s bound, a thin margin) | 20 to 45 s |
+| Both behind restrictive or carrier-grade NAT with no IPv6 | not supported (plan §7.5); `bwf status` and `bwf diagnose` give §13.4's explanation naming the box | — |
+| Home LAN, internet and rendezvous down | the persisted candidates: as the first row | 1 to 6 s |
+
+#### 24.5.6 `internal/tunnel`: one addition
+
+```go
+// SetPeerKeepalive sets a known peer's persistent keepalive: 0 turns it
+// off. It returns ErrUnknownPeer for an unknown peer (checked first, as
+// SetPeerCandidates does, because update_only is silently a no-op).
+func (t *Tunnel) SetPeerKeepalive(pub PublicKey, d time.Duration) error
+```
+
+UAPI `public_key=…`, `update_only=true`,
+`persistent_keepalive_interval=<whole seconds>`. Turning it on from 0
+makes wireguard-go send a keepalive at once (`pkaOn`, §13.2), which
+starts a handshake to the installed candidates. Nothing else in the
+tunnel changes; the bind, the probe magic and the netstack isolation are
+as built.
+
+### 24.6 Control API for devices (the box answers; control version 1)
+
+**Identity.** `control.ServerConfig` gains:
+
+```go
+// IdentifyDevice maps a caller's tunnel address to an enrolled device's
+// local id (contracts §24.6). nil: no device is served (404 unknown_api
+// on every device route).
+IdentifyDevice func(remote netip.Addr) (deviceID string, ok bool)
+// Device handlers; each answers only callers that IdentifyDevice knows.
+DeviceConfig  func(deviceID string) (DeviceConfig, error)
+DeviceStatus  func(deviceID string) (DeviceStatus, error)
+DeviceSession func(deviceID string, req DeviceSessionRequest) (DeviceSession, error)
+DeviceRenew   func(deviceID, sessionID string) (DeviceRenewal, error)
+DeviceEnd     func(deviceID, sessionID string, req DeviceSessionEnd) error
+OnDeviceHello func(deviceID string, req HelloRequest, agreed int)
+```
+
+- `POST /v1/hello` answers a device exactly as it answers a partner
+  (version negotiation, §10); `OnDeviceHello` records the device's
+  software (written as §18.2's "never waits for the store") and its
+  `last_seen_at`.
+- **Every partner route** (`/v1/status`, `/v1/hold...`, `/v1/unpair...`,
+  `/v1/recovery-identity`, `/v1/removal`) answers a device caller `403
+  unknown_peer`, as for an address that is no partner. **Every device
+  route** answers a partner caller `403 unknown_peer`. `Identify` and
+  `IdentifyDevice` never both know an address (test).
+- Request bodies at most 8 KiB (`413`). Errors are §10's JSON
+  `{"error", "message"}`.
+
+| Method and path | Request | Answer |
+|---|---|---|
+| `GET /v1/device/config` | none | `200 DeviceConfig` |
+| `GET /v1/device/status` | none | `200 DeviceStatus` |
+| `POST /v1/device/session` | `DeviceSessionRequest` | `200 DeviceSession`; `409 busy` (with `retry_after_s`); `409 paused`; `503 unavailable` (the box cannot run restic and the repository has no config yet) |
+| `POST /v1/device/session/{id}/renew` | `{}` | `200 DeviceRenewal`; `404 not_found` (unknown or expired: the session is over) |
+| `POST /v1/device/session/{id}/end` | `DeviceSessionEnd` | `204`; `404 not_found` |
+
+```go
+package control
+
+type DeviceConfig struct {
+    DeviceID      string `json:"device_id"`       // the box's local id for this device
+    Name          string `json:"name"`            // as recorded on the box (renames show here)
+    BoxName       string `json:"box_name"`
+    SetID         string `json:"set_id"`
+    BackupOldDays int    `json:"backup_old_days"` // in force for this device (0: off)
+    Paused        bool   `json:"paused"`          // the box's owner paused the device set
+}
+type DeviceStatus struct {
+    SetID                 string        `json:"set_id"`
+    Snapshots             int           `json:"snapshots"`
+    SizeBytes             uint64        `json:"size_bytes"`
+    LastSnapshotArrivedAt time.Time     `json:"last_snapshot_arrived_at,omitzero"` // §24.10
+    LastPruneAt           time.Time     `json:"last_prune_at,omitzero"`
+    Copies                []DeviceCopy  `json:"copies"`   // one per destination; never null
+    Warnings              []string      `json:"warnings"` // codes of §24.15 the box shows for this set; never null
+}
+type DeviceCopy struct {
+    Friend                   string    `json:"friend"` // the friend's name on the box (household-internal)
+    State                    string    `json:"state"`  // the mirror state of §19.10.1
+    NewestSnapshotMirroredAt time.Time `json:"newest_snapshot_mirrored_at,omitzero"`
+    LastCompleteAt           time.Time `json:"last_complete_at,omitzero"`
+}
+type DeviceSessionRequest struct {
+    Kind string `json:"kind"` // "backup" | "read"
+}
+type DeviceSession struct {
+    ID        string       `json:"session"`   // 32 hex, random
+    Kind      string       `json:"kind"`
+    Password  SecretString `json:"password"`  // the set's restic password (§19.2.2); see below
+    Label     string       `json:"label"`     // the set label = the device name, for the bwf-label tag
+    SetID     string       `json:"set_id"`
+    ExpiresAt time.Time    `json:"expires_at"`
+    RenewS    int64        `json:"renew_s"`   // renew at least this often (SessionRenew)
+}
+type DeviceRenewal struct {
+    ExpiresAt time.Time `json:"expires_at"`
+}
+type DeviceSessionEnd struct {
+    Result       string    `json:"result"`   // "ok" | "warning" | "failed" | "cancelled"
+    Snapshot     string    `json:"snapshot"` // 64 hex, or "" (none written)
+    StartedAt    time.Time `json:"started_at"`
+    Error        string    `json:"error"`    // ≤ 2000 bytes, sanitized by the box
+    Warning      string    `json:"warning"`  // ≤ 2000 bytes, sanitized by the box
+    FilesNew     int64     `json:"files_new"`
+    FilesChanged int64     `json:"files_changed"`
+    BytesAdded   int64     `json:"bytes_added"`
+}
+```
+
+- **The password.** `control` imports no bwf package (§0.2), so it has
+  its own `SecretString` with the §0.3 pattern; its JSON encoding is the
+  only place the real value is written (an explicit
+  `MarshalJSON`, used by this one answer, with a comment and a test that
+  no other type embeds it). The client decodes it into the same type.
+  The password is never logged, never in an event, an error, argv or
+  the environment (§19.9); on the device it lives in memory for the
+  run and is written to restic's stdin (§24.9.1).
+- **Strings from the device** (`error`, `warning`) are untrusted: the
+  box keeps at most 2000 bytes, drops invalid UTF-8, control
+  characters and the bidirectional runes of §4.2, and shows them as
+  text only (templates escape anyway). Counts must be ≥ 0 (`400`
+  otherwise); `snapshot` is "" or 64 lowercase hex (`400`).
+- A client (`control.Client`) gains `DeviceConfig`, `DeviceStatus`,
+  `DeviceSession`, `DeviceRenew`, `DeviceEnd`, each with a 10 s timeout
+  and a 64 KiB answer limit. A `404 unknown_api` on a device route means
+  the box's bwf is older than this slice (§24.17): the device shows
+  `box_unsupported`.
+
+### 24.7 The device's repository on the box
+
+#### 24.7.1 Where and how it is served
+
+- The device set's repository is the ordinary local repository of a set,
+  `<data>/sets/<set_id>/repo` (§19.9), so the box's restic (init,
+  retention, checks, restore), the mirror engine and fetch (§22.8) work
+  on it unchanged.
+- The storage service on `[box tunnel]:8000` serves it **to that device
+  only**, at the root `/` (the device has one repository; there is no
+  `/sets/` for a device). The caller is identified by its source
+  address, as for partners (§17.2): a device's address maps to its
+  device id, never to a partner's area, and a partner's address never
+  reaches a device's repository.
+- It is served by rest-server's `repo` handler (`repo.New(<repo dir>,
+  repo.Options{AppendOnly: true, BlobMetricFunc: ...})`, as §17.1),
+  behind a bwf wrapper that applies the policy below **before** the
+  handler sees the request. rest-server's append-only mode refuses
+  overwriting an existing object (`403`) and every delete outside
+  `locks/`; it writes uploads to a temporary file and renames it, and
+  checks each upload's SHA-256 against its name.
+
+```go
+package storage
+
+// DeviceAccess is what a device may do right now, from its sessions.
+type DeviceAccess int
+const (
+    DeviceNone   DeviceAccess = iota // no session: everything 403
+    DeviceRead                        // a read session
+    DeviceBackup                      // a backup session (read rights included)
+)
+type DevicePolicy struct {
+    QuotaBytes uint64 // this device's quota; 0 = none (§24.7.5)
+}
+// AddDevice serves repoDir to the device whose tunnel address is device.
+// access is called on every request (cheap, no I/O); cap reports the
+// room left under the box-wide device cap (§24.7.5), math.MaxUint64 when
+// there is none.
+func (s *Service) AddDevice(ctx context.Context, id string, device netip.Addr, repoDir string,
+    p DevicePolicy, access func() DeviceAccess, cap func() uint64) (*DeviceRepo, error)
+func (s *Service) RemoveDevice(id string)        // unserves; closes the device's open connections
+func (d *DeviceRepo) CloseConns()                // closes the device's open storage connections
+func (d *DeviceRepo) Usage() (used uint64, files int64)
+func (d *DeviceRepo) Rescan() error
+func (d *DeviceRepo) SetPolicy(p DevicePolicy)
+```
+
+#### 24.7.2 Policy (the append-only device REST policy)
+
+| Request (path relative to the repository) | `DeviceBackup` | `DeviceRead` | `DeviceNone` |
+|---|---|---|---|
+| `GET`/`HEAD /config` | yes | yes | `403` |
+| `GET /{data,index,keys,locks,snapshots}/` (listing, v1 and v2) | yes | yes | `403` |
+| `GET`/`HEAD` an object | yes | yes | `403` |
+| `POST /data/{id}`, `/index/{id}`, `/snapshots/{id}` (a new object) | yes: hash checked, quota and cap (`507`) | `403` | `403` |
+| the same for an object that exists | `403` (append-only) | `403` | `403` |
+| `POST /locks/{id}`, `DELETE /locks/{id}` | yes | yes | `403` |
+| `POST /keys/{id}` | `403` | `403` | `403` |
+| `POST /?create=true`, `POST /config` (init) | `403` | `403` | `403` |
+| `DELETE` of anything outside `locks/` | `403` | `403` | `403` |
+| `/sets/...`, any other path, any other method | `404` / `405` | `404` / `405` | `403` |
+
+- Refusals are `text/plain` with a sentence restic prints:
+  `403` "bwf: no backup session is open for this device" (no session),
+  "bwf: a device cannot delete or overwrite backups on its box"
+  (deletes, overwrites), "bwf: a device cannot change its repository's
+  keys or config" (keys, config).
+- **Why `keys/` and `config` are closed:** the box initialises the
+  repository itself (§24.8.2) and the device never needs another key.
+  A device that could add a key could hand out its own password scheme;
+  one that could write `config` could not, but there is nothing it
+  needs to write there.
+- **Isolation (plan §4, §15.4):** a device reaches `[box]:8000` and
+  `[box]:8001` only (the box's netstack forwards nothing between peers,
+  as for partners), on 8000 only its own set's repository, and on 8001
+  only `hello` and the device routes. Tests in §24.19.
+
+#### 24.7.3 Locks
+
+restic's lock files are **not** a boundary: a device may delete lock
+files (it must, to remove its own), so it could delete the box's lock
+too. The boundary is the **session gate** in the wrapper (§24.7.4): while
+the box holds the set's exclusive operation (retention, a check, a fetch
+merge, §19.9.1 and §22.8), no session exists and every device request
+is `403`. Before such an operation, with no session active, the box runs
+`restic unlock --remove-all` on the device set (any lock there belongs to
+a device run that is gone, or to an earlier box run that was killed).
+
+#### 24.7.4 Sessions
+
+- **Kinds:** `backup` (one at a time per device) and `read` (at most 2 at
+  once per device, for listings and restores). A backup session gives
+  `DeviceBackup` access, a read session `DeviceRead`; the access is the
+  highest of the device's live sessions.
+- **Start** (`POST /v1/device/session`): refused with `409 paused` when
+  the box's owner paused the device set ("BOX's owner paused this
+  device's backups"); with `409 busy` and `retry_after_s` when the box
+  holds the set's exclusive operation or a session of that kind is at
+  its limit (reason in the message: "the box is tidying this device's
+  backups (retention)", "a backup is already running"); with `503
+  unavailable` when the repository has no `config` and the box cannot
+  run restic. Otherwise: if the repository has no `config`, the box runs
+  `restic init` first (box-side, derived password on stdin, under the
+  set's operation lock), then takes the set's **shared** operation (the
+  lock mirror rounds take, §19.10), creates the session (random 32-hex
+  id, `expires_at = now + Timing.SessionLease`, 10 min) and answers
+  with the password (§24.6).
+- **Renew** every `Timing.SessionRenew` (2 min) by the device; each
+  renewal moves `expires_at` to `now + SessionLease`.
+- **End** (`POST .../end`): the box releases the shared operation and
+  records the run (§24.8.3). If no session of the device is left, it
+  closes the device's open storage connections (`CloseConns`).
+- **Expiry:** a session not renewed by `expires_at` ends as `failed`
+  ("the device stopped renewing its session; it may have gone to sleep or
+  lost its connection") with the same release and connection close. A
+  laptop that slept in the middle of a backup and wakes later finds its
+  requests refused with `403`, its renewal `404`, and starts a new
+  session (§24.9.4); restic's uploads before the sleep are kept and reused
+  where restic had indexed them.
+- **Exclusive operations wait for sessions.** Retention and checks on a
+  device set start only when no session is active. If a session stays
+  active for 2 minutes after one is due, it is postponed to the next
+  session end (the §19.9.1 rule and its `retention_postponed` warning
+  after 24 h apply).
+- **Revoke** ends every session of the device at once (`failed`,
+  "revoked").
+- Sessions live in memory; a box restart ends them (the device's next
+  request is refused and it starts again).
+
+#### 24.7.5 Accounting and caps
+
+Product-model §6 gives the box's store for devices its own accounting and
+an optional overall cap:
+
+- **Accounting:** one ledger per device repository, the §17.2/§19.5.4
+  ledger (charge per file, reservations, `MaxFiles` not applied), fed by
+  rest-server's blob metric for device uploads, rebuilt by a scan at
+  `AddDevice`, after every box operation that writes or deletes in the
+  repository (init, retention, fetch, merge) and in the daily
+  `RescanAll`. Box-side writes are not gated.
+- **Per-device quota:** `devices[].quota_bytes`, default **0 = none**.
+  An upload that would pass it answers `507` ("bwf: this device's space
+  on the box is full (N GB)").
+- **Box-wide cap:** `settings.device_store_cap_bytes`, default **0 =
+  none**: the sum of every device repository's usage. An upload that would
+  pass it answers `507` ("bwf: the box's space for devices is full").
+- Both defaults are "none" because product-model §6 calls the cap
+  optional; §24.22 item 3 asks the owner. Until a revoke, a stolen
+  laptop can fill the box's disk with appended junk (§24.16.4); a cap
+  bounds that.
+- Status: `Device.SizeBytes` (the ledger's usage), the set's
+  `run.size_bytes` (§19.9) and the cap in force.
+
+#### 24.7.6 What the device's restic sees
+
+| Situation | Device side |
+|---|---|
+| The box is tidying the set (`409 busy`) | bwfd does not start restic; it retries after `retry_after_s` (at most 5 min apart) for up to 30 minutes, then leaves the run to the next slot (§24.9.4) |
+| The session expired while the laptop slept | restic's requests get `403` "no backup session"; restic fails; bwfd ends the run as `failed` and starts a new session (§24.9.4) |
+| The tunnel went down during a run | the forwarder answers `503 bwf tunnel to the box is down`; restic retries its requests for a while (its own backoff), then fails; bwfd keeps the session renewed while it can and retries the run after reconnecting |
+| Quota or cap reached | `507`; restic fails; the run fails with "the box has no more space for this device" |
+| A delete, an overwrite, a key or config write | `403` with the sentences above; an honest restic never sends these during `backup`, `snapshots`, `ls` or `restore` |
+| The box's owner paused the device set | `409 paused`; no run; status shows `box_paused` |
+
+### 24.8 Device sets on the box
+
+#### 24.8.1 Definition
+
+`BackupSet` (§19.3.2) gains three fields (schema v8, §24.14):
+
+```go
+Source          string    // "box" (as before) | "device"
+DeviceID        string    // the enrolled device that writes it; "" when none (revoked, adopted)
+DeviceRevokedAt time.Time // zero unless the set's device was revoked
+```
+
+A device set at creation (§24.3.5 confirm): a new id; label = the device
+name; `sources` and `excludes` empty; destinations from the enrolment
+request; `schedule` the §19.4.1 defaults (kept so the type stays one
+shape, **not used for backups**: the device has its own schedule,
+§24.9.3); `retention` `DefaultRetention()`; `paused` false.
+
+`Validate`: a `box` set has 1..32 sources as before; a `device` set has
+none, no excludes, and `device_id` either empty or naming an existing
+device whose `set_id` is this set (one set per device, one device per
+set). `device_revoked_at` only on a device set whose `device_id` is
+empty (a reattach clears it).
+
+#### 24.8.2 Rules that differ from a box set
+
+- **Label = device name.** A rename of the device (§24.11.2) renames the
+  set in the same write. `PUT /v1/sets/{ref}` with `label` on a set that
+  has a device is `400` "rename the device instead"; after a revoke the
+  label is the set's own and can be edited.
+- `sources`, `excludes` and `schedule` in `PUT /v1/sets/{ref}` of a
+  device set are `400` ("set on the device: its folders and schedule are
+  chosen there"). `destinations`, `all_friends`, `retention` and `paused`
+  work as for any set. `paused: true` refuses the device's sessions
+  (`409 paused`, §24.7.4); retention and mirroring go on.
+- **The runner never runs `backup` for a device set.** The scheduler
+  skips it; `POST /v1/sets/{ref}/run` answers `409` "this set is backed up
+  by NAME; start a backup on that device". The per-set `backup_old`
+  alert is replaced by `device_backup_old` for device sets (§24.15).
+  The checks (`check` weekly, `check --read-data-subset=5%` monthly) and
+  `check_failed`, `local_corrupt` work as for any set.
+- **Init:** the box initialises the repository (`restic init`, format 2,
+  derived password on stdin) in the background after the confirmation,
+  or at the first session (§24.7.4). The device never initialises it.
+- **Mirroring** is unchanged (§19.10, §21.8): rounds after each session
+  that ended with a new snapshot, after retention, on connect and
+  hourly. "Ended with a new snapshot" means the device reported one that
+  the box has, **or** the session left more snapshot files on the box's
+  disk than before, whatever the device reported: the box goes by its
+  own disk (a thief's restic reports nothing). The listing order (snapshots, index, data) already copes with a
+  repository being appended to while a round runs.
+- **Restore on the box** (`bwf restore SET`, the web restore page) works
+  for a device set as for any set: the box owner can bring a laptop's
+  files back onto the box, from local or from a friend.
+- **`DELETE /v1/sets/{ref}`** on a set with a device is `409` "revoke the
+  device NAME first". After a revoke it is an ordinary set delete
+  (§19.4.1, §21.6).
+
+#### 24.8.3 What the box records from a session
+
+At each session end (and at expiry, as `failed`), in one state write:
+
+- `run.last_run_at` = the session's start (box clock);
+- for `result` `ok` or `warning` with a `snapshot` that **exists** in
+  the repository's `snapshots/` directory: `run.last_success_at` = the
+  end (box clock), `run.last_error` cleared, `run.warning` = the
+  sanitized warning (or cleared); otherwise `run.last_error` = the
+  sanitized error, or "the device reported snapshot X, which the box does
+  not have" when it named one that is not there;
+- `run.snapshots` (count of 64-hex names in `snapshots/`) and
+  `run.size_bytes` (§24.7.5);
+- the device's `runs` (at most 10, newest first, §24.14): start, end,
+  kind, result, snapshot, counts, error or warning;
+- `last_seen_at`.
+
+Then, for a success: the retention rule (§24.10), the mirror rounds,
+and the `device_backup_old` alert evaluation (§24.15). Event `devices`
+for each run that failed, and for the first success after a failure
+("NAME backed up again"); successes are otherwise not events (they would
+fill the 200-event ring), they are in the device's `runs`.
+
+`run.operation` is `"device_backup"` while a backup session is active,
+so the set page and status show "NAME is backing up now".
+
+#### 24.8.4 Revoke
+
+`POST /v1/devices/{ref}/revoke` (§24.11.2; web: admin password and the
+device name typed; CLI `bwf device revoke REF` asks for the name, or
+`--confirm-name NAME`). In order:
+
+1. Seal the retired blob `{"retired": "revoked", "candidates": []}` for
+   the device link's `pair_id`, slot a (`NextCounter` of the link's
+   `our_blob_counter`), before the write.
+2. **One `store.Update`:** remove the device record; the set gets
+   `device_id: ""` and `device_revoked_at: now`; the retired blob goes
+   into `retired_blobs` (§22.10.1); the `device_backup_old` alert of the
+   set clears ("Resolved: NAME was removed from this box") in the same
+   write.
+3. End every session of the device (§24.7.4); `RemovePeer(device key)`;
+   `storage.RemoveDevice` (closes its connections); stop its manager.
+   From here the device's key cannot complete a handshake (plan §15.8).
+4. Publish the retired blob (outbox: retried until published, as M7).
+   Event `devices`: "NAME was removed. Its backups stay on this box as the
+   set NAME (copied to …); delete the set if you no longer need them."
+
+The set is kept, keeps its destinations, retention and mirrors, and can
+be restored from, renamed, deleted, or reattached.
+
+#### 24.8.5 Rename and settings per device
+
+`PUT /v1/devices/{ref}` with `name` (the §24.3.5 uniqueness rules; the
+set label follows in the same write; event), `backup_old_days` (0 = the
+box setting, 1..365, or `-1` = off for this device) and `quota_bytes`
+(0 = none). The device learns a new name from `GET /v1/device/config` at
+its next connection and before each run (its snapshots carry the new
+`bwf-label` tag from then on, as a box set's rename does, §19.10).
+
+#### 24.8.6 Reattach, and devices after a disaster
+
+- **Reattach** (`POST /v1/devices` with `set`, §24.3.5 step 3): a device
+  set without a device gets a new device. The set id, and so the
+  password, stay the same; the history continues. Use: a reinstalled
+  laptop, or a laptop that was revoked by mistake.
+- **Recovery onto a new box** (§19.12, §22.8): `remote-sets` and `adopt`
+  recognise a device set by the tag `bwf-device` on its newest
+  snapshot. The adopted set gets `source: "device"`, no device,
+  `device_revoked_at` = the adoption time, the label from `bwf-label`,
+  no sources; `fetch_needed` as M7 (its copy must come home before a
+  device can write to it). After the fetch, the laptop enrols again with
+  `bwf device add NAME --set REF` on the new box, and `bwf enrol --forget`
+  then `bwf enrol CODE` on the laptop.
+- **Arrival times after a fetch or merge:** a snapshot file that the box
+  itself writes into a device set (fetch, merge) gets its modification
+  time set to the snapshot's claimed time when that is earlier than now
+  (`os.Chtimes`, after reading the time with the derived password). Such
+  files did not come from the device at this box, and without this every
+  old snapshot would look like it arrived at the fetch and retention
+  would keep them all (§24.10).
+
+### 24.9 The device: runs, schedule, snapshots and restore
+
+#### 24.9.1 restic on the device
+
+- Found as on a box (§19.9.1): `bwfd --restic PATH`, else `BWF_RESTIC`,
+  else `restic` on `PATH` (`restic.exe` on Windows); `restic version` at
+  least 0.18.0 (`restic.MinVersion`). Missing or too old: status
+  `restic_unavailable` with the reason, no runs, event `device`.
+- **Environment built from scratch** as §19.9 (`PATH`, `HOME`,
+  `TMPDIR`, `RESTIC_CACHE_DIR=<data>/cache/restic`), plus
+  `RESTIC_REPOSITORY` with the session forwarder's URL and token
+  (§24.5.2). On Windows also `SystemRoot`, `USERPROFILE`, `LOCALAPPDATA`,
+  `TEMP` and `TMP` from bwfd's own environment (Go programs need
+  `SystemRoot` on Windows; the builder verifies the list with restic
+  0.18.0 on Windows if a machine is available, §24.22 known gaps). No
+  `RESTIC_*` variable of bwfd's own environment is passed on.
+- **Password** on standard input, as §19.9: from the session answer,
+  held in memory for that run only, never written to a file, argv, the
+  environment, a log or an event. The device does **not** store the set
+  password (product-model §4 said "each laptop stores only its own set's
+  password"; this departs from it, §24.22 item 4): its repository is
+  reachable only through the box anyway, so a stored copy would add a
+  secret at rest on the laptop and no ability.
+- **Stopping restic:** on Unix as §19.9.1 (SIGINT, then SIGKILL after
+  `restic.StopGrace`, 10 s). On Windows a child cannot be sent an
+  interrupt: it is killed at once. A killed restic leaves a lock; the
+  next run starts with `restic unlock` (stale locks only), and the box
+  clears what is left before its own exclusive operations (§24.7.3).
+- **The data directory is never backed up** (it holds the device's
+  WireGuard key and device secret): the §19.9.1 marker file
+  `.bwf-data-directory`, `--exclude-if-present` and `--exclude=<data>`,
+  exactly as on a box.
+
+#### 24.9.2 A backup run
+
+1. `POST /v1/device/session {"kind": "backup"}` (§24.6); `409 busy`:
+   §24.7.6; success: the password, label and set id.
+2. Open the session forwarder (§24.5.2). Start renewing every
+   `renew_s`.
+3. `restic unlock` (stale locks only).
+4. `restic backup --json --host bwf-device --tag bwf-set --tag
+   bwf-device --tag bwf-label:<base64url(label), no padding>
+   --exclude-if-present=.bwf-data-directory:bwf data directory: never
+   backed up --exclude=<data dir> [--exclude=<pattern>]... -- <sources...>`.
+   `--host` is fixed (a renamed or reinstalled laptop continues the same
+   parent snapshots; the device's host name never enters the
+   repository). Exit 0: `ok`; exit 3 (some files unreadable, snapshot
+   written): `warning`; any other: `failed`. The summary line gives
+   `snapshot_id`, `files_new`, `files_changed`, `data_added`. Missing
+   sources and unreadable files as §19.9.1 (`warning`,
+   `missing_sources`).
+5. `POST .../end` with the result; close the forwarder; record the run
+   in the device's own `history` (§24.14) and `run`.
+
+A run that cannot reach the box at its start waits (§24.9.4); a run
+whose session ends under it (§24.7.6) is `failed` and retried.
+
+#### 24.9.3 The device's settings
+
+Local to the device (the box cannot see or change them: a compromised box
+must not be able to choose which files a laptop sends it):
+
+- `sources`: 1..32 absolute paths, the §19.4.1 and §19.9.1 checks
+  (exists, not a symbolic link, not the data directory or inside it);
+- `excludes`: at most 64 restic patterns (§19.3.2 limits). The web
+  form offers a per-OS list of cache and trash folders as one checkbox
+  ("Skip caches and the trash"), added to `excludes` as ordinary
+  patterns: Linux `~/.cache`, `~/.local/share/Trash`; macOS
+  `~/Library/Caches`, `~/.Trash`; Windows `%LOCALAPPDATA%\Temp`,
+  `%LOCALAPPDATA%\Microsoft\Windows\INetCache`, written with the paths
+  expanded;
+- `schedule`: the §19.3.2 `Schedule` type and validation. Default:
+  every 24 h, `at` a random minute between 10:00 and 15:59 local time
+  chosen when the folders are first saved (laptops are usually on in the
+  day), jitter 1 h;
+- `paused`.
+
+#### 24.9.4 Schedule
+
+- **Slots** as §19.9 (whole-hour intervals within a day, or every n-th
+  day), with the delay in `[0, jitter)` derived from SHA-256 of the
+  device's public key and the slot (stable over restarts).
+- **Catch-up:** at start, at every wake (§24.5.5) and when the link
+  becomes `active`, a run starts if the last success is older than the
+  interval (or there is none) and the device is not paused. One run, no
+  burst of missed slots.
+- **Box unreachable** at a slot: the run is `waiting` ("waiting for
+  BOX") and starts as soon as the box is connected, until the next slot
+  replaces it.
+- **Retries:** a failed run is retried after `Timing.DeviceRunRetry`
+  (30 min), at most 3 times per slot; `409 busy` as §24.7.6.
+- **Back up now** (`POST /v1/device/run`): starts a run at once (`200`
+  with the run); `202` with the run `waiting` when the box is not
+  connected; `409` while a run is in progress. Also when paused (the user
+  asked), as §19.9.1.
+- One run at a time. Stopping `bwfd` stops restic (§24.9.1) and ends the
+  session as `cancelled` when the box is reachable.
+
+#### 24.9.5 History
+
+The device keeps its last 50 runs (`device.history`, §24.14): `id`,
+`kind` (`scheduled`, `catch_up`, `now`, `retry`), `started_at`,
+`ended_at`, `result` (`ok`, `warning`, `failed`, `cancelled`),
+`snapshot`, `files_new`, `files_changed`, `bytes_added`, `error` (≤ 2000
+bytes), `warning` (≤ 2000 bytes). `run` holds `state` (`idle`,
+`waiting`, `running`, `paused`, `unavailable`), `next_run_at`,
+`last_run_at`, `last_success_at`, `last_error`, `warning`,
+`missing_sources`.
+
+#### 24.9.6 Snapshots, browsing, restore
+
+All three use a **read** session and `--no-lock` (nothing is written on
+the box, and they work while a backup runs). They do not pass
+`--no-cache`: the device's restic cache belongs to this one repository.
+
+- **Snapshots** (`GET /v1/device/snapshots`): `restic snapshots --json
+  --no-lock`, answered as §19.12's list (`id`, `time`, `paths`, the
+  label), newest first by claimed time, with `warnings` as §19.12.
+- **Browse** (`GET /v1/device/snapshots/{id}/ls?path=/abs/dir`): `restic
+  ls --json --no-lock <id> <dir>`, the directory's direct entries only
+  (`name`, `type`, `size`, `mtime`), at most 5000 entries
+  (`truncated: true` beyond). The builder checks with 0.18.0 that a
+  directory argument lists one level without `--recursive`; otherwise
+  bwf filters by depth.
+- **Restore** (`POST /v1/device/restore {"snapshot": "latest"|<id>,
+  "target": "/abs/dir", "include": ["/path"]}`): §19.12's rules (target
+  absolute, missing or an empty directory, not inside the data directory;
+  include paths absolute, matched literally), `RestoreJob` and its
+  routes (`GET /v1/restores/{id}`, cancel) as on a box; one restore at a
+  time. On Windows, paths are Windows absolute paths
+  (`filepath.IsAbs`).
+
+### 24.10 Retention on the box for device sets
+
+**The problem.** restic's `forget --keep-*` chooses what to keep by each
+snapshot's own time, which the writer chooses: restic's documentation
+for `forget` warns about this for append-only repositories. A device (or
+a thief with a laptop) could write snapshots dated in the future, or
+back-dated into earlier days, weeks, months and years, so that the
+buckets of `--keep-daily` and the others are filled by fakes and every
+genuine snapshot is forgotten. The box's own prune would then delete the
+data: "a device cannot delete" would not hold. For a home-only set the
+loss would be immediate (holds exist only on friends' mirrors).
+
+**The rule.** The box plans retention for a device set itself, over
+times it can trust, and tells restic exactly which snapshots to forget:
+
+1. **When:** after a session that ended with a new snapshot (as
+   defined under Mirroring, §24.8.2), if the
+   set's last retention (`latest(last_prune_at, created_at)`) is on an
+   earlier local day: §19.9.1's rule, triggered by a session end
+   instead of a box backup. Under the set's **exclusive** operation, so
+   with no session active (§24.7.4); new sessions get `409 busy` until
+   it is done.
+2. `restic unlock --remove-all` (§24.7.3).
+3. List: `restic snapshots --json --no-lock` (id, claimed time `C`) and,
+   for each id, the **arrival time** `A` = the modification time of
+   `snapshots/<id>` on the box's disk (rest-server writes the file when
+   the upload arrives; the device cannot set it).
+4. **Consistent** snapshots: `A − Timing.DeviceSnapshotLag ≤ C ≤ A +
+   Timing.DeviceClockSkew` (24 h and 10 min). restic's snapshot time is
+   when the backup started, so a backup that ran for less than a day
+   arrives within the lag. A snapshot outside the window is
+   **excluded**: kept, never forgotten by retention, and not counted in
+   any bucket, so it cannot push a genuine one out. The set shows the
+   warning `device_snapshot_time` with the count, and an event is
+   recorded when the count grows ("N snapshots of NAME carry a time that
+   does not match when they reached the box; they are kept. Check the
+   laptop's clock. If the laptop was stolen, revoke it.").
+5. **Plan** with `retention.Plan` over the consistent snapshots (below),
+   in the box's local time zone, with the set's `retention`.
+6. `restic forget <id>...` with the ids to forget (at most 100 per
+   call), then `restic prune` (default options), both with the derived
+   password on stdin. A snapshot list that changed between step 3 and
+   step 6 cannot happen: no session is active and the box holds the
+   exclusive operation.
+7. Rescan the ledger (§24.7.5); `last_prune_at`; mirror rounds (their
+   deletes propagate to friends under the friends' holds, §21.8,
+   unchanged). The checks of §19.9.1 follow when due.
+
+```go
+package retention
+
+type Snapshot struct {
+    ID   string
+    Time time.Time
+}
+
+// Policy mirrors state.Retention (§19.3.2: KeepDaily, KeepWeekly,
+// KeepMonthly, KeepYearly, each 0..1000, at least one > 0; there is no
+// keep-last, hourly or within). The daemon copies the four fields;
+// internal/retention does not import internal/state.
+type Policy struct{ Daily, Weekly, Monthly, Yearly int }
+
+// Plan returns which snapshots to keep and which to forget. It follows
+// restic 0.18's forget for --keep-daily/weekly/monthly/yearly with
+// --group-by '' on the same times: newest first (ties by id); for each
+// rule with N > 0, keep the newest snapshot of each of the newest N
+// distinct buckets (day, ISO week, month, year, in loc); when a rule
+// finds fewer than N buckets, also keep the oldest snapshot. Every
+// snapshot is in exactly one of keep and forget. An empty input gives
+// two empty lists; Plan never forgets every snapshot.
+func Plan(snaps []Snapshot, p Policy, loc *time.Location) (keep, forget []string)
+```
+
+`retention.Plan` is tested against restic itself: a test makes a
+repository with snapshots at chosen times (`restic backup --time`),
+runs `restic forget --dry-run --json --group-by '' --keep-...` and
+compares the two keep lists on several tables (gaps, ties, year and ISO
+week boundaries, fewer buckets than N). **restic 0.18.0's output wins
+over the description in the comment above**, including the clause about
+keeping the oldest snapshot when a rule finds fewer buckets than N: if
+they differ, the builder makes `Plan` match restic and corrects this
+comment.
+
+**Box sets keep `forget --prune --keep-*`** (§19.9): their snapshots
+are written by the box's own restic.
+
+**What is left (residual, §24.16.4):** a device that keeps backing up
+while not revoked moves its own older snapshots out of the daily, weekly
+and monthly buckets **only as fast as real time passes**, like any new
+backups do: one day of retention per day. Snapshots older than its
+activity stay in their buckets. What retention deletes stays on every
+friend's mirror for the friend's hold (at least 7 days, default 30,
+§21.2), and a large deletion raises the burst alert there (§23.3).
+
+**Two limits of arrival times:**
+
+- **Recovery launders forged times.** Arrival times exist only on the
+  box that received the uploads. After a fetch or merge (§24.8.6) a
+  snapshot's arrival is set to its claimed time, so a back-dated forgery
+  that a stolen laptop wrote before its revoke, and that was mirrored to
+  a friend, is consistent on a recovered box and takes part in its
+  retention. The old box flagged it (`device_snapshot_time`, an event)
+  while it existed; deletions by the new box's prune still reach
+  friends only under their holds. Closing this (for example treating
+  every fetched snapshot as excluded) would stop retention on recovered
+  device sets until new backups replace the history, keeping all of it on
+  disk; not done (§24.22 item 2).
+- **Copied data directories lose arrival times.** A box data directory
+  copied or restored without preserving modification times (`cp -r`
+  rather than `cp -a` or `rsync -a`) makes every existing device
+  snapshot arrive "now", so all of them are excluded: nothing is
+  forgotten by mistake (it fails safe), but old snapshots are kept until
+  deleted by hand, `device_snapshot_time` shows the count, and
+  `device_backup_old` counts from the next backup. The docs say to keep
+  times when moving a box.
+
+**`device_backup_old`** uses the arrival time of the newest
+**consistent** snapshot (`last_snapshot_arrived_at`), never a claimed
+time (§24.15).
+
+### 24.11 Local API
+
+#### 24.11.1 Both roles
+
+- `Status` (§11.3) gains `role` (`"box"` | `"device"`; absent from an
+  older daemon means box). Box: `devices` (never null) and
+  `pending_enrolments` (never null). Device: `device` (a `DeviceSelf`,
+  §24.11.3). In device role `partners`, `pending_invites` and `sets` are
+  `[]` and `recovery` is the zero value; `box` (`BoxStatus`) describes
+  this machine in both roles.
+- New error code `409 wrong_role` (§24.2.3).
+- Event kinds gain `devices` (box) and `device` (device).
+- `Settings` (§11.3, §23.9) gains, box role: `local_endpoint` (string,
+  `""` or an IP literal `host:port`), `device_store_cap_bytes`
+  (uint64), `alerts.device_backup_old_days` (0 = off, 1..365); both
+  roles: none new. `web.listen`'s default depends on the role (§24.13).
+
+#### 24.11.2 Box role
+
+| Method and path | Request | Response |
+|---|---|---|
+| `GET /v1/devices` | none | `DeviceList{devices, pending_enrolments}` |
+| `POST /v1/devices` | `DeviceAddRequest` | `Enrolment` **with `code`** (the only answer that has it); errors §24.3.5 |
+| `GET /v1/devices/enrolments/{id}` | none | `Enrolment` (no code); `404` after the outcome is forgotten (24 h) |
+| `POST /v1/devices/enrolments/{id}/confirm` | `{"public_key", "words_match": true}` | `Device`; `400`, `409` (§24.3.5) |
+| `DELETE /v1/devices/enrolments/{id}` | none | `Enrolment` (`cancelled` or `declined`) |
+| `GET /v1/devices/{ref}` | none | `Device` |
+| `PUT /v1/devices/{ref}` | `DeviceUpdate` (absent = unchanged) | `Device`; unknown keys `400` |
+| `POST /v1/devices/{ref}/revoke` | `{"confirm_name": "NAME"}` (the device's name, case-insensitive after trimming; `400` if it differs) | `RevokeResult{device, set}` |
+
+`{ref}` for a device: its local id, a unique id prefix of at least 4 hex
+characters, or its name (case-insensitive); ambiguous `409` as §11.3.
+`{id}` of an enrolment: 32 hex.
+
+```go
+package localapi
+
+const (
+    EnrolWaiting       = "waiting"        // slot a posted, no reply yet
+    EnrolConfirmNeeded = "confirm_needed" // a device answered: compare the words
+    EnrolDone          = "done"
+    EnrolExpired       = "expired"
+    EnrolCancelled     = "cancelled"
+    EnrolDeclined      = "declined"
+    EnrolFailed        = "failed"
+)
+type DeviceAddRequest struct {
+    Name         string    `json:"name"`
+    Set          string    `json:"set,omitempty"`          // reattach: a device set ref
+    AllFriends   *bool     `json:"all_friends,omitempty"`  // default true (§24.3.5 step 4)
+    Destinations *[]string `json:"destinations,omitempty"` // partner refs
+    HomeOnly     bool      `json:"home_only,omitempty"`
+}
+type Enrolment struct {
+    ID           string    `json:"id"`
+    Name         string    `json:"name"`
+    SetID        string    `json:"set_id,omitempty"`        // reattach only
+    State        string    `json:"state"`
+    Code         string    `json:"code,omitempty"`          // POST /v1/devices only; display form (§24.3.2)
+    ExpiresAt    time.Time `json:"expires_at"`
+    CreatedAt    time.Time `json:"created_at"`
+    // A candidate (confirm_needed):
+    PublicKey    string    `json:"public_key,omitempty"`
+    Words        string    `json:"words,omitempty"`
+    OS           string    `json:"os,omitempty"`
+    Arch         string    `json:"arch,omitempty"`
+    Software     string    `json:"software,omitempty"`
+    ReceivedAt   time.Time `json:"received_at,omitzero"`
+    Error        string    `json:"error,omitempty"`         // failed
+    DeviceID     string    `json:"device_id,omitempty"`     // done
+}
+type Device struct {
+    ID                    string        `json:"id"`
+    Name                  string        `json:"name"`
+    PublicKey             string        `json:"public_key"`
+    TunnelAddress         string        `json:"tunnel_address"`
+    SetID                 string        `json:"set_id"`
+    OS                    string        `json:"os"`
+    Arch                  string        `json:"arch"`
+    Software              string        `json:"software"`
+    EnrolledAt            time.Time     `json:"enrolled_at"`
+    Connection            string        `json:"connection"` // "connected" | "offline" | "never_connected"
+    Endpoint              string        `json:"endpoint,omitempty"`
+    LastSeenAt            time.Time     `json:"last_seen_at,omitzero"`
+    LastBackupAt          time.Time     `json:"last_backup_at,omitzero"`          // run.last_success_at of its set
+    LastSnapshotArrivedAt time.Time     `json:"last_snapshot_arrived_at,omitzero"`
+    LastError             string        `json:"last_error,omitempty"`
+    Running               bool          `json:"running"`                          // a backup session is active
+    SizeBytes             uint64        `json:"size_bytes"`
+    QuotaBytes            uint64        `json:"quota_bytes"`
+    BackupOldDays         int           `json:"backup_old_days"`                  // as stored: 0 box setting, -1 off
+    BackupOldDaysInForce  int           `json:"backup_old_days_in_force"`         // 0 = off
+    Runs                  []DeviceRun   `json:"runs"`                             // ≤ 10, newest first; never null
+    Warnings              []Warning     `json:"warnings"`                         // §24.15; never null
+}
+type DeviceRun struct {
+    StartedAt    time.Time `json:"started_at"`
+    EndedAt      time.Time `json:"ended_at,omitzero"`
+    Kind         string    `json:"kind"`   // "backup" | "read"
+    Result       string    `json:"result"` // "ok" | "warning" | "failed" | "cancelled" (an expired session is "failed", §24.7.4)
+    Snapshot     string    `json:"snapshot,omitempty"`
+    FilesNew     int64     `json:"files_new"`
+    FilesChanged int64     `json:"files_changed"`
+    BytesAdded   int64     `json:"bytes_added"`
+    Error        string    `json:"error,omitempty"`
+    Warning      string    `json:"warning,omitempty"`
+}
+type DeviceUpdate struct {
+    Name          *string `json:"name,omitempty"`
+    BackupOldDays *int    `json:"backup_old_days,omitempty"` // -1, 0, 1..365
+    QuotaBytes    *uint64 `json:"quota_bytes,omitempty"`
+}
+type DeviceList struct {
+    Devices           []Device    `json:"devices"`
+    PendingEnrolments []Enrolment `json:"pending_enrolments"`
+}
+type RevokeResult struct {
+    Device Device `json:"device"` // as it was
+    Set    Set    `json:"set"`    // the kept set
+}
+```
+
+`Set` (§19.4.1) gains `source` (`"box"` | `"device"`), `device_id`,
+`device` (the device's name, or ""), `device_revoked_at`, and for a
+device set `time_mismatch` (the count of §24.10 step 4) and
+`last_snapshot_arrived_at`. `GET /v1/sets/{ref}/snapshots` of a device
+set adds `arrived_at` and `consistent` to each entry. `Client` gains
+`Devices`, `AddDevice`, `Enrolment`, `ConfirmEnrolment`,
+`CancelEnrolment`, `Device`, `UpdateDevice`, `RevokeDevice`.
+
+#### 24.11.3 Device role
+
+| Method and path | Request | Response |
+|---|---|---|
+| `POST /v1/enrol` | `{"code"}` | `DeviceEnrolment` (§24.3.6); `409`; `422` (code invalid, unknown, used or expired: the rendezvous's `404` and `410` become `422` with §24.3.6's texts); `502` |
+| `GET /v1/enrol` | none | `DeviceEnrolment`; `404` when there is no link |
+| `POST /v1/enrol/confirm` | `{"box_public_key", "words_match": true}` | `DeviceEnrolment` |
+| `POST /v1/enrol/cancel` | `{}` | `204`; `409` once `active` |
+| `POST /v1/enrol/forget` | `{}` | `204`; `409` unless `active` or `revoked` |
+| `GET /v1/device` | none | `DeviceSelf` |
+| `PUT /v1/device` | `DeviceSettingsRequest` (absent = unchanged; unknown keys `400`) | `DeviceSelf` |
+| `POST /v1/device/run` | `{}` | `200 DeviceRunInfo` started, `202` waiting for the box, `409` running |
+| `GET /v1/device/history` | none | `{"runs": [...]}` (≤ 50, newest first) |
+| `GET /v1/device/snapshots` | none | §19.12's `{"from": "box", "snapshots", "warnings"}`; `409` when the box is not connected |
+| `GET /v1/device/snapshots/{id}/ls?path=` | none | `{"path", "entries": [...], "truncated"}`; `409` as above |
+| `POST /v1/device/restore` | `{"snapshot", "target", "include"}` | `RestoreJob` (§19.12) |
+| `GET /v1/restores/{id}`, `POST /v1/restores/{id}/cancel` | as §19.12 | as §19.12 |
+
+The words and the box key are in `DeviceEnrolment` only while
+`confirm_needed`; the set password is in no local API answer.
+
+```go
+package localapi
+
+const (
+    LinkConfirmNeeded = "confirm_needed"
+    LinkWaitingBox    = "waiting_box"
+    LinkActive        = "active"
+    LinkRevoked       = "revoked"
+)
+type DeviceEnrolment struct {
+    State        string    `json:"state"` // the link states, or "none"
+    BoxName      string    `json:"box_name,omitempty"`
+    BoxPublicKey string    `json:"box_public_key,omitempty"`
+    DeviceName   string    `json:"device_name,omitempty"`
+    Words        string    `json:"words,omitempty"`      // confirm_needed only
+    ExpiresAt    time.Time `json:"expires_at,omitzero"`
+    Rendezvous   string    `json:"rendezvous,omitempty"`
+}
+type DeviceSelf struct {
+    Link        DeviceEnrolment `json:"link"`
+    SetID       string          `json:"set_id,omitempty"`
+    Box         DeviceBox       `json:"box"`
+    Sources     []string        `json:"sources"`  // never null
+    Excludes    []string        `json:"excludes"` // never null
+    Schedule    SetSchedule     `json:"schedule"`
+    Paused      bool            `json:"paused"`
+    Run         DeviceRunInfo   `json:"run"`
+    BoxView     *DeviceBoxView  `json:"box_view,omitempty"` // the last GET /v1/device/status, with its time
+    Restic      ResticStatus    `json:"restic"`
+    Warnings    []Warning       `json:"warnings"` // §24.15; never null
+}
+type DeviceBox struct {
+    Name          string    `json:"name"`
+    PublicKey     string    `json:"public_key"`
+    TunnelAddress string    `json:"tunnel_address"`
+    Connection    string    `json:"connection"` // "connected" | "connecting" | "disconnected"
+    Endpoint      string    `json:"endpoint,omitempty"`
+    LastSeenAt    time.Time `json:"last_seen_at,omitzero"`
+    LastError     string    `json:"last_error,omitempty"` // §13.4's explanation, naming the box
+    Software      string    `json:"software,omitempty"`
+}
+type DeviceRunInfo struct {
+    State          string    `json:"state"` // "idle" | "waiting" | "running" | "paused" | "unavailable"
+    Operation      string    `json:"operation,omitempty"`
+    NextRunAt      time.Time `json:"next_run_at,omitzero"`
+    LastRunAt      time.Time `json:"last_run_at,omitzero"`
+    LastSuccessAt  time.Time `json:"last_success_at,omitzero"`
+    LastError      string    `json:"last_error,omitempty"`
+    Warning        string    `json:"warning,omitempty"`
+    MissingSources []string  `json:"missing_sources,omitempty"`
+}
+type DeviceBoxView struct {
+    FetchedAt time.Time `json:"fetched_at"`
+    // the fields of control.DeviceStatus, copied
+}
+type DeviceSettingsRequest struct {
+    Sources  *[]string           `json:"sources,omitempty"`
+    Excludes *[]string           `json:"excludes,omitempty"`
+    Schedule *SetScheduleRequest `json:"schedule,omitempty"`
+    Paused   *bool               `json:"paused,omitempty"`
+}
+```
+
+The device fetches `GET /v1/device/status` from the box after each run
+and at most every 15 minutes while connected, and keeps the answer in
+memory (`box_view`; lost on restart). `Client` gains `Enrol`,
+`EnrolStatus`, `EnrolConfirm`, `EnrolCancel`, `EnrolForget`,
+`DeviceSelf`, `UpdateDeviceSettings`, `DeviceRunNow`, `DeviceHistory`,
+`DeviceSnapshots`, `DeviceLs`, `DeviceRestore`. This is also the API the
+`bwf-tray` manager of slice 2 will use: `GET /v1/status`, `POST
+/v1/device/run`, `GET /v1/web` (the URL to open).
+
+### 24.12 CLI (`cmd/bwf`)
+
+**Box role:**
+
+| Command | Behaviour |
+|---|---|
+| `bwf device add NAME [--to FRIEND]... [--all-friends] [--home-only] [--set REF] [--no-wait] [--json]` | prints the code, its expiry and "On the laptop, run: bwf enrol CODE" with the code itself in place of CODE. Without `--no-wait` it then polls the enrolment every 2 s; when a device answers it prints the device's OS, arch and software and the words and asks "Does the device show exactly these six words? [y/N]" (stdin); `y` confirms, anything else declines. With `--no-wait` it returns after the code |
+| `bwf device confirm REF` | for a `confirm_needed` enrolment (by id or name): prints and asks as above |
+| `bwf device cancel REF` | cancels or declines a pending enrolment |
+| `bwf device list [--json]` (`bwf devices`, `device ls`) | columns `NAME`, `CONNECTION`, `LAST BACKUP`, `LAST SEEN`, `SIZE`, `SET`; then pending enrolments with their state and expiry |
+| `bwf device show REF [--json]` | every field, the last runs, the set's destinations and mirror state |
+| `bwf device rename REF NEW_NAME` | `PUT name` |
+| `bwf device edit REF [--backup-old-days N\|off\|default] [--quota SIZE\|none]` | `PUT` |
+| `bwf device revoke REF [--confirm-name NAME]` | prints what happens (the peer is removed now; the backups stay as the set NAME) and asks for the name typed on stdin; `--confirm-name` for scripts (there is no `--yes`) |
+
+`bwf status` adds "Devices: N (M backed up within their alert period)"
+and a line per device not seen or not backed up within its period.
+`bwf settings` gains `--local-endpoint ADDR|none`, `--device-cap
+SIZE|none` and `--alert-device-backup-old D|off`. `bwf set show` of a
+device set says "Backed up by the device NAME" (or "its device was
+removed on DATE") instead of sources, and its snapshots list shows the
+arrival time and marks excluded snapshots (§24.10).
+
+**Device role:**
+
+| Command | Behaviour |
+|---|---|
+| `bwf enrol CODE` | §24.3.6; prints the box name, the device name and the words, asks "Does your box show exactly these six words? [y/N]" (stdin, no `--yes`); `y` confirms and waits (until connected or `EnrolWait`) printing "Now confirm on the box: Devices, NAME, Confirm (or bwf device confirm NAME on the box)", then the result; anything else cancels |
+| `bwf enrol status [--json]` | `GET /v1/enrol` |
+| `bwf enrol --cancel` / `bwf enrol --forget` | §24.3.6; `--forget` asks `[y/N]` |
+| `bwf backup [show] [--json]` | the device's settings, run state, next run, last success, the box's view (size, copies on friends) and warnings |
+| `bwf backup now [--wait]` | `POST /v1/device/run`; `--wait` follows the run and exits 1 on failure |
+| `bwf backup edit [--source P]... [--exclude PAT]... [--no-excludes] [--every D] [--at HH:MM] [--jitter D] [--pause] [--resume]` | `PUT /v1/device`; repeated flags replace their lists; relative paths are made absolute (as `bwf set create`) |
+| `bwf backup history [--json]` | the last 50 runs |
+| `bwf snapshots [--json]` | the device's snapshots (a SET argument is refused: "a device has one backup set") |
+| `bwf ls SNAPSHOT [PATH] [--json]` | one directory level |
+| `bwf restore [--snapshot ID] --target DIR [--include PATH]... [--wait]` and `bwf restore --cancel JOB` | the device restore (no SET argument) |
+
+`bwf status` and `bwf diagnose` show the device's view in device role:
+the box and its connection (with §13.4's explanation), the run state,
+warnings, and the network classification. Every box-only command gets
+the daemon's `wrong_role` message, and every device-only command on a
+box likewise. The CLI decides nothing by role itself, except that
+`bwf snapshots` and `bwf restore` without a SET argument call the device
+routes.
+
+### 24.13 Web UI
+
+#### 24.13.1 Listening and security
+
+- `settings.web.listen` default by role: box `:8420` (as §20.3),
+  device **`127.0.0.1:8420`**. A new device state stores
+  `127.0.0.1:8420`; a box converted to a device (§24.2.1) gets it too.
+  `--web` and `BWF_WEB` work as §20.3. Plan §15.9 ("binds only where
+  configured") holds.
+- **HTTPS with the self-signed certificate on both roles**, as §20.2
+  (which decided: HTTPS everywhere, loopback included). The cost on a
+  laptop is one browser warning at the first visit. §24.22 item 6 asks
+  the owner whether a device bound to loopback only should serve plain
+  HTTP instead.
+- The admin password, setup token, sessions, CSRF, Host allow-list and
+  rate limits of §20.4 to §20.7 apply unchanged in device role: on a
+  computer with several accounts, another account must not reach the
+  restore page (which writes the owner's files where it is told).
+- The box's routes are not registered in device role, and the device's
+  routes not in box role (`404`). In particular the box wizard's W2
+  (which creates a household key) cannot be reached on a device.
+
+#### 24.13.2 Device role: first run and routes
+
+First run: S0 `/setup` (setup token and admin password, §20.7), then the
+device wizard, derived from the device's state:
+
+| Step | Page | Done when |
+|---|---|---|
+| D1 enrol | `/welcome/enrol` | the link is `active` |
+| D2 folders | `/welcome/folders` | `sources` is not empty |
+
+| Method | Path | Auth | Calls | Result |
+|---|---|---|---|---|
+| GET | `/welcome` | admin | `Status` | → the step not done, or `/` |
+| GET | `/welcome/enrol` | admin | `EnrolStatus` | `device_enrol.html`: the code form; with a link `confirm_needed`, the box name, the device name, the words, "They match" and "They do not match"; `waiting_box`: "Now confirm on the box" with meta refresh |
+| POST | `/welcome/enrol` | admin | `Enrol(code)` | `device_enrol.html` (200) with the words; the code is never re-filled |
+| POST | `/welcome/enrol/confirm` | admin | `EnrolConfirm(box key)` | → `/welcome/enrol` |
+| POST | `/welcome/enrol/cancel` | admin | `EnrolCancel` | → `/welcome/enrol` |
+| GET | `/welcome/folders` | admin | `DeviceSelf` | `device_folders.html` (folders one per line, "Skip caches and the trash" checked by default, the schedule's defaults stated) |
+| POST | `/welcome/folders` | admin | `UpdateDeviceSettings`, then `DeviceRunNow` (error ignored) | → `/` |
+| GET | `/{$}` | admin | `Status` | `device_home.html`: the box and its connection, last backup, next run, "Back up now", warnings, the box's view (size, "copied to Bob as of …") |
+| POST | `/backup/now` | admin | `DeviceRunNow` | → `/` (202 and 409 shown as flash) |
+| GET | `/backup` | admin | `DeviceSelf` | `device_backup.html`: folders, excludes, schedule, pause |
+| POST | `/backup` | admin | `UpdateDeviceSettings` | → `/backup` |
+| GET | `/history` | admin | `DeviceHistory` | `device_history.html` |
+| GET | `/snapshots` | admin | `DeviceSnapshots` | `device_snapshots.html` |
+| GET | `/snapshots/{id}?path=` | admin | `DeviceLs` | `device_browse.html` (one directory, links down and up, checkboxes for restore) |
+| GET | `/restore?snapshot=…&include=…` | admin | `DeviceSelf` | `device_restore.html` (query only pre-fills) |
+| POST | `/restore` | admin | `DeviceRestore` | → `/restores/{id}` |
+| GET | `/restores/{id}`, POST `/restores/{id}/cancel` | admin | as §20.8 | as §20.8 |
+| GET | `/settings` | admin | `Settings`, `Status`, web `Info` | `device_settings.html`: the box (name, key, words are not shown again), "Forget this box", UDP port, web, password |
+| POST | `/settings/forget` | admin+pw | `EnrolForget` | → `/welcome` |
+| POST | `/settings/network`, `/settings/web`, `/settings/password` | as §20.8 | as §20.8 (device fields only) | → `/settings` |
+| GET | `/diagnostics` | admin | `Diagnose`, `Events` | `diagnostics.html` |
+| POST | `/setup`, `/login`, `/logout`, GET `/static/*` | as §20.8 | | |
+
+`{id}` of a snapshot: `[0-9a-f]{8,64}`; `path` and `include` are
+absolute paths (validated; never a secret). No secret is ever in a URL.
+
+#### 24.13.3 Box role: routes added
+
+| Method | Path | Auth | Calls | Result |
+|---|---|---|---|---|
+| GET | `/devices` | admin | `Devices` | `devices.html`: each device's connection, last backup, last seen, size, warnings; pending enrolments |
+| GET | `/devices/new` | admin | `Status` | `device_new.html`: name, "Copy this device's backups to every friend" (checked by default) or chosen friends or "this box only", and "continue an earlier device's backups" (a select of device sets without a device) |
+| POST | `/devices/new` | admin | `AddDevice` | ⚑ `device_code.html` (200, `no-store`): the code in large type, its expiry, the command for the laptop, and a link to `/devices/enrolments/{id}` |
+| GET | `/devices/enrolments/{id}` | admin | `Enrolment` | `device_enrolment.html`: waiting (meta refresh every 3 s; the code is **not** shown again); `confirm_needed`: OS, arch, software, the words, the confirm form (password field and the box "The six words on the device match these") and "Decline" |
+| POST | `/devices/enrolments/{id}/confirm` | admin+pw | `ConfirmEnrolment` | → `/devices/{device id}`; without the ticked box `400`, no call |
+| POST | `/devices/enrolments/{id}/cancel` | admin | `CancelEnrolment` | → `/devices` |
+| GET | `/devices/{id}` | admin | `Device`, `Set` | `device.html`: status, runs, the set link, rename, alert days, quota, revoke |
+| POST | `/devices/{id}/edit` | admin | `UpdateDevice` | → `/devices/{id}` |
+| GET | `/devices/{id}/revoke` | admin | `Device` | `device_revoke.html`: what happens, the name to type, the password |
+| POST | `/devices/{id}/revoke` | admin+pw | `RevokeDevice(confirm_name)` | → `/sets/{set id}` (flash) |
+
+The nav gains "Devices". Home lists devices with a warning. The Devices
+page and the code page show the recovery warning (§19.2.4) while it is
+set (the first device can create the household key, §24.3.5 step 5). The set
+pages of a device set show "Backed up by NAME", no folder or schedule
+fields and no "Back up now", and the snapshot list shows arrival times
+and excluded snapshots. The Settings page gains the local endpoint, the
+device cap and the device alert days. The ⚑ rule of §20.8 (one-time
+secrets rendered directly, never re-filled) applies to the code.
+
+**As built (integration, round 1).** `web.Config.Role` chooses one
+route table per role. Two routes are added: `POST /settings/devices`
+(box; the local endpoint, the device cap and the device alert days of
+the Settings page) and `GET /devices/{a}/{b}`, the single ServeMux
+pattern behind `GET /devices/enrolments/{id}` and `GET
+/devices/{id}/revoke` (the two overlap as patterns). The device's
+enrolment page reads `GET /v1/enrol`'s `404` as the state `none`. A
+device serves no Let's Encrypt. With an empty stored listen address a
+device falls back to `127.0.0.1:8420`, a box to `:8420`.
+
+### 24.14 State schema v8
+
+**Decision: this work takes v8.** v8 grows additively only within this
+work and its review, and is frozen when it is done.
+
+#### 24.14.1 New fields
+
+```jsonc
+"role": "box",                                   // "box" | "device" (§24.2.1)
+"settings": { "...": "as v7",
+  "local_endpoint": "",                          // box: "" or IP literal host:port (§24.5.3)
+  "device_store_cap_bytes": 0,                   // box: 0 = none (§24.7.5)
+  "alerts": { "...": "as v7", "device_backup_old_days": 7 }   // box: 0 = off, 1..365
+},
+"sets": [{ "...": "as v7",
+  "source": "box",                               // "box" | "device"
+  "device_id": "",                               // device sets: the enrolled device, or ""
+  "device_revoked_at": null                      // omitted while zero
+}],
+"devices": [{                                    // box role, at most 32 (§24.2.4)
+  "id": "<32 hex>",
+  "name": "Laptop A",
+  "public_key": "<base64>",
+  "device_secret": "<base64 of 32 bytes>",       // secret (§0.3), as pair_secret
+  "rendezvous": "rv.backupwithfriends.com",      // host[:port] or http://host:port (§3.3)
+  "proto_version": 1,                            // the enrolment protocol agreed
+  "set_id": "<32 hex>",
+  "software": "bwf/0.1.0", "os": "linux", "arch": "amd64",
+  "created_at": "...", "enrolled_at": "...",
+  "first_connected_at": null, "last_seen_at": null,
+  "confirmed_endpoint": "",                      // last authenticated address, "" if none
+  "our_blob_counter": 0, "partner_blob_counter": 0,
+  "backup_old_days": 0,                          // -1 off, 0 box setting, 1..365
+  "quota_bytes": 0,                              // 0 = none
+  "runs": []                                     // ≤ 10, newest first (§24.8.3)
+}],
+"pending_enrolments": [{                         // box role, at most 4
+  "id": "<32 hex>", "name": "Laptop A",
+  "set_id": "",                                  // reattach target, or ""
+  "all_friends": true, "destinations": [],       // pairing ids, for a new set
+  "enrol_root": "<base64>",                      // secret: the Argon2id output, not the code
+  "share_a": "<base64>",                         // secret: X25519 private share
+  "message_a": "<base64 of the sealed slot a>",
+  "rendezvous": "...", "created_at": "...", "expires_at": "...",
+  "candidate": null                              // or {public_key, device_secret (secret), proto_version,
+                                                 //     software, os, arch, received_at}
+}],
+"device_link": null,                             // device role (below)
+"device": null                                   // device role (below)
+```
+
+Device role (`role: "device"`): `pairings`, `pending_invites`, `sets`,
+`devices`, `pending_enrolments`, `set_purges`, `alert_outbox` are `[]`
+and `recovery.household_key` is empty. `retired_blobs` stays `[]` on a
+device. `web_admin` is used as on a box.
+
+```jsonc
+"device_link": {                                 // null when not enrolled
+  "state": "active",                             // confirm_needed | waiting_box | active | revoked
+  "box_public_key": "<base64>", "box_name": "Box A",
+  "device_name": "Laptop A",                     // as the box last said (slot a, then device/config)
+  "device_secret": "<base64>",                   // secret
+  "rendezvous": "rv.backupwithfriends.com",
+  "proto_version": 1,
+  "set_id": "",                                  // from device/config; "" until active
+  "created_at": "...", "expires_at": "...",      // expires_at: confirm_needed only
+  "confirmed_at": null, "first_connected_at": null, "last_seen_at": null, "revoked_at": null,
+  "our_blob_counter": 0, "partner_blob_counter": 0,
+  "box_candidates": [{"addr": "192.168.1.10:41820", "source": "local"}],   // ≤ 8 (§24.5.4)
+  "confirmed_endpoint": "",
+  "setup": null                                  // {"message_b": "<base64>"} until slot b is posted
+},
+"device": {                                      // null until the first settings are saved
+  "sources": [], "excludes": [],
+  "schedule": {"interval_s": 86400, "at": "11:23", "jitter_s": 3600},
+  "paused": false,
+  "run": {"last_run_at": null, "last_success_at": null, "last_error": "", "warning": "",
+          "missing_sources": []},
+  "history": []                                  // ≤ 50, newest first (§24.9.5)
+}
+```
+
+Go (`internal/state`): `State.Role string`, `State.Devices []Device`,
+`State.PendingEnrolments []PendingEnrolment`, `State.DeviceLink
+*DeviceLink`, `State.Device *DeviceConfig`; `Settings.LocalEndpoint
+string`, `Settings.DeviceStoreCapBytes uint64`;
+`AlertSettings.DeviceBackupOldDays int`; `BackupSet.Source`, `DeviceID`,
+`DeviceRevokedAt` (§24.8.1). Secrets use `state.PairSecret` (device
+secrets), `state.SecretShare` (`share_a`) and a new `state.EnrolRoot`
+(`[32]byte`, §0.3 pattern; mirror of `pairing.EnrolRoot`). `Clone`
+copies the new slices and pointers. `RemovePairing` also strips the
+pairing from `pending_enrolments[].destinations`. A new
+`State.RemoveDevice(id)` clears the set's `device_id` and sets
+`device_revoked_at` in the same change (every path that removes a device
+uses it, as §19.3.2 requires for `RemovePairing`).
+
+Constants: `SchemaVersion = 8`, `RoleBox = "box"`, `RoleDevice =
+"device"`, `MaxDevices = 32`, `MaxPendingEnrolments = 4`,
+`MaxDeviceRuns = 10`, `MaxDeviceHistory = 50`, `MaxBoxCandidates = 8`,
+`DefaultDeviceBackupOldDays = 7`, `SetSourceBox = "box"`,
+`SetSourceDevice = "device"`.
+
+#### 24.14.2 `Validate` adds
+
+- `role` is `box` or `device`; the device-role emptiness rules above;
+  `device_link` and `device` are null in box role; `devices` and
+  `pending_enrolments` are empty in device role.
+- Devices: at most 32 plus pending at most 32 in all; ids valid and
+  unique; names valid (§19.3.2 label rule), unique case-insensitively
+  among devices and pending enrolments; public keys valid, unique, and
+  different from this box's key and every partner's key; device secrets
+  32 bytes and not zero; each `set_id` names a set with `source: device`
+  and `device_id` equal to the device's id; `backup_old_days` in -1..365;
+  `runs` at most 10 with known `kind` and `result`; counters as §9.2.
+- Pending enrolments: at most 4; ids unique; names as above; `set_id`
+  empty or a device set without a device; destinations existing pairing
+  ids, empty with `all_friends`; `enrol_root` and `share_a` 32 bytes;
+  `message_a` 41..4096 bytes; `expires_at` after `created_at`; a
+  candidate's key valid and not any device's, partner's or this box's.
+- Sets: `source` `box` or `device`; the §24.8.1 rules.
+- Device link: `state` known; keys valid; `device_secret` 32 bytes;
+  `expires_at` set exactly in `confirm_needed`; `set_id` set exactly in
+  `active` (and kept in `revoked`); `box_candidates` at most 8, each a
+  valid §5.1 candidate (with `local`); `setup` only in `confirm_needed`.
+- Device: sources, excludes and schedule as §19.3.2 for a box set
+  (`sources` may be empty: not configured yet); history at most 50.
+- Settings: `local_endpoint` "" or an IP literal with a port (no name);
+  `device_backup_old_days` 0..365.
+
+#### 24.14.3 Migration v7→v8, rollback, fixture
+
+- `migrations[6] = migrateV7toV8`: `role: "box"`; `devices: []`,
+  `pending_enrolments: []`, `device_link: null`, `device: null`; every
+  set gets `source: "box"`, `device_id: ""`; settings get
+  `local_endpoint: ""`, `device_store_cap_bytes: 0`,
+  `alerts.device_backup_old_days: 7`. Nothing else changes. The store
+  keeps `state.json.v7.bak` (written atomically, never replaced, §9.4).
+  Older files migrate through every step and keep only the backup of
+  their own version.
+- **Rollback to the follow-ups' bwfd (v7):** put `state.json.v7.bak` back.
+  Lost: every device and pending enrolment (the device peers are gone;
+  the laptops then see their box as unreachable and must enrol again
+  after the update), and **the definitions of the device sets created
+  since**: their repositories stay under `<data>/sets/<id>/repo` and
+  their copies on friends, but the v7 box has no definition for them
+  (they can be adopted back after updating again only from a friend's
+  copy, §19.12). Note their set ids before rolling back, or do not roll
+  back a box with devices. A v7 bwfd refuses a v8 file ("written by a
+  newer bwf"). **A device-role data directory cannot be rolled back**:
+  bwf before v8 has no device mode.
+- **The §9.4 framework test** that pretends a newer schema now pretends
+  schema 9.
+- **Fixture from a real bwfd at HEAD before this work:** build `bwfd`,
+  `bwf` and `bwf-rendezvous` from commit `ac332e7` in a temporary `git
+  worktree` outside the repository. Run a loopback rendezvous and two
+  daemons A and B (own `--data` under `/tmp/bwf-fixture/`, fixed UDP
+  ports `--udp-port 47011` and `47012`, each with `bwf settings
+  --manual-endpoint LAN_IP:PORT` (the machine's own LAN address) while
+  pairing and cleared again before stopping, `BWF_TEST_FAST_TIMERS=1`,
+  `--web 127.0.0.1:0` on A, `BWF_RESTIC`, and the environment
+  `USER=bwf`, `HOME=/tmp/bwf-fixture/home`; display names set to "Box A"
+  and "Box B" before pairing, because the default contains the host
+  name). Pair A–B. On A: create the household key and a set going to B
+  and run a backup with restic 0.18.0 (so `sets[].run` and `run.mirrors`
+  are written); set B's hold for A to 14 days; set an alert webhook on
+  `example.invalid`, an SMTP password and the web admin password. Stop
+  everything. Copy A's `state.json` to
+  `internal/state/testdata/state-v7-followups.json`. Grep it for the
+  development machine's host name, user name and home path (none may
+  appear). Remove the worktree and stop every process started. Restic
+  repositories are not committed; if any ever are, their key files carry
+  a host and user name in plain text, so they need `restic --host
+  laptop-a` (or `box-a`) and `USER=bwf`.
+  `TestV7StateFileMigrates`: loads as v8 with `role: "box"`; the
+  `.v7.bak` equals the input byte for byte (0600); keys, pairings, sets
+  (now `source: "box"`), runs, mirrors, the household key, the web admin
+  hash, both alert secrets (compared with `Reveal`), hold records and
+  the new defaults are as stated; it is written back as v8; a second
+  open makes no new backup. The older fixture tests now expect v8.
+
+### 24.15 Alerts, warnings, events
+
+**Alert condition (box):** `device_backup_old`, per device set
+(`repository` = the set id, `partner_id` ""), through the existing
+outbox (webhook, e-mail), started and cleared once (§18.5):
+
+- **on** when the device's period `P` is not off and `now −
+  last_snapshot_arrived_at` (the newest consistent snapshot's arrival,
+  §24.10; without one, the device's `enrolled_at`) ≥ `P` days. `P` is
+  the device's `backup_old_days` when that is 1..365; when it is 0, the
+  box setting `alerts.device_backup_old_days` (off when that is 0); when
+  it is -1, off. A day is `Timing.HoldDay` (tests shorten it).
+- message: "NAME has not backed up to this box for N days (last backup
+  DATE; last seen DATE). LAST_ERROR". Without any backup: "NAME has not
+  made its first backup yet (added DATE)."
+- **cleared** by a new consistent snapshot, a revoke, the set's
+  deletion, or the period turned off ("Resolved: …").
+- A laptop whose clock is more than `DeviceClockSkew` (10 min) fast, or
+  whose backups start more than 24 h before they finish, makes only
+  excluded snapshots, so the alert fires although backups succeed;
+  `time_mismatch` on the device and `device_snapshot_time` on the box
+  explain why.
+- The existing per-set `backup_old` is not evaluated for device sets.
+  `check_failed`, `local_corrupt` and the mirror alerts apply to device
+  sets as to every set.
+
+**Warnings (box):**
+
+| `code` | on | Shown when |
+|---|---|---|
+| `device_never_connected` | device | enrolled more than 1 hour ago and never connected ("check that bwf runs on NAME") |
+| `device_snapshot_time` | device set | §24.10 step 4 found excluded snapshots (the count) |
+| `device_store_full` | device | its quota or the box cap refused an upload in the last 24 h |
+| `device_revoked` | device set | informational, after a revoke: "Its device was removed on DATE; nothing new is added" |
+
+**Warnings (device)**, in `DeviceSelf.warnings`:
+
+| `code` | Shown when |
+|---|---|
+| `not_enrolled` | no link: "This device is not connected to a box yet. Ask your box for a device code." |
+| `enrol_pending` | `confirm_needed` or `waiting_box`, with the next step |
+| `no_sources` | active and no folders chosen |
+| `box_unreachable` | active and not connected for more than 24 hours (§13.4's explanation) |
+| `backup_old` | no success for the period the box reports (`backup_old_days`), or 7 days without a report |
+| `box_paused` | the box's owner paused the device set |
+| `box_unsupported` | the box answers `404 unknown_api` on a device route (§24.17) |
+| `revoked` | the link is `revoked` (§24.5.3 text) |
+| `restic_unavailable`, `source_missing`, `backup_partial` | as on a box (§19.9.1) |
+| `time_mismatch` | the box's view reports `device_snapshot_time`: "this laptop's clock seems wrong; check its date and time" |
+
+**Events.** Box, kind `devices`: code made, device answered, confirmed,
+declined, cancelled, expired, first connection ("NAME connected for the
+first time"), a run that failed, the first success after a failure,
+retention done or postponed, excluded snapshots found, renamed, edited,
+revoked, the retired blob published. Device, kind `device`: role
+converted, enrolment steps, connected and disconnected (with the
+reason), each run started and ended, restores, revoked, forgotten.
+Events hold only what Info logs may hold (§0.5): never a code, an
+enrolment root, a device secret, a password, a token, a mailbox id or a
+`pair_id`.
+
+### 24.16 Threat analysis
+
+**Assets:** the laptop's files and their history (the device set), the
+household key (only on the box and the sheet), the device's key and
+device secret (on the laptop), the box's disk and its friends' data on
+it, and the off-site copies.
+
+#### 24.16.1 Someone who sees the code (and nothing else)
+
+Within 15 minutes they can try to enrol their own computer first. The
+box then shows a candidate whose words the real laptop does not show,
+and the real laptop's own attempt fails with "already used"; the admin
+declines (§24.3.7). Without the box admin's confirmation (admin
+password in the web UI, a typed `y` in the CLI) nothing is stored and no
+peer is added. After the reply was read, or after 15 minutes, the code
+is dead (mailbox tombstone, §6.2).
+
+#### 24.16.2 A malicious rendezvous
+
+It sees `mailbox_id`, the sealed messages, `pair_id`s, sealed blobs, and
+the addresses of the box and the laptop that contact it (it could see
+these before). It can withhold, delay or replay what it stores, which
+affects availability only (§5.3). To read or change an enrolment it
+must find the code: one Argon2id evaluation with 64 MiB per guess over
+2^50 values (§24.3.2). With the code it must still beat both blocking
+confirmations: a second preimage over 48 bits within 15 minutes towards
+the box (§2.2's commit order) and a matching phrase towards the device.
+It never sees the device secret, the set password (in-tunnel only) or a
+WireGuard key. It learns that a household has devices, how many, and
+roughly when they are online (fetch and publish patterns).
+
+#### 24.16.3 A network observer, other people on the same LAN
+
+Everything between device and box is WireGuard with a preshared key, or
+sealed blobs at the rendezvous. On the home LAN a neighbour sees UDP
+between the laptop and the box. The box's local candidates are sent
+only to its own devices and only sealed. A hotel network that reuses
+the box's private LAN address receives at most a few WireGuard
+initiations from the laptop (opaque, 148 bytes) while the laptop tries
+every candidate.
+
+#### 24.16.4 A stolen laptop, until it is revoked
+
+The thief has the device's key and device secret (in `state.json`,
+0600) if they can read the laptop's disk; full-disk encryption on the
+laptop prevents that, and the laptop docs page recommends it
+(§24.20). The set password is not on the disk (§24.9.1). Until the box's
+owner revokes the device, the thief can:
+
+- start sessions and receive the set password, and so read the device
+  set's history, **including files deleted from the laptop before the
+  theft** (honest statement for the docs page);
+- append junk to the device set, bounded by the device's quota and the
+  box's device cap (§24.7.5; both off by default, §24.22 item 3), and
+  use the box's bandwidth;
+- by backing up junk, move the device set's older snapshots out of
+  retention's buckets at the pace of real time (§24.10, residual).
+  Retention cannot be steered with forged snapshot times: those
+  snapshots are excluded and kept, and flagged (§24.10 step 4);
+- in theory, write well-formed but misleading repository files (it has
+  the password), for example an index that claims a blob is stored in a
+  junk pack, hoping that the box's next prune keeps the junk copy and
+  deletes the real one. This needs deep knowledge of restic's prune, and
+  is a known gap (§24.22 item 2): what any prune deletes stays on
+  every friend's mirror for the friend's hold, and the weekly `check`
+  and monthly read check report damage.
+
+The thief **cannot**: delete or overwrite anything in the set (append
+only, §24.7.2; config and keys closed); reach the box's other sets, its
+partners' areas, its web UI or local API (isolation, §24.7.2); reach
+any friend (the box forwards nothing between peers; friends never
+learn the device); read any other set (each set's password is derived
+from the household key, which never leaves the box); get the household
+key; open a connection into anything on the box but ports 8000 and 8001.
+
+**After the revoke** the device's key cannot complete a handshake (peer
+removed, plan §15.8), every session ends, every storage connection is
+closed, and the device learns it from the retired blob. The set password
+the thief may have seen opens only the device set, whose ciphertext the
+thief can no longer reach: on the box only through the tunnel, and on
+friends' boxes not at all. A later reattach of the same set keeps that
+password (§24.8.6); §24.22 item 7.
+
+#### 24.16.5 Malware on an enrolled laptop
+
+As §24.16.4, and in addition it can read the laptop's files directly,
+which is the larger loss. It cannot use the device link to reach
+anything beyond the device set (same limits).
+
+#### 24.16.6 Other accounts on the same laptop
+
+They cannot read `state.json` or the socket (the data directory is
+0700 in the user's home, and on Windows the per-user `%LocalAppData%`
+ACL protects it, §11.1). The web UI on `127.0.0.1:8420` needs the admin
+password (§24.13.1). A session forwarder is open only during a run and
+needs its per-session token, which is in the restic child's environment
+(readable only by the same user and administrators) and never in argv.
+
+#### 24.16.7 A compromised box, towards its devices
+
+The box can always read its household's backups (household key,
+product-model §4). It can feed a device wrong answers: a wrong password
+(the device then backs up under a password the box knows anyway), false
+status, refused sessions. It **cannot** make a laptop send any file the
+laptop's user did not choose (folders, excludes and schedule are
+device-local, §24.9.3), cannot start a run, and cannot open a
+connection to the laptop (nothing listens in the device's netstack,
+§24.2.2). A restore writes into a missing or empty folder the user
+chose; the snapshot contents come from the box, and their file names are
+handled by restic's restore (bwf relies on restic not to write outside
+the target, as it does for restores from friends).
+
+#### 24.16.8 A lost or destroyed box
+
+The laptop keeps its own files and keeps trying the box; after its
+period it warns (`backup_old`, `box_unreachable`). The device set's
+history survives as the copies on the set's destination friends (if it
+had any) and is recovered with the household sheet onto a new box
+(§19.12, §22.5, §22.8), adopted as a device set without a device
+(§24.8.6) and continued by enrolling the laptop again (`--set`). A
+home-only device set is lost with the box, like any home-only set; the
+"Add a device" page says so when "this box only" is chosen.
+
+#### 24.16.9 A friend
+
+Unchanged. A friend stores a device set as one more set id: no label,
+no hint that it is a laptop's, no device key, no way to reach a device.
+
+### 24.17 Behaviour with older friends and mixed versions
+
+- **Friends (every version):** nothing changes on the wire. Device sets
+  are mirrored as sets (§19.10): set ids only, labels never (§19.8),
+  counted against each friend's set limit (§23.5; an M7 friend accepts
+  15). A friend older than M5b stores no sets and the destination shows
+  `sets_unsupported` as today. Pairing messages, pairing blobs (no
+  `local`, no `revoked`, §24.5.3) and the partner control routes are
+  unchanged; the device routes are never called on a partner. A friend
+  running this version sees no difference either.
+- **A box older than this slice** has no `POST /v1/devices`, so no
+  device can enrol with it (`bwf device add` says the daemon does not
+  know the route; the web UI has no Devices page). A box that is rolled
+  back after enrolments loses its devices (§24.14.3); its laptops then
+  see `box_unreachable`, or `box_unsupported` if the box still answers
+  hello but not the device routes.
+- **A device and a box on different later versions:** enrolment
+  negotiates `proto_versions` (§24.3.4); the device-link control routes
+  are additive within control version 1 (unknown JSON fields are
+  ignored both ways).
+- **Older CLI against a newer daemon:** unchanged commands work; the
+  new fields are ignored. **Newer CLI against an older daemon:** no
+  `role` means box; device commands get `404` from the daemon, reported
+  as "this bwfd does not support devices (update it)".
+
+### 24.18 Configuration, constants, test hooks
+
+**bwfd:** `--mode box|device` / `BWF_MODE` (§24.2.1). In device role
+`--rendezvous` / `BWF_RENDEZVOUS` matters only for §24.3.2's `http://`
+rule (the link's rendezvous comes from the code); `--forwarder-port`
+and the alert flags are refused at start in device role ("not used on a
+device"). Other flags as before. `daemon.Config` gains `Mode string`
+("" = from the state, else box).
+
+**Constants:** `pairing.EnrolCodeChars` 10, `pairing.EnrolAlphabet`,
+`pairing.EnrolProtoVersions` `[1]`, `pairing.DefaultEnrolKDF` (time 3,
+65536 KiB, 4 threads), the salt and infos of §24.3.3;
+`state.MaxDevices` 32, `state.MaxPendingEnrolments` 4,
+`state.DefaultDeviceBackupOldDays` 7 and the others of §24.14.1;
+`storage` device sessions: one backup and two reads per device (copied
+as unexported constants in `internal/daemon`); request body 8 KiB on
+the device control routes; device error strings 2000 bytes; `ls` 5000
+entries; device-side busy retry 30 min; at most 3 retries per slot.
+
+**`daemon.Timing` gains** (defaults; `FastTiming` in brackets):
+
+| Field | Default | Fast | Use |
+|---|---|---|---|
+| `EnrolCode` | 15 min | 15 min | a code's life (§24.3.2) |
+| `EnrolConfirm` | 15 min | 15 min | a candidate's and a `confirm_needed` link's life |
+| `EnrolWait` | 1 h | 1 h | a `waiting_box` link's life |
+| `NetWatch` | 5 s | 1 s | the device's net watch tick |
+| `WakeGap` | 10 s | 10 s | the wake rule (§24.5.5) |
+| `EventHelloTimeout` | 3 s | 3 s | the hello after a network event |
+| `EventFastWindow` | 2 min | 30 s | fast fetches after an event |
+| `LocalAddrWatch` | 60 s | 5 s | the box re-reads its local candidates |
+| `DeviceFetchDown` | 30 s | 3 s | the box fetches a device's slot |
+| `DeviceFetchLongDown` | 60 s | 6 s | the same, after `LongDownAfter` |
+| `DeviceKeepaliveWindow` | 10 min | 1 min | the box's keepalive after a newer blob |
+| `SessionLease` | 10 min | 1 min | a session's lease |
+| `SessionRenew` | 2 min | 10 s | the device renews |
+| `DeviceRunRetry` | 30 min | 1 min | a failed run's retry |
+| `DeviceSnapshotLag` | 24 h | 24 h | §24.10 step 4 |
+| `DeviceClockSkew` | 10 min | 10 min | §24.10 step 4 |
+
+`HoldDay` (exists) is also the day of `device_backup_old`.
+`TunnelUpWindow` and the liveness values stay at production in
+`FastTiming`, as before.
+
+**Test hooks:**
+
+| Hook | Effect |
+|---|---|
+| `daemon.Config.EnrolKDF *pairing.EnrolKDFParams` | lighter Argon2id parameters for in-process tests; both ends must set the same. Never set by a flag or variable; `bwfd` always uses the default |
+| `daemon.Config.AcceptLoopbackPeers` (exists) | also admits loopback **local** candidates (sent and received), so several daemons on one host can use the local path |
+| `daemon.Config.hooks.interfaces func() ([]net.Interface, map[string][]netip.Prefix, error)` (package tests only) | fakes the interface list for local candidates and the net watch |
+| `daemon.Config.hooks.clock` (package tests only) | a fake clock with separate wall and monotonic readings: the wake rule, and §24.10's trigger day and arrival comparison (tests set snapshot files' modification times with `os.Chtimes` to match) |
+| `daemon.Config.OldBoxWire` | the box behaves as a box older than this slice towards devices: the device handlers are nil (`404 unknown_api` on device routes), for the `box_unsupported` test. `IdentifyDevice` stays set, so the device's `hello` is still answered (an older box that knew the peer would answer it too) |
+| `BWF_TEST_FAST_TIMERS=1` (exists) | also the fast device column above |
+
+No hook skips a confirmation, the session gate, the append-only policy
+or §24.10's guard.
+
+**Logging (§0.5) adds** to "never logged": the enrolment code, the
+enrolment root, the device secret, `share_a`/`share_b`, the set password,
+the session forwarder's token and URL, `mailbox_id` and `pair_id` of a
+device link. Allowed in the user's own logs: device names, device and
+box public keys, tunnel addresses, UDP endpoint addresses, set ids.
+
+### 24.19 Tests (definition of done)
+
+Each unit test must fail when the rule it names is broken (apply the
+mutant once, as in earlier reviews; the mutation scripts are not
+committed).
+
+#### 24.19.1 Unit tests per package
+
+- **`internal/pairing`:** the vectors of §24.19.4; `ParseEnrolCode`
+  (groups, spaces, zero-width runes, case, `i`/`l`/`o` mapping, `u`
+  refused, 9 and 11 characters, a host with and without port, an IPv6
+  host, `bwf1:` → `ErrIsInvite`, no input in any error); round trip
+  `Display` → parse; enrolment messages: fields per slot, wrong slot,
+  missing fields, `role` per slot, size limit, **a pairing message does
+  not open as an enrolment message and the reverse** (labels); blobs:
+  `local` and `revoked` refused without `DeviceLink`, accepted with it;
+  secrets print placeholders (`EnrolCode`, `EnrolRoot`).
+- **`internal/retention`:** `Plan` tables (gaps, ties, ISO week and year
+  boundaries, fewer buckets than N, a single snapshot, only one rule),
+  and the comparison against restic 0.18.0 (`backup --time`, `forget
+  --dry-run --json --group-by ''`), skipped when `BWF_RESTIC` is unset.
+  Mutant: buckets in UTC instead of `loc`.
+- **`internal/state`:** every new `Validate` rule; role emptiness;
+  `RemoveDevice` and `RemovePairing` on pending enrolments;
+  `TestV7StateFileMigrates` (§24.14.3); Clone and round trip of every new
+  field with secrets compared by `Reveal`; the framework test at schema
+  9.
+- **`internal/storage`:** the §24.7.2 table, row by row, for each access
+  level (a real rest-server handler on a temporary repository);
+  isolation: a device address never reaches a partner area and a partner
+  address never reaches a device repository (also with crafted paths
+  `/sets/<id>/`, `/../`); quota and cap `507`; `CloseConns` cuts an
+  open upload; the ledger after a rescan.
+- **`internal/control`:** device routes for a device caller; every
+  partner route answers a device caller `403 unknown_peer` and every
+  device route answers a partner `403`; `Identify` and `IdentifyDevice`
+  disjoint; `DeviceSessionEnd` validation (sizes, hex, negatives); the
+  password appears only in the session answer's JSON (a test marshals
+  every other type with a secret set); `404 unknown_api` with
+  `IdentifyDevice` nil.
+- **`internal/forwarder`:** the token check (right, wrong, missing, a
+  second request on the same connection passes, the head larger than 8
+  KiB, a 5 s stall), and that a partner forwarder without a token is
+  unchanged.
+- **`internal/tunnel`:** `SetPeerKeepalive` on a known and an unknown
+  peer; turning it on starts a handshake (two tunnels on loopback).
+- **`internal/daemon`** (in-process boxes and devices on an echo
+  rendezvous, `EnrolKDF` light):
+  - enrolment: both confirmations in either order; the device declines
+    (words do not match); the box declines; code expiry; candidate
+    expiry; a second use of the code (the rendezvous answers `410`, the
+    device's local API `422`); a rogue device that wins the
+    race (the box sees other words, the real device gets "already used");
+    restart of the box with a pending enrolment and with a candidate;
+    restart of the device in `confirm_needed` and `waiting_box`; **no
+    packet from the device and no blob before its confirmation** (count
+    UDP at the box's socket and rendezvous PUTs); the password is in no
+    mailbox message (decrypt both slots in the test and search);
+  - roles: every §24.2.3 route answers `wrong_role`; `--mode` conflicts
+    and the empty-box conversion;
+  - sessions: lease expiry ends the session and closes connections;
+    renewal; the busy answer while retention runs; retention waits for an
+    active session and postpones after 2 minutes; revoke ends sessions;
+  - retention: genuine snapshots on several days are made with
+    `restic backup --time` through a session, and their arrival times
+    are set with `os.Chtimes` on the box's `snapshots/` files to match;
+    the fake clock (§24.18) moves the box across local days, so the
+    trigger fires and the plan forgets and prunes as `retention.Plan`
+    says. Future-dated and back-dated snapshots (forged with the
+    password and uploaded through the device handler, arrival = now) are
+    excluded and kept; a home-only device set keeps every genuine
+    snapshot under such an attack; `device_backup_old` follows arrival,
+    not claimed time. Mutant: claimed time used for arrival;
+  - candidates: the box's device blob carries `local` candidates; **its
+    pairing blobs never do** (with devices enrolled); `local_endpoint`
+    replaces the automatic list; the box's keepalive for a device turns
+    off after `DeviceKeepaliveWindow` without a handshake;
+  - network events with the fake clock and interface hooks: a wake and an
+    interface change each reinstall, refetch and send the event hello;
+    an unanswered hello marks the tunnel down at once; the wake rule with
+    a stepped wall clock and a jumped monotonic clock;
+  - persisted candidates: a device restarted with the rendezvous stopped
+    reaches the box through its `local` candidate;
+  - revoke: the peer is gone, the retired blob is published and the
+    device goes to `revoked`; rename reaches the device's next snapshot
+    tag; reattach keeps the set id; delete of a set with a device is
+    `409`; the session end records and the run history bounds.
+- **`internal/web`:** both roles' route tables (each role `404`s the
+  other's paths, W2 unreachable on a device); the code page is ⚑
+  `no-store` and the code is not on the enrolment page; the confirm form
+  needs the password and the ticked box; revoke needs the password and
+  the typed name; the device enrol page's two buttons; the device's
+  default listen `127.0.0.1:8420`.
+- **`cmd/bwf`:** every new command against a fake socket; `bwf enrol`
+  and `bwf device confirm` read `y` from stdin and stop on anything else;
+  `bwf device revoke` refuses a wrong typed name; no command takes a
+  code, a password or a token from anything but its argument or stdin.
+- **`cmd/bwfd`:** `--mode` and `BWF_MODE` precedence and the refusals of
+  §24.18.
+
+#### 24.19.2 End to end (`test/e2e/device_*`, real processes, restic 0.18.0 from `BWF_RESTIC`)
+
+1. **Enrol and back up:** a rendezvous, box A, and a device D (own
+   `--data`, `--mode device`, `USER=bwf`, a temporary `HOME`). `bwf
+   device add "Laptop A" --no-wait` on A; `bwf enrol CODE` on D with `y`;
+   `bwf device confirm` on A with `y`; D becomes `active`; `bwf backup
+   edit --source DIR` and `bwf backup now --wait`; A's set has one
+   snapshot, A's `bwf device list` shows the last backup; `bwf
+   snapshots`, `bwf ls`, `bwf restore --target` on D give back the files
+   byte for byte.
+2. **Mirroring:** a friend box B paired with A; the device set goes to
+   B; after D's backup, B holds the set (ids only; A's label is not on
+   B's disk or in B's state, §19.8 harness).
+3. **Append-only from the device:** D is stopped; the test reads D's
+   key and device secret from D's `state.json` and brings up an
+   in-process tunnel with them (`internal/tunnel`, as the M4 isolation
+   tests do), opens a backup session and tries DELETE of a snapshot and
+   of a pack, an overwrite, a key upload and a config upload: all
+   `403`, files unchanged on A; without a session every request is
+   `403`.
+4. **Forged snapshot times:** with the same in-process stand-in for D,
+   sessions run `restic backup --time` through a forwarder to write one
+   snapshot dated a year back and one dated a week ahead, then a normal
+   one. A's `GET /v1/sets/{ref}/snapshots` lists the two forged ones
+   with `consistent: false` and their arrival times, the normal one with
+   `consistent: true`; `device_backup_old` does not fire. Then D is
+   started again and backs up normally. Real processes have no clock
+   hook, so the retention path over several days (the trigger, forget by
+   plan, prune, forged snapshots kept and flagged) is tested in process
+   (§24.19.1, `internal/daemon`), not here.
+5. **Revoke:** `bwf device revoke` on A; D shows `revoked` within a
+   fetch interval; D's next run fails; A keeps the set; reattach with a
+   new enrolment of D (`--set`) continues the history.
+6. **Restart and the LAN without the rendezvous:** stop the rendezvous;
+   restart D; D reconnects to A through its persisted `local` candidate
+   and backs up.
+7. **Web UI** (both roles, `internal/web/webtest`): the device wizard (setup,
+   enrol, words, folders, first backup) and the box's Devices pages (add,
+   code, confirm, rename, revoke).
+
+#### 24.19.3 Network simulation and builds
+
+- **`test/netsim` device roaming** (rootless namespaces as the M3 suite):
+  a home with box A and a LAN, a second NATed "hotel" network, and the
+  device D moving between them (moving its veth). Measured against
+  §24.5.5's table: on the home LAN, away with A port-forwarded, and away
+  with both behind ordinary NAT; also a simulated wake (`SIGSTOP` and
+  `SIGCONT` of D for longer than `WakeGap`). Each case passes within its
+  worst case plus 10 s of slack.
+- `CGO_ENABLED=0 go build ./cmd/bwfd ./cmd/bwf` for linux, darwin and
+  windows on amd64 and arm64; `go vet`, `gofmt`, `go mod tidy -diff`
+  (empty), `go test -race -count=2 ./...`, the netsim suite. `go list
+  -deps ./cmd/bwfd` shows no new module.
+- `git grep` for the development machine's host name, user name and home
+  path over the change: none.
+
+#### 24.19.4 Test vectors
+
+Computed with a stand-alone program from §24.3.3 (`golang.org/x/crypto`
+v0.59.0 `argon2.IDKey`, stdlib `crypto/hkdf`, `crypto/sha256`,
+`crypto/ecdh`). If an implementation disagrees, stop and report rather
+than change the vectors.
+
+```
+code (display k7qpm-x2rta; also typed as "K7QPM X2RTA", "k7qpm-x2rta@rv.backupwithfriends.com")
+canonical          k7qpmx2rta
+enrolment root     d521b14dd86ed02805f3bee3d48cce842221eba785fa2f056fa33bd17daf0254
+mailbox_id         16ec50d341736179db319be733550e021509b94bc8e5c696dc0ee8a75400fa54
+enrol_key          b9f1b17b2d3c175395c26090f87adda03224bc75095f9863879cc3e3178e37f2
+ad (slot a)        48 bytes: 6277662d656e726f6c2d6d7367 00 01 61 || mailbox_id
+code 00000000zz    root 18bf0a655e05a62118c9bdc81a5329d7cf59b6454c4bb7c736c495bdbd6b8ea8
+```
+
+Key shares from X25519 private keys 0x60..0x7f (slot a, the box) and
+0xa0..0xbf (slot b, the device):
+
+```
+key_share_a        675dd574ed7789310b3d2e7681f3790b466c773b1521fecf36577958371ea52f
+key_share_b        605a725d2a4adfeeb1a29e17edd621c1b7593ee8cdbc44ac6c4ab6e2f805d23c
+device secret      0cac9036aa7b5609e6210b98af2517d52b0fd1eb17a1a42adff6e8de30b9775a
+pair_id            7b2615789e115f368e5c9c0ca999e097574581814b85239253a0e635a9b6a941
+endpoint a->b      58bdffd3781a426add00301a50454e59ee01ce5c4bbb7fead6fd41d717f91615
+endpoint b->a      40e92654a86894651d0737eedf55ea647c593840adf5c66695aec9eb049fd10b
+wg_psk             4be194c40d57d6a769a5a842b4edf1ea73044886ca633ea7223137b81b93ec57
+(pair_secret of the same shares under bwf-pair-v1, for contrast:
+                   3a4161116446ac40e4da1442f2547babc9ca387cb4800aa7b18927318aaaa51b)
+```
+
+The six words use §2.2 unchanged; its vectors (§16) cover them.
+
+### 24.20 Documentation (part of the work)
+
+- **`docs/protocol.md`**: a new section "Devices (laptops)" after
+  section 11, from this contract: roles; the enrolment code, key
+  schedule and messages (with the vectors' inputs); what the users
+  compare; device links at the rendezvous (`local`, `revoked`); the
+  device routes and sessions; the append-only device policy;
+  retention's guard. Section 12 ("Security properties and limits")
+  gains the device cases of §24.16. Section 13 lists the enrolment
+  protocol version.
+- **`docs/laptops.md`** (new, user-facing): what the laptop app does
+  and does not do; installing `bwfd` and `bwf` and starting
+  `bwfd --mode device` by hand on Linux, macOS and Windows until M8;
+  restic on the laptop (`BWF_RESTIC` or `PATH`, at least 0.18.0); "Add a
+  device" on the box and `bwf enrol` (or the web page) on the laptop;
+  **comparing the six words on both screens, and why**; choosing
+  folders and the schedule; backing up from away (and the port forward
+  that makes it instant, §24.5.5); restoring files; what to do when a
+  laptop is lost or stolen (revoke at once; full-disk encryption
+  recommended; a thief can read the laptop's backup history until the
+  revoke, including deleted files; cannot delete it); moving to a new
+  box (copy a box data directory with its file times, `cp -a` or
+  `rsync -a`, §24.10). Neutral names only ("Laptop A", "Box A").
+- **`docs/design/product-model.md`** §11.3 and §12: an "As built
+  (slice 1, contracts §24)" note, as §11.2 has.
+- **`DECISIONS.md`**: a milestone record "Laptop app, slice 1" with the
+  lines of §24.22, written by the builder (this contract does not edit
+  it).
+
+### 24.21 Superseded text
+
+This section wins over earlier text. The builder updates the sources in
+the same change.
+
+- **Plan §2**, non-goal "No travelling-laptop support": reversed by the
+  owner (2026-12-05); the plan file itself is unchanged, as for earlier
+  reversals (§21.15, §23.16).
+- **Product-model** §2 ("a device (a laptop) that backs up to the box
+  over the LAN"), §3 scenario B and §7 option 2 ("could later reach the
+  box from outside"): devices back up from anywhere (§24.5). §4's table
+  row "Back up a laptop | laptop | yes (that laptop's set only)" holds;
+  §4's "each laptop stores only its own set's password" becomes
+  "receives it for each run and does not store it" (§24.9.1, owner item
+  4). §6's "the box's local store for devices has its own disk
+  accounting and an optional overall cap": built as §24.7.5. §12's open
+  questions: answered by DECISIONS 2026-12-06 (a) and this section.
+- **§5.1** candidate sources: `local` is added **for device links only**
+  (§24.5.3). **§22.7.2** retired values: `revoked` is added **for device
+  links only**.
+- **§13.3** "A box never publishes its LAN or interface addresses":
+  stays for pairings; device-link blobs carry local candidates (§24.5.3).
+  "Install candidates only while the tunnel is down": a device also
+  installs at every network event (§24.5.4).
+- **§12.5** schedules: device links use §24.4's fetch intervals on the
+  box; the box runs no connectivity check, hello or liveness towards a
+  device (§24.5.1). **§18.2** liveness is unchanged for pairings; a
+  device adds the network-event hello (§24.5.5).
+- **§17.2 / §19.5** "the caller is identified by its source address and
+  served its area": a device's address is served its device set
+  (§24.7). **§17.3** forwarder: gains the token option (§24.5.2).
+- **§19** "Out of scope for all of M5b: devices and the bwf app (and the
+  box's local store for devices)": built here. **§19.3.2**
+  `BackupSet` gains `Source`, `DeviceID`, `DeviceRevokedAt`; "Sources:
+  1..`MaxSetSources`" applies to box sets. **§19.9** the runner never
+  backs up a device set, and device sets use §24.10's retention instead
+  of `forget --keep-*`; `backup_old` is not evaluated for device sets.
+  **§19.12** adopt recognises `bwf-device` (§24.8.6).
+- **§20.3** `settings.web.listen` default `:8420`: in device role
+  `127.0.0.1:8420`. **§20.8** "deletion hold, freeze, devices, accounts
+  | not in M6": devices are in §24.13.
+- **§22.8** fetch and merge: snapshot files written into a device set
+  get their modification time set as §24.8.6.
+- **§9.4** framework test: pretends schema 9.
+- **§11.1** `bwfd` flags gain `--mode` / `BWF_MODE`.
+- **Contracts header**: the Status paragraph for this section.
+
+### 24.22 For the owner, DECISIONS lines, known gaps
+
+**For the owner.** Decisions taken in this contract that the owner may
+want to change. Each is a contract edit; none changes plan §15. The
+first four matter most.
+
+1. **The short code is not a PAKE** (plan §14 names "short spoken pairing
+   codes using a PAKE" as later work). It is 50 random bits stretched
+   with Argon2id (64 MiB), valid 15 minutes, single use, and both sides
+   must confirm six words. Offline guessing by the rendezvous costs
+   about 2^50 Argon2id evaluations. Alternatives: an invite-strength
+   code (the 26-character secret of `bwf1:`, no stretching, harder to
+   type), or a PAKE later.
+2. **Retention on device sets is planned by the box over arrival
+   times** (§24.10), with snapshots whose claimed time is far from their
+   arrival kept and flagged. Without it a device, or a thief with a
+   laptop, could make the box's own prune delete the set's genuine
+   history immediately on a home-only set. **Residual:** misleading
+   repository files written with the password could still bait a prune
+   (§24.16.4); the friends' holds keep what any prune deletes. A
+   stronger option is a local holding area for prune deletions on device
+   sets (like §21.4 on friends' boxes), at the cost of disk space for
+   the hold period. Not built. Two further limits (§24.10): a recovered
+   box trusts claimed times of fetched snapshots, so back-dated
+   forgeries made before a revoke survive into recovery as consistent;
+   and a box data directory copied without its modification times keeps
+   every old device snapshot (fails safe, uses disk).
+3. **Device storage caps default to none** (per-device quota and the
+   box-wide device cap, §24.7.5), because product-model §6 calls the cap
+   optional. Until a revoke, a stolen laptop can fill the box's disk.
+   A default (for example a box-wide cap at a share of the disk) can be
+   set if the owner wants.
+4. **The laptop does not store its set's password** (§24.9.1), departing
+   from product-model §4. The device fetches it for each run, inside the
+   tunnel. Nothing is lost (the repository is reachable only through the
+   box) and a powered-off laptop holds no backup password.
+5. **Reconnect from away when both sides are behind NAT takes up to
+   about 50 to 80 s** (§24.5.5): the box polls each device's slot every
+   30 s, then 60 s, because the rendezvous has no long poll for endpoints.
+   Instant reconnects need a port forward on the home router (the docs
+   say so) or a rendezvous "doorbell" (a rendezvous change, out of
+   scope).
+6. **The device's web UI is HTTPS with a self-signed certificate on
+   loopback too** (§24.13.1, following §20.2's decision), so a browser
+   warns once. Plain HTTP on a loopback-only device would remove the
+   warning; it reverses §20.2 for that case.
+7. **Reattaching a laptop to its old set keeps the same password**
+   (the password depends only on the household key and the set id). A
+   thief who saw it before the revoke cannot reach the ciphertext any
+   more, so this was judged acceptable; a new set instead would split
+   the laptop's history.
+8. **Device sets go to every friend by default** (§24.3.5), like the
+   wizard's first set; "this box only" is one click away and warns that
+   the laptop's backups are then lost with the box.
+9. **The box tells its devices its LAN addresses** (sealed, in the
+   device-link blob only, §24.5.3), the exception to §13.3 for pairings.
+10. **A thief can read the laptop's backup history until the revoke**,
+    including files deleted from the laptop; the docs page says so and
+    recommends full-disk encryption.
+11. **Adding the first device can create the household key**
+    (§24.3.5 step 5), outside the wizard's W2 page, exactly as the first
+    `POST /v1/sets` already does (§19.2.4): event `recovery`, and the
+    recovery warning ("print your recovery sheet") shows on home, status
+    and the Devices page until the sheet is confirmed. The owner may
+    prefer refusing `POST /v1/devices` until a household key exists and
+    sending the user through W2 first.
+12. **Defaults to confirm:** 32 devices per box, 4 pending enrolments,
+    `device_backup_old_days` 7, codes and candidates 15 minutes, a
+    session lease of 10 minutes, the device's default schedule (daily,
+    10:00 to 15:59, jitter 1 h), the 24 h snapshot lag and 10 min clock
+    skew of §24.10.
+
+**DECISIONS lines** (for the builder's milestone record):
+
+- **Laptop app, slice 1** (contracts §24): `bwfd --mode device` with a
+  stored `role`; enrolment by a 10-character code (50 bits, Argon2id,
+  15 min) over the pairing mailbox, X25519 device secret, six words
+  confirmed on both sides; the set password only inside the tunnel, per
+  run, never stored on the laptop; devices are WireGuard peers of their
+  box through the rendezvous, with local candidates on device links
+  only, persisted candidates for the LAN without a rendezvous, and
+  network-event rechecks; device sets append-only for the device and
+  gated by sessions; box-planned retention over arrival times.
+- **Plan §15 unchanged.** Plan §2 "No travelling-laptop support"
+  reversed (owner, 2026-12-05). Product-model §4 "the laptop stores its
+  password": departed from (item 4).
+- **No new Go module.** `internal/pairing` imports
+  `golang.org/x/crypto/argon2` (existing module, v0.59.0). New package
+  `internal/retention`.
+- **Schema v8** (migration keeps `state.json.v7.bak`; fixture
+  `internal/state/testdata/state-v7-followups.json` from a real bwfd built
+  from `ac332e7`, neutral names).
+- **Wire:** additive. Friends see nothing new. `local` and `revoked`
+  only on device links. Control version 1 gains device routes answered
+  only to device peers. Rendezvous unchanged.
+
+**Known gaps:**
+
+- macOS and Windows: `bwfd` and `bwf` build for them, but device mode
+  runs only on Linux in this slice's tests (no machines here). The local
+  API's Unix socket on Windows (AF_UNIX, Windows 10 1803 and later), the
+  restic environment on Windows (§24.9.1) and the wake rule's clocks on
+  macOS are unverified until tested there.
+- A box whose LAN address changed while the rendezvous is unreachable
+  cannot be found from the LAN (§24.5.4). There is no LAN broadcast
+  discovery.
+- In Docker bridge networking the box's automatic local candidates are
+  the container's addresses; set `local_endpoint`.
+- No battery, metered-network or "only on these Wi-Fi networks" rules;
+  no Windows volume shadow copies (open files may be unreadable:
+  `backup_partial`).
+- The device has no webhook or e-mail; it shows warnings (the tray of
+  slice 2 will notify).
+- A backup that takes longer than 24 h (a large first backup over a slow
+  uplink) gives one snapshot that §24.10 excludes; it is kept, and the
+  warning says so.
+- A laptop that sleeps in the middle of a backup loses its session
+  after 10 minutes; restic re-uploads what it had not indexed yet.
+- Arrival times: laundering through recovery and lost modification
+  times after a careless copy (§24.10).
+- A device link's endpoint entry expires at the rendezvous after 30 days
+  without a publish; a laptop switched off that long publishes again at
+  start.

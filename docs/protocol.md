@@ -811,6 +811,161 @@ removed from WireGuard, one blob with no candidates is published, and
 nothing more until he unblocks it or confirms a replacement. Alice's data
 on his box is kept.
 
+## 11A. Devices (laptops)
+
+A box can back up the laptops of its household. A laptop runs the same
+`bwfd` in **device mode** (`bwfd --mode device`); it is a WireGuard peer of
+its one box, reached through the rendezvous from anywhere, and writes
+into one backup set on that box. Friends see nothing new: device sets are
+ordinary sets of the box and are mirrored to friends like any other. The
+engineering contract is `docs/dev/contracts.md` §24. (This section is
+numbered 11A so that the numbers of sections 12 to 14, which other
+documents cite, stay as they were.)
+
+### 11A.1 Roles
+
+Each data directory has a role, `box` or `device`, stored in
+`state.json` when the file is first written. `--mode` / `BWF_MODE` choose
+it for a new data directory (default `box`); afterwards the stored role
+decides, and a flag naming the other role is refused at start. The one
+exception: `--mode device` on an empty box (no friends, invites, sets,
+devices or household key) converts it to a device. Nothing converts a
+device back.
+
+A device runs the tunnel and discovery, and nothing else that a box runs:
+no storage service, no control service, no mirrors. **Nothing listens in
+a device's tunnel network stack**: it only dials its box's ports 8000 and
+8001, so neither the box nor anyone else can open a connection into the
+device. The local API refuses the other role's routes with
+`409 wrong_role`.
+
+### 11A.2 Enrolment
+
+The box's owner adds a device by name; the box shows a **device code**:
+50 random bits as 10 characters of Crockford's base32 alphabet
+(`0123456789abcdefghjkmnpqrstvwxyz`), shown in two groups of five, for
+example `k7qpm-x2rta`, with `@host[:port]` appended when the box does not
+use the default rendezvous. The code is valid for 15 minutes and once.
+
+Both ends stretch the canonical code (10 lowercase ASCII bytes) with
+Argon2id (salt `bwf-enrol-salt-v1`, 3 passes, 64 MiB, 4 lanes, 32
+bytes) into the **enrolment root**, which never leaves either machine.
+HKDF-SHA256 (no salt) derives from it the `mailbox_id` (info
+`bwf-enrol-mailbox-id-v1`) and the `enrol_key` (info `bwf-enrol-key-v1`).
+
+The exchange reuses the pairing mailbox of section 6 with the box in slot
+a and the device in slot b. Messages are sealed as in section 6.1 with
+`enrol_key` and their own associated data,
+`"bwf-enrol-msg" || 0x00 || 0x01 || slot || mailbox_id`, so that a
+pairing message never opens as an enrolment message or the reverse. They
+carry the role (`box` in slot a, `device` in slot b), the WireGuard
+public key, the enrolment protocol versions (`[1]`), an X25519 key share
+and the software version; slot a also carries the box's display name and
+the name it gave the device, slot b the device's operating system and
+architecture. Nothing else: no host name, user name or path.
+
+The **device secret** is HKDF-SHA256 (info `bwf-device-v1`) over
+`X25519(own share, other share) || key_share_a || key_share_b`. It takes
+the place of the pair secret of section 5: `pair_id`, the two endpoint
+keys and `wg_psk` derive from it exactly as there. The different info
+string keeps device links and pairings apart even with the same shares.
+The known-answer vectors are in `docs/dev/contracts.md` §24.19.4.
+
+**What the users compare.** Both screens show the six words of section
+6.4, computed from the two WireGuard public keys. The device's owner
+confirms on the device and the box's owner confirms on the box; the
+device becomes a peer of the box only after both. Whoever learns the
+code (someone who sees it on the screen, or the rendezvous operator after
+an expensive offline search) and answers first would show different
+words, so the comparison is what makes the enrolment safe; the code
+only keeps strangers out of the mailbox.
+
+### 11A.3 The device link
+
+A device link is a pair of endpoint-blob slots at the rendezvous, as in
+section 7, under the link's `pair_id` (box slot a, device slot b). Two
+additions apply **to device links only**:
+
+- the candidate source `local`: the box publishes up to three LAN
+  addresses (or its `local_endpoint` setting) so that a laptop at home
+  connects without the internet; a device publishes its own. A box never
+  publishes local addresses in a pairing's blob;
+- the retired value `revoked`: the box's last blob when it removes the
+  device, so the device stops trying and tells its user.
+
+The device keeps the box's last candidates in its state, so it can find
+the box on the LAN when the rendezvous is unreachable. It watches its
+network interfaces and the wall and monotonic clocks every 5 seconds;
+an interface change or a wake from sleep makes it re-read its candidates,
+fetch the box's blob, install the candidates and send one hello with a
+3-second timeout. The box never dials a device: it polls the device's
+slot (every 30 s while the device's liveness pings do not reach it,
+every 60 s after an hour without the device) and, when a newer blob
+arrives, installs the device's addresses and turns on the peer's
+keepalive for 10 minutes, which punches the box's side of a NAT. It
+skips a newer blob only while the device's pings arrive and the device
+is still at one of the addresses it publishes.
+
+### 11A.4 Control routes and sessions
+
+On the box's control API (section 9.1) a device's tunnel address gets
+only `POST /v1/hello` and the device routes; a partner calling a device
+route, or a device calling a partner route, gets `403 unknown_peer`.
+
+| Route | Answer |
+|---|---|
+| `GET /v1/device/config` | the device's name, the box's name, the set id and label, whether the set is paused, the alert period |
+| `GET /v1/device/status` | the box's view of the set: snapshots, size, last arrival, last prune, copies on friends, warnings |
+| `POST /v1/device/session` `{"kind": "backup"\|"read"}` | a session: id, lease, renew interval, set id and label, and **the set's restic password** |
+| `POST /v1/device/session/{id}/renew` | a new lease (`404` once the session is over or belongs to another device) |
+| `POST /v1/device/session/{id}/end` | the run's result, snapshot, counts and sanitized error |
+
+The password travels only inside the tunnel, for one session; the
+laptop never stores it. A session holds a lease of 10 minutes, renewed
+every 2. A box answers `409 busy` with a retry time while its retention
+or a restore holds the set, and `409 paused` when its owner paused the
+device's set. One backup session and two read sessions per device can be
+open at once.
+
+### 11A.5 Storage policy for devices
+
+A device's address on the box's storage port (section 9.2) is served its
+own set and nothing else, at the root path `/`. The policy is
+**append-only**:
+
+- without an open session every request is refused (`403`);
+- a read session may read the config, keys, index, snapshots and data,
+  and write and delete only lock files;
+- a backup session may also add new data, index and snapshot files;
+- nobody may delete or overwrite an existing file, write a key or the
+  config, or reach another path. `POST /` (repository creation) is
+  refused: the box initialises the repository itself.
+
+Uploads count against the device's quota and the box-wide device cap
+(both optional); a refusal is `507`. Small lock files are exempt so that
+restores and listings still work on a full repository.
+
+On the laptop, restic reaches the box through a forwarder on
+`127.0.0.1` that lives as long as one session and requires a random
+32-byte token on the first request of each connection (HTTP Basic,
+user `bwf`). restic gets the URL in its environment, never on its
+command line.
+
+### 11A.6 Retention of device sets
+
+restic's `forget --keep-*` chooses by each snapshot's own time, which
+the writer chooses. A laptop (or a thief with one) could write snapshots
+dated in the future or back-dated, fill every retention bucket with them,
+and make the box's own prune delete the genuine history. So the box plans
+retention for a device set itself: it takes each snapshot's **arrival
+time** (the modification time of its file on the box's disk, which the
+device cannot set), keeps every snapshot whose claimed time is more than
+24 hours before or 10 minutes after its arrival (and flags them), plans
+`--keep-daily/weekly/monthly/yearly` over the others, and runs
+`restic forget <ids>` and `restic prune` under an exclusive lock with no
+session open. The device itself can never delete anything; what the box
+prunes stays on friends' mirrors for their delete hold (section 9.5).
+
 ## 12. Security properties and limits
 
 ### 12.1 What each party learns
@@ -936,6 +1091,48 @@ consequences are:
   bidirectional-override characters are rejected, so a partner cannot
   inject terminal escape sequences or spoof text in the UI.
 
+### 12.4 Devices (section 11A)
+
+- **Someone who sees the device code** can try to enrol their own
+  computer first, within 15 minutes. The box then shows words that the
+  real laptop does not show, and nothing is stored until the box's owner
+  confirms them. After its reply was read, the code is dead.
+- **A malicious rendezvous** sees the mailbox id, sealed messages and
+  blobs, and the addresses that contact it. To read an enrolment it must
+  find the code: one 64 MiB Argon2id evaluation per guess over 2^50
+  values. Even then it must beat both confirmations. It never sees the
+  device secret, the set password (which travels only in the tunnel) or
+  a WireGuard key.
+- **A stolen laptop, until it is revoked**, can open sessions and so
+  read the laptop's backup history, including files deleted from the
+  laptop before the theft (full-disk encryption on the laptop prevents
+  this). It can append junk up to the device's quota and the box's
+  device cap (both off by default). It **cannot** delete or overwrite
+  anything in the set, write keys or the config, reach the box's other
+  sets, its partners' areas, its web UI or local API, or any friend.
+  Forged snapshot times cannot steer the box's retention (section
+  11A.6); a misleading index written with the password could in theory
+  bait a prune, and what any prune deletes stays on friends' mirrors for
+  their hold. After the revoke the device's key cannot complete a
+  handshake, its sessions end and its storage connections are closed.
+- **Malware on an enrolled laptop** has the same reach towards the box,
+  and can read the laptop's files directly.
+- **Other accounts on the laptop** cannot read the data directory
+  (0700) or the socket. The device's web UI listens on 127.0.0.1 only
+  by default and asks for the admin password, set at the first visit
+  with the one-time setup token from the log or the socket, as a box's
+  does; another account that reaches the port cannot sign in without
+  it. A session forwarder needs its per-session token, which is never on
+  a command line.
+- **A compromised box** can always read its household's backups. It
+  cannot choose which files a laptop sends (folders and schedule are set
+  on the laptop), start a run, or open a connection into the laptop.
+- **A lost box:** the device set's history survives as its copies on
+  friends and is recovered with the household sheet, adopted as a device
+  set without a device, and continued by enrolling the laptop again.
+- **A friend** stores a device set as one more set id, with no hint that
+  it belongs to a laptop.
+
 ## 13. Versioning
 
 | Part | Version marker | Negotiation |
@@ -945,6 +1142,7 @@ consequences are:
 | Pair protocol (key schedule after pairing, blob format) | `proto_versions` in the pairing message | highest common version; a clear error naming both lists. Additions within version 1 (the replace fields, the retired blob) are optional fields older readers ignore |
 | Control API | `control_versions` in `POST /v1/hello` | highest common version; 409 naming both lists. Features within version 1 are announced in the status answer (`hold`, `lifecycle`) |
 | Rendezvous API | path prefix `/v1/`; `api_versions` from `/v1/info` (kept at that path forever) | the box checks for 1 and otherwise names both lists |
+| Enrolment protocol (devices, section 11A) | `proto_versions` in the enrolment message | highest common version (this version sends `[1]`); the device that finds none still posts its reply, so the box shows the same error |
 | State file | `schema_version` | automatic migration forward, with a backup; a newer file is refused |
 
 ## 14. Test vectors
