@@ -31,8 +31,10 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -182,6 +184,14 @@ func (e Env) environ() []string {
 		tmp = os.TempDir()
 	}
 	env := []string{"PATH=" + path, "HOME=" + home, "TMPDIR=" + tmp}
+	if runtime.GOOS == "windows" {
+		// Go programs need SystemRoot on Windows (contracts §24.9.1).
+		for _, k := range []string{"SystemRoot", "USERPROFILE", "LOCALAPPDATA", "TEMP", "TMP"} {
+			if v, ok := os.LookupEnv(k); ok {
+				env = append(env, k+"="+v)
+			}
+		}
+	}
 	if e.CacheDir != "" {
 		env = append(env, "RESTIC_CACHE_DIR="+e.CacheDir)
 	}
@@ -286,6 +296,11 @@ type Repo struct {
 	// friend's mirror with the id of the local repository's key, so that
 	// restic does not spend its time on other key files there.
 	KeyHint string
+	// URLInEnv passes URL in the child's environment (RESTIC_REPOSITORY)
+	// instead of argv: a device's session URL carries the forwarder token
+	// (contracts §24.5.2), which another local user could read from the
+	// process list.
+	URLInEnv bool
 }
 
 // command builds the exec.Cmd for one restic operation on repo. args
@@ -293,7 +308,10 @@ type Repo struct {
 // input; argv and the environment never contain it. Exported to tests in
 // this package through buildCmd.
 func (r *Restic) command(ctx context.Context, repo Repo, args ...string) *exec.Cmd {
-	argv := []string{"-r", repo.URL}
+	var argv []string
+	if !repo.URLInEnv {
+		argv = []string{"-r", repo.URL}
+	}
 	if repo.NoLock {
 		argv = append(argv, "--no-lock")
 	}
@@ -306,6 +324,9 @@ func (r *Restic) command(ctx context.Context, repo Repo, args ...string) *exec.C
 	argv = append(argv, args...)
 	cmd := exec.CommandContext(ctx, r.Path, argv...)
 	cmd.Env = r.Env.environ()
+	if repo.URLInEnv {
+		cmd.Env = append(cmd.Env, "RESTIC_REPOSITORY="+repo.URL)
+	}
 	// A strings.Reader is not an *os.File, so os/exec makes a pipe and
 	// copies the password into it, then closes it: restic sees a pipe
 	// (not a terminal), reads the password line, and later reads get EOF.
@@ -733,4 +754,70 @@ func EscapePattern(p string) string {
 		b.WriteRune(r)
 	}
 	return b.String()
+}
+
+// UnlockAll runs "restic unlock --remove-all": every lock, also those of
+// running processes. The box uses it on a device set before an exclusive
+// operation, with no session active (contracts §24.7.3).
+func (r *Restic) UnlockAll(ctx context.Context, repo Repo) error {
+	_, err := r.run(ctx, "unlock", repo, nil, "unlock", "--remove-all")
+	return err
+}
+
+// Forget runs "restic forget ID..." (no policy, no prune): the box's
+// planned retention of a device set (contracts §24.10 step 6), at most
+// 100 ids per call.
+func (r *Restic) Forget(ctx context.Context, repo Repo, ids []string) error {
+	for len(ids) > 0 {
+		n := min(len(ids), 100)
+		args := append([]string{"forget"}, ids[:n]...)
+		if _, err := r.run(ctx, "forget", repo, nil, args...); err != nil {
+			return err
+		}
+		ids = ids[n:]
+	}
+	return nil
+}
+
+// Prune runs "restic prune" with the default options.
+func (r *Restic) Prune(ctx context.Context, repo Repo) error {
+	_, err := r.run(ctx, "prune", repo, nil, "prune")
+	return err
+}
+
+// LsEntry is one entry of "restic ls --json".
+type LsEntry struct {
+	Name  string    `json:"name"`
+	Type  string    `json:"type"`
+	Path  string    `json:"path"`
+	Size  uint64    `json:"size"`
+	MTime time.Time `json:"mtime"`
+}
+
+// Ls lists the direct entries of dir in snapshot (contracts §24.9.6):
+// "restic ls --json <snapshot> <dir>". restic 0.18 lists dir itself and
+// its direct children for a directory argument; entries deeper than one
+// level, if any, are dropped here too. At most max entries are returned;
+// truncated says there were more.
+func (r *Restic) Ls(ctx context.Context, repo Repo, snapshot, dir string, max int) (entries []LsEntry, truncated bool, err error) {
+	dir = path.Clean("/" + filepath.ToSlash(dir))
+	onLine := func(line []byte) {
+		var e struct {
+			LsEntry
+			StructType string `json:"struct_type"`
+		}
+		if json.Unmarshal(line, &e) != nil || e.StructType != "node" {
+			return
+		}
+		if path.Dir(e.Path) != dir || e.Path == dir {
+			return
+		}
+		if len(entries) >= max {
+			truncated = true
+			return
+		}
+		entries = append(entries, e.LsEntry)
+	}
+	_, err = r.run(ctx, "ls", repo, onLine, "ls", "--json", snapshot, dir)
+	return entries, truncated, err
 }

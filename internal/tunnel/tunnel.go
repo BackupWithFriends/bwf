@@ -334,6 +334,34 @@ func (t *Tunnel) SetPeerCandidates(pub PublicKey, cands []netip.AddrPort) error 
 	return nil
 }
 
+// SetPeerKeepalive sets a known peer's persistent keepalive: 0 turns it
+// off (contracts §24.5.6). It returns ErrUnknownPeer for an unknown peer
+// (checked first, as SetPeerCandidates does, because update_only is
+// silently a no-op). Turning it on from 0 makes wireguard-go send a
+// keepalive at once ("pkaOn"), which starts a handshake to the installed
+// candidates. d is rounded down to whole seconds.
+func (t *Tunnel) SetPeerKeepalive(pub PublicKey, d time.Duration) error {
+	if d < 0 {
+		d = 0
+	}
+	secs := int64(d / time.Second)
+	if secs > 65535 {
+		secs = 65535
+	}
+	all, err := t.allPeers()
+	if err != nil {
+		return err
+	}
+	if _, ok := all[pub]; !ok {
+		return ErrUnknownPeer
+	}
+	cmd := fmt.Sprintf("public_key=%s\nupdate_only=true\npersistent_keepalive_interval=%d\n", pub.hex(), secs)
+	if err := t.dev.IpcSet(cmd); err != nil {
+		return fmt.Errorf("tunnel: set keepalive of peer %s: %w", pub, err)
+	}
+	return nil
+}
+
 // ErrUnknownPeer is returned for a peer that is not configured.
 var ErrUnknownPeer = errors.New("tunnel: unknown peer")
 

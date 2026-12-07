@@ -50,6 +50,10 @@ const (
 	// CheckFailed: restic check (or its read check) of a set's local
 	// repository found a problem. Per set; no partner.
 	CheckFailed = "check_failed"
+	// DeviceBackupOld: a device set's newest consistent snapshot arrived
+	// longer ago than the device's period (contracts §24.15). Per set; no
+	// partner.
+	DeviceBackupOld = "device_backup_old"
 
 	// M5b slice 3 (contracts §21.7).
 

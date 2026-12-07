@@ -133,3 +133,52 @@ echo 'restoring snapshot 21a287d6 to /t'
 		t.Errorf("%d warnings kept, want %d", len(w), maxWarnings)
 	}
 }
+
+// TestURLInEnvKeepsTheTokenOffArgv: a device's session URL (with the
+// forwarder token, contracts §24.5.2) reaches restic in its environment
+// only, for every operation a device runs.
+func TestURLInEnvKeepsTheTokenOffArgv(t *testing.T) {
+	ctx := context.Background()
+	const token = "tok3n-tok3n-tok3n-tok3n-tok3n-tok3n-tok3n12"
+	repo := Repo{URL: "rest:http://bwf:" + token + "@127.0.0.1:1/", Password: testPassword, URLInEnv: true}
+	ops := map[string]func(r *Restic) error{
+		"unlock": func(r *Restic) error { return r.Unlock(ctx, repo) },
+		"backup": func(r *Restic) error {
+			_, err := r.Backup(ctx, repo, BackupOptions{Host: "bwf-device", Sources: []string{"/srv"}})
+			return err
+		},
+		"snapshots": func(r *Restic) error {
+			_, _, err := r.SnapshotsWithWarnings(ctx, repo)
+			return err
+		},
+		"ls": func(r *Restic) error {
+			_, _, err := r.Ls(ctx, repo, "latest", "/srv", 10)
+			return err
+		},
+		"restore": func(r *Restic) error {
+			_, err := r.RestoreWithWarnings(ctx, repo, "latest", "/tmp/t", nil)
+			return err
+		},
+	}
+	for name, op := range ops {
+		dir := t.TempDir()
+		r := &Restic{Path: recorder(t, dir, "[]", 0), Env: Env{CacheDir: filepath.Join(dir, "cache")}}
+		_ = op(r) // ls of "[]" may not parse; only the command line matters
+		for _, f := range []string{"argv", "proc_cmdline"} {
+			if runtime.GOOS != "linux" && strings.HasPrefix(f, "proc_") {
+				continue
+			}
+			b, err := os.ReadFile(filepath.Join(dir, f))
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if strings.Contains(string(b), token) {
+				t.Errorf("%s: the token is in %s", name, f)
+			}
+		}
+		env, _ := os.ReadFile(filepath.Join(dir, "env"))
+		if !strings.Contains(string(env), "RESTIC_REPOSITORY="+repo.URL) {
+			t.Errorf("%s: RESTIC_REPOSITORY not set: %s", name, env)
+		}
+	}
+}
