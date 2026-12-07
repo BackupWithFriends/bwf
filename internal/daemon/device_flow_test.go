@@ -578,3 +578,69 @@ func TestBoxDeviceSettings(t *testing.T) {
 		t.Fatal("device_backup_old_days 366 accepted")
 	}
 }
+
+// TestDeviceConfirmNeedsWords: the device's confirm (POST
+// /v1/enrol/confirm) is the step at which its user says the six words
+// match; nothing is sent to the box and no peer is added before it.
+// Without words_match: true it answers 400, and with a box key other than
+// the one the words were made from it answers 409; in each case the link
+// stays confirm_needed and the box's peer is not added. The real confirm
+// then succeeds.
+func TestDeviceConfirmNeedsWords(t *testing.T) {
+	ctx := context.Background()
+	w := newEchoWorld(t)
+	box := w.newBox("Home", deviceBoxConfig)
+	dev := w.newBox("laptop-a", deviceConfig)
+	en, err := box.api.AddDevice(ctx, localapi.DeviceAddRequest{Name: "laptop-a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	de, err := dev.api.Enrol(ctx, en.Code)
+	if err != nil {
+		t.Fatalf("enrol: %v", err)
+	}
+	// Wait until the device's reply is posted: before that a confirm is
+	// 409 for another reason.
+	waitFor(t, 20*time.Second, "the box sees the device's answer", func() bool {
+		c, err := box.api.Enrolment(ctx, en.ID)
+		return err == nil && c.State == localapi.EnrolConfirmNeeded
+	})
+	waitFor(t, 20*time.Second, "the device's reply is posted", func() bool {
+		l := dev.d.store.Get().DeviceLink
+		return l != nil && l.Setup == nil
+	})
+	boxKey := mustKey(t, de.BoxPublicKey)
+	other := mustKey(t, dev.status().Box.PublicKey) // a valid key, not the box's
+	unchanged := func(what string) {
+		t.Helper()
+		l := dev.d.store.Get().DeviceLink
+		if l == nil || l.State != state.LinkConfirmNeeded || !l.ConfirmedAt.IsZero() {
+			t.Fatalf("%s: the link changed: %+v", what, l)
+		}
+		if _, err := dev.d.tun.PeerStats(boxKey); !errors.Is(err, tunnel.ErrUnknownPeer) {
+			t.Fatalf("%s: the box's peer was added (%v)", what, err)
+		}
+	}
+	for _, c := range []struct {
+		what, body string
+		want       int
+	}{
+		{"no words_match", fmt.Sprintf(`{"box_public_key":%q}`, de.BoxPublicKey), http.StatusBadRequest},
+		{"words_match false", fmt.Sprintf(`{"box_public_key":%q,"words_match":false}`, de.BoxPublicKey), http.StatusBadRequest},
+		{"another box key", fmt.Sprintf(`{"box_public_key":%q,"words_match":true}`, other.String()), http.StatusConflict},
+	} {
+		if code, body := dev.rawCall(http.MethodPost, "/v1/enrol/confirm", c.body); code != c.want {
+			t.Errorf("%s: confirm = %d %s, want %d", c.what, code, body, c.want)
+		}
+		unchanged(c.what)
+	}
+	if _, err := dev.api.EnrolConfirm(ctx, de.BoxPublicKey); err != nil {
+		t.Fatalf("the real confirm: %v", err)
+	}
+	if l := dev.d.store.Get().DeviceLink; l == nil || l.State != state.LinkWaitingBox {
+		t.Fatalf("after the confirm: %+v", l)
+	}
+	if _, err := dev.d.tun.PeerStats(boxKey); err != nil {
+		t.Fatalf("after the confirm the box's peer is missing: %v", err)
+	}
+}
