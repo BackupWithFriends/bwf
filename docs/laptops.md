@@ -148,7 +148,9 @@ from the box or from a friend's copy.
 
 **Remove it from the box at once:** `bwf device revoke "Laptop A"`. From then on the laptop cannot connect,
 read or add anything; its backups stay on Box A as the set "Laptop A",
-which you can restore from, keep or delete.
+which you can restore from, keep or delete. While you keep it, Box A
+goes on thinning out its old backups and checking it, and goes on
+copying it to friends.
 
 Until you remove it, whoever has the laptop and can read its disk can
 read the laptop's backup history on the box, **including files you had

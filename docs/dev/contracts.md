@@ -20,7 +20,11 @@ directly on the home LAN) with quick reconnects after sleep and network
 changes, one append-only device set per laptop on the box with
 session-gated access and box-planned retention, the local API and CLI
 for both roles, the web pages of both roles (§24.13), and state schema
-v8.
+v8. The review of slice 1 corrected retention bucketing (arrival times,
+§24.10 step 5), recovery's recognition of device sets (§24.8.6), the
+maintenance of device sets without a device (§24.8.4), the device's
+network events (§24.5.5), snapshot paths on Windows (§24.9) and the
+files-changed count (§24.9.2); see §24.22 "Review of slice 1".
 
 **Status (after M7):** §23 adds the owner follow-ups: the storing box's
 owner can always remove a friend's data from their own box (also over a
@@ -15729,7 +15733,10 @@ first four matter most.
    (§24.16.4); the friends' holds keep what any prune deletes. A
    stronger option is a local holding area for prune deletions on device
    sets (like §21.4 on friends' boxes), at the cost of disk space for
-   the hold period. Not built. Two further limits (§24.10): a recovered
+   the hold period. Not built. A snapshot is bucketed by when it
+   arrived, so a thief's newest snapshot of the theft day takes that
+   day's place from a genuine one of the same day (as a later genuine
+   backup would); earlier days keep theirs. Two further limits (§24.10): a recovered
    box trusts claimed times of fetched snapshots, so back-dated
    forgeries made before a revoke survive into recovery as consistent;
    and a box data directory copied without its modification times keeps
@@ -15830,3 +15837,32 @@ first four matter most.
 - A device link's endpoint entry expires at the rendezvous after 30 days
   without a publish; a laptop switched off that long publishes again at
   start.
+- A device set **with** a device that stops backing up gets no periodic
+  `check` until its next session ends (its retention needs no run: no
+  snapshot arrives); `device_backup_old` reports the silence. A set
+  without a device is maintained by the runner (§24.8.4).
+- Snapshot paths on Windows (`/C/...` and native `C:\...`, and `[` as
+  `[[]` in restic's include patterns, §24.9) are checked in source and by
+  a table test on Linux only.
+
+**Review of slice 1** (findings fixed, each with a regression test that
+fails on the code as first built):
+
+- Retention bucketed consistent snapshots by their claimed time: a
+  snapshot back-dated within the 24 h lag pushed yesterday's genuine
+  snapshot out of every bucket. Now by arrival time (§24.10 step 5).
+- Recovery classified a set by its newest snapshot's tags: one untagged
+  future-dated forgery turned a device set into a box set. Now any
+  `bwf-device` snapshot decides (§24.8.6).
+- The runner skipped every device set, so a revoked device's set was
+  never pruned or checked again. The runner now maintains device sets
+  without a device (§24.8.4).
+- The net watch's two tokens shared one channel, so the fetch loop could
+  take both while a hello hung, and the reinstall of the box's
+  candidates was lost. The net watch now runs onNetEvent itself and
+  nudges each loop on its own channel (§24.5.5).
+- Restore refused `/C/...` includes on Windows (§24.9).
+- `files_changed` was never read from restic's summary (§24.9.2).
+- Tests added where mutants survived: the device's confirm without
+  `words_match` or with another box key, retention against open
+  sessions (both directions), and the wake rule.

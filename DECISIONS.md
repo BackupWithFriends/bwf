@@ -895,7 +895,7 @@ Unit tests per package: `pairing` (§24.19.4 vectors, code parsing, envelopes), 
 
 #### Items for the owner
 
-Contracts §24.22 items 1 to 12, unchanged; the first four matter most (the code is not a PAKE; retention over arrival times and its residual; no default device caps; the laptop does not store its password).
+Contracts §24.22 items 1 to 12; the first four matter most (the code is not a PAKE; retention over arrival times and its residual; no default device caps; the laptop does not store its password). Item 2 now also states the residual of bucketing by arrival (review round below).
 
 #### Integration, round 1
 
@@ -903,9 +903,44 @@ Contracts §24.22 items 1 to 12, unchanged; the first four matter most (the code
 - Two routes the §24.13 tables do not name: `POST /settings/devices` on a box (local endpoint, cap on all device sets, default alert days: the fields §24.13.3 adds to Settings), and `GET /devices/{a}/{b}`, one ServeMux pattern for `GET /devices/enrolments/{id}` and `GET /devices/{id}/revoke`, which overlap as patterns (neither is more specific) and are told apart in the handler.
 - The device's enrolment page reads `GET /v1/enrol`'s `404` (no link, §24.11.3) as the state `none`.
 - The web listen fallback is by role: with no `--web`/`BWF_WEB` and an empty stored `settings.web.listen` (it can be cleared from Settings or `bwf settings`), a device listens on `127.0.0.1:8420`, not on every address as a box does (§24.13.1).
-- Test fixes in the test builder's files (each a wrong expectation of the test, not of the product; no assertion was weakened):
+- Test fixes in the test builder's files (each a wrong expectation of the test, not of the product; one pass condition was relaxed, `TestDeviceAppendOnly`'s for plain `forget`, judged in the review round below):
   - `TestDeviceReconnectWithoutRendezvous`: its rendezvous hook waited only on the request context, which the server does not cancel while the body is unread, so cleanup hung; it now also returns when a gate closes at cleanup, as `holdWaits` does.
   - `TestDeviceEnrolReusedCode`: the rogue still held its unconfirmed link, and a device with a link answers `409` before it reads a code (§24.3.6); the rogue now cancels its link first, and the spent code must still be refused with `422`.
   - `TestDeviceIsolation`: `probeForeign` ends with its own control upload to the caller's repository; the check now requires that exactly those uploads (computed from their bodies) and nothing else appeared, instead of an unchanged file count.
   - `TestDeviceAppendOnly`: restic 0.18's plain `forget` prints "unable to remove snapshot/ID" after the box's `403` and exits 0. The test now requires, for plain `forget`, a non-zero exit or the box's `403` refusal in restic's output, and for both `forget` and `forget --prune` that the snapshot is still listed through the same session afterwards; `forget --prune` must still exit non-zero.
   - `TestDeviceWebFlows`: it picked the first non-directory entry of the source folder to restore, which is the dangling symbolic link the helper makes; it now picks a regular file.
+
+#### Review round (2026-12-06)
+
+The slice, as integrated, was committed in layers (retention, pairing, building blocks, state v8, storage/forwarder/control/localapi, web, daemon with the CLIs and the e2e and netsim tests, docs); each layer was built and vetted on its own (also with `-tags netsim`); every unit test passed at the storage/forwarder/control/localapi layer and at the slice's docs commit, the web layer also passed the `internal/web`, `cmd`, `internal/daemon` and e2e `Web` tests, and the state layer the tests of the packages committed up to it. Each fix commit was built and vetted on its own; the full gates ran on the final commit. Each finding below is its own commit with its regression test, and each test was seen to fail on the code before the fix (mutation check). Contracts §24.22 "Review of slice 1" lists them.
+
+Fixed:
+
+1. **Retention bucketed by claimed time** (major). `deviceRetention` passed `s.claimed` to `retention.Plan`; a snapshot back-dated within `DeviceSnapshotLag` (24 h) was consistent and took the genuine newest snapshot of yesterday out of every bucket, and the box's own prune deleted it. Now by arrival time (`s.arrived`); claimed times decide only consistency. Test `TestDeviceRetentionBucketsByArrival` (explicit times, independent of the time of day). Contracts §24.10 step 5, its residual, §24.16.4; protocol 11A.6.
+2. **Recovery classified by the newest snapshot** (minor in the review, a data-loss path after recovery). One untagged future-dated forgery made `remoteSet` and `adopt` take a laptop's set for a box set (thief's paths as sources, claimed-time retention). Now any snapshot tagged `bwf-device` makes it a device set; the label comes from the newest tagged one; no sources. Test `TestRecoveryKeepsDeviceSetAfterForgery` (two boxes, a real mirror, `remote-sets` and `adopt`). Contracts §24.8.6.
+3. **Lost network events** (major). Both device loops read one channel with two tokens; while the hello loop waited on a hello to the dead path, the fetch loop could take both and `onNetEvent` never ran. The net watch now runs `onNetEvent` itself and nudges each loop on its own channel; the clock readings for the next tick are taken after the handling (a slow name lookup is no wake); the wake rule is `isWake`. Tests `TestIsWake`, `TestNetWatchEvents` (fake clock and interfaces, exactly one token per loop) and `TestNetEventWhileHelloStalls` (event handled while a hello hangs). Contracts §24.5.5; protocol 11A.
+4. **Restore of chosen files impossible on Windows** (major, source only). Includes had to pass `filepath.IsAbs`, false on Windows for `/C/...`, and were cleaned to backslashes and escaped with backslashes. One helper (`snapshotPath`) now serves `ls` and restore; Windows native paths are converted; includes are escaped per OS (`[` as `[[]` on Windows). Table test `TestRestoreIncludes` runs both conventions on any OS. Contracts §24.9.
+5. **Revoked device sets were never maintained** (minor). The runner skipped every device set. It now runs `maintainDeviceSet` for a device set without a device on the set's schedule: the arrival-time retention once per local day, the periodic checks, then the mirror rounds; never a backup. `prune` refuses device sets outright; the retention event is recorded only when it removed snapshots. Test `TestRevokedDeviceSetKeepsMaintenance` (through the runner). Contracts §24.8.4.
+6. **`files_changed` always 0** (minor). `restic.BackupResult` gains `FilesChanged`; the device records and sends it. `TestDeviceEnrolBackupRevoke` checks 1 new and 1 changed on both sides.
+
+Tests added where mutants survived (no product change):
+
+7. `TestDeviceConfirmNeedsWords`: the device's `POST /v1/enrol/confirm` without `words_match` (missing or false) is `400`, with another box key `409`, and each time the link stays `confirm_needed` and the box's peer is not added. Both review mutants killed.
+8. `TestDeviceRetentionExclusive`: a session is refused (busy, tidying) while retention holds the set; retention with a session open is postponed (`prune_postponed_at`) and forgets nothing; after the session it runs. Both review mutants killed.
+9. Wake detection: covered by item 3's tests (the review's `wake := false && …` mutant now fails `TestNetWatchEvents`).
+
+Judged, not changed:
+
+- **`TestDeviceAppendOnly`'s relaxed condition for plain `forget`** is kept. restic 0.18's plain `forget` exits 0 after the box's `403`; its exit code is restic's choice, not the box's. The test still requires the box's `403` in restic's output, the snapshot listed afterwards, `forget --prune` to exit non-zero, every raw `DELETE` and overwrite to be `403`, and the repository byte-identical. A mutant that lets the device delete snapshots (a `DELETE` case passed to rest-server with `AppendOnly: false`) fails it at eleven assertions, among them the plain-`forget` one. (A mutant that only removes the first `DELETE` case is still refused, by the overwrite check of the default branch.)
+
+Departures: none from plan §15 or the owner's decisions; no new Go module; no wire change (all six fixes are box- or device-local). The net watch's restructuring and the runner's maintenance of revoked device sets are behaviour the contract already required (§24.5.5 steps, §24.8.4).
+
+Known gaps added:
+
+- A device set **with** a device that stops backing up gets no periodic `check` until its next session ends (no retention is needed: nothing arrives); `device_backup_old` reports the silence.
+- Windows snapshot paths and include escaping are checked in source and by a table test on Linux; restic's include matching on Windows (drive letter case, `[[]`) is unverified until tested there.
+
+Items for the owner:
+
+- Contracts §24.22 item 2's residual, made explicit: bucketing by arrival means a thief's newest snapshot of the theft day takes that day's place from a genuine snapshot of the same day (as any later genuine backup would); earlier days keep theirs.
+- Should an inactive device set with a device also get the runner's periodic checks (the first known gap above)? It would contend with the device's sessions for the exclusive operation.

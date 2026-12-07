@@ -898,7 +898,8 @@ the box on the LAN when the rendezvous is unreachable. It watches its
 network interfaces and the wall and monotonic clocks every 5 seconds;
 an interface change or a wake from sleep makes it re-read its candidates,
 fetch the box's blob, install the candidates and send one hello with a
-3-second timeout. The box never dials a device: it polls the device's
+3-second timeout. The watch reinstalls the candidates itself, so that
+the event is not delayed by a hello still waiting on the old path. The box never dials a device: it polls the device's
 slot (every 30 s while the device's liveness pings do not reach it,
 every 60 s after an hour without the device) and, when a newer blob
 arrives, installs the device's addresses and turns on the peer's
@@ -1130,7 +1131,13 @@ consequences are:
   on the laptop), start a run, or open a connection into the laptop.
 - **A lost box:** the device set's history survives as its copies on
   friends and is recovered with the household sheet, adopted as a device
-  set without a device, and continued by enrolling the laptop again.
+  set without a device, and continued by enrolling the laptop again. A
+  set is recognised as a laptop's by any of its snapshots that carries
+  the device tag, so a thief's untagged snapshot cannot make it look
+  like a box's own set.
+- **A revoked laptop's set** stays on the box as an ordinary set: the
+  box keeps applying its retention (by arrival times) and its periodic
+  checks, and keeps copying it to friends.
 - **A friend** stores a device set as one more set id, with no hint that
   it belongs to a laptop.
 
