@@ -100,7 +100,13 @@ If you really need the laptop's pages from another computer, start
 `bwfd --mode device --web 0.0.0.0:8420 --web-allow-remote`: it then
 uses HTTPS with a certificate it made itself (the browser warns once;
 `bwf web` shows the fingerprint to compare) and logs a warning at every
-start. The flag is not stored.
+start. The flag is not stored, and it changes nothing with a
+`127.0.0.1` or `[::1]` address: the pages then stay plain HTTP on this
+computer, and `bwf web` does not warn.
+
+A storage limit shown in a form field of the box's web pages (adding a
+device, a device's page, Settings) is written exactly, for example
+`1 GiB` or `1.25 TB`, so saving the form unchanged keeps the limit.
 
 One thing to know about plain HTTP on this computer: browsers send the
 laptop's sign-in cookie to every page served from `localhost` or

@@ -501,9 +501,11 @@ whole pairing:
   either side's setting applies there at once, shorter ones included.
   The answering box records the moment of the first such upload,
   before it answers that upload, and never clears it: deleting
-  everything later does not reopen the window. When the box cannot
-  tell whether the area is empty (its storage has not scanned it), the
-  normal rule applies. The caller can neither clear the answering box's
+  everything later does not reopen the window. A hold change that
+  arrives while that upload is being stored is decided either after
+  the data is stored (and then waits) or before the upload is
+  answered. When the box cannot tell whether the area is empty (its
+  storage has not scanned it), the normal rule applies. The caller can neither clear the answering box's
   own freeze nor approve anything: approvals exist only on the storing
   box, by its owner.
 - `POST /v1/hold/put-back` with `{"repositories": ["default", ...]}`
