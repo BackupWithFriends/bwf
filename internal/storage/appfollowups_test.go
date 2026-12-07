@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -79,6 +80,64 @@ func TestFirstData(t *testing.T) {
 	c, err := scanArea(context.Background(), area, nil, false, nil)
 	if err != nil || !c.hasData {
 		t.Fatalf("scan: %v, hasData %v", err, c.hasData)
+	}
+}
+
+// TestFirstDataKinds: each kind of first upload on its own, in a fresh
+// area (contracts §25.6.1): a snapshots file alone and an index file
+// alone are data; an empty data file is not. The start scan applies the
+// same definition to files already on disk, served or held.
+func TestFirstDataKinds(t *testing.T) {
+	for _, c := range []struct {
+		typ  string
+		size int
+		data bool
+	}{
+		{"snapshots", 300, true},
+		{"index", 300, true},
+		{"data", 0, false},
+		{"keys", 300, false},
+	} {
+		t.Run(c.typ+"/upload", func(t *testing.T) {
+			s, _ := newService(t)
+			var calls atomic.Int32
+			r, err := s.Add(context.Background(), idA, addrA, Policy{QuotaBytes: 1 << 24}, HoldRule{Hold: 30 * day},
+				Hooks{OnFirstData: func() { calls.Add(1) }})
+			if err != nil {
+				t.Fatal(err)
+			}
+			initRepo(t, s, addrA)
+			code, _ := upload(t, s, addrA, "", c.typ, "only "+c.typ, c.size)
+			if code != 200 {
+				t.Fatalf("upload of %d bytes under %s: %d", c.size, c.typ, code)
+			}
+			want := int32(0)
+			if c.data {
+				want = 1
+			}
+			if r.HasData() != c.data || calls.Load() != want {
+				t.Fatalf("a first upload of %d bytes under %s: HasData %v, %d OnFirstData calls; want %v", c.size, c.typ, r.HasData(), calls.Load(), c.data)
+			}
+		})
+		for _, where := range []string{"", "sets/" + sid(1) + "/", HoldDir + "/default/"} {
+			t.Run(c.typ+"/scan/"+where, func(t *testing.T) {
+				area := t.TempDir()
+				dir := filepath.Join(area, filepath.FromSlash(where), c.typ, "ab")
+				if err := os.MkdirAll(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "abcd"), make([]byte, c.size), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				counts, err := scanArea(context.Background(), area, nil, false, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if counts.hasData != c.data {
+					t.Fatalf("scan of one %d-byte file under %s%s: hasData %v, want %v", c.size, where, c.typ, counts.hasData, c.data)
+				}
+			})
+		}
 	}
 }
 
