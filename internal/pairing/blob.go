@@ -16,7 +16,27 @@ const (
 	SourceManual   CandidateSource = "manual"   // configured by the user; may be a DNS name
 	SourceObserved CandidateSource = "observed" // seen by a rendezvous echo server
 	SourcePortmap  CandidateSource = "portmap"  // mapped on the router (M3+)
+	// SourceLocal is an address of one of the writer's own interfaces (or
+	// the box's local_endpoint setting). It is valid only in the blobs of
+	// a device link (contracts §24.5.3): a pairing's blob that carries it
+	// is refused, exactly as before.
+	SourceLocal CandidateSource = "local"
 )
+
+// BlobOptions say what kind of link a blob belongs to (contracts §24.5.3).
+// The zero value is a pairing between two boxes.
+type BlobOptions struct {
+	// DeviceLink admits the candidate source "local" and the retired value
+	// "revoked", which only a box and its own device exchange.
+	DeviceLink bool
+}
+
+func blobOpts(opts []BlobOptions) BlobOptions {
+	if len(opts) > 0 {
+		return opts[0]
+	}
+	return BlobOptions{}
+}
 
 // Candidate is one address where the partner may reach the writer.
 type Candidate struct {
@@ -42,6 +62,9 @@ const (
 	// RetiredReplaced: the writer (the friend) replaced the reader's key
 	// with a new box's; this pair_id is finished.
 	RetiredReplaced = "replaced"
+	// RetiredRevoked (device links only, contracts §24.5.3): the box
+	// revoked the device; the link is finished.
+	RetiredRevoked = "revoked"
 )
 
 // wireCandidate and wireBlob are the JSON forms, in the field order of
@@ -62,12 +85,17 @@ type wireBlob struct {
 // candidates, each valid for its source; a counter from 1 to 2^53-1; and a
 // timestamp from the Unix epoch to 2^53-1 seconds. Errors wrap
 // ErrInvalidMessage and name the field only.
-func (b EndpointBlob) Validate() error {
+func (b EndpointBlob) Validate() error { return b.ValidateFor(BlobOptions{}) }
+
+// ValidateFor is Validate for a blob of the given kind of link: with
+// DeviceLink, "local" candidates and the retired value "revoked" are valid
+// too (contracts §24.5.3).
+func (b EndpointBlob) ValidateFor(o BlobOptions) error {
 	if len(b.Candidates) > MaxCandidates {
 		return invalidField(whatBlob, "candidates (too many)")
 	}
 	for i, c := range b.Candidates {
-		if err := c.validate(); err != nil {
+		if err := c.validate(o); err != nil {
 			return invalidField(whatBlob, fmt.Sprintf("candidates[%d].%s", i, err.Error()))
 		}
 	}
@@ -83,6 +111,10 @@ func (b EndpointBlob) Validate() error {
 		if len(b.Candidates) > 0 {
 			return invalidField(whatBlob, "retired")
 		}
+	case RetiredRevoked:
+		if !o.DeviceLink || len(b.Candidates) > 0 {
+			return invalidField(whatBlob, "retired")
+		}
 	default:
 		return invalidField(whatBlob, "retired")
 	}
@@ -91,8 +123,15 @@ func (b EndpointBlob) Validate() error {
 
 // validate checks one candidate. The error text is only the failing field
 // name ("addr" or "source"), never the value.
-func (c Candidate) validate() error {
+func (c Candidate) validate(o BlobOptions) error {
 	switch c.Source {
+	case SourceLocal:
+		if !o.DeviceLink {
+			return errors.New("source")
+		}
+		if !validIPCandidate(c.Addr) {
+			return errors.New("addr")
+		}
 	case SourceObserved, SourcePortmap:
 		if !validIPCandidate(c.Addr) {
 			return errors.New("addr")
@@ -141,12 +180,13 @@ func validNameCandidate(s string) bool {
 }
 
 // SealEndpointBlob validates b and seals it as written by the given slot.
-// key must be PairKeys.SealKey(writer).
-func SealEndpointBlob(key EndpointKey, pairID PairID, writer Slot, b EndpointBlob) ([]byte, error) {
+// key must be PairKeys.SealKey(writer). opts (at most one) says whether
+// the blob belongs to a device link (contracts §24.5.3).
+func SealEndpointBlob(key EndpointKey, pairID PairID, writer Slot, b EndpointBlob, opts ...BlobOptions) ([]byte, error) {
 	if !writer.Valid() {
 		return nil, errors.New("pairing: SealEndpointBlob: invalid slot")
 	}
-	if err := b.Validate(); err != nil {
+	if err := b.ValidateFor(blobOpts(opts)); err != nil {
 		return nil, err
 	}
 	pt, err := marshalBlob(b)
@@ -179,11 +219,14 @@ func marshalBlob(b EndpointBlob) ([]byte, error) {
 
 // OpenEndpointBlob opens a blob written by the given slot, decodes it and
 // validates it. key must be PairKeys.SealKey(writer). It does not check the
-// counter; call CheckCounter with the last accepted value.
+// counter; call CheckCounter with the last accepted value. opts (at most
+// one) says whether the blob belongs to a device link: without
+// DeviceLink, "local" candidates and the retired value "revoked" are
+// ErrInvalidMessage exactly as before (contracts §24.5.3).
 //
 // Errors: ErrTooLarge, ErrMalformed, ErrUnsupportedFormat, ErrDecrypt and
 // ErrInvalidMessage (test with errors.Is).
-func OpenEndpointBlob(key EndpointKey, pairID PairID, writer Slot, body []byte) (EndpointBlob, error) {
+func OpenEndpointBlob(key EndpointKey, pairID PairID, writer Slot, body []byte, opts ...BlobOptions) (EndpointBlob, error) {
 	if !writer.Valid() {
 		return EndpointBlob{}, errors.New("pairing: OpenEndpointBlob: invalid slot")
 	}
@@ -223,7 +266,7 @@ func OpenEndpointBlob(key EndpointKey, pairID PairID, writer Slot, body []byte) 
 		}
 		b.Candidates = append(b.Candidates, Candidate{Addr: *wc.Addr, Source: CandidateSource(*wc.Source)})
 	}
-	if err := b.Validate(); err != nil {
+	if err := b.ValidateFor(blobOpts(opts)); err != nil {
 		return EndpointBlob{}, err
 	}
 	return b, nil
