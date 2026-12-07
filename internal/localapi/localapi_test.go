@@ -219,6 +219,43 @@ func TestClientNotRunning(t *testing.T) {
 	}
 }
 
+// TestClientLargeAnswer: an answer above slice 1's 1 MiB bound, as GET
+// /v1/status gives on a box near the 1024 device sets of contracts §25.4,
+// is read whole; one above maxResponse is refused with a clear error, not
+// "malformed JSON".
+func TestClientLargeAnswer(t *testing.T) {
+	const label = "Old laptop with a fairly long label for its set"
+	n := 0 // sets to answer with
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/status", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"role":"box","sets":[`)
+		for i := range n {
+			if i > 0 {
+				io.WriteString(w, ",")
+			}
+			io.WriteString(w, `{"label":"`+label+`","warnings":[{"code":"restic_unavailable","message":"`+strings.Repeat("x", 1000)+`"}]}`)
+		}
+		io.WriteString(w, `]}`)
+	})
+	c := NewClient(fakeDaemon(t, mux))
+
+	n = 2 * 1024 // about 2.3 MB
+	st, err := c.Status(context.Background())
+	if err != nil {
+		t.Fatalf("a 2 MB answer: %v", err)
+	}
+	if len(st.Sets) != n || st.Sets[n-1].Label != label {
+		t.Fatalf("read %d sets, want %d", len(st.Sets), n)
+	}
+
+	n = maxResponse/1000 + 1 // above maxResponse
+	_, err = c.Status(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "larger than 64 MiB") {
+		t.Fatalf("an answer above maxResponse: %v", err)
+	}
+}
+
 func TestDefaultPaths(t *testing.T) {
 	d, err := DefaultDataDir()
 	if err != nil {

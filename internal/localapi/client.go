@@ -14,8 +14,15 @@ import (
 	"syscall"
 )
 
-// maxResponse bounds how much of a daemon answer is read.
-const maxResponse = 1 << 20
+// maxResponse bounds how much of a daemon answer is read. The daemon is
+// this computer's own bwfd on an owner-only socket, so the bound only
+// guards memory against a broken answer. It must hold the largest answer
+// the state's limits allow in practice: GET /v1/status and /v1/sets on a
+// box at the device ceiling (64 box sets plus state.MaxDeviceSets = 1024
+// device sets, contracts §25.4, each with up to 8 warnings and a 2000-byte
+// error) and GET /v1/devices (10 runs per device) take several MB. 1 MiB
+// was enough for slice 1's 32 devices but not for this ceiling.
+const maxResponse = 64 << 20
 
 // APIError is an error answer from bwfd.
 type APIError struct {
@@ -87,9 +94,14 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 		return fmt.Errorf("talking to bwfd: %w", err)
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse))
+	// One byte more than the bound tells a too-large answer from one that
+	// fits exactly, so it is reported as such, not as malformed JSON.
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
 	if err != nil {
 		return fmt.Errorf("reading bwfd answer: %w", err)
+	}
+	if len(raw) > maxResponse {
+		return fmt.Errorf("bwfd's answer is larger than %d MiB, more than this program reads", maxResponse>>20)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		var eb ErrorBody
