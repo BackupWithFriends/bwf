@@ -1,0 +1,181 @@
+{
+  "schema_version": 7,
+  "private_key": "sFny+QGRVV3CyQclgbBE8UDEbF0mioAYtKhGnz8UNmg=",
+  "display_name": "Box A",
+  "settings": {
+    "rendezvous": "rv.backupwithfriends.com",
+    "udp_port": 41820,
+    "manual_endpoint": "",
+    "forwarder_bind": "127.0.0.1",
+    "alerts": {
+      "webhook_url": "https://hooks.example.invalid/bwf-fixture",
+      "smtp": {
+        "host": "smtp.example.invalid",
+        "port": 587,
+        "username": "",
+        "password": "fixture-smtp-password",
+        "from": "a@example.invalid",
+        "to": "b@example.invalid",
+        "insecure": false
+      },
+      "unreachable_after_s": 259200,
+      "snapshot_max_age_s": 604800,
+      "quota_percent": 90,
+      "hold_burst_percent": 20,
+      "hold_burst_bytes": 10737418240,
+      "hold_burst_snapshots": 100,
+      "hold_burst_week_percent": 20,
+      "grace_ending_lead_days": 7
+    },
+    "web": {
+      "listen": "",
+      "allowed_hosts": [],
+      "acme": {
+        "domain": "",
+        "email": "",
+        "challenge": "",
+        "directory_url": ""
+      }
+    },
+    "unpair_grace_days": 30,
+    "max_sets_per_friend": 64,
+    "forwarder_first_port": 8431
+  },
+  "pairings": [
+    {
+      "id": "f72b616c101d681cd5f29043a19cf744",
+      "kind": "pair",
+      "slot": "a",
+      "rendezvous": "http://127.0.0.1:47080",
+      "partner_public_key": "2hqS0NtY7QtoWcsGlhdOQW2FwO8N4yY8NzpHTPOtxy8=",
+      "partner_display_name": "Box B",
+      "partner_software": "bwf/0.0.0-dev",
+      "alias": "",
+      "pair_secret": "xA9srPU6zzzttfUu/IKhec0DO+MLFi/ZtAtLJX08AcI=",
+      "proto_version": 1,
+      "quota_offered_bytes": 10000000000,
+      "quota_received_bytes": 10000000000,
+      "forwarder_port": 8431,
+      "status": "active",
+      "created_at": "2026-12-06T22:00:25.060248953Z",
+      "first_connected_at": "2026-12-06T22:00:25.312685046Z",
+      "partner_blob_counter": 1796594487005,
+      "our_blob_counter": 1796594487821,
+      "setup": null,
+      "health": {
+        "last_seen_at": "2026-12-06T22:00:25.3128973Z",
+        "initialized_seen": [
+          "my_data/7d2672b7984a6924e1926f5bb121b438"
+        ],
+        "active_alerts": [
+          {
+            "condition": "hold_shortening",
+            "repository": "",
+            "since": "2026-12-06T22:01:27.74447631Z",
+            "message": "Box B's box asks to shorten the delete hold for its data here from 30 days to 14 days; this takes effect on 2027-01-05."
+          }
+        ],
+        "scrub": [
+          {
+            "repository": "default",
+            "last_pass_at": "2026-12-06T22:01:24.848710736Z",
+            "checked_files": 0,
+            "corrupt_files": 0
+          }
+        ]
+      },
+      "hold": {
+        "mine": {
+          "value": {
+            "days": 30
+          },
+          "since": "2026-12-06T22:00:25.060249023Z",
+          "pending": null
+        },
+        "theirs": {
+          "known": true,
+          "value": {
+            "days": 30
+          },
+          "since": "2026-12-06T22:00:26.064220143Z",
+          "pending": {
+            "value": {
+              "days": 14
+            },
+            "recorded_at": "2026-12-06T22:01:27.744067533Z",
+            "effective_at": "2027-01-05T22:01:27.744067533Z"
+          }
+        }
+      },
+      "unpair": null,
+      "partner_identity": null,
+      "identity_push": "registered",
+      "replace_candidate": null,
+      "partner_max_sets": 64,
+      "removal_seq": 0,
+      "removals": [],
+      "partner_removal": null
+    }
+  ],
+  "pending_invites": [],
+  "alert_outbox": [],
+  "recovery": {
+    "household_key": "otUFwBwWlKQ/xpKWu8BPer1r/+FS2bbGSk9Vv7s8gLc=",
+    "created_at": "2026-12-06T22:00:27.082967742Z",
+    "sheet_shown_at": "2026-12-06T22:00:27.083793994Z"
+  },
+  "sets": [
+    {
+      "id": "7d2672b7984a6924e1926f5bb121b438",
+      "label": "Documents",
+      "sources": [
+        "/tmp/bwf-fixture/src"
+      ],
+      "excludes": [],
+      "destinations": [
+        {
+          "pairing_id": "f72b616c101d681cd5f29043a19cf744",
+          "added_at": "2026-12-06T22:00:27.088809023Z"
+        }
+      ],
+      "all_friends": false,
+      "schedule": {
+        "interval_s": 86400,
+        "at": "03:44",
+        "jitter_s": 1800
+      },
+      "retention": {
+        "keep_daily": 7,
+        "keep_weekly": 4,
+        "keep_monthly": 12,
+        "keep_yearly": 3
+      },
+      "created_at": "2026-12-06T22:00:27.088809023Z",
+      "paused": false,
+      "run": {
+        "last_run_at": "2026-12-06T22:00:27.093419304Z",
+        "last_success_at": "2026-12-06T22:00:31.071727573Z",
+        "snapshots": 1,
+        "size_bytes": 2835,
+        "mirrors": [
+          {
+            "pairing_id": "f72b616c101d681cd5f29043a19cf744",
+            "last_mirrored_at": "2026-12-06T22:00:31.083351675Z",
+            "newest_snapshot_mirrored_at": "2026-12-06T22:00:31.069055845Z",
+            "newest_snapshot_mirrored": "b954d01f25b7b3b0694a1bf1c0e732747c93ab9a53d9ee208baf3b9f448cda05"
+          }
+        ],
+        "active_alerts": []
+      },
+      "fetch_needed": false,
+      "fetched_from": "",
+      "merge_pending": []
+    }
+  ],
+  "web_admin": {
+    "password_hash": "$argon2id$v=19$m=65536,t=3,p=4$lYeUMbYMVDuxrQ/gzL0QKw$ghHXJMdlRiZ+rz5+pt1hkFwb/TfAved4Jya3JMk8b6A",
+    "password_set_at": "2026-12-06T22:01:27.817200031Z"
+  },
+  "set_purges": [],
+  "retired_blobs": []
+}

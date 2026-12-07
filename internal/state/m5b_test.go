@@ -103,7 +103,7 @@ func TestV2StateFileMigrates(t *testing.T) {
 		}
 	}
 	after, _ := os.ReadFile(path)
-	for _, want := range []string{`"schema_version": 7,`, `"sets": []`, `"household_key": ""`, `"password_hash": ""`} {
+	for _, want := range []string{`"schema_version": 8,`, `"sets": []`, `"household_key": ""`, `"password_hash": ""`} {
 		if !bytes.Contains(after, []byte(want)) {
 			t.Errorf("not written back as v6 (no %s)", want)
 		}
@@ -262,7 +262,7 @@ func TestQuotaAlertRewrite(t *testing.T) {
 // no sets.
 func setState(t *testing.T) *State {
 	t.Helper()
-	s, err := newDefaultState()
+	s, err := newDefaultState("")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +281,7 @@ func testSet(n byte, label string, dests ...string) BackupSet {
 	ts := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 	b := BackupSet{
 		ID: strings.Repeat(string("0123456789abcdef"[n%16]), 30) + string("0123456789abcdef"[n/16]) + "0", Label: label,
-		Sources:   []string{"/srv/" + label},
+		Sources: []string{"/srv/" + label}, Source: SetSourceBox,
 		Schedule:  Schedule{Interval: 24 * time.Hour, At: "03:17", Jitter: 30 * time.Minute},
 		Retention: DefaultRetention(), CreatedAt: ts,
 	}

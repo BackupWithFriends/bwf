@@ -20,7 +20,7 @@ import (
 // Schema and defaults (contracts §9.3, §18.7, §19.3, §20.12, §21.9,
 // §22.10).
 const (
-	SchemaVersion        = 7
+	SchemaVersion        = 8
 	FileName             = "state.json"
 	DefaultRendezvous    = "rv.backupwithfriends.com"
 	DefaultUDPPort       = 41820
@@ -84,6 +84,16 @@ type State struct {
 	// RetiredBlobs is the outbox of sealed retired endpoint blobs (schema
 	// v6, contracts §22.3.6, §22.5.5), oldest first.
 	RetiredBlobs []RetiredBlob
+
+	// Schema v8 (contracts §24.14): the role of this data directory
+	// (RoleBox or RoleDevice; "" in a state built in code means a box);
+	// on a box its enrolled devices and pending enrolments; on a device
+	// its link to its box and its own backup settings (nil until set).
+	Role              string
+	Devices           []Device
+	PendingEnrolments []PendingEnrolment
+	DeviceLink        *DeviceLink
+	Device            *DeviceConfig
 }
 
 // Settings are the box-wide settings.
@@ -107,6 +117,12 @@ type Settings struct {
 	// forwarder (schema v7, contracts §23.6.2): 1024..65535; 0 means
 	// DefaultForwarderFirstPort (FirstForwarderPort).
 	ForwarderFirstPort uint16
+	// Schema v8 (contracts §24.11.1). LocalEndpoint (box): "" or an IP
+	// literal host:port that replaces the automatic local candidates
+	// published to the box's devices. DeviceStoreCapBytes (box): the
+	// box-wide cap on all device repositories, 0 = none.
+	LocalEndpoint       string
+	DeviceStoreCapBytes uint64
 }
 
 // AlertSettings say where alerts go and when they fire (plan §10,
@@ -131,6 +147,9 @@ type AlertSettings struct {
 	// days: 1..365; 0 in a state built in code means
 	// DefaultGraceEndingLeadDays (GraceLeadDays).
 	GraceEndingLeadDays int
+	// DeviceBackupOldDays is the device_backup_old alert's period in days
+	// (schema v8, contracts §24.15): 0 = off, else 1..365.
+	DeviceBackupOldDays int
 }
 
 // SMTPSettings configure alert email. Email is on when Host, From and To
@@ -313,6 +332,7 @@ func (s *State) Clone() *State {
 	c.SetPurges = cloneSetPurges(s.SetPurges)
 	c.RetiredBlobs = cloneRetired(s.RetiredBlobs)
 	c.Settings.Web.AllowedHosts = slices.Clone(s.Settings.Web.AllowedHosts)
+	s.cloneDevices(&c)
 	return &c
 }
 
@@ -505,7 +525,10 @@ func (s *State) Validate() error {
 	if err := s.validateHoldState(ids); err != nil {
 		return err
 	}
-	return s.validateSets(ids)
+	if err := s.validateSets(ids); err != nil {
+		return err
+	}
+	return s.validateDevices(own, keys, ids)
 }
 
 // validate checks the alert settings' ranges. It never includes the

@@ -87,7 +87,7 @@ func populate(t *testing.T, s *State) {
 	s.Recovery = Recovery{HouseholdKey: testHouseholdKey, CreatedAt: ts, SheetShownAt: ts.Add(time.Second)}
 	sid, _ := NewID()
 	s.Sets = append(s.Sets, BackupSet{
-		ID: sid, Label: "Photos", Sources: []string{"/srv/photos", "/mnt/family"}, Excludes: []string{"*.tmp"},
+		ID: sid, Label: "Photos", Source: SetSourceBox, Sources: []string{"/srv/photos", "/mnt/family"}, Excludes: []string{"*.tmp"},
 		Destinations: []SetDestination{{PairingID: id, AddedAt: ts}},
 		Schedule:     Schedule{Interval: 24 * time.Hour, At: "03:17", Jitter: 30 * time.Minute},
 		Retention:    DefaultRetention(), CreatedAt: ts,
@@ -162,7 +162,7 @@ func TestRoundTripAndSecretsOnDisk(t *testing.T) {
 	if strings.Contains(string(js), testHouseholdKey.Reveal()) {
 		t.Error("encoding/json of a State shows the household key")
 	}
-	if !strings.HasSuffix(text, "}\n") || !strings.Contains(text, "\n  \"schema_version\": 7,") {
+	if !strings.HasSuffix(text, "}\n") || !strings.Contains(text, "\n  \"schema_version\": 8,") {
 		t.Error("not indented with trailing newline")
 	}
 }
@@ -375,21 +375,21 @@ func TestDamagedFilesRejected(t *testing.T) {
 
 func TestNewerSchemaRefused(t *testing.T) {
 	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, FileName), []byte(`{"schema_version":8}`), 0o600)
+	os.WriteFile(filepath.Join(dir, FileName), []byte(`{"schema_version":9}`), 0o600)
 	_, err := Open(dir, Options{})
-	want := "state.json was written by a newer bwf (schema 8); this bwf supports up to schema 7"
+	want := "state.json was written by a newer bwf (schema 9); this bwf supports up to schema 8"
 	if err == nil || err.Error() != want {
 		t.Fatalf("err %v", err)
 	}
 }
 
-// withFakeSchema8 pretends the current schema is 8, with an injected
-// v7 -> v8 migration after the real ones that renames old_name to
+// withFakeSchema9 pretends the current schema is 9, with an injected
+// v8 -> v9 migration after the real ones that renames old_name to
 // display_name in the "old" document, mimicking a real field rename.
-func withFakeSchema8(t *testing.T) {
+func withFakeSchema9(t *testing.T) {
 	t.Helper()
 	oldM, oldC := migrations, currentSchema
-	currentSchema = 8
+	currentSchema = 9
 	migrations = append(slices.Clone(oldM), func(doc map[string]json.RawMessage) error {
 		doc["display_name"] = doc["old_name"]
 		delete(doc, "old_name")
@@ -399,7 +399,7 @@ func withFakeSchema8(t *testing.T) {
 }
 
 func TestMigration(t *testing.T) {
-	// Build a "synthetic old" document: a valid v7 file using an old field name.
+	// Build a "synthetic old" document: a valid v8 file using an old field name.
 	dir := t.TempDir()
 	st := mustOpen(t, dir)
 	var doc map[string]json.RawMessage
@@ -410,27 +410,27 @@ func TestMigration(t *testing.T) {
 	old, _ := json.Marshal(doc)
 	os.WriteFile(st.Path(), old, 0o600)
 
-	withFakeSchema8(t)
+	withFakeSchema9(t)
 	st = mustOpen(t, dir)
 	if st.Get().DisplayName != "Migrated Box" {
 		t.Errorf("name %q", st.Get().DisplayName)
 	}
-	bak, err := os.ReadFile(filepath.Join(dir, "state.json.v7.bak"))
+	bak, err := os.ReadFile(filepath.Join(dir, "state.json.v8.bak"))
 	if err != nil || string(bak) != string(old) {
 		t.Errorf("backup missing or wrong: %v", err)
 	}
 	if runtime.GOOS != "windows" {
-		if fi, _ := os.Stat(filepath.Join(dir, "state.json.v7.bak")); fi.Mode().Perm() != 0o600 {
+		if fi, _ := os.Stat(filepath.Join(dir, "state.json.v8.bak")); fi.Mode().Perm() != 0o600 {
 			t.Error("backup mode")
 		}
 	}
 	saved, _ := os.ReadFile(st.Path())
-	if !strings.Contains(string(saved), `"schema_version": 8`) {
-		t.Error("not saved as v8")
+	if !strings.Contains(string(saved), `"schema_version": 9`) {
+		t.Error("not saved as v9")
 	}
 	// Reopening needs no migration and keeps the backup untouched.
 	mustOpen(t, dir)
-	bak2, _ := os.ReadFile(filepath.Join(dir, "state.json.v7.bak"))
+	bak2, _ := os.ReadFile(filepath.Join(dir, "state.json.v8.bak"))
 	if string(bak2) != string(old) {
 		t.Error("backup overwritten")
 	}
@@ -440,7 +440,7 @@ func TestMigrationFailureLeavesFile(t *testing.T) {
 	dir := t.TempDir()
 	st := mustOpen(t, dir)
 	before, _ := os.ReadFile(st.Path())
-	withFakeSchema8(t)
+	withFakeSchema9(t)
 	migrations[len(migrations)-1] = func(map[string]json.RawMessage) error { return errors.New("nope") }
 	if _, err := Open(dir, Options{}); err == nil {
 		t.Fatal("expected error")
@@ -453,7 +453,7 @@ func TestMigrationFailureLeavesFile(t *testing.T) {
 
 func TestValidateTable(t *testing.T) {
 	base := func(t *testing.T) *State {
-		s, err := newDefaultState()
+		s, err := newDefaultState("")
 		if err != nil {
 			t.Fatal(err)
 		}

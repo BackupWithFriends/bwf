@@ -19,6 +19,8 @@ func DefaultAlertSettings() AlertSettings {
 		HoldBurstSnapshots:   DefaultHoldBurstSnapshots,
 		HoldBurstWeekPercent: DefaultHoldBurstWeekPercent,
 		GraceEndingLeadDays:  DefaultGraceEndingLeadDays,
+		// Schema v8 (contracts §24.15).
+		DeviceBackupOldDays: DefaultDeviceBackupOldDays,
 	}
 }
 

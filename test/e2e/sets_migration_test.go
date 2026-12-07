@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/bwf/bwf/internal/daemon"
+	"github.com/bwf/bwf/internal/state"
 )
 
 // copyTree copies a directory tree (files and directories only).
@@ -113,8 +114,8 @@ func TestM5StateUpgrade(t *testing.T) {
 		old []byte
 	}{{a, aOld}, {b, bOld}} {
 		_, schema := c.box.recoveryOnDisk()
-		if schema != 7 {
-			t.Errorf("%s: state.json is schema %d after starting, want 7", c.box.name, schema)
+		if schema != state.SchemaVersion {
+			t.Errorf("%s: state.json is schema %d after starting, want %d", c.box.name, schema, state.SchemaVersion)
 		}
 		bak := filepath.Join(c.box.dataDir, "state.json.v2.bak")
 		got, err := os.ReadFile(bak)
@@ -196,7 +197,7 @@ func TestM5StateUpgrade(t *testing.T) {
 	if bakAfter, _ := os.ReadFile(filepath.Join(a.dataDir, "state.json.v2.bak")); !bytes.Equal(bakBefore, bakAfter) {
 		t.Error("a second start rewrote state.json.v2.bak")
 	}
-	if _, schema := a.recoveryOnDisk(); schema != 7 {
-		t.Errorf("schema %d after a restart, want 7", schema)
+	if _, schema := a.recoveryOnDisk(); schema != state.SchemaVersion {
+		t.Errorf("schema %d after a restart, want %d", schema, state.SchemaVersion)
 	}
 }

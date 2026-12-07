@@ -164,7 +164,7 @@ func lifecycleState(t *testing.T) (*State, string, string) {
 	s.Recovery = Recovery{HouseholdKey: testHouseholdKey, CreatedAt: t0}
 	all, _ := NewID()
 	one, _ := NewID()
-	base := BackupSet{Sources: []string{"/data"}, Schedule: Schedule{Interval: 24 * time.Hour, At: "02:00"},
+	base := BackupSet{Source: SetSourceBox, Sources: []string{"/data"}, Schedule: Schedule{Interval: 24 * time.Hour, At: "02:00"},
 		Retention: DefaultRetention(), CreatedAt: t0}
 	a, o := base, base
 	a.ID, a.Label, a.AllFriends, a.AllFriendsSince = all, "All", true, t0

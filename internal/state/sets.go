@@ -99,6 +99,14 @@ type BackupSet struct {
 	FetchedAt    time.Time
 	FetchedFrom  string
 	MergePending []string
+
+	// Schema v8 (contracts §24.8.1). Source is SetSourceBox (or "" in a
+	// state built in code) or SetSourceDevice; DeviceID names the enrolled
+	// device that writes a device set ("" when none: revoked or adopted);
+	// DeviceRevokedAt is set when the set's device was revoked.
+	Source          string
+	DeviceID        string
+	DeviceRevokedAt time.Time
 }
 
 // SetDestination is one friend a set goes to.
@@ -203,6 +211,10 @@ func (s *State) RemovePairing(id string) bool {
 			func(pid string) bool { return pid == id })
 	}
 	s.SetPurges = slices.DeleteFunc(s.SetPurges, func(sp SetPurge) bool { return sp.PairingID == id })
+	for j := range s.PendingEnrolments {
+		s.PendingEnrolments[j].Destinations = slices.DeleteFunc(s.PendingEnrolments[j].Destinations,
+			func(pid string) bool { return pid == id })
+	}
 	return true
 }
 
@@ -384,8 +396,8 @@ func (s *State) validateSets(pairingIDs map[string]bool) error {
 			return fail("label %q is used by another set", b.Label)
 		}
 		labels = append(labels, b.Label)
-		if len(b.Sources) < 1 || len(b.Sources) > MaxSetSources {
-			return fail("sources: 1 to %d paths", MaxSetSources)
+		if err := s.validateSetDevice(b); err != nil {
+			return fail("%v", err)
 		}
 		for j, p := range b.Sources {
 			if err := ValidateSource(p); err != nil {

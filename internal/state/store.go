@@ -35,6 +35,7 @@ var migrations = []func(doc map[string]json.RawMessage) error{
 	migrateV4toV5,
 	migrateV5toV6,
 	migrateV6toV7,
+	migrateV7toV8,
 }
 
 // afterTempWrite is a test hook, called after the temp file is written and
@@ -45,6 +46,9 @@ var afterTempWrite func() error
 type Options struct {
 	Logger *slog.Logger
 	Now    func() time.Time // used for first-run timestamps; default time.Now
+	// Role is the role of a new state file (contracts §24.2.1): RoleBox
+	// ("" too) or RoleDevice. An existing file keeps its own role.
+	Role string
 }
 
 // Store holds the current state and persists every change.
@@ -89,7 +93,7 @@ func Open(dataDir string, opts Options) (*Store, error) {
 	data, err := os.ReadFile(st.path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		s, err := newDefaultState()
+		s, err := newDefaultState(opts.Role)
 		if err != nil {
 			return nil, err
 		}
@@ -112,7 +116,7 @@ func Open(dataDir string, opts Options) (*Store, error) {
 	return st, nil
 }
 
-func newDefaultState() (*State, error) {
+func newDefaultState(role string) (*State, error) {
 	key, err := tunnel.GeneratePrivateKey()
 	if err != nil {
 		return nil, fmt.Errorf("state: %w", err)
@@ -121,7 +125,15 @@ func newDefaultState() (*State, error) {
 	if h, err := os.Hostname(); err == nil && h != "" {
 		name = truncateRunes("bwf on "+h, 64)
 	}
+	if role == "" {
+		role = RoleBox
+	}
+	web := WebSettings{}
+	if role == RoleDevice {
+		web.Listen = DefaultDeviceWebListen // loopback only (contracts §24.13.1)
+	}
 	return &State{
+		Role:        role,
 		PrivateKey:  key,
 		DisplayName: name,
 		Settings: Settings{
@@ -132,6 +144,7 @@ func newDefaultState() (*State, error) {
 			UnpairGraceDays:    DefaultUnpairGraceDays,
 			MaxSetsPerFriend:   DefaultMaxSetsPerFriend,
 			ForwarderFirstPort: DefaultForwarderFirstPort,
+			Web:                web,
 		},
 	}, nil
 }

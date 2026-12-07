@@ -18,6 +18,7 @@ import (
 // stripV7 removes what schema v7 adds (contracts §23.8.1) from a decoded
 // document, so that the older fixture tests can compare the rest.
 func stripV7(doc map[string]any) {
+	stripV8(doc)
 	settings := doc["settings"].(map[string]any)
 	delete(settings, "max_sets_per_friend")
 	delete(settings, "forwarder_first_port")
@@ -165,7 +166,7 @@ func TestRemovalRecords(t *testing.T) {
 func TestValidateFollowups(t *testing.T) {
 	t0 := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
 	base := func(t *testing.T) *State {
-		s, err := newDefaultState()
+		s, err := newDefaultState("")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -406,7 +407,7 @@ func TestV6StateFileMigrates(t *testing.T) {
 			if err := json.Unmarshal(after, &got); err != nil {
 				t.Fatal(err)
 			}
-			if got["schema_version"].(float64) != 7 {
+			if got["schema_version"].(float64) != SchemaVersion {
 				t.Fatalf("schema %v", got["schema_version"])
 			}
 			settings := got["settings"].(map[string]any)

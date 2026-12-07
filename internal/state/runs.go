@@ -75,6 +75,12 @@ type SetRun struct {
 	// ActiveAlerts are the set's own alert conditions that are on
 	// (backup_old, local_corrupt; Repository is the set id).
 	ActiveAlerts []ActiveAlert
+	// Device sets only (schema v8, contracts §24.10): the arrival time on
+	// this box's disk of the newest snapshot whose claimed time matches its
+	// arrival, and how many snapshots do not match (excluded from
+	// retention). Both are refreshed after each session and retention.
+	LastSnapshotArrivedAt time.Time
+	TimeMismatch          int
 }
 
 // SetMirror is a set's mirror record for one friend (contracts §19.10).
@@ -244,6 +250,9 @@ type diskSetRun struct {
 	PrunePostponed  string            `json:"prune_postponed_at,omitempty"`
 	Mirrors         []diskSetMirror   `json:"mirrors"`
 	ActiveAlerts    []diskActiveAlert `json:"active_alerts"`
+	// Schema v8, device sets only.
+	LastSnapshotArrivedAt string `json:"last_snapshot_arrived_at,omitempty"`
+	TimeMismatch          int    `json:"time_mismatch,omitempty"`
 }
 
 type diskSetMirror struct {
@@ -274,6 +283,7 @@ func encodeRun(r SetRun) *diskSetRun {
 		CheckError: r.CheckError, ReadCheckError: r.ReadCheckError,
 		PrunePostponed: formatOptTime(r.PrunePostponedAt),
 		Mirrors:        []diskSetMirror{}, ActiveAlerts: []diskActiveAlert{},
+		LastSnapshotArrivedAt: formatOptTime(r.LastSnapshotArrivedAt), TimeMismatch: r.TimeMismatch,
 	}
 	for _, m := range r.Mirrors {
 		d.Mirrors = append(d.Mirrors, diskSetMirror{
@@ -295,7 +305,8 @@ func decodeRun(d *diskSetRun) (SetRun, error) {
 		return SetRun{}, nil // written by slice 1
 	}
 	r := SetRun{LastError: d.LastError, Snapshots: d.Snapshots, SizeBytes: d.SizeBytes, LocalCorrupt: d.LocalCorrupt,
-		Warning: d.Warning, MissingSources: d.MissingSources, CheckError: d.CheckError, ReadCheckError: d.ReadCheckError}
+		Warning: d.Warning, MissingSources: d.MissingSources, CheckError: d.CheckError, ReadCheckError: d.ReadCheckError,
+		TimeMismatch: d.TimeMismatch}
 	for _, f := range []struct {
 		name string
 		in   string
@@ -304,6 +315,7 @@ func decodeRun(d *diskSetRun) (SetRun, error) {
 		{"last_run_at", d.LastRunAt, &r.LastRunAt}, {"last_success_at", d.LastSuccessAt, &r.LastSuccessAt},
 		{"last_prune_at", d.LastPruneAt, &r.LastPruneAt}, {"last_check_at", d.LastCheckAt, &r.LastCheckAt},
 		{"last_read_check_at", d.LastReadCheckAt, &r.LastReadCheckAt}, {"local_corrupt_at", d.LocalCorruptAt, &r.LocalCorruptAt},
+		{"last_snapshot_arrived_at", d.LastSnapshotArrivedAt, &r.LastSnapshotArrivedAt},
 		{"prune_postponed_at", d.PrunePostponed, &r.PrunePostponedAt},
 	} {
 		t, err := parseOptTime(f.in)

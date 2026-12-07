@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/bwf/bwf/internal/state"
 )
 
 // TestHouseholdVectors checks this package's re-implementation of the
@@ -78,8 +80,8 @@ func TestHouseholdRecoveryFlow(t *testing.T) {
 			t.Errorf("POST %s without a key = %d, want 409", p, code)
 		}
 	}
-	if rec, schema := a.recoveryOnDisk(); rec.HouseholdKey != "" || schema != 7 {
-		t.Fatalf("fresh state: key %q, schema %d; want no key, schema 7", rec.HouseholdKey, schema)
+	if rec, schema := a.recoveryOnDisk(); rec.HouseholdKey != "" || schema != state.SchemaVersion {
+		t.Fatalf("fresh state: key %q, schema %d; want no key, schema %d", rec.HouseholdKey, schema, state.SchemaVersion)
 	}
 
 	// The first set creates the key, with one event, and the warning.

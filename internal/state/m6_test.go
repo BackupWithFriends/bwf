@@ -126,7 +126,7 @@ func TestV3StateFileMigrates(t *testing.T) {
 		}
 	}
 	after, _ := os.ReadFile(path)
-	for _, want := range []string{`"schema_version": 7,`, `"web": {`, `"allowed_hosts": []`, `"web_admin": {`, `"password_hash": ""`} {
+	for _, want := range []string{`"schema_version": 8,`, `"web": {`, `"allowed_hosts": []`, `"web_admin": {`, `"password_hash": ""`} {
 		if !bytes.Contains(after, []byte(want)) {
 			t.Errorf("not written back as v6 (no %s)", want)
 		}

@@ -29,6 +29,12 @@ type diskState struct {
 	WebAdmin       diskWebAdmin        `json:"web_admin"`     // schema v4
 	SetPurges      []diskSetPurge      `json:"set_purges"`    // schema v5
 	RetiredBlobs   []diskRetiredBlob   `json:"retired_blobs"` // schema v6
+	// Schema v8 (contracts §24.14).
+	Role              string                 `json:"role"`
+	Devices           []diskDevice           `json:"devices"`
+	PendingEnrolments []diskPendingEnrolment `json:"pending_enrolments"`
+	DeviceLink        *diskDeviceLink        `json:"device_link"`
+	Device            *diskDeviceConfig      `json:"device"`
 }
 
 // diskRecovery: the household key is a secret (contracts §19.2.1).
@@ -58,6 +64,10 @@ type diskSet struct {
 	FetchedAt    string   `json:"fetched_at,omitempty"`
 	FetchedFrom  string   `json:"fetched_from"`
 	MergePending []string `json:"merge_pending"`
+	// Schema v8 (contracts §24.14.1).
+	Source          string `json:"source"`
+	DeviceID        string `json:"device_id"`
+	DeviceRevokedAt string `json:"device_revoked_at,omitempty"`
 }
 
 type diskSetDestination struct {
@@ -91,6 +101,9 @@ type diskSettings struct {
 	// Schema v7 (contracts §23.8.1).
 	MaxSetsPerFriend   int    `json:"max_sets_per_friend"`
 	ForwarderFirstPort uint16 `json:"forwarder_first_port"`
+	// Schema v8 (contracts §24.14.1).
+	LocalEndpoint       string `json:"local_endpoint"`
+	DeviceStoreCapBytes uint64 `json:"device_store_cap_bytes"`
 }
 
 // diskAlertSettings: thresholds are whole seconds (contracts §18.7).
@@ -106,6 +119,8 @@ type diskAlertSettings struct {
 	HoldBurstSnapshots   int64 `json:"hold_burst_snapshots"`
 	HoldBurstWeekPercent int   `json:"hold_burst_week_percent"`
 	GraceEndingLeadDays  int   `json:"grace_ending_lead_days"`
+	// Schema v8 (contracts §24.15).
+	DeviceBackupOldDays int `json:"device_backup_old_days"`
 }
 
 type diskSMTPSettings struct {
@@ -231,6 +246,7 @@ func encode(s *State, schema int) ([]byte, error) {
 	for _, b := range s.Sets {
 		d.Sets = append(d.Sets, encodeSet(b))
 	}
+	encodeDevices(s, &d)
 	for _, p := range s.Pairings {
 		dp := diskPairing{
 			ID: p.ID, Kind: p.Kind, Slot: p.Slot, Rendezvous: p.Rendezvous,
@@ -455,6 +471,9 @@ func decode(data []byte) (*State, error) {
 	if s.RetiredBlobs, err = decodeRetired(d.RetiredBlobs); err != nil {
 		return nil, fmt.Errorf("state.json is damaged: %w", err)
 	}
+	if err := decodeDevices(&d, s); err != nil {
+		return nil, fmt.Errorf("state.json is damaged: %w", err)
+	}
 	return s, nil
 }
 
@@ -524,6 +543,13 @@ func encodeSet(b BackupSet) diskSet {
 		FetchedAt:    formatOptTime(b.FetchedAt),
 		FetchedFrom:  b.FetchedFrom,
 		MergePending: nonNil(b.MergePending),
+
+		Source:          b.Source,
+		DeviceID:        b.DeviceID,
+		DeviceRevokedAt: formatOptTime(b.DeviceRevokedAt),
+	}
+	if d.Source == "" {
+		d.Source = SetSourceBox
 	}
 	for _, dst := range b.Destinations {
 		d.Destinations = append(d.Destinations, diskSetDestination{PairingID: dst.PairingID, AddedAt: formatTime(dst.AddedAt)})
@@ -535,6 +561,7 @@ func decodeSet(d diskSet) (BackupSet, error) {
 	b := BackupSet{
 		ID: d.ID, Label: d.Label, AllFriends: d.AllFriends, Paused: d.Paused,
 		FetchNeeded: d.FetchNeeded, FetchedFrom: d.FetchedFrom,
+		Source: d.Source, DeviceID: d.DeviceID,
 		Schedule: Schedule{
 			Interval: time.Duration(d.Schedule.IntervalS) * time.Second,
 			At:       d.Schedule.At,
@@ -575,6 +602,9 @@ func decodeSet(d diskSet) (BackupSet, error) {
 	if len(d.MergePending) > 0 {
 		b.MergePending = d.MergePending
 	}
+	if b.DeviceRevokedAt, err = parseOptTime(d.DeviceRevokedAt); err != nil {
+		return BackupSet{}, fmt.Errorf("device_revoked_at: %w", err)
+	}
 	for i, dd := range d.Destinations {
 		dst := SetDestination{PairingID: dd.PairingID}
 		if dst.AddedAt, err = parseTime(dd.AddedAt); err != nil {
@@ -613,11 +643,15 @@ func encodeSettings(s Settings) diskSettings {
 			HoldBurstSnapshots:   a.HoldBurstSnapshots,
 			HoldBurstWeekPercent: a.HoldBurstWeekPercent,
 			GraceEndingLeadDays:  a.GraceEndingLeadDays,
+			DeviceBackupOldDays:  a.DeviceBackupOldDays,
 		},
 		Web:                encodeWebSettings(s.Web),
 		UnpairGraceDays:    s.UnpairGraceDays,
 		MaxSetsPerFriend:   s.MaxSetsPerFriend,
 		ForwarderFirstPort: s.ForwarderFirstPort,
+
+		LocalEndpoint:       s.LocalEndpoint,
+		DeviceStoreCapBytes: s.DeviceStoreCapBytes,
 	}
 }
 
@@ -641,11 +675,15 @@ func decodeSettings(d diskSettings) Settings {
 			HoldBurstSnapshots:   a.HoldBurstSnapshots,
 			HoldBurstWeekPercent: a.HoldBurstWeekPercent,
 			GraceEndingLeadDays:  a.GraceEndingLeadDays,
+			DeviceBackupOldDays:  a.DeviceBackupOldDays,
 		},
 		Web:                decodeWebSettings(d.Web),
 		UnpairGraceDays:    d.UnpairGraceDays,
 		MaxSetsPerFriend:   d.MaxSetsPerFriend,
 		ForwarderFirstPort: d.ForwarderFirstPort,
+
+		LocalEndpoint:       d.LocalEndpoint,
+		DeviceStoreCapBytes: d.DeviceStoreCapBytes,
 	}
 }
 
