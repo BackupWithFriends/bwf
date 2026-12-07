@@ -15980,7 +15980,10 @@ box-side schedule for devices (§25.5), any rendezvous change.
   allow-list (§20.4). `bwfd` logs a Warn line at every start ("the
   device's web UI is reachable from the network on ADDR because of
   --web-allow-remote") and records an event `web` with the same text;
-  `GET /v1/web` reports `allow_remote: true`. The flag on a box is
+  `GET /v1/web` reports `allow_remote: true`. With a loopback address
+  (or none) the flag changes nothing: the device serves plain HTTP, logs
+  no warning and reports `allow_remote: false`, which describes what is
+  served, not the flag (review of §25). The flag on a box is
   refused at start ("--web-allow-remote is for a device; a box's web UI
   already listens where --web says"). The address itself is checked by
   `checkWebAddr` as before.

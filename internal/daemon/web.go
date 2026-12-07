@@ -236,7 +236,10 @@ func (d *Daemon) webStatus() localapi.WebStatus {
 		ws.ACME = in.ACME
 		ws.Scheme = in.Scheme
 	}
-	ws.AllowRemote = d.cfg.WebAllowRemote && st.IsDevice()
+	// allow_remote reports what is served, not only the flag: a device
+	// started with --web-allow-remote whose address is loopback anyway
+	// serves plain HTTP on this computer only (contracts §25.1.1).
+	ws.AllowRemote = d.cfg.WebAllowRemote && st.IsDevice() && ws.Enabled && !state.IsLoopbackListen(listen)
 	if !d.cfg.WebUI && ws.Error == "" {
 		ws.Error = "this bwfd does not serve the web UI"
 	}

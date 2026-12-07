@@ -331,6 +331,33 @@ func TestDeviceWebAllowRemote(t *testing.T) {
 	}
 }
 
+// TestDeviceWebAllowRemoteOnLoopback: --web-allow-remote with a loopback
+// address serves plain HTTP on this computer only, and GET /v1/web does
+// not claim the UI is reachable from the network (allow_remote reports
+// what is served, contracts §25.1.1).
+func TestDeviceWebAllowRemoteOnLoopback(t *testing.T) {
+	ctx := context.Background()
+	w := newEchoWorld(t)
+	dev := w.newBox("laptop-a", func(c *Config) {
+		deviceConfig(c)
+		c.WebUI = true
+		c.WebAddr = "127.0.0.1:0"
+		c.WebAllowRemote = true
+	})
+	var ws localapi.WebStatus
+	waitFor(t, 10*time.Second, "the device's UI listens", func() bool {
+		var err error
+		ws, err = dev.api.Web(ctx)
+		return err == nil && len(ws.URLs) > 0
+	})
+	if ws.Scheme != "http" || ws.AllowRemote || !strings.HasPrefix(ws.URLs[0], "http://127.0.0.1:") {
+		t.Fatalf("a device with --web-allow-remote on loopback: %+v", ws)
+	}
+	if ev := eventsText(t, dev); strings.Contains(ev, "reachable from the network") {
+		t.Errorf("an event says the loopback UI is reachable from the network: %s", ev)
+	}
+}
+
 // TestDeviceScheduleWindowAPI: a device's window may be up to 12 hours
 // and less than the interval (contracts §25.5).
 func TestDeviceScheduleWindowAPI(t *testing.T) {

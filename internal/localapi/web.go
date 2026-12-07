@@ -30,8 +30,9 @@ type WebStatus struct {
 	// loopback, contracts §25.1), else "https". Absent from an older
 	// daemon, which always serves HTTPS.
 	Scheme string `json:"scheme,omitempty"`
-	// AllowRemote: a device's UI listens beyond loopback because bwfd was
-	// started with --web-allow-remote (§25.1.1).
+	// AllowRemote: a device's UI listens beyond loopback, which only
+	// bwfd --web-allow-remote admits (§25.1.1). False when the flag is
+	// given but the address is loopback (plain HTTP on this computer).
 	AllowRemote bool `json:"allow_remote,omitempty"`
 	// CertSHA256 is the certificate's fingerprint, "3A:7F:..." ("" in
 	// plain HTTP).
