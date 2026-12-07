@@ -191,7 +191,10 @@ func (d *Daemon) handleSetHold(_ http.ResponseWriter, r *http.Request) (any, err
 		return nil, badRequest(fmt.Sprintf("a hold is a number of days from %d to %d, or until_approved", state.MinHoldDays, state.MaxHoldDays))
 	}
 	now := d.now()
-	hasData, empty := d.areaHoldsData(p.ID), d.areaKnownEmpty(p.ID)
+	var repo *storage.Repo
+	if d.storage != nil {
+		repo = d.storage.Repo(p.ID)
+	}
 	var msg string
 	err = d.store.Update(func(s *state.State) error {
 		sp, ok := s.Pairing(p.ID)
@@ -199,6 +202,9 @@ func (d *Daemon) handleSetHold(_ http.ResponseWriter, r *http.Request) (any, err
 			return notFound("the partner was removed")
 		}
 		h := &sp.Hold
+		// Read under the store lock, so a first upload's flag cannot be
+		// set between this read and the change (areaData).
+		hasData, empty := areaData(repo)
 		before := h.Mine.Value
 		// At once while this box holds none of the partner's data, else
 		// C1..C3 (contracts §25.6.2); a box playing M7 keeps C1..C3.

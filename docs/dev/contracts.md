@@ -16235,9 +16235,20 @@ record starts without it.
 2. **At start:** the area's scan (`storage.Add`) also reports whether
    such a file exists, served or held (`Repo.HasData`); the daemon sets
    a missing `first_data_at` (this covers the migration and a crash).
-3. **At a hold change on S:** the handler reads `Repo.HasData` too, and
-   sets a missing `first_data_at` in the same write before applying the
-   rule (no race with an upload in flight).
+3. **At a hold change on S:** the handler reads `Repo.HasData` too,
+   **inside** its `store.Update` (under the store lock), and sets a
+   missing `first_data_at` in the same write before applying the rule.
+   Storage sets `HasData` (a compare-and-swap) when rest-server reports
+   the stored object, before `OnFirstData` persists the flag (which waits
+   for the store lock) and before the upload is answered. So a hold
+   change either sees the data, or is decided before an upload that has
+   not been answered yet: an upload counts from the moment its object is
+   reported stored, not earlier (an upload whose file is renamed into
+   place but not yet reported counts as not stored). Both handlers
+   (`PUT /v1/partners/{ref}/hold` and the control `POST /v1/hold`) read
+   it this way (review of §25: they read it before the write, so a
+   change that took the lock after the upload's flag was set but before
+   it was persisted applied at once).
 
 **Fail closed.** "S holds none of the partner's data" means
 `first_data_at` is not set **and** S's area for the partner is

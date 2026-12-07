@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net/http"
@@ -137,6 +138,111 @@ func TestHoldFirstDataWindow(t *testing.T) {
 	}
 	if rep := b.d.holdReport(*q); rep.ChangesAtOnce || rep.FirstDataAt == nil {
 		t.Fatalf("report after the area was emptied: %+v", rep)
+	}
+}
+
+// TestHoldChangeRacesFirstUpload: a shortening that arrives while the
+// partner's first upload is being stored does not apply at once once the
+// upload has stored its data (contracts §25.6.1 rule 3). The test holds
+// Bob's store lock, starts both of Bob's hold changes for Alice's data
+// (his own setting through the local API, Alice's value through the
+// control handler), lets the first upload store its data, then lets
+// everything go: whichever takes the lock first, both changes must wait
+// for the old period. A change that read the area before taking the lock
+// would apply at once when it wins the lock. Only the control handler's
+// order is exercised: the local API handler's first Store.Get already
+// waits for the lock, so its later read sees the data either way; its
+// outcome is checked all the same.
+func TestHoldChangeRacesFirstUpload(t *testing.T) {
+	a, b, fwd := followPair(t, nil, nil)
+	ctx := context.Background()
+	bob, alice := a.onlyPartner().ID, b.onlyPartner().ID
+	pollUntil(t, 30*time.Second, "Bob's box knows Alice's setting", func() bool {
+		pb, _ := b.d.store.Get().Pairing(alice)
+		return pb.Hold.Theirs.Known
+	})
+	// 30 days on both settings for Alice's data on Bob's box, at once
+	// (nothing stored yet).
+	if _, err := a.api.SetHold(ctx, bob, localapi.HoldValue{Days: 30}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.api.SetHold(ctx, alice, localapi.HoldValue{Days: 30}); err != nil {
+		t.Fatal(err)
+	}
+	pollUntil(t, 30*time.Second, "Bob's box holds Alice's data for 30 days", func() bool {
+		q, _ := b.d.store.Get().Pairing(alice)
+		h := q.Hold
+		return h.Theirs.Value.Days == 30 && h.Theirs.Pending == nil && h.Mine.Value.Days == 30 && h.Mine.Pending == nil
+	})
+
+	locked, release, unlocked := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(unlocked)
+		b.d.store.Update(func(*state.State) error {
+			close(locked)
+			<-release
+			return errNoChange
+		})
+	}()
+	<-locked
+	type mineRes struct {
+		h   localapi.HoldView
+		err error
+	}
+	type theirsRes struct {
+		rep control.HoldReport
+		err error
+	}
+	mine, theirs, uploaded := make(chan mineRes, 1), make(chan theirsRes, 1), make(chan error, 1)
+	go func() {
+		h, err := b.api.SetHold(ctx, alice, localapi.HoldValue{Days: 7})
+		mine <- mineRes{h, err}
+	}()
+	go func() {
+		no := false
+		rep, err := b.d.controlHold(alice, control.HoldRequest{Setting: &control.HoldValue{Days: 7}, Freeze: &no})
+		theirs <- theirsRes{rep, err}
+	}()
+	// Let both changes reach the store lock before the upload.
+	time.Sleep(300 * time.Millisecond)
+	data, name := blob("raced", 3000)
+	go func() {
+		resp, err := http.Post("http://"+fwd+"/data/"+name, "application/octet-stream", bytes.NewReader(data))
+		if err == nil {
+			resp.Body.Close()
+			if resp.StatusCode != 200 {
+				err = fmt.Errorf("upload: %s", resp.Status)
+			}
+		}
+		uploaded <- err
+	}()
+	// The upload's data is stored (HasData is set) and its answer waits
+	// for the flag to be persisted, behind the lock.
+	pollUntil(t, 30*time.Second, "the first upload's data is stored", func() bool {
+		r := b.d.storage.Repo(alice)
+		return r != nil && r.HasData()
+	})
+	close(release)
+	<-unlocked
+	if err := <-uploaded; err != nil {
+		t.Fatal(err)
+	}
+	m := <-mine
+	if m.err != nil {
+		t.Fatal(m.err)
+	}
+	if m.h.Mine.Value.Days != 30 || m.h.Mine.Pending == nil || m.h.Mine.Pending.Value.Days != 7 {
+		t.Errorf("Bob's own shortening raced with the first upload and applied at once: %+v", m.h.Mine)
+	}
+	th := <-theirs
+	if th.err != nil {
+		t.Fatal(th.err)
+	}
+	if th.rep.Owner.Value.Days != 30 || th.rep.Owner.Pending == nil || th.rep.Owner.Pending.Value.Days != 7 {
+		t.Errorf("Alice's shortening raced with the first upload and applied at once: %+v", th.rep.Owner)
+	}
+	if q, _ := b.d.store.Get().Pairing(alice); !q.Hold.HoldsData() {
+		t.Errorf("first_data_at not recorded: %+v", q.Hold)
 	}
 }
 

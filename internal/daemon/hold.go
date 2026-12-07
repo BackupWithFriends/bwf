@@ -167,15 +167,21 @@ func (d *Daemon) recordFirstData(pid string) {
 	}
 }
 
-// areaHoldsData reports whether this box's area for pid holds backup data
-// as storage knows it now (contracts §25.6.1 rule 3): a hold change reads
-// it, so an upload in flight cannot slip between its data and the flag.
-func (d *Daemon) areaHoldsData(pid string) bool {
-	if d.storage == nil {
-		return false
+// areaData reads what storage knows of an area now (contracts §25.6.1
+// rule 3): whether it has held backup data, and whether it is known
+// empty (served and no data; an area that is not served is neither). A
+// hold change calls it inside its store.Update, after reading the
+// persisted first_data_at: storage sets HasData at the first data upload
+// (a compare-and-swap) before that upload is answered and before the
+// flag is persisted, and persisting takes the store lock the hold change
+// holds; so a change either sees the data or comes before an upload
+// that has not been answered yet.
+func areaData(r *storage.Repo) (hasData, knownEmpty bool) {
+	if r == nil {
+		return false, false
 	}
-	r := d.storage.Repo(pid)
-	return r != nil && r.HasData()
+	hasData = r.HasData()
+	return hasData, !hasData
 }
 
 // areaKnownEmpty reports whether this box's area for pid is served and
@@ -370,7 +376,7 @@ func (d *Daemon) controlHold(pid string, req control.HoldRequest) (control.HoldR
 		return control.HoldReport{}, control.ErrBadHold
 	}
 	now := d.now()
-	hasData, empty := d.areaHoldsData(pid), d.areaKnownEmpty(pid)
+	repo := d.storage.Repo(pid)
 	var msgs []string
 	var name string
 	err := d.store.Update(func(s *state.State) error {
@@ -380,6 +386,9 @@ func (d *Daemon) controlHold(pid string, req control.HoldRequest) (control.HoldR
 		}
 		name = p.PartnerDisplayName
 		h := &p.Hold
+		// Read under the store lock, so a first upload's flag cannot be
+		// set between this read and the change (areaData).
+		hasData, empty := areaData(repo)
 		before := h.Theirs.Value
 		var changed, recChanged, atOnce bool
 		if d.cfg.M7Wire {
