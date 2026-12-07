@@ -85,6 +85,12 @@ Builder's notes: the §23.8.3 fixture recipe used `--udp-port 0`, which cannot c
 - **No `--confirm-burst` flag.** While a burst alert is on, a person must type the friend's name at the prompt.
 - **The WireGuard netstack shutdown race is not patched.** It stays documented as a known gap. No fork or `replace` directive.
 
+## Owner decisions after the laptop follow-ups (2026-12-07)
+
+- **Destinations are always chosen, never defaulted, for every backup set.** This covers laptop sets and the box's own sets, in the web UI, the first-run wizard and the CLI. A new set is home only until the owner picks friends; "Every friend" stays available as an explicit choice.
+- **The WireGuard netstack investigation report stays out of the repository.** It is kept locally as an uncommitted file.
+- **New dependency approved for the tray app (`bwf-tray`):** a system-tray library, for example `fyne.io/systray`. On macOS it needs cgo; `bwfd` and `bwf` stay pure Go.
+
 ## Public deployment (2026-12-04)
 
 - **Host:** the owner's server at `backupwithfriends.com` (Ubuntu 24.04, 1 vCPU, 1 GB RAM), which already runs nginx and certbot for other sites. The website (apex, `www` redirect) and the rendezvous (`rv`) share it. Files and steps are in `deploy/`.
