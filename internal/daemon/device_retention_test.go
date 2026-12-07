@@ -54,6 +54,13 @@ func deviceSetForTest(t *testing.T, box *testBox, keepDaily int) state.BackupSet
 // (zero: now). It returns the snapshot's file name.
 func writeSnapshot(t *testing.T, box *testBox, setID string, claimed, arrived time.Time) string {
 	t.Helper()
+	return writeSnapshotTags(t, box, setID, claimed, arrived, "bwf-set", deviceTag)
+}
+
+// writeSnapshotTags is writeSnapshot with the snapshot's tags chosen (a
+// thief's restic can leave bwf-device out).
+func writeSnapshotTags(t *testing.T, box *testBox, setID string, claimed, arrived time.Time, tags ...string) string {
+	t.Helper()
 	repo, err := box.d.setRepo(box.d.store.Get(), setID)
 	if err != nil {
 		t.Fatal(err)
@@ -61,8 +68,12 @@ func writeSnapshot(t *testing.T, box *testBox, setID string, claimed, arrived ti
 	dir := box.d.setLocalRepo(setID)
 	before := snapshotNames(dir)
 	src := sourceDir(t, claimed.String())
-	cmd := exec.Command(os.Getenv("BWF_RESTIC"), "-r", dir, "--no-cache", "backup", "--host", "laptop-a",
-		"--tag", "bwf-set", "--tag", deviceTag, "--time", claimed.Local().Format("2006-01-02 15:04:05"), src)
+	args := []string{"-r", dir, "--no-cache", "backup", "--host", "laptop-a"}
+	for _, tag := range tags {
+		args = append(args, "--tag", tag)
+	}
+	args = append(args, "--time", claimed.Local().Format("2006-01-02 15:04:05"), src)
+	cmd := exec.Command(os.Getenv("BWF_RESTIC"), args...)
 	cmd.Env = []string{"RESTIC_PASSWORD=" + repo.Password.Reveal(), "USER=bwf", "HOME=" + t.TempDir(), "PATH=/usr/bin:/bin"}
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("restic backup: %v\n%s", err, out)

@@ -14290,10 +14290,17 @@ its next connection and before each run (its snapshots carry the new
   password, stay the same; the history continues. Use: a reinstalled
   laptop, or a laptop that was revoked by mistake.
 - **Recovery onto a new box** (§19.12, §22.8): `remote-sets` and `adopt`
-  recognise a device set by the tag `bwf-device` on its newest
-  snapshot. The adopted set gets `source: "device"`, no device,
-  `device_revoked_at` = the adoption time, the label from `bwf-label`,
-  no sources; `fetch_needed` as M7 (its copy must come home before a
+  recognise a device set by the tag `bwf-device` on **any** of its
+  snapshots (only a device's restic writes it, and a device writes only
+  into its own set). Not the newest snapshot alone: a stolen laptop can
+  write, before its revoke, one snapshot without the tag and dated in
+  the future, which the old box keeps (excluded, §24.10) and mirrors;
+  read from the newest snapshot, the set would be adopted as a box set
+  with the thief's paths as sources and restic's claimed-time retention
+  (review of slice 1). The adopted set gets `source: "device"`, no
+  device, `device_revoked_at` = the adoption time, the label from
+  `bwf-label` of the newest snapshot that carries `bwf-device`, no
+  sources; `fetch_needed` as M7 (its copy must come home before a
   device can write to it). After the fetch, the laptop enrols again with
   `bwf device add NAME --set REF` on the new box, and `bwf enrol --forget`
   then `bwf enrol CODE` on the laptop.

@@ -610,11 +610,22 @@ func (d *Daemon) remoteSet(ctx context.Context, rr *restic.Restic, st *state.Sta
 		return rs, nil, nil
 	}
 	newest := snaps[len(snaps)-1]
-	rs.Label, rs.NewestSnapshotAt = labelFromTags(newest.Tags), newest.Time.UTC()
-	rs.Source = state.SetSourceBox
-	if slices.Contains(newest.Tags, deviceTag) {
-		rs.Source = state.SetSourceDevice
+	rs.NewestSnapshotAt = newest.Time.UTC()
+	// A device set is one with any snapshot tagged bwf-device: only a
+	// device's restic writes that tag, and a device writes only into its
+	// own set. The newest snapshot alone must not decide: a stolen laptop
+	// can write one without the tag, dated in the future, and the set
+	// would be adopted as a box set, with the thief's paths as its
+	// sources and restic's claimed-time retention (contracts §24.8.6).
+	// The label comes from the newest tagged snapshot; a device set has
+	// no sources.
+	for i := len(snaps) - 1; i >= 0; i-- {
+		if slices.Contains(snaps[i].Tags, deviceTag) {
+			rs.Source, rs.Label = state.SetSourceDevice, labelFromTags(snaps[i].Tags)
+			return rs, nil, nil
+		}
 	}
+	rs.Source, rs.Label = state.SetSourceBox, labelFromTags(newest.Tags)
 	return rs, newest.Paths, nil
 }
 
