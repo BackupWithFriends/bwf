@@ -13841,6 +13841,24 @@ At revoke the box publishes a retired blob `{"retired": "revoked",
   step of the system clock (NTP) also looks like a wake; that costs one
   needless recheck.
 - Both are **network events**, coalesced to at most one per tick.
+  Handling an event may take seconds (step 3 may resolve host names);
+  that time is no sleep, so both readings for the next tick move on by
+  it, measured on the monotonic clock. Without an event each tick's
+  readings are the next tick's baseline, so no step is lost between
+  ticks.
+- **The net watch handles the event itself** (steps 1 and 3 and the
+  fast window, and step 5), then nudges the fetch loop (step 2) and the
+  hello loop (step 4) through **one channel each** (capacity 1, a
+  non-blocking send). As first built, both loops read one shared
+  channel of capacity 2 and the hello loop ran steps 1, 3 and 5: while
+  the hello loop waited on a hello to the dead path (up to 10 s, which
+  is likely right after a change or a wake), the fetch loop could take
+  both tokens, and the event was lost; netsim measured 39 s and 69 s
+  instead of about 1 s for the cases that need the reinstall (review of
+  slice 1). Unit tests: the wake rule (`isWake`) with stepped wall and
+  monotonic clocks, the net watch with a fake clock and fake interfaces
+  (exactly one token per loop), and an event handled while a hello
+  hangs.
 
 **On a network event** the device:
 

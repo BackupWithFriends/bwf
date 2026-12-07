@@ -46,22 +46,26 @@ const (
 
 // deviceSide is the device's in-memory state.
 type deviceSide struct {
-	mu        sync.Mutex
-	linkStop  context.CancelFunc
-	linkDone  chan struct{}
-	event     chan bool     // capacity 2: a network event (true: a wake), one per loop
-	downKick  chan struct{} // capacity 1: the tunnel went down: fetch fast now
-	runKick   chan string
-	hs        *handshakeClock
-	helloAt   time.Time // monotonic: the last answered hello
-	misses    int
-	connected bool
-	lastErr   string
-	boxSW     string
-	seenAt    time.Time // wall clock of the last answered hello (the view's last_seen_at)
-	fastUntil time.Time // monotonic: fast fetches after an event
-	published []pairing.Candidate
-	pubAt     time.Time
+	mu       sync.Mutex
+	linkStop context.CancelFunc
+	linkDone chan struct{}
+	// A network event nudges the fetch loop and the hello loop, each
+	// through its own channel (capacity 1), so that one loop can never
+	// take the other's token (contracts §24.5.5).
+	fetchEvent chan struct{}
+	helloEvent chan struct{}
+	downKick   chan struct{} // capacity 1: the tunnel went down: fetch fast now
+	runKick    chan string
+	hs         *handshakeClock
+	helloAt    time.Time // monotonic: the last answered hello
+	misses     int
+	connected  bool
+	lastErr    string
+	boxSW      string
+	seenAt     time.Time // wall clock of the last answered hello (the view's last_seen_at)
+	fastUntil  time.Time // monotonic: fast fetches after an event
+	published  []pairing.Candidate
+	pubAt      time.Time
 
 	boxView     *localapi.DeviceBoxView
 	unsupported bool
@@ -557,7 +561,7 @@ func (b *boxLink) fetchLoop(ctx context.Context) {
 			t.Stop()
 			return
 		case <-t.C:
-		case <-d.dev.event:
+		case <-d.dev.fetchEvent:
 			t.Stop()
 			// The net watch's event: also republish, at most every 30 s.
 			_ = b.publish(ctx, true)
@@ -668,10 +672,12 @@ func (b *boxLink) helloLoop(ctx context.Context) {
 		case <-ctx.Done():
 			t.Stop()
 			return
-		case wake := <-d.dev.event:
+		case <-d.dev.helloEvent:
+			// The net watch already ran onNetEvent: the box's candidates
+			// are installed; one short hello now tells whether the tunnel
+			// survived the change.
 			t.Stop()
 			timeout, event = d.timing.EventHelloTimeout, true
-			d.onNetEvent(ctx, wake)
 		case <-t.C:
 		}
 		b.hello(ctx, timeout, event)
@@ -836,30 +842,54 @@ func (d *Daemon) interfaceSignature() netSig {
 	return netSig(strings.Join(parts, ";"))
 }
 
+// netWatchLoop is the device's net watch (§24.5.5): every NetWatch it
+// compares the wall clock with the monotonic clock (a wake from sleep, or
+// a stepped wall clock) and the interfaces' addresses (a Wi-Fi change). At
+// an event it runs onNetEvent itself, so that the box's candidates are
+// reinstalled at once even while the hello loop waits on a hello to a dead
+// path, and then nudges the fetch loop and the hello loop, one token each.
 func (d *Daemon) netWatchLoop(ctx context.Context) {
 	c := d.clock()
 	sig := d.interfaceSignature()
 	w0, m0 := c.Wall(), c.Mono()
 	for sleep(ctx, d.timing.NetWatch) {
 		w1, m1 := c.Wall(), c.Mono()
-		wd, md := w1.Sub(w0), m1-m0
-		w0, m0 = w1, m1
-		wake := wd-md > d.timing.WakeGap || md > d.timing.NetWatch+d.timing.WakeGap
+		wake := isWake(w1.Sub(w0), m1-m0, d.timing)
 		now := d.interfaceSignature()
 		changed := now != sig
 		sig = now
-		if !wake && !changed {
-			continue
+		if wake || changed {
+			d.log.Info("network event", "wake", wake, "interfaces_changed", changed)
+			d.onNetEvent(ctx, wake)
+			nudge(d.dev.fetchEvent)
+			nudge(d.dev.helloEvent)
+			// onNetEvent may resolve host names: the time it took is no
+			// sleep. Both readings move on by it (measured on the
+			// monotonic clock), so that a wall-clock step meanwhile still
+			// shows at the next tick. Without an event the readings are
+			// kept as taken, and no step between two ticks is lost.
+			m2 := c.Mono()
+			w1, m1 = w1.Add(m2-m1), m2
 		}
-		d.log.Info("network event", "wake", wake, "interfaces_changed", changed)
-		select {
-		case d.dev.event <- wake:
-		default:
-		}
-		select {
-		case d.dev.event <- wake: // one for the fetch loop and one for the hello loop
-		default:
-		}
+		w0, m0 = w1, m1
+	}
+}
+
+// isWake is the wake rule (§24.5.5): over one net watch tick the wall
+// clock advanced WakeGap more than the monotonic clock (which stops while
+// the computer sleeps on some systems, and the wall clock may be stepped),
+// or the monotonic clock itself advanced WakeGap more than the tick (it
+// counts sleep on others).
+func isWake(wall, mono time.Duration, t Timing) bool {
+	return wall-mono > t.WakeGap || mono > t.NetWatch+t.WakeGap
+}
+
+// nudge sends one token without blocking: a token already waiting
+// stands for this one too.
+func nudge(ch chan struct{}) {
+	select {
+	case ch <- struct{}{}:
+	default:
 	}
 }
 

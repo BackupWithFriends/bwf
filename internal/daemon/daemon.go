@@ -349,7 +349,8 @@ func New(cfg Config) (*Daemon, error) {
 	}
 	d.devs.init()
 	// The device's channels exist before any API request can use them.
-	d.dev.event = make(chan bool, 2)
+	d.dev.fetchEvent = make(chan struct{}, 1)
+	d.dev.helloEvent = make(chan struct{}, 1)
 	d.dev.downKick = make(chan struct{}, 1)
 	d.dev.runKick = make(chan string, 1)
 	if d.log == nil {
