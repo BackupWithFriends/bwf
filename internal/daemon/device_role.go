@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -1510,6 +1511,57 @@ func validSnapshotID(s string) bool {
 	return true
 }
 
+// snapshotPath turns a path inside a snapshot, as the web UI or a user
+// names it, into restic's snapshot form: rooted at "/" with forward
+// slashes on every OS. restic writes a Windows drive as the first element
+// ("/C/Users/x"), and the web UI builds paths from restic's listings, so
+// that form is accepted everywhere; on Windows a native path
+// ("C:\Users\x") is accepted too and converted. ok is false for a
+// relative path, a path of more than 4096 bytes or a control character.
+// windows is the device's OS (a parameter, so both are tested anywhere).
+func snapshotPath(p string, windows bool) (string, bool) {
+	if p == "" || len(p) > 4096 || strings.ContainsFunc(p, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+		return "", false
+	}
+	if windows {
+		p = strings.ReplaceAll(p, `\`, "/")
+		if len(p) >= 2 && p[1] == ':' && ('a' <= p[0] && p[0] <= 'z' || 'A' <= p[0] && p[0] <= 'Z') && (len(p) == 2 || p[2] == '/') {
+			p = "/" + strings.ToUpper(p[:1]) + p[2:]
+		}
+	}
+	if !strings.HasPrefix(p, "/") {
+		return "", false
+	}
+	return path.Clean(p), true
+}
+
+// includePattern escapes a snapshot path for restic's restore --include,
+// whose patterns follow filepath.Match on the device's OS. Elsewhere a
+// backslash escapes '*', '?', '[', ']' and itself (restic.EscapePattern).
+// On Windows a backslash is a separator, not an escape: '*' and '?'
+// cannot occur in a Windows file name, and '[' is written as the class
+// "[[]" (a ']' outside a class is literal).
+func includePattern(p string, windows bool) string {
+	if !windows {
+		return restic.EscapePattern(p)
+	}
+	return strings.ReplaceAll(p, "[", "[[]")
+}
+
+// restoreIncludes checks a restore's include paths and turns them into
+// restic --include patterns (snapshotPath, then includePattern).
+func restoreIncludes(in []string, windows bool) ([]string, error) {
+	out := make([]string, 0, len(in))
+	for _, inc := range in {
+		p, ok := snapshotPath(inc, windows)
+		if !ok {
+			return nil, badRequest("include: absolute paths inside the snapshot")
+		}
+		out = append(out, includePattern(p, windows))
+	}
+	return out, nil
+}
+
 func (d *Daemon) handleDeviceLs(_ http.ResponseWriter, r *http.Request) (any, error) {
 	id := r.PathValue("id")
 	if !validSnapshotID(id) && id != "latest" {
@@ -1519,7 +1571,8 @@ func (d *Daemon) handleDeviceLs(_ http.ResponseWriter, r *http.Request) (any, er
 	if p == "" {
 		p = "/"
 	}
-	if !strings.HasPrefix(filepath.ToSlash(p), "/") && !filepath.IsAbs(p) {
+	p, ok := snapshotPath(p, runtime.GOOS == "windows")
+	if !ok {
 		return nil, badRequest("path: an absolute path")
 	}
 	out := localapi.LsResult{Path: p, Entries: []localapi.LsEntry{}}
@@ -1555,10 +1608,9 @@ func (d *Daemon) handleDeviceRestore(_ http.ResponseWriter, r *http.Request) (an
 	if err != nil {
 		return nil, err
 	}
-	for _, inc := range req.Include {
-		if !filepath.IsAbs(inc) {
-			return nil, badRequest("include: absolute paths")
-		}
+	includes, err := restoreIncludes(req.Include, runtime.GOOS == "windows")
+	if err != nil {
+		return nil, err
 	}
 	if !d.boxConnected() {
 		return nil, conflict("the box is not connected; try again when it is")
@@ -1591,10 +1643,6 @@ func (d *Daemon) handleDeviceRestore(_ http.ResponseWriter, r *http.Request) (an
 	}
 	out := *job
 	d.restores.mu.Unlock()
-	includes := make([]string, 0, len(req.Include))
-	for _, inc := range req.Include {
-		includes = append(includes, restic.EscapePattern(filepath.Clean(inc)))
-	}
 	d.event(evDevice, "", "", "Restoring snapshot %s into %s.", req.Snapshot, target)
 	if !d.spawn(func() {
 		defer cancel()

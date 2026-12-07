@@ -14459,8 +14459,20 @@ the box, and they work while a backup runs). They do not pass
   absolute, missing or an empty directory, not inside the data directory;
   include paths absolute, matched literally), `RestoreJob` and its
   routes (`GET /v1/restores/{id}`, cancel) as on a box; one restore at a
-  time. On Windows, paths are Windows absolute paths
-  (`filepath.IsAbs`).
+  time. The target is a native absolute path (`filepath.IsAbs`).
+- **Paths inside a snapshot** (`ls`'s `path` and restore's `include`)
+  are in restic's snapshot form on every OS: rooted at `/`, forward
+  slashes, a Windows drive as the first element (`/C/Users/a`), which
+  is what restic lists and the web UI sends back. On Windows a native
+  path (`C:\Users\a`) is also accepted and converted to that form.
+  An include becomes a literal `--include` pattern for the device's OS:
+  elsewhere a backslash escapes `* ? [ ] \`; on Windows, where a
+  backslash is a separator and not an escape, `[` is written as the
+  class `[[]` (`*` and `?` cannot occur in a Windows name). As first
+  built, restore required `filepath.IsAbs` for includes, which is false
+  on Windows for `/C/...`, so restoring chosen files from the web UI
+  could never work there (review of slice 1; checked in source only:
+  device mode is tested on Linux, §24.22).
 
 ### 24.10 Retention on the box for device sets
 
