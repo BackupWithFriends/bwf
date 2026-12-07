@@ -211,14 +211,23 @@ func TestDeviceEnrolBackupRevoke(t *testing.T) {
 	// with a valid backup session, and cannot reach another path.
 	tryDeviceHTTP(t, dev, box, run.Snapshot)
 
-	// A second backup appends.
+	// A second backup appends: one new file and one changed file, which
+	// the history counts on both sides (restic's summary, §24.9.2).
 	if err := os.WriteFile(filepath.Join(src, "more.txt"), []byte("second"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	run2 := deviceBackup(t, dev, 1)
-	if run2.Result != state.RunResultOK {
-		t.Fatalf("second run = %+v", run2)
+	if err := os.WriteFile(filepath.Join(src, "notes.txt"), []byte("first, changed"), 0o600); err != nil {
+		t.Fatal(err)
 	}
+	run2 := deviceBackup(t, dev, 1)
+	if run2.Result != state.RunResultOK || run2.FilesNew != 1 || run2.FilesChanged != 1 {
+		t.Fatalf("second run = %+v, want 1 new and 1 changed file", run2)
+	}
+	waitFor(t, 30*time.Second, "the box records the second run with its counts", func() bool {
+		v, err := box.api.Device(ctx, dv.ID)
+		return err == nil && len(v.Runs) >= 2 && v.Runs[0].Snapshot == run2.Snapshot &&
+			v.Runs[0].FilesNew == 1 && v.Runs[0].FilesChanged == 1
+	})
 
 	// Revoke: the device learns it, its sessions are refused.
 	if _, err := box.api.RevokeDevice(ctx, dv.ID, "laptop-a"); err != nil {

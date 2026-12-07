@@ -422,9 +422,12 @@ type BackupResult struct {
 	// Missing are the sources restic skipped because they do not exist
 	// ("<path> does not exist, skipping"). restic 0.18 exits 0 when at
 	// least one source exists (measured), so this is the only sign.
-	Missing   []string
-	FilesNew  int64
-	DataAdded int64
+	Missing []string
+	// FilesNew, FilesChanged and DataAdded are the summary's files_new,
+	// files_changed and data_added.
+	FilesNew     int64
+	FilesChanged int64
+	DataAdded    int64
 }
 
 // Backup runs "restic backup --json". Exit code 3 (some files could not be
@@ -449,16 +452,17 @@ func (r *Restic) Backup(ctx context.Context, repo Repo, o BackupOptions) (Backup
 	var res BackupResult
 	onLine := func(line []byte) {
 		var m struct {
-			MessageType string `json:"message_type"`
-			SnapshotID  string `json:"snapshot_id"`
-			FilesNew    int64  `json:"files_new"`
-			DataAdded   int64  `json:"data_added"`
+			MessageType  string `json:"message_type"`
+			SnapshotID   string `json:"snapshot_id"`
+			FilesNew     int64  `json:"files_new"`
+			FilesChanged int64  `json:"files_changed"`
+			DataAdded    int64  `json:"data_added"`
 		}
 		if json.Unmarshal(line, &m) != nil {
 			return
 		}
 		if m.MessageType == "summary" {
-			res.SnapshotID, res.FilesNew, res.DataAdded = m.SnapshotID, m.FilesNew, m.DataAdded
+			res.SnapshotID, res.FilesNew, res.FilesChanged, res.DataAdded = m.SnapshotID, m.FilesNew, m.FilesChanged, m.DataAdded
 		}
 	}
 	ec := &errCollector{}

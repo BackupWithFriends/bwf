@@ -1426,7 +1426,8 @@ func (d *Daemon) deviceBackupOnce(ctx context.Context, kind string) (deviceRunRe
 		Excludes:         append(d.dataExcludes(), cfg.Excludes...),
 		Sources:          cfg.Sources,
 	})
-	out := deviceRunResult{snapshot: res.SnapshotID, filesNew: res.FilesNew, bytesAdded: res.DataAdded, missing: res.Missing}
+	out := deviceRunResult{snapshot: res.SnapshotID, filesNew: res.FilesNew, filesChanged: res.FilesChanged,
+		bytesAdded: res.DataAdded, missing: res.Missing}
 	switch {
 	case ctx.Err() != nil:
 		out.result, out.err = state.RunResultCancelled, "the backup was stopped"
@@ -1442,7 +1443,7 @@ func (d *Daemon) deviceBackupOnce(ctx context.Context, kind string) (deviceRunRe
 		}
 	}
 	d.endSession(se, control.DeviceSessionEnd{Result: out.result, Snapshot: out.snapshot, StartedAt: started,
-		Error: out.err, Warning: out.warning, FilesNew: out.filesNew, BytesAdded: out.bytesAdded})
+		Error: out.err, Warning: out.warning, FilesNew: out.filesNew, FilesChanged: out.filesChanged, BytesAdded: out.bytesAdded})
 	if out.result == state.RunResultFailed {
 		return out, errors.New(out.err)
 	}
