@@ -6,10 +6,12 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -276,5 +278,78 @@ func TestDeviceRetentionBucketsByArrival(t *testing.T) {
 	}
 	if b, _ := box.d.store.Get().BackupSet(set.ID); b.Run.LastPruneAt.IsZero() {
 		t.Fatal("the retention did not run")
+	}
+}
+
+// TestDeviceRetentionExclusive: a device set's retention runs only under
+// its exclusive operation, with no session active (contracts §24.10 steps
+// 1 and 6), so a device never appends while unlock --remove-all, forget
+// and prune run. While retention holds the set, a new session is refused
+// with "busy" (tidying); while a session is open, the retention waits
+// deviceExclusiveWait and is then postponed, forgetting nothing; once the
+// session ends, it runs.
+func TestDeviceRetentionExclusive(t *testing.T) {
+	needRestic(t)
+	ctx := context.Background()
+	w := newEchoWorld(t)
+	box := w.newBox("Home", deviceBoxConfig)
+	dev := w.newBox("laptop-a", deviceConfig)
+	dv := enrolDevice(t, box, dev, "laptop-a")
+	dev.stop() // only this test opens sessions from here on
+	l := box.d.live(dv.SetID)
+
+	// Retention holds the set: a session is refused, busy, tidying.
+	l.rw.Lock()
+	_, err := box.d.controlDeviceSession(dv.ID, control.DeviceSessionRequest{Kind: control.DeviceSessionBackup})
+	l.rw.Unlock()
+	var busy *control.BusyError
+	if !errors.As(err, &busy) || !strings.Contains(busy.Reason, "tidying") {
+		t.Fatalf("a session while retention runs = %v, want busy (tidying)", err)
+	}
+
+	// A session is open: the retention is postponed and forgets nothing.
+	se, err := box.d.controlDeviceSession(dv.ID, control.DeviceSessionRequest{Kind: control.DeviceSessionRead})
+	if err != nil {
+		t.Fatal(err)
+	}
+	y, m, d := time.Now().Date()
+	noon := time.Date(y, m, d, 12, 0, 0, 0, time.Local)
+	for day := -3; day <= -1; day++ {
+		c := noon.AddDate(0, 0, day)
+		writeSnapshot(t, box, dv.SetID, c, c.Add(5*time.Minute))
+	}
+	b, _ := box.d.store.Get().BackupSet(dv.SetID)
+	set := *b
+	set.Retention = state.Retention{KeepDaily: 1}
+	old := deviceExclusiveWait
+	deviceExclusiveWait = 300 * time.Millisecond
+	t.Cleanup(func() { deviceExclusiveWait = old })
+	r, err := box.d.resticFor(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	maintain := func() {
+		l.op.Lock()
+		defer l.op.Unlock()
+		box.d.deviceMaintain(ctx, r, l, set, true)
+	}
+	maintain()
+	if n := len(snapshotNames(box.d.setLocalRepo(dv.SetID))); n != 3 {
+		t.Fatalf("%d snapshots left while a session was open, want 3 (nothing forgotten)", n)
+	}
+	if b, _ := box.d.store.Get().BackupSet(dv.SetID); b.Run.PrunePostponedAt.IsZero() || !b.Run.LastPruneAt.IsZero() {
+		t.Fatalf("run after a postponed retention = %+v", b.Run)
+	}
+
+	// The session ends: the retention runs and clears the postponement.
+	if err := box.d.controlDeviceEnd(dv.ID, se.ID, control.DeviceSessionEnd{Result: state.RunResultOK}); err != nil {
+		t.Fatal(err)
+	}
+	maintain()
+	if n := len(snapshotNames(box.d.setLocalRepo(dv.SetID))); n != 1 {
+		t.Fatalf("%d snapshots left after the retention, want 1", n)
+	}
+	if b, _ := box.d.store.Get().BackupSet(dv.SetID); !b.Run.PrunePostponedAt.IsZero() || b.Run.LastPruneAt.IsZero() {
+		t.Fatalf("run after the retention = %+v", b.Run)
 	}
 }
