@@ -14475,7 +14475,15 @@ times it can trust, and tells restic exactly which snapshots to forget:
    does not match when they reached the box; they are kept. Check the
    laptop's clock. If the laptop was stolen, revoke it.").
 5. **Plan** with `retention.Plan` over the consistent snapshots (below),
-   in the box's local time zone, with the set's `retention`.
+   each bucketed by its **arrival time `A`**, never by its claimed time
+   `C`, in the box's local time zone, with the set's `retention`. The
+   claimed time only decides consistency (step 4): bucketed by `C`, a
+   snapshot back-dated within the lag (a thief's, claiming yesterday
+   23:59 and arriving today) would become yesterday's newest and push
+   the genuine snapshot of yesterday out of every bucket, and the box's
+   own prune would delete it (review of slice 1). Snapshots the box
+   wrote itself (a fetch or a merge, §24.8.6) arrive at their claimed
+   time, so they keep their days.
 6. `restic forget <id>...` with the ids to forget (at most 100 per
    call), then `restic prune` (default options), both with the derived
    password on stdin. A snapshot list that changed between step 3 and
@@ -14526,7 +14534,11 @@ are written by the box's own restic.
 **What is left (residual, §24.16.4):** a device that keeps backing up
 while not revoked moves its own older snapshots out of the daily, weekly
 and monthly buckets **only as fast as real time passes**, like any new
-backups do: one day of retention per day. Snapshots older than its
+backups do: one day of retention per day. A snapshot that arrives
+today, forged or not, is today's newest and so takes today's place in
+each bucket from a genuine snapshot that arrived earlier the same day
+(as any later genuine backup of the day would); the genuine snapshots
+of earlier days keep their buckets. Snapshots older than its
 activity stay in their buckets. What retention deletes stays on every
 friend's mirror for the friend's hold (at least 7 days, default 30,
 §21.2), and a large deletion raises the burst alert there (§23.3).
@@ -15218,8 +15230,12 @@ owner revokes the device, the thief can:
   use the box's bandwidth;
 - by backing up junk, move the device set's older snapshots out of
   retention's buckets at the pace of real time (§24.10, residual).
-  Retention cannot be steered with forged snapshot times: those
-  snapshots are excluded and kept, and flagged (§24.10 step 4);
+  Retention cannot be steered with forged snapshot times: snapshots
+  outside the window are excluded, kept and flagged (§24.10 step 4),
+  and the others are bucketed by when they arrived, not by the time
+  they claim (§24.10 step 5), so a back-dated snapshot cannot take an
+  earlier day's place; the thief's newest snapshot of the theft day
+  does take that day's place from a genuine one of the same day;
 - in theory, write well-formed but misleading repository files (it has
   the password), for example an index that claims a blob is stored in a
   junk pack, hoping that the box's next prune keeps the junk copy and

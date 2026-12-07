@@ -210,3 +210,60 @@ func TestUnreportedSnapshotsGetTheArrivalPass(t *testing.T) {
 		return b.Run.TimeMismatch == 1
 	})
 }
+
+// TestDeviceRetentionBucketsByArrival: a thief's snapshot back-dated
+// into yesterday, within DeviceSnapshotLag, is consistent; bucketed by
+// its claimed time it would become yesterday's newest snapshot and push
+// the genuine one of yesterday out of every bucket. The box buckets by
+// arrival time (contracts §24.10 step 5), so the forgery lands in
+// today's bucket and the genuine history is kept under the default
+// policy. Every time is explicit, so the test does not depend on the
+// time of day it runs at.
+func TestDeviceRetentionBucketsByArrival(t *testing.T) {
+	needRestic(t)
+	ctx := context.Background()
+	w := newTestWorld(t)
+	box := w.newBox("Home", nil)
+	set := deviceSetForTest(t, box, 7)
+	set.Retention = state.DefaultRetention()
+	y, m, d := time.Now().Date()
+	midnight := time.Date(y, m, d, 0, 0, 0, 0, time.Local)
+	genuine := func(claimed time.Time) string {
+		return writeSnapshot(t, box, set.ID, claimed, claimed.Add(5*time.Minute))
+	}
+	g3 := genuine(midnight.Add(-60 * time.Hour))
+	g2 := genuine(midnight.Add(-36 * time.Hour))
+	gYesterday := genuine(midnight.Add(-12 * time.Hour)) // the newest genuine snapshot before the theft
+	// The thief: claims yesterday 23:59, arrives today.
+	forged := writeSnapshot(t, box, set.ID, midnight.Add(-time.Minute), midnight.Add(time.Minute))
+	junk := writeSnapshot(t, box, set.ID, midnight.Add(2*time.Minute), midnight.Add(3*time.Minute))
+	if !box.d.consistentArrival(midnight.Add(-time.Minute), midnight.Add(time.Minute)) {
+		t.Fatal("the back-dated forgery must be consistent for this test to mean anything")
+	}
+
+	r, err := box.d.resticFor(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := box.d.live(set.ID)
+	l.op.Lock()
+	box.d.deviceMaintain(ctx, r, l, set, true)
+	l.op.Unlock()
+
+	left := snapshotNames(box.d.setLocalRepo(set.ID))
+	for name, id := range map[string]string{"genuine yesterday": gYesterday, "genuine -2": g2, "genuine -3": g3} {
+		if !left[id] {
+			t.Errorf("%s (%s) was forgotten: a back-dated snapshot pushed it out of its bucket", name, id[:8])
+		}
+	}
+	// Today's bucket keeps its newest arrival; the forgery is not it.
+	if !left[junk] {
+		t.Errorf("today's newest snapshot %s was forgotten", junk[:8])
+	}
+	if left[forged] {
+		t.Errorf("forged snapshot %s was kept: by arrival it is not today's newest", forged[:8])
+	}
+	if b, _ := box.d.store.Get().BackupSet(set.ID); b.Run.LastPruneAt.IsZero() {
+		t.Fatal("the retention did not run")
+	}
+}

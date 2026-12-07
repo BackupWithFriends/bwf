@@ -961,7 +961,8 @@ retention for a device set itself: it takes each snapshot's **arrival
 time** (the modification time of its file on the box's disk, which the
 device cannot set), keeps every snapshot whose claimed time is more than
 24 hours before or 10 minutes after its arrival (and flags them), plans
-`--keep-daily/weekly/monthly/yearly` over the others, and runs
+`--keep-daily/weekly/monthly/yearly` over the others **by their arrival
+times** (a snapshot back-dated into yesterday counts as today's), and runs
 `restic forget <ids>` and `restic prune` under an exclusive lock with no
 session open. The device itself can never delete anything; what the box
 prunes stays on friends' mirrors for their delete hold (section 9.5).

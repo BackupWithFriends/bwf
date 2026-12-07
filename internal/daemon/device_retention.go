@@ -173,11 +173,17 @@ func (d *Daemon) deviceRetention(ctx context.Context, r *restic.Restic, set stat
 	if snaps == nil {
 		return
 	}
-	// Step 5.
+	// Step 5: the buckets go by arrival time, never by the time the
+	// device wrote. A claimed time is only checked for consistency: a
+	// thief's snapshot back-dated within DeviceSnapshotLag is consistent,
+	// and bucketed by its claimed time it would take yesterday's place
+	// and push the genuine one out. By arrival it lands in today's bucket.
+	// Snapshots this box wrote itself (a fetch or a merge) arrive at their
+	// claimed time (backdateDeviceSnapshots), so they keep their history.
 	var in []retention.Snapshot
 	for _, s := range snaps {
 		if s.consistent {
-			in = append(in, retention.Snapshot{ID: s.id, Time: s.claimed})
+			in = append(in, retention.Snapshot{ID: s.id, Time: s.arrived})
 		}
 	}
 	_, forget := retention.Plan(in, retention.Policy{Daily: set.Retention.KeepDaily, Weekly: set.Retention.KeepWeekly,
