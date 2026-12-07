@@ -21,7 +21,7 @@ This page uses neutral names: the box is "Box A", the laptop "Laptop A".
   box, inside the encrypted tunnel, for each run.
 - Laptops are managed with the `bwf` command or the web UI. On the box,
   the web UI has a Devices page; on the laptop, `bwfd` serves its own
-  pages at `https://127.0.0.1:8420/`, for this computer only (see "The
+  pages at `http://127.0.0.1:8420/`, for this computer only (see "The
   laptop's web page" below).
 - There is no tray icon yet, and no battery or Wi-Fi rules: backups run
   on a schedule (daily by default) whenever the laptop is on and can
@@ -50,9 +50,15 @@ device never becomes a box: use another `--data` directory instead.
 ## Adding Laptop A
 
 1. **On Box A**: `bwf device add "Laptop A"`. Box A shows a device code such as `k7qpm-x2rta`. It is
-   valid for 15 minutes and only once. By default the laptop's backups
-   are copied to every friend; `--home-only` keeps them on Box A only
-   (they are then lost with the box), `--to FRIEND` chooses friends.
+   valid for 15 minutes and only once. At a terminal it first asks to
+   which friends the laptop's backups are copied (names, `all`, or Enter
+   for none); nothing is chosen for you. With no friend chosen the
+   backups stay on Box A only, and are lost with it, until you add
+   friends with `bwf set edit "Laptop A" --to FRIEND`. In a script, pass
+   `--to FRIEND` (repeatable), `--all-friends` or `--home-only`.
+   `--quota 200G` gives the laptop a storage limit on Box A; without it
+   the laptop gets the box's default for new laptops (`bwf settings
+   --device-default-quota 200G`; none unless you set one).
 2. **On Laptop A**: `bwf enrol k7qpm-x2rta`. Laptop A shows the box's
    name, its own name and **six words**.
 3. **Compare the six words on both screens.** Box A shows six words too,
@@ -72,7 +78,9 @@ After both confirmations Laptop A connects to Box A and stays connected
 while it can.
 
 **With the web UI instead of the command line:** on Box A open Devices,
-"Add a device"; the page shows the code once, and the next page shows
+"Add a device" (tick the friends that get copies, none are ticked for
+you; the storage limit is filled in with the box's default); the page
+shows the code once, and the next page shows
 the six words when the laptop has answered, with the box to tick and
 your admin password to confirm. On Laptop A open its own web page (next
 section): it starts with "Connect this device to your box", where you
@@ -81,10 +89,23 @@ folders.
 
 ## The laptop's web page
 
-`bwfd` in device mode serves its own pages at `https://127.0.0.1:8420/`
+`bwfd` in device mode serves its own pages at `http://127.0.0.1:8420/`
 (the address is in its log and in `bwf web`). It listens on this
-computer only. The browser warns once about the certificate, which bwf
-made itself; `bwf web` shows its fingerprint to compare.
+computer only, so it uses plain HTTP: there is no certificate and no
+browser warning. Its address can be another port on `127.0.0.1` or
+`[::1]` (`bwf settings --web-listen 127.0.0.1:8421`, or `off`), never a
+network address.
+
+If you really need the laptop's pages from another computer, start
+`bwfd --mode device --web 0.0.0.0:8420 --web-allow-remote`: it then
+uses HTTPS with a certificate it made itself (the browser warns once;
+`bwf web` shows the fingerprint to compare) and logs a warning at every
+start. The flag is not stored.
+
+One thing to know about plain HTTP on this computer: browsers send the
+laptop's sign-in cookie to every page served from `localhost` or
+`127.0.0.1`, whatever the port. Sign out when you are done, and do not
+use the same browser for local web servers you do not trust.
 
 The first visit asks for the one-time setup token from the log (or from
 `bwf web token`) and an admin password, as on a box. This keeps other
@@ -106,17 +127,20 @@ On Laptop A:
 
 ```
 bwf backup edit --source ~/Documents --source ~/Pictures
-bwf backup edit --exclude '*.tmp' --every 24h --at 12:30 --jitter 1h
+bwf backup edit --exclude '*.tmp' --every 24h --window 22:00-01:30
 bwf backup            # what is backed up, when, the last run, the box's view
 bwf backup now --wait # back up now
 bwf backup history    # the last 50 runs
 ```
 
 Folders and the schedule are set **only on the laptop**: Box A cannot
-choose which files a laptop sends. The default schedule is once a day at
-a random time between 10:00 and 15:59, within an hour. A laptop that was
-off or asleep at its time backs up once when it is on again. A backup
-that cannot reach the box waits for it.
+choose which files a laptop sends. The default schedule is once a day,
+starting within an hour of a random time between 10:00 and 15:59. You
+can choose the window the backup starts in, up to 12 hours long and
+past midnight if you like (`--window 22:00-01:30`, or "Start between
+... and ..." on the Backup page); `--at` and `--jitter` still work. A
+laptop that was off or asleep during its window backs up once when it
+is on again. A backup that cannot reach the box waits for it.
 
 ## Backing up from away
 
@@ -159,9 +183,18 @@ delete or change your existing backups. Use full-disk encryption on
 laptops (FileVault, BitLocker, LUKS): then a thief cannot read the
 laptop's disk at all.
 
-To limit how much a laptop can add, give it a quota on the box
-(`bwf device edit "Laptop A" --quota 200G`) or cap all devices together
-(`bwf settings --device-cap 1T`).
+To limit how much a laptop can add, give it a storage limit on the box
+(`bwf device edit "Laptop A" --quota 200G`, or a default for new laptops
+with `bwf settings --device-default-quota 200G`) or cap all laptops
+together (`bwf settings --device-cap 1T`). There is no practical limit
+on the number of laptops per box (up to 1024 laptops' backup sets).
+
+When a laptop reaches its limit, its backup fails and the laptop says
+so in plain words, for example "Box A has no more space for this laptop:
+its storage limit there is 200 GB and 199.8 GB is used. Ask Box A's
+owner to raise it." (`bwf backup` and the laptop's Home page show it as
+a warning). It goes away when the owner raises the limit and a backup
+succeeds.
 
 ## Alerts
 

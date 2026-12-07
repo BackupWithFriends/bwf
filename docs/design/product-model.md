@@ -241,6 +241,16 @@ small as possible, option 3.
      above a fixed amount (10 GiB or 100 snapshot files of one backup
      within a day) and above 20 % of a backup's data within 7 days, each
      configurable.
+     **Follow-ups after laptop app slice 1 (owner, 2026-12-07; contracts
+     §25.6):** the first-value rule above is replaced. While a friend's
+     box holds none of a pairing's backup data (no data, index or
+     snapshot file has ever arrived there), a change of either side's
+     setting, shorter ones included, applies there at once; so two new
+     friends can both choose 7 days and have 7 days at once. The storing
+     box records the first data's arrival, never resets it (deleting
+     everything does not reopen the window) and reports it to the
+     owner's box; after it, a shortening waits for the old period as
+     above.
 3. **Laptops get a bwf app** (option 2 in §7), not a copy-paste installer.
    It is planned as its own milestone after the web UI (§12).
    - **As built (slice 1, contracts §24):** the app is `bwfd` in device
@@ -253,6 +263,17 @@ small as possible, option 3.
      set (session-gated, append-only); the box plans its retention over
      arrival times. The laptop does not store the set's password: it
      receives it inside the tunnel for each run (a departure from §4).
+   - **Follow-ups (owner, 2026-12-07; contracts §25):** the laptop's own
+     pages are plain HTTP on 127.0.0.1 (no certificate warning; HTTPS
+     only if its owner forces a network address with
+     `--web-allow-remote`). A laptop's set gets destinations like any
+     set (item 4): home only until the owner picks friends, and "add a
+     device" asks for them with none preselected. The box has a default
+     storage limit for new laptops beside each laptop's own limit, and a
+     laptop over its limit says so in words. No practical limit on
+     laptops per box (a ceiling of 1024 laptops' sets). The laptop's
+     backup window is configurable (up to 12 hours, past midnight
+     allowed). The 7-day "has not backed up" alert stays.
 4. **Each backup set has its own destination list** (any subset of
    friends, possibly empty for home only). This replaces the fixed
    protection levels. The UI may offer "all friends" as a shortcut, and a
@@ -274,6 +295,7 @@ small as possible, option 3.
 **As built (slice 1, contracts §24):** platforms as assumed (Linux is
 tested; macOS and Windows build). Shape: a background `bwfd`, the
 `bwf` command and the same browser UI as the box, with the device's own
-pages, on 127.0.0.1 only by default; the tray is later work (slice 2). Away from home: built (§24.5). Enrolment: built as proposed, with
+pages, on 127.0.0.1 only (plain HTTP there since the 2026-12-07
+follow-ups, contracts §25.1); the tray is later work (slice 2). Away from home: built (§24.5). Enrolment: built as proposed, with
 the code stretched by Argon2id and the six words confirmed on both
 sides (§24.3).

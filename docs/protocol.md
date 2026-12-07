@@ -485,14 +485,25 @@ whole pairing:
   served files, while `total` includes held files), `moved_bytes`,
   `moved_snapshots`, `moved_keys` and `snapshot_files`; `scrub` adds
   `corrupt_objects`, up to 16 damaged object names
-  (`<type>/<64 hex>`).
+  (`<type>/<64 hex>`). The `hold` object also says when the caller's
+  first data arrived on the answering box (`first_data_at`, a time or
+  null) and whether changes still apply there at once
+  (`changes_at_once`); the caller only shows them.
 - `POST /v1/hold` with `{"setting": {"days": 30}, "freeze": false}`
   (both required) puts the caller's wishes for its own data on the
   answering box: its hold setting and its own freeze flag. It is
   idempotent; it answers the `hold` object. A shorter setting takes
   effect on the answering box only after the old period has passed
   there (or, from "until approved", at that box's next approval); a
-  longer one at once. The caller can neither clear the answering box's
+  longer one at once. **Until the caller's first data:** while the
+  answering box's area for the caller has never held a data, index or
+  snapshot file (config, keys and locks do not count), every change of
+  either side's setting applies there at once, shorter ones included.
+  The answering box records the moment of the first such upload,
+  before it answers that upload, and never clears it: deleting
+  everything later does not reopen the window. When the box cannot
+  tell whether the area is empty (its storage has not scanned it), the
+  normal rule applies. The caller can neither clear the answering box's
   own freeze nor approve anything: approvals exist only on the storing
   box, by its owner.
 - `POST /v1/hold/put-back` with `{"repositories": ["default", ...]}`
@@ -943,8 +954,17 @@ own set and nothing else, at the root path `/`. The policy is
   refused: the box initialises the repository itself.
 
 Uploads count against the device's quota and the box-wide device cap
-(both optional); a refusal is `507`. Small lock files are exempt so that
-restores and listings still work on a full repository.
+(both optional; the box may set a default limit that each new device
+gets when it is added); a refusal is `507`. `GET /v1/device/status`
+then also gives the device's limit (`quota_bytes`), what its set uses
+(`used_bytes`) and why the box refused (`store_full`: `quota` or `cap`;
+kept for 24 hours, cleared when the next backup session opens, when a
+backup succeeds or when the limit changes), so the laptop can say in
+words what is full and who can fix it. restic retries a `507` for many
+minutes, so the laptop asks for this status every 10 seconds while it
+backs up and stops restic as soon as the box reports a refusal. Small lock
+files are exempt so that restores and listings still work on a full
+repository.
 
 On the laptop, restic reaches the box through a forwarder on
 `127.0.0.1` that lives as long as one session and requires a random
@@ -1120,11 +1140,22 @@ consequences are:
 - **Malware on an enrolled laptop** has the same reach towards the box,
   and can read the laptop's files directly.
 - **Other accounts on the laptop** cannot read the data directory
-  (0700) or the socket. The device's web UI listens on 127.0.0.1 only
-  by default and asks for the admin password, set at the first visit
-  with the one-time setup token from the log or the socket, as a box's
-  does; another account that reaches the port cannot sign in without
-  it. A session forwarder needs its per-session token, which is never on
+  (0700) or the socket. The device's web UI listens on loopback only
+  (127.0.0.1 by default; a network address needs `--web-allow-remote`
+  and then uses HTTPS) and asks for the admin password, set at the
+  first visit with the one-time setup token from the log or the socket,
+  as a box's does; another account that reaches the port cannot sign in
+  without it. On loopback the pages are **plain HTTP**: the password and
+  the session cookie (`bwf_session`, HttpOnly, SameSite=Strict, not
+  Secure) cross loopback in clear, readable only with administrator
+  rights. Only `localhost` and loopback addresses pass the Host check
+  (no DNS rebinding), and forms need the CSRF token and a matching
+  Origin. **Residual:** browsers do not isolate cookies by port, so the
+  cookie is also sent to any other web server on `localhost` that the
+  same browser visits; a local program running such a server could
+  replay it to the device's port while the session lives (30 minutes
+  idle, 12 hours at most). Signing out, a password change or a restart
+  ends the session. A session forwarder needs its per-session token, which is never on
   a command line.
 - **A compromised box** can always read its household's backups. It
   cannot choose which files a laptop sends (folders and schedule are set

@@ -12,6 +12,17 @@ Reference documents: `backup-with-friends-plan.md` (cited as "plan §N"),
 The user- and auditor-facing description is `docs/protocol.md`. It is derived
 from this file, and this file wins where the two differ.
 
+**Status (owner follow-ups after laptop app slice 1):** §25 adds the
+owner's 2026-12-07 decisions: a device's web UI over plain HTTP on
+loopback (`bwf_session` cookie; HTTPS only for a device forced onto the
+network with `--web-allow-remote`), a box default storage limit for new
+devices with clear "box full" errors on the laptop, device sets home
+only until friends are picked, no device cap beyond 1024 device sets
+(rendezvous requests paced), a configurable backup window on the device
+(up to 12 hours), and hold changes at once until the storing box has
+the pairing's first data (`first_data_at`, persisted, never reset,
+reported to the owner); state schema v9.
+
 **Status (laptop app, slice 1):** §24 adds device mode: a stored role
 per data directory (`bwfd --mode device`), enrolment of a laptop with
 its home box by a short code and six words confirmed on both sides, the
@@ -6085,6 +6096,8 @@ existing module (one `DECISIONS.md` line).
 
 ### 20.2 Transport: HTTPS with a self-signed certificate (decision)
 
+> **Superseded in part by §25.1:** a device bound to loopback serves plain HTTP (no certificate); a box, and a device started with `--web-allow-remote`, keep this section.
+
 **Decision: the web UI speaks only HTTPS**, with a certificate bwfd
 creates on first start, on every bind address including loopback.
 There is no plain-HTTP mode and no flag for one.
@@ -6369,6 +6382,8 @@ library's lines name client addresses).
   `UnmarshalText`). In state it is a `state.SecretString` (§20.12).
 
 ### 20.6 Sessions and CSRF
+
+> **Superseded in part by §25.1.2:** in a device's plain-HTTP mode the cookie is `bwf_session` without `Secure`; everything else here stays.
 
 All in memory (lost on restart: everyone signs in again). **No session
 activity ever writes `state.json`**; only a password change, the wizard
@@ -7622,6 +7637,8 @@ bwf package, `internal/mirror` none, `internal/control` none.
 | **set purge** | The owner deleting a whole set's copy on a friend after the set's definition is gone, so that the friend's slot is freed (§21.6) |
 
 ### 21.2 Hold settings: values, in force, pending, exact rules
+
+> **Amended by §25.6:** while the storing box holds none of the partner's data, a change of either record applies there at once (this replaces §23.4's exception in G2).
 
 **Values.** `HoldValue` is exactly one of `days: n` with
 `MinHoldDays` (7) ≤ n ≤ `MaxHoldDays` (365, provisional) or
@@ -12040,6 +12057,8 @@ slowly (fewer than 3 a day, or below the 24-hour percentage, and below
 
 ### 23.4 The first hold value learned applies at once (item 3)
 
+> **Superseded by §25.6:** `Learn` is removed; the first-data window replaces this rule.
+
 **Rule.** For the `theirs` record only (the partner's setting as learned
 on this box, §21.2):
 
@@ -13016,6 +13035,8 @@ item 1 is marked decided.
 
 ### 23.17 For the owner
 
+> **Answered (2026-12-07), see §25:** item 2 by §25.6; `--confirm-burst` is not added.
+
 Decisions taken in this contract that the owner may want to change. Each
 is a contract edit, not a §15 change. The first five matter most.
 
@@ -13272,6 +13293,8 @@ version 1. Enrolment has its own version list (`[1]`, §24.3.4).
 
 #### 24.2.4 Caps
 
+> **Superseded in part by §25.4:** `MaxDevices` (32) is removed; device sets are bounded by `MaxDeviceSets` (1024), and `MaxSets` counts box sets only.
+
 `state.MaxDevices = 32` enrolled devices per box;
 `state.MaxPendingEnrolments = 4` enrolments waiting at once; enrolled
 plus pending at most 32. Device sets count towards `state.MaxSets` (64)
@@ -13462,6 +13485,8 @@ then fails without storing anything.
 
 #### 24.3.5 The box: add, reply, confirm, cancel
 
+> **Superseded in part by §25.3 and §25.2:** step 4's default is home only (not every friend), and the add resolves the new device's storage limit.
+
 **Add** (`POST /v1/devices`, §24.11.2; web "Add a device"; CLI `bwf
 device add NAME`). Request `{"name", "set", "all_friends",
 "destinations", "home_only"}`. In order, `4xx` with the message on the
@@ -13641,6 +13666,8 @@ Neither confirmation can be skipped by a flag or a hook. Like pairing,
 the words raise an attack's cost; they are not a proof (§2.2).
 
 ### 24.4 Rendezvous use
+
+> **Amended by §25.4:** the box's device links share one token bucket for rendezvous requests (2 per second, burst 20); the "32 devices" budget no longer applies.
 
 The rendezvous server and API v1 do not change, and the public server is
 not touched. A device link uses three things the API already has:
@@ -14155,6 +14182,8 @@ a device run that is gone, or to an earlier box run that was killed).
 
 #### 24.7.5 Accounting and caps
 
+> **Amended by §25.2:** a box default limit for new devices, and `quota_bytes`, `used_bytes`, `store_full` in the device status.
+
 Product-model §6 gives the box's store for devices its own accounting and
 an optional overall cap:
 
@@ -14403,6 +14432,8 @@ whose session ends under it (§24.7.6) is `failed` and retried.
 
 #### 24.9.3 The device's settings
 
+> **Amended by §25.5:** a device's window (`jitter_s`) may be up to 12 hours.
+
 Local to the device (the box cannot see or change them: a compromised box
 must not be able to choose which files a laptop sends it):
 
@@ -14638,6 +14669,8 @@ time (§24.15).
   roles: none new. `web.listen`'s default depends on the role (§24.13).
 
 #### 24.11.2 Box role
+
+> **Superseded in part by §25.3:** `DeviceAddRequest.all_friends` no longer defaults to true; without destinations the set is home only.
 
 | Method and path | Request | Response |
 |---|---|---|
@@ -14893,6 +14926,8 @@ routes.
 
 #### 24.13.1 Listening and security
 
+> **Superseded by §25.1:** a device bound to loopback serves plain HTTP with the `bwf_session` cookie; a non-loopback device address needs `--web-allow-remote` and then uses HTTPS.
+
 - `settings.web.listen` default by role: box `:8420` (as §20.3),
   device **`127.0.0.1:8420`**. A new device state stores
   `127.0.0.1:8420`; a box converted to a device (§24.2.1) gets it too.
@@ -14951,6 +14986,8 @@ absolute paths (validated; never a secret). No secret is ever in a URL.
 
 #### 24.13.3 Box role: routes added
 
+> **Superseded in part by §25.3:** `/devices/new` ticks no friend and no "every friend" by default.
+
 | Method | Path | Auth | Calls | Result |
 |---|---|---|---|---|
 | GET | `/devices` | admin | `Devices` | `devices.html`: each device's connection, last backup, last seen, size, warnings; pending enrolments |
@@ -14989,6 +15026,8 @@ device falls back to `127.0.0.1:8420`, a box to `:8420`.
 work and its review, and is frozen when it is done.
 
 #### 24.14.1 New fields
+
+> **Superseded in part by §25.4 and §25.8:** no "enrolled plus pending at most 32"; schema v9 adds the fields of §25.8.
 
 ```jsonc
 "role": "box",                                   // "box" | "device" (§24.2.1)
@@ -15713,6 +15752,8 @@ the same change.
 
 ### 24.22 For the owner, DECISIONS lines, known gaps
 
+> **Answered (2026-12-07), see §25:** items 1, 3, 4, 6, 8 and 12.
+
 **For the owner.** Decisions taken in this contract that the owner may
 want to change. Each is a contract edit; none changes plan §15. The
 first four matter most.
@@ -15866,3 +15907,634 @@ fails on the code as first built):
 - Tests added where mutants survived: the device's confirm without
   `words_match` or with another box key, retention against open
   sessions (both directions), and the wake rule.
+
+## 25. Owner follow-ups after laptop app slice 1
+
+Owner decisions that bind this section: `DECISIONS.md` "Owner decisions
+after laptop app slice 1 (2026-12-07)". The owner's answers to §24.22:
+item 1 (the code is not a PAKE) accepted; item 3 (device caps) "configurable";
+item 4 (the laptop does not store its password) accepted; item 6 (plain
+HTTP on loopback) "this is fine"; item 8 (device sets to every friend)
+replaced by "destinations assigned like any set"; item 12: no practical
+limit of laptops per box, the backup times configurable, the 7-day alert
+confirmed. The open items of §23.17: item 2 (the first hold value) is
+answered by §25.6; `--confirm-burst` is **not** added (a person types the
+friend's name at the prompt while a burst alert is on, as built).
+
+This section builds:
+
+1. the device's web UI over **plain HTTP on loopback** (§25.1);
+2. a **default storage limit for new devices** on the box, besides the
+   per-device limit that exists (§25.2);
+3. **device sets get destinations like any set**: home only until the
+   owner picks friends (§25.3);
+4. **no device cap** beyond a technical ceiling, with the box's
+   rendezvous requests for devices paced (§25.4);
+5. a configurable **backup window** on the device (§25.5);
+6. **hold changes at once until the storing box has the pairing's first
+   data** (§25.6).
+
+**What changes in plan §15.** §15.9 ("the web UI binds only where
+configured; HTTPS") changes for a device bound to loopback only: plain
+HTTP there, as the owner approved (2026-12-07); a box, and a device whose
+owner forces another address, keep HTTPS (§25.1). §15.5 (delete
+protection) as amended by §21.15 and §23.16.1 gains the window of §25.6,
+as the owner approved: while a storing box holds none of a partner's data,
+either side's hold setting applies there at once. Nothing else in §15
+changes: §15.1 to §15.4, §15.6 to §15.8 and §15.10 to §15.12 are not
+touched (no new message, key, route reachable by a friend, or secret).
+
+**Owner of the work:** the builder (`internal/state` (schema v9),
+`internal/storage`, `internal/control`, `internal/daemon`,
+`internal/localapi`, `internal/web` and `internal/web/webtest`,
+`cmd/bwf`, `cmd/bwfd`), and the documentation of §25.11. End-to-end
+tests: `test/e2e/appfollowups_*_test.go`.
+
+**Out of scope:** `bwf-tray` (slice 2), packaging (M8), the WireGuard
+netstack shutdown race (the owner: not patched; it stays a known gap), a
+box-side schedule for devices (§25.5), any rendezvous change.
+
+**Dependencies:** no new Go module. **Wire:** additive only (§25.7).
+**State:** schema v9 (§25.8).
+
+### 25.1 Device web UI: plain HTTP on loopback
+
+#### 25.1.1 Listening
+
+- On a **device**, `settings.web.listen` is `""` (the default
+  `127.0.0.1:8420`), `off`, or a **loopback** IP literal with a port:
+  an address in `127.0.0.0/8` or `::1` (`[::1]:8420`). Anything else is
+  refused: `PUT /v1/settings` answers `400` "A device's web UI listens
+  on this computer only: give 127.0.0.1:PORT or [::1]:PORT (or off).",
+  and `Validate` refuses it in a device state (§25.8). The web form and
+  `bwf settings --web-listen` show the daemon's message.
+- `--web` / `BWF_WEB` on a device with a non-loopback address (an empty
+  host such as `:8420` included) stops `bwfd` at start, exit status 1:
+  "a device's web UI listens on this computer only (127.0.0.1 or ::1);
+  to serve it on the network anyway, add --web-allow-remote (it then
+  uses HTTPS with a self-signed certificate)".
+- **`--web-allow-remote`** (`BWF_WEB_ALLOW_REMOTE=1`; never stored):
+  only with `--web`/`BWF_WEB` naming a non-loopback address on a
+  device. The device then serves its pages as a box does: HTTPS with the
+  self-signed certificate (§20.2), the `__Host-` cookie, the box's Host
+  allow-list (§20.4). `bwfd` logs a Warn line at every start ("the
+  device's web UI is reachable from the network on ADDR because of
+  --web-allow-remote") and records an event `web` with the same text;
+  `GET /v1/web` reports `allow_remote: true`. The flag on a box is
+  refused at start ("--web-allow-remote is for a device; a box's web UI
+  already listens where --web says"). The address itself is checked by
+  `checkWebAddr` as before.
+- A device listens on **one** address: `127.0.0.1:8420` by default.
+  Listening on `::1` as well is not built (one listener, one URL to
+  give; `localhost` reaches `127.0.0.1` in every current browser's
+  fallback); `[::1]:8420` can be chosen instead.
+- **Plain mode** = the role is `device` and the resolved address is a
+  loopback literal. In plain mode the server creates and loads **no
+  certificate** (nothing is written under `<data>/web`), serves no Let's
+  Encrypt, and serves HTTP/1.1 only. The connection limits of §20.4
+  (`maxConns`, per source) stay; a connection is not sniffed for TLS (a
+  TLS client gets `400`). A box, and a device with `--web-allow-remote`,
+  are unchanged (HTTPS, plain HTTP answered with a redirect).
+- `GET /v1/web` (§20.11) gains `scheme` (`"http"` in plain mode,
+  `"https"` otherwise) and `allow_remote` (bool); in plain mode
+  `cert_sha256` is `""`, `cert_not_after` absent and `urls` are
+  `http://127.0.0.1:8420/`. `bwf web` prints the URL and, in plain mode,
+  "(plain HTTP on this computer only; no certificate)". The setup token's
+  log line names the `http://` URL.
+
+#### 25.1.2 Cookie, Host, origin
+
+- **Cookie in plain mode:** `bwf_session`, `HttpOnly`,
+  `SameSite=Strict`, `Path=/`, host-only (no `Domain`), no `Expires`,
+  **not** `Secure` (a browser drops a `Secure` or `__Host-` cookie set
+  over HTTP). Over HTTPS: `__Host-bwf_session` as §20.6. The server reads
+  only its own mode's name, so a cookie of the other name is ignored.
+- **Host allow-list in plain mode:** `localhost` and loopback IP
+  literals (`127.0.0.0/8`, `::1`, bracketed), each with or without a
+  port; the port is not compared (§20.4). Any other name or address,
+  `settings.web.allowed_hosts` and the machine's host name included, gets
+  the `host_refused` page. A DNS-rebinding page sends its own name, never
+  one of these. (A forced remote device uses the box's list.)
+- **Origin:** the CSRF token, Go's `http.CrossOriginProtection` and
+  bwf's own Origin/Referer check (§20.4) stay; the own check compares
+  with `http://HOST` in plain mode and `https://HOST` otherwise.
+- Everything else of §20.4 to §20.7 is unchanged: admin password, setup
+  token, sessions (30 min idle, 12 h), rate limits, security headers (no
+  HSTS).
+
+#### 25.1.3 Threats (adds to §24.16.6)
+
+- Loopback traffic is not visible to other unprivileged accounts on the
+  operating systems bwf supports; the password crosses loopback in plain
+  text, readable only with administrator rights, which can read the
+  data directory anyway.
+- Cookies are not isolated by port: the browser also sends
+  `bwf_session` to any other server on `localhost`/`127.0.0.1` that the
+  user visits in the same browser. A local program that runs such a
+  server (under any account) and is visited could replay the cookie to
+  port 8420 while the session lives (30 min idle, 12 h at most). This is
+  the cost of plain HTTP; `__Host-` cannot be used without HTTPS.
+  Mitigations kept: the session ends at "Sign out", at a password change
+  and at a restart; restoring files still needs the admin session, and
+  "Forget this box" the password. For the owner (§25.12 item 1).
+
+### 25.2 Per-device storage limit
+
+- `devices[].quota_bytes` (exists, §24.7.5; 0 = none) stays the
+  per-device limit, settable on the device's page, with `bwf device edit
+  REF --quota SIZE|none` and `PUT /v1/devices/{ref}`.
+- **New box setting** `settings.device_default_quota_bytes` (0 = none,
+  the default; at most `localapi.MaxQuota` = `state.MaxQuotaBytes` =
+  2^53 − 1, larger values `400`): the limit a **new**
+  device gets. `PUT /v1/settings` `device_default_quota_bytes`; `bwf
+  settings --device-default-quota SIZE|none`; web Settings, Devices part.
+  Refused on a device (`409 wrong_role`, §24.2.3).
+- **At add** (`POST /v1/devices`): `DeviceAddRequest.quota_bytes`
+  (`*uint64`, optional). Absent: the box setting at that moment. The
+  resolved value is stored in the pending enrolment
+  (`pending_enrolments[].quota_bytes`) and written to the new device
+  record at the confirm. A later change of the default changes no
+  existing device. A **reattach** gets a limit the same way; the set's
+  existing backups count against it at once (the add page and `bwf
+  device add --set` print the set's size). The web add form has
+  "Storage limit" pre-filled with the default (empty = none); `bwf
+  device add --quota SIZE|none`.
+- **Enforcement** is §24.7.5's (`507`). **Clear errors to the device:**
+  `control.DeviceStatus` gains `quota_bytes` (the device's limit, 0 =
+  none), `used_bytes` (what its backups take on the box) and `store_full`
+  (`"quota"` or `"cap"`: the box refused an upload of this device for its
+  limit or for the box's cap within the last 24 h; omitted otherwise).
+  The box clears it when a backup session of the device **opens** or
+  ends successfully, when the device's limit changes, and (for every
+  device) when the box's cap changes. restic retries a `507` with
+  back-off for many minutes, so while a backup runs the device asks
+  `GET /v1/device/status` every 10 s (`deviceFullPoll`); when
+  `store_full` is set (which, after the clear at the open, is about this
+  backup) it stops restic and the run fails at once. The device's run
+  fails with "BOX has no
+  more space for this laptop: its storage limit there is 50 GB and
+  49.9 GB is used. Ask BOX's owner to raise it." (sizes as
+  `localapi.FormatQuota`: "100 KB", "1.5 TB"; with the box cap instead:
+  "BOX's space for laptops is full. Ask BOX's owner to make room or raise
+  the limit."; when the box did not say why, as an older box: "BOX has no
+  more space for this laptop. Ask BOX's owner to make room."), using the
+  box's view (polled during the run, or fetched after a failure whose
+  text names 507); after the poll's stop the sentence ends "(the backup
+  was stopped when the box refused an upload: 507 Insufficient
+  Storage)", otherwise restic's own text follows after "restic:". The device warning `box_full` (new, §24.15 table) shows the
+  same sentence while the box's view says `store_full`; the device's
+  `box_view` carries `quota_bytes`, `used_bytes` and `store_full`.
+- The box's device page and `bwf device show` show "Storage limit: 50 GB
+  (49.9 GB used)" or "no limit"; `bwf device list` has a `LIMIT` column
+  ("none" or the size) and a pending enrolment's line "limit: SIZE".
+
+### 25.3 Device sets' destinations
+
+- **`POST /v1/devices` without `all_friends`, `destinations` and
+  `home_only` makes a home-only set** (no destinations, `all_friends`
+  false). Replaces §24.3.5 step 4's default `true`. The three fields keep
+  their meaning; `all_friends: true` is still possible when asked for.
+- **Web** `/devices/new`: a checkbox per friend, **none ticked**, and
+  "Every friend, present and future" unticked; with nothing ticked the
+  page says: "Nothing ticked: this laptop's backups stay on this box only
+  until you choose friends (they are lost with the box). You can add
+  friends later on the set's page." `POST /devices/new` sends
+  `destinations` with the ticked friends, `all_friends` when that box is
+  ticked (and no friend), else `home_only`. Both ticked: `400` with the
+  form again, "Tick either "Every friend" or some friends, not both."
+  (nothing is created).
+- **CLI** `bwf device add NAME`: with none of `--to`, `--all-friends`,
+  `--home-only` and `--set`, when stdin is a terminal and the box has
+  friends, it lists them and asks "Copy this laptop's backups to which
+  friends? Names separated by commas, \"all\" for every friend, or Enter
+  for this box only: " (an unknown name repeats the question). Otherwise
+  the set is home only. The command prints "Copies: home only." (or
+  "every friend", or the names) and, when home only, "Its backups stay on
+  this box only. To copy them to friends: bwf set edit "NAME" --to
+  FRIEND". The box's confirm event of a home-only device adds " To copy
+  them to friends: bwf set edit LABEL --to FRIEND." when the box has
+  friends.
+- **Listing:** `localapi.Device` gains `destinations` (friend names,
+  never null), `all_friends` and `home_only` (no destination and not
+  `all_friends`). `bwf device list` gains the column `COPIES` ("home
+  only", "every friend", or the names); `bwf device show` and the web
+  Devices list and device page show the same ("Home only" in the list).
+  The pending enrolment's choice shows as well.
+- Existing device sets and persisted pending enrolments keep their
+  destinations (no migration: un-assigning a friend would propagate
+  deletes, §21.8).
+
+### 25.4 No device cap; the technical ceiling
+
+- `state.MaxDevices` (32) is removed, and with it "enrolled plus pending
+  at most 32". **`state.MaxDeviceSets = 1024`**: the device sets of a
+  box (with or without a device) are at most 1024, which bounds enrolled
+  devices too (one set each). `POST /v1/devices` for a new set needs
+  device sets plus pending enrolments for new sets below 1024 (`409`
+  "This box already keeps 1024 laptops' backup sets, the most it
+  handles. Delete the set of a laptop you removed first."). Adopting a
+  device set in recovery counts the same way. `MaxPendingEnrolments`
+  (4) stays.
+- **`state.MaxSets` (64) counts box sets only** (`source: box`). Device
+  sets still count towards each friend's set limit (§23.5) when they go
+  to that friend.
+- Bounds derived from `MaxSets` (§23.5.5), as built: a pairing has up to
+  `1 + MaxSetsPerFriendCeiling` repositories of the friend here and
+  `1 + MaxSets + MaxDeviceSets` of this box there (an `all_friends` set
+  is not capped on the owner's side), so `MaxInitializedSeen = (1 +
+  1024) + (1 + 64 + 1024) = 2114` and `MaxActiveAlerts = 4 × 1025 + 5 ×
+  1089 + 32 = 9577`; a replace's dropped sets at most `MaxSets +
+  MaxDeviceSets`. The daemon keys health only by repositories it knows,
+  so these bounds are never reached in normal operation.
+- **Pacing the rendezvous** (§24.4): §24.4's budget assumed 32 devices.
+  The box's device links now share **one token bucket** for their
+  rendezvous requests (publishing slot a, fetching slot b): **2 requests
+  per second, burst 20** (`deviceRVRate`, `deviceRVBurst` in
+  `internal/daemon`). A request waits for a token (bounded by its
+  context); partners' requests are not counted. At the ceiling with every
+  device away, each device's slot is fetched about every 8.5 minutes in
+  the worst case, so a reconnect from away with both sides behind NAT
+  can take that long (§24.22 item 5; with a port forward on the home
+  router the device reaches the box directly, unchanged). Below about 60
+  away devices nothing changes.
+- Other per-device costs: one WireGuard peer, one link manager (two
+  goroutines), at most about 25 KB of `state.json` (10 runs with their
+  texts), one endpoint entry pair at the rendezvous.
+- **Local API answers** (integration fix): `GET /v1/status`, `/v1/sets`
+  and `/v1/devices` grow with the device sets; near the ceiling, with
+  each set's warnings, they pass 1 MiB (about 1.3 MB measured with 1088
+  sets each warning `restic_unavailable`). `localapi.Client` read at most
+  1 MiB and reported the cut answer as "malformed JSON", so `bwf` and the
+  web UI failed on such a box. It now reads up to **64 MiB**
+  (`maxResponse`) and names a larger answer as too large. The daemon is
+  the owner's own on an owner-only socket; the bound only guards memory.
+
+### 25.5 The device's backup window
+
+- The device's `schedule` keeps the §19.3.2 shape: `at` is the start of
+  the **window** and `jitter_s` its length. Each slot's run starts at a
+  time in `[slot, slot + jitter)` derived from SHA-256 of the device's
+  key and the slot (§24.9.4, unchanged).
+- On a device, `jitter_s` may be up to **12 hours**
+  (`state.MaxDeviceWindow`), and less than the interval; box sets keep
+  the 1-hour maximum (§19.3.2).
+- **The default is unchanged** (the owner confirmed it): daily, `at` a
+  random minute from 10:00 to 15:59 chosen when the device's settings
+  are made, window 1 hour.
+- **Device** local API: `PUT /v1/device` `schedule.jitter_s` up to
+  43200 (`400` beyond, with the message). **CLI:** `bwf backup edit
+  --window HH:MM-HH:MM` sets `at` and the length (the end may be past
+  midnight; length 0 to 12 hours, less than the interval); `--at` and
+  `--jitter` stay. `bwf backup show` prints "every day, starting between
+  10:23 and 11:23" (or "at 10:23" with no window). **Web** `/backup` and
+  `/welcome/folders`: "Start between [HH:MM] and [HH:MM] (this
+  computer's time)" replaces "Random delay, in minutes".
+- Catch-up runs (at start, at a wake, when the link becomes active) and
+  "Back up now" are not bound to the window (unchanged): a laptop that is
+  only on in the evening still backs up once a day.
+- **No box-side schedule** (decision): the device's settings stay local
+  (§24.9.3: the box cannot see or change them). A per-device window from
+  the box would need a new control route and a rule for a local edit
+  that conflicts; the owner asked for it only "if that fits the design".
+  For the owner (§25.12 item 3).
+
+### 25.6 Hold changes at once until the first data
+
+#### 25.6.1 First data
+
+The **first data** of a pairing on a **storing box S** is the first
+moment S's area for the partner (§19.1: `repos/<pairing_id>/`, the
+`default` repository and every set, served or held) holds a regular file
+of **non-zero size** under `data/`, `index/` or `snapshots/`. The
+config, key files and lock files do not count: `restic init` writes a
+config and a key, and every command writes a lock, but none of them is
+backup data.
+
+S records it in `pairings[].hold.first_data_at` (S's clock). It is set
+once and **never cleared**: not by deletes, the hold, purges, approvals,
+put back, a set's slot release, a storer removal of held files, unpair
+and its undo, block, resume, a replace (`swapPairing` keeps `hold`
+whole, §22.5.5) or a migration. A new pairing starts without it.
+Deleting data, or emptying the area, therefore never reopens the window
+of §25.6.2. On the replacement box of §22.5.6 the new pairing record is
+about the friend's data on the new box, which starts empty, so that
+record starts without it.
+
+**When it is set:**
+
+1. **At the upload:** storage reports the first committed upload of such
+   a file in an area (rest-server's blob metric, object type `data`,
+   `index` or `snapshots`, size > 0) through `Hooks.OnFirstData`, once
+   per area, synchronously, before the upload is answered. The daemon
+   writes `first_data_at` in one `store.Update` (no-op when set) and
+   records an event. So the partner's restic never sees its first data
+   accepted before the flag is on disk.
+2. **At start:** the area's scan (`storage.Add`) also reports whether
+   such a file exists, served or held (`Repo.HasData`); the daemon sets
+   a missing `first_data_at` (this covers the migration and a crash).
+3. **At a hold change on S:** the handler reads `Repo.HasData` too, and
+   sets a missing `first_data_at` in the same write before applying the
+   rule (no race with an upload in flight).
+
+**Fail closed.** "S holds none of the partner's data" means
+`first_data_at` is not set **and** S's area for the partner is
+registered with storage and has no data (`Repo.HasData` false). When
+S's storage cannot tell (the area is not registered: storage not
+started, the pairing's repositories not served), the change follows
+C1..C3. Go: `Hold.Apply(rec, v, t, day, areaEmpty)` and
+`Hold.ChangesAtOnce(areaEmpty)`; the report's `changes_at_once` uses
+the same test.
+
+#### 25.6.2 The rule
+
+On S, for **both** records of the pairing (§21.2): `mine` (S's own
+setting, which S applies as the floor to the partner's data here; changed
+by S's user with `PUT /v1/partners/{ref}/hold`) and `theirs` (the
+partner's setting, learned by `POST /v1/hold`):
+
+```
+apply(rec, v, t):                         # replaces change(...) and learn(...) on S
+  if first_data_at is not set (and storage has no data here):
+      set_at_once(rec, v, t)
+  else:
+      change(rec, v, t)                   # C1..C3 of §21.2
+
+set_at_once(rec, v, t):
+  promote(rec, t)
+  if v == rec.value and rec.pending == null:  return      # a re-send changes nothing
+  rec.value, rec.since, rec.pending = v, t, null           # shorter, longer, to or from
+                                                          # until_approved: all at once
+```
+
+- `theirs.known` becomes true at the first push, as before.
+- **This replaces §23.4's first-value rule** (`Learn`). Before the first
+  data every value applies at once anyway; after it, the first value
+  learned from a partner that never pushed (an older partner updated
+  later, a pairing migrated with `known: false`) follows C1..C3 like any
+  other value, as "after that, the shortening delay applies" says. A
+  pending change recorded before this version keeps its date.
+- **Each box applies the rule to its own area for the partner.** A box's
+  `mine` is also pushed to the partner (target only, §21.3.4), where the
+  partner's own area decides. Example: boxes A and B, freshly paired, no
+  set yet. A's user picks 7 days: on A, `mine` is 7 at once (A stores
+  nothing of B); pushed to B, B's `theirs` is 7 at once (B stores
+  nothing of A). B's user picks 7: the same the other way. The effective
+  hold is 7 on both boxes at once. After A's first backup reaches B,
+  B's `first_data_at` is set and a shortening of either side for A's data
+  on B waits for the old period there; A's area for B is still empty, so
+  changes for B's data on A still apply at once until B's first data
+  reaches A.
+- **The window closes quickly once a set goes to the friend:** a set
+  that already lists the friend is mirrored within seconds of the first
+  connection (§19.10). To choose the holds first, choose them before
+  adding the friend to a set (the docs say so).
+- **Events:** at the first data: "NAME's first data arrived on this box.
+  From now on a shorter delete hold for NAME's data takes effect only
+  after the old period." (kind `hold`). An at-once change of `mine`:
+  "Your delete hold for NAME is 7 days now (NAME has stored nothing here
+  yet, so it applies at once)."; of `theirs`: "NAME's box asks to hold
+  deletes for 7 days; this applies here now (NAME has stored nothing
+  here yet)." No `hold_shortening` alert for an at-once change (nothing
+  is pending).
+- `daemon.Config.M7Wire` keeps M7's rule (every change through C1..C3).
+
+#### 25.6.3 Reporting
+
+- The storer's `hold` object (§21.3.1) gains, about the caller's area on
+  the answering box: `"first_data_at"` (time or `null`) and
+  `"changes_at_once"` (bool: `first_data_at` is not set). An older
+  storer has neither (the owner then reads "the delay applies there").
+- The owner **never uses** these values in a rule: they are shown only.
+- Local API: `HoldArea` (§21.10.1) gains `first_data_at` (omitted while
+  zero) and `changes_at_once` for `here` (this box's own record) and
+  `there` (the report). `bwf hold FRIEND` prints, under "their data
+  here" and "your data there", a line "first data: none yet: a change of
+  either setting applies at once" or "first data: TIME; a shorter
+  setting waits for the old period". The web hold part of the friend
+  page says "NAME has stored nothing here yet: a change of either
+  setting applies here at once." / "NAME's first data arrived TIME: a
+  shorter setting now waits for the old period." and, for the other
+  side, "You have stored nothing there yet: ..." / "Your first data
+  arrived there TIME: ...".
+
+#### 25.6.4 Guarantees and threats
+
+- **G2 (§21.2) is amended:** "... no single compromised box can shorten
+  what the other box applies faster than that, **except while the
+  applying box holds none of the partner's data** (§25.6): then a value
+  applies there at once. The applying box's own setting bounds the
+  effective hold from below." The §23.4 exception is replaced by this one.
+- A compromised **source** box that deletes all its data cannot reopen
+  the window (`first_data_at` never resets). Before its first upload it
+  can set 7 days at once, so its later data is held for the longer of 7
+  days and the storer's own setting: what its user could have chosen at
+  pairing. G1 (at least 7 days) holds.
+- A compromised **storing** box could always delete anyway (§23.2).
+- **Migration:** v8→v9 cannot see the disk and sets nothing; the first
+  start's scan sets `first_data_at` for every area holding such a file,
+  served or held. **Residual:** an area whose every data file was deleted
+  *and purged* (after its hold ran out) before the update counts as never
+  having held data, until its next upload.
+
+### 25.7 Wire changes (all additive; control API version 1)
+
+- Control `GET /v1/status` `hold` (storer → owner): `first_data_at`,
+  `changes_at_once` (§25.6.3). Older readers ignore them.
+- Control `GET /v1/device/status` (box → device, §24.6): `quota_bytes`,
+  `store_full` (§25.2). An older box has neither: the device words the
+  error from restic's text as slice 1 did.
+- Local API: `HoldArea.first_data_at`, `changes_at_once`;
+  `Device.destinations`, `all_friends`, `home_only`;
+  `Enrolment.destinations`, `all_friends`, `home_only`, `quota_bytes`;
+  `DeviceAddRequest.quota_bytes`; `Settings.device_default_quota_bytes`;
+  `WebStatus.scheme`, `allow_remote`; device warning code `box_full`.
+- Pairing messages, endpoint blobs, enrolment messages and the
+  rendezvous API: unchanged.
+
+### 25.8 State schema v9
+
+**Decision: this work takes v9**, because §25.6 must persist a flag.
+v9 grows additively only within this work and its review, then is frozen.
+
+```jsonc
+"settings": { "...": "as v8",
+  "device_default_quota_bytes": 0                // box: 0 = none (§25.2)
+},
+"pairings": [{ "...": "as v8",
+  "hold": { "...": "as v8",
+    "first_data_at": "..."                       // omitted while not set (§25.6.1)
+  }
+}],
+"pending_enrolments": [{ "...": "as v8",
+  "quota_bytes": 0                               // the new device's limit, resolved at add (§25.2)
+}]
+```
+
+Go: `Hold.FirstDataAt time.Time`, `Settings.DeviceDefaultQuotaBytes
+uint64`, `PendingEnrolment.QuotaBytes uint64`; `HoldRecord.SetAtOnce(v,
+t, approvedAt) bool`, `Hold.Apply(rec, v, t, day, areaEmpty) bool`,
+`Hold.HoldsData()`, `Hold.ChangesAtOnce(areaEmpty)`; `HoldRecord.Learn`
+is removed (§25.6.2). Constants: `MaxDeviceSets = 1024`,
+`MaxDeviceWindow = 12 * time.Hour`, `MaxQuotaBytes = 1<<53 − 1`;
+`MaxDevices` removed; `SchemaVersion = 9`.
+
+**`Validate` adds or changes:** device sets at most `MaxDeviceSets`,
+box sets at most `MaxSets`; no "devices plus pending at most 32";
+`device_default_quota_bytes` and `pending_enrolments[].quota_bytes` at
+most the largest quota (`1<<53 − 1`); in device role, `web.listen` is
+`""`, `off` or a loopback IP literal with a port (§25.1.1); a device's
+schedule may have `jitter` up to `MaxDeviceWindow` (less than the
+interval); `first_data_at`, when set, is a valid time.
+
+**Migration v8→v9** (`migrations[7] = migrateV8toV9`): settings get
+`device_default_quota_bytes: 0`; every pending enrolment gets
+`quota_bytes: 0`; in device role a stored `web.listen` that is not
+`""`, `off` or a loopback literal becomes `127.0.0.1:8420` (a v8 device
+could store `:8420`; it would be refused now). Holds are not touched
+(§25.6.4). The store keeps `state.json.v8.bak` (atomic, never
+replaced). **Rollback to slice 1's bwfd (v8):** put `state.json.v8.bak`
+back; lost: `first_data_at` (v8 applies its §23.4 rule), the default
+device limit and a pending enrolment's limit; devices enrolled since
+keep working, with a v8 limit of whatever the device record holds.
+
+**Fixtures** from a real `bwfd` built from **2a0ac02** in a temporary
+worktree outside the repository, as §24.14.3 (fixed UDP ports, manual
+endpoints cleared before the copy, `USER=bwf`, a temporary `HOME`,
+display names "Box A", "Box B", device name "Laptop A", `restic --host`
+never used with the machine's name). As built, the three daemons, the
+rendezvous (`bwf-rendezvous --http 127.0.0.1:47080`) and restic ran in
+an unprivileged network and UTS namespace (`unshare -rnu`) with only
+loopback and a dummy interface at `10.10.0.2/24` and the host name
+`fixture`, so no address or name of the development machine can reach
+the files (the device's default display name is "bwf on fixture"). The
+content: box A paired with box B, a box set
+to B backed up once with restic 0.18.0 (so A's area on B holds data),
+a device D enrolled on A with the v8 default (its set goes to every
+friend), one backup of D, a pending enrolment "Laptop B" left waiting;
+D's `bwf settings --web-listen :8420`. Copied: A's
+`state.json` to `internal/state/testdata/state-v8-laptop.json`, B's to
+`state-v8-laptop-friend.json`, D's to `state-v8-device.json`. Grep all
+three for the development machine's host name, user name and home path.
+`TestV8StateFileMigrates`: each loads as v9 with the stated defaults,
+keeps `.v8.bak` byte for byte (0600), keeps every v8 field (the device
+set's `all_friends: true` included), D's `web.listen` becomes
+`127.0.0.1:8420`, B's `hold.first_data_at` is not set by the migration
+and is set by a daemon started on the migrated copy (its area for A
+holds data). The §9.4 framework test pretends schema 10.
+
+### 25.9 Tests (definition of done)
+
+Each unit test fails when the rule it names is broken (mutation check, as
+in earlier reviews).
+
+- **`internal/state`:** v9 validation (device sets 1024 and 1025, box
+  sets 64 and 65 next to many device sets, device listen loopback and
+  not, device window 12 h and 12 h 1 s, a box set's jitter still 1 h,
+  `first_data_at`); `SetAtOnce` (shorter, longer, from and to
+  `until_approved`, a re-send, cancels a pending change); migration from
+  the three fixtures; `Clone` copies `FirstDataAt`.
+- **`internal/storage`:** `HasData` false for an area with only config,
+  keys and locks (and a zero-size data file); true after a data, index
+  or snapshots upload, also into a set; `OnFirstData` once per area,
+  before the upload's answer; true at `Add` for a held-only file; stays
+  true after every file is deleted into the hold and purged.
+- **`internal/control`:** the new report fields round-trip; absent from
+  an older storer.
+- **`internal/daemon`** (real daemons over loopback): both boxes choose 7
+  days before any data and both effective holds are 7 at once (and
+  `changes_at_once` in both views); after the first upload a shortening
+  waits on the storer, for `theirs` and for `mine`; deleting everything
+  and purging does not reopen it; a replace keeps it; a restart over an
+  area with held-only data sets it; `M7Wire` keeps C1..C3. Device add
+  without destinations is home only; the default quota is copied at add
+  and the confirm, and a change of the default does not touch an
+  existing device; device sets beyond 64 (with `MaxSets` box sets) are
+  allowed; the 1025th device set is refused; the rendezvous bucket paces
+  (unit test of the bucket).
+- **`internal/web`:** plain mode: no certificate files, the
+  `bwf_session` cookie without `Secure`, the Host list (loopback
+  accepted; the host name, `allowed_hosts`, a LAN address and a rebinding
+  name refused), Origin `http://` accepted and `https://` refused for a
+  POST; the box (TLS) unchanged; the device add form with no friend
+  ticked; the device backup form's window.
+- **`cmd/bwf`, `cmd/bwfd`:** `--window`, `--device-default-quota`,
+  `device add --quota`, `COPIES`; `bwfd --mode device --web :8420`
+  exits 1, with `--web-allow-remote` it starts (HTTPS); the flag on a
+  box exits 1.
+- **E2E** (`test/e2e/appfollowups_*_test.go`, real daemons and restic):
+  (1) two fresh boxes both choose 7 days before any upload and get 7 at
+  once on both sides; after the first upload to the friend (as built:
+  bring-your-own restic through the forwarder, which reaches the same
+  storage path as a set's mirror), a shortening waits; (2) a device's web UI over plain HTTP through the
+  `webtest` browser: setup, sign-in, the cookie, the Host refusal, the
+  window; (3) "add a device" on the box's web pages with no friend
+  ticked gives a home-only set, shown as such; the default quota
+  applies, an upload over it fails on the device with the clear text;
+  (4) `bwf device add` without flags is home only.
+- Gates as §24.19.3 (builds for every platform, vet, gofmt, `go mod
+  tidy -diff` empty, `go test -race -count=2 ./...`, netsim).
+
+### 25.10 Superseded text
+
+This section wins over earlier text; the in-place notes point here.
+
+- **§20.2, §20.6, §24.13.1:** HTTPS and `__Host-` on a device bound to
+  loopback: plain HTTP and `bwf_session` (§25.1). §24.22 item 6:
+  decided.
+- **§21.2 G2, §23.4:** the first-value exception is replaced by §25.6.
+- **§24.2.4, §24.14.1/§24.14.2:** `MaxDevices` 32 and "enrolled plus
+  pending at most 32": `MaxDeviceSets` 1024; `MaxSets` counts box sets
+  (§25.4). §24.4's "32 devices" budget: paced (§25.4).
+- **§24.3.5 step 4, §24.11.2 (`DeviceAddRequest.AllFriends` "default
+  true"), §24.13.3 (`/devices/new` "checked by default"), §24.22 item
+  8:** home only until destinations are picked (§25.3).
+- **§24.7.5, §24.22 item 3:** the default limit for new devices (§25.2).
+- **§24.9.3:** the window may be up to 12 hours (§25.5).
+- **§24.22 item 12:** answered (§25 introduction).
+- **§23.17 item 2 and item 7:** answered (§25 introduction, §25.6).
+
+### 25.11 Documentation (part of the work)
+
+- `docs/laptops.md`: the device's web address (`http://127.0.0.1:8420/`,
+  no certificate warning), `--web-allow-remote`; the backup window;
+  "add a device" asks for destinations (home only otherwise); the
+  storage limit and what the laptop shows when it is full.
+- `docs/protocol.md`: the hold section gains the first-data window;
+  section 12 the cookie residual.
+- `docs/design/product-model.md` §11.2 and §11.3 "as built" notes.
+- `DECISIONS.md`: a milestone record "Owner follow-ups after laptop app
+  slice 1", written by the builder.
+
+### 25.12 For the owner, known gaps
+
+**For the owner** (decisions taken here; each is a contract edit, none
+goes beyond the 2026-12-07 decisions):
+
+1. **The plain-HTTP cookie reaches other local servers** (§25.1.3). The
+   alternative is HTTPS on loopback (one browser warning), as before.
+2. **A forced non-loopback device UI uses HTTPS**, not plain HTTP
+   (§25.1.1), so the password never crosses a network in clear.
+3. **No box-side backup window** for devices (§25.5).
+4. **§23.4's first-value rule is replaced** by the first-data window
+   (§25.6.2): after the first data, even the first value a never-pushing
+   partner sends waits. Before, it applied at once.
+5. **"First data" counts `data/`, `index/` and `snapshots/` files only**,
+   in any repository of the area, served or held (§25.6.1); and the
+   migration relies on the first start's scan (residual in §25.6.4).
+6. **The default storage limit is copied at add**: changing it later
+   changes no existing laptop (§25.2).
+7. **The ceiling is 1024 device sets**, and the box's device rendezvous
+   requests are paced at 2 per second (§25.4).
+8. **The device listens on 127.0.0.1 only**, not also on ::1 (§25.1.1).
+9. **`store_full` clears when a backup session opens** or ends
+   successfully, and when a limit changes (§25.2): the "box full"
+   warning goes away when the next backup starts, and comes back at once
+   if that backup is refused too.
+
+**Known gaps:**
+
+- The WireGuard netstack shutdown race stays (owner: not patched).
+- The CLI's destination question needs a terminal; scripts get home only
+  unless they pass `--to`, `--all-friends` or `--home-only`.
+- A reconnect from away can take up to about 8.5 minutes at the device
+  ceiling (§25.4).
