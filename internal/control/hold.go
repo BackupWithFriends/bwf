@@ -103,6 +103,14 @@ type HoldReport struct {
 	// capability: absent (0) from an M7 or older storer.
 	WeekWindowS    int64 `json:"week_window_s,omitempty"`
 	WeekMovedBytes int64 `json:"week_moved_bytes,omitempty"`
+	// The first-data window (contracts §25.6.3), about the caller's area
+	// on the answering box: FirstDataAt is when it first held backup data
+	// (omitted until then); ChangesAtOnce is true while it has held none,
+	// so hold changes apply there at once. Both are absent from an older
+	// storer (the delay applies there). The owner only shows them: no rule
+	// on the owner's side reads them.
+	FirstDataAt   *time.Time `json:"first_data_at,omitempty"`
+	ChangesAtOnce bool       `json:"changes_at_once,omitempty"`
 }
 
 // Frozen reports whether either freeze flag is set.

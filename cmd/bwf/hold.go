@@ -114,6 +114,19 @@ func windowText(s int64) string {
 	return d.String()
 }
 
+// firstDataText is the first-data window of an area (contracts §25.6):
+// "none yet: changes apply at once" while the storing box holds no data
+// for it, the date once it did, "" from an older box.
+func firstDataText(a localapi.HoldArea) string {
+	switch {
+	case a.ChangesAtOnce:
+		return "none yet: a change of either setting applies at once"
+	case !a.FirstDataAt.IsZero():
+		return a.FirstDataAt.Local().Format("2006-01-02 15:04") + "; a shorter setting waits for the old period"
+	}
+	return ""
+}
+
 // printHold prints one friend's "Delete protection" block.
 func (c *cli) printHold(name string, h localapi.HoldView, indent string) {
 	w := func(label, format string, args ...any) {
@@ -129,6 +142,9 @@ func (c *cli) printHold(name string, h localapi.HoldView, indent string) {
 	if h.Here.WaitingApproval {
 		w("  waiting", "for your approval: bwf hold %s approve", name)
 	}
+	if t := firstDataText(h.Here); t != "" {
+		w("  first data", "%s", t)
+	}
 	if !h.There.Supported {
 		w("your data there", "%s's bwf cannot delete yet; your copies there only grow", name)
 	} else {
@@ -139,6 +155,9 @@ func (c *cli) printHold(name string, h localapi.HoldView, indent string) {
 		}
 		if p := h.There.OwnerSetting.Pending; p != nil {
 			w("  pending there", "%s", settingText(h.There.OwnerSetting))
+		}
+		if t := firstDataText(h.There); t != "" {
+			w("  first data", "%s", t)
 		}
 	}
 	if h.FreezeRequested && !h.There.FrozenByOwner {

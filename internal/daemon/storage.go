@@ -108,8 +108,14 @@ func (m *manager) storageLoop(ctx context.Context) {
 			<-ctx.Done()
 			return
 		}
-		_, err := d.storage.Add(ctx, p.ID, m.addr, d.storagePolicy(st, *p, d.now()), d.holdRule(*p, d.now()), d.holdHooks(p.ID))
+		r, err := d.storage.Add(ctx, p.ID, m.addr, d.storagePolicy(st, *p, d.now()), d.holdRule(*p, d.now()), d.holdHooks(p.ID))
 		if err == nil {
+			// The scan found backup data, served or held: the first data
+			// is recorded if it was not yet (a migrated state, or a crash
+			// before the upload's own record; contracts §25.6.1 rule 2).
+			if r.HasData() {
+				d.recordFirstData(p.ID)
+			}
 			d.kickHold()
 			m.setStorageError("")
 			if warned != "" {

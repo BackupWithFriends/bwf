@@ -60,7 +60,8 @@ func (w *world) startWebBox(name string, n int, withRestic bool) *box {
 }
 
 // webInfo waits until the UI listens and returns its base URL and the
-// certificate fingerprint from GET /v1/web.
+// certificate fingerprint from GET /v1/web ("" over plain HTTP, a
+// device's pages on loopback, contracts §25.1).
 func (b *box) webInfo() (base, fp string) {
 	b.w.t.Helper()
 	deadline := time.Now().Add(15 * time.Second)
@@ -70,6 +71,12 @@ func (b *box) webInfo() (base, fp string) {
 			if addrs, _ := m["addresses"].([]any); len(addrs) > 0 {
 				if a, _ := addrs[0].(string); a != "" {
 					fp, _ := m["cert_sha256"].(string)
+					if scheme, _ := m["scheme"].(string); scheme == "http" {
+						if fp != "" {
+							b.w.t.Fatalf("%s: plain HTTP with a cert_sha256: %v", b.name, m)
+						}
+						return "http://" + a, ""
+					}
 					if fp == "" {
 						b.w.t.Fatalf("%s: /v1/web has no cert_sha256: %v", b.name, m)
 					}

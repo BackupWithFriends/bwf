@@ -36,6 +36,7 @@ var migrations = []func(doc map[string]json.RawMessage) error{
 	migrateV5toV6,
 	migrateV6toV7,
 	migrateV7toV8,
+	migrateV8toV9,
 }
 
 // afterTempWrite is a test hook, called after the temp file is written and

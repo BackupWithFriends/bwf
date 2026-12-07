@@ -70,7 +70,8 @@ func fingerprintOf(der []byte) string {
 }
 
 // newWBrowser returns a browser for base that trusts exactly the
-// certificate with fingerprint fp.
+// certificate with fingerprint fp (base http:// with fp "": a device's
+// plain HTTP pages, contracts §25.1).
 func newWBrowser(t testing.TB, base, fp string) *wbrowser {
 	t.Helper()
 	jar, err := cookiejar.New(nil)
@@ -195,10 +196,16 @@ func (b *wbrowser) getNoFollow(path string) *wpage {
 // location is the Location header of a redirect, "" otherwise.
 func (p *wpage) location() string { return p.Header.Get("Location") }
 
-// cookie returns the session cookie value the jar holds ("" if none).
+// cookie returns the session cookie value the jar holds ("" if none):
+// __Host-bwf_session over HTTPS, bwf_session over a device's plain HTTP
+// (contracts §25.1.2).
 func (b *wbrowser) cookie() string {
+	name := "__Host-bwf_session"
+	if b.u.Scheme == "http" {
+		name = "bwf_session"
+	}
 	for _, c := range b.jar.Cookies(b.u) {
-		if c.Name == "__Host-bwf_session" {
+		if c.Name == name {
 			return c.Value
 		}
 	}

@@ -3,9 +3,10 @@ package state
 // Owner follow-ups after M7 (contracts §23), schema v7: the storing box's
 // owner removes a friend's data and the friend is told (removal records on
 // the storer, the newest partner removal on the friend), the burst alert's
-// fixed amounts and week window, the first hold value learned applies at
-// once (HoldRecord.Learn), the set limit per friend, and the configurable
-// forwarder base port and grace-ending lead.
+// fixed amounts and week window, the set limit per friend, and the
+// configurable forwarder base port and grace-ending lead. (§23.4's first
+// hold value at once, HoldRecord.Learn, is replaced by the first-data
+// window of contracts §25.6: Hold.Apply.)
 
 import (
 	"encoding/json"
@@ -210,18 +211,6 @@ func (a AlertSettings) GraceLeadDays() int {
 // alerts off (contracts §23.3.2).
 func (a AlertSettings) BurstOff() bool {
 	return a.HoldBurstPercent <= 0 && a.HoldBurstBytes <= 0 && a.HoldBurstSnapshots <= 0 && a.HoldBurstWeekPercent <= 0
-}
-
-// Learn records a hold value the partner sent (contracts §23.4): the first
-// value this box ever learns from the partner (Known false) applies at
-// once, whatever it is; every later one goes through Change (C1..C3). It
-// is used for Hold.Theirs only. It reports whether the record changed.
-func (r *HoldRecord) Learn(v HoldValue, t, approvedAt time.Time, day time.Duration) bool {
-	if !r.Known {
-		r.Value, r.Since, r.Pending, r.Known = v, t.UTC(), nil, true
-		return true
-	}
-	return r.Change(v, t, approvedAt, day)
 }
 
 // NextForwarderPort returns the smallest port >= base that no pairing uses

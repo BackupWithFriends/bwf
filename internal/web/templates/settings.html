@@ -206,6 +206,8 @@
 <p id="local-help" class="muted">Set it when bwfd runs in a container, whose own addresses the laptops cannot reach.</p>
 <p><label for="device_cap">Space for all devices' backups together (for example 1T; 0: no limit)</label><br>
 <input id="device_cap" name="device_cap" type="text" value="{{.DeviceCap}}" autocapitalize="none" spellcheck="false"></p>
+<p><label for="device_default_quota">Storage limit for each new device (for example 200G; empty: no limit). It is copied when you add a device; change one device's limit on its page.</label><br>
+<input id="device_default_quota" name="device_default_quota" type="text" value="{{.DeviceDefaultQuota}}" autocapitalize="none" spellcheck="false"></p>
 <p><label for="device_alert_days">Alert when a device has not backed up for this many days (0: never)</label><br>
 <input id="device_alert_days" name="device_alert_days" type="number" min="0" max="365" value="{{.DeviceAlertDays}}"></p>
 <p><button type="submit">Save</button></p>

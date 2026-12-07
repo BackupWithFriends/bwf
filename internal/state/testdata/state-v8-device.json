@@ -1,0 +1,124 @@
+{
+  "schema_version": 8,
+  "private_key": "YFe+hU4hs8sBzRdMCKPeA4inQ+FvPfRGk5qSrE2Fl14=",
+  "display_name": "bwf on fixture",
+  "settings": {
+    "rendezvous": "rv.backupwithfriends.com",
+    "udp_port": 41820,
+    "manual_endpoint": "",
+    "forwarder_bind": "127.0.0.1",
+    "alerts": {
+      "webhook_url": "",
+      "smtp": {
+        "host": "",
+        "port": 587,
+        "username": "",
+        "password": "",
+        "from": "",
+        "to": "",
+        "insecure": false
+      },
+      "unreachable_after_s": 259200,
+      "snapshot_max_age_s": 604800,
+      "quota_percent": 90,
+      "hold_burst_percent": 20,
+      "hold_burst_bytes": 10737418240,
+      "hold_burst_snapshots": 100,
+      "hold_burst_week_percent": 20,
+      "grace_ending_lead_days": 7,
+      "device_backup_old_days": 7
+    },
+    "web": {
+      "listen": ":8420",
+      "allowed_hosts": [],
+      "acme": {
+        "domain": "",
+        "email": "",
+        "challenge": "",
+        "directory_url": ""
+      }
+    },
+    "unpair_grace_days": 30,
+    "max_sets_per_friend": 64,
+    "forwarder_first_port": 8431,
+    "local_endpoint": "",
+    "device_store_cap_bytes": 0
+  },
+  "pairings": [],
+  "pending_invites": [],
+  "alert_outbox": [],
+  "recovery": {
+    "household_key": ""
+  },
+  "sets": [],
+  "web_admin": {
+    "password_hash": ""
+  },
+  "set_purges": [],
+  "retired_blobs": [],
+  "role": "device",
+  "devices": [],
+  "pending_enrolments": [],
+  "device_link": {
+    "state": "active",
+    "box_public_key": "Y0VQ9Nwa4UZDZE2cc3ZGW9AjLneRyI9/IKBVp4ZEtAw=",
+    "box_name": "Box A",
+    "device_name": "Laptop A",
+    "device_secret": "e4TjDTklerPduZiVitZ80baMOvMYu9c2/xM1uYw8TvQ=",
+    "rendezvous": "http://127.0.0.1:47080",
+    "proto_version": 1,
+    "set_id": "776776077900d89a8fcfe545e2d83350",
+    "created_at": "2026-12-07T11:55:11.578660596Z",
+    "expires_at": null,
+    "confirmed_at": "2026-12-07T11:55:11.579636191Z",
+    "first_connected_at": "2026-12-07T11:55:16.582030411Z",
+    "last_seen_at": "2026-12-07T11:55:16.582030411Z",
+    "revoked_at": null,
+    "our_blob_counter": 1796644511580,
+    "partner_blob_counter": 1796644512038,
+    "box_candidates": [
+      {
+        "addr": "10.10.0.2:47011",
+        "source": "manual"
+      },
+      {
+        "addr": "10.10.0.2:47011",
+        "source": "local"
+      }
+    ],
+    "confirmed_endpoint": "10.10.0.2:47011",
+    "setup": null
+  },
+  "device": {
+    "sources": [
+      "/tmp/bwf-fixture/laptop"
+    ],
+    "excludes": [],
+    "schedule": {
+      "interval_s": 86400,
+      "at": "14:53",
+      "jitter_s": 3600
+    },
+    "paused": false,
+    "run": {
+      "last_run_at": "2026-12-07T11:55:17.595547585Z",
+      "last_success_at": "2026-12-07T11:55:19.308895851Z",
+      "last_error": "",
+      "warning": "",
+      "missing_sources": []
+    },
+    "history": [
+      {
+        "id": "fabc29fcf548adb1d7b0ccf42f35661a",
+        "kind": "now",
+        "started_at": "2026-12-07T11:55:17.595547585Z",
+        "ended_at": "2026-12-07T11:55:19.308895851Z",
+        "result": "ok",
+        "snapshot": "d9af741859233a20b990146fc0e1a1e50c06560d3d67e67c61bb6730409e0a7f",
+        "files_new": 2,
+        "files_changed": 0,
+        "bytes_added": 151865
+      }
+    ]
+  }
+}

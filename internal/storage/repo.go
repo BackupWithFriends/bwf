@@ -153,6 +153,26 @@ type Repo struct {
 	// hold is the area's holding area: deletes, purges, put back and the
 	// slot release (hold.go).
 	hold holdState
+
+	// hasData is set once the area holds or held backup data (contracts
+	// §25.6.1): by the scan at Add, or by the first upload of a data,
+	// index or snapshots file that is not empty. It is never cleared,
+	// whatever is deleted or purged later.
+	hasData atomic.Bool
+}
+
+// HasData reports whether this area has ever held backup data in this
+// process's knowledge: a non-empty file under data/, index/ or snapshots/
+// of any of its repositories, served or held, found by the scan at Add or
+// uploaded since (contracts §25.6.1). Config, key and lock files do not
+// count. The daemon persists the fact (state's hold.first_data_at), which
+// is what survives an area emptied later; this is its source.
+func (r *Repo) HasData() bool { return r.hasData.Load() }
+
+// isDataType reports whether a restic object type is backup data for
+// HasData: data, index and snapshots (not keys, locks or the config).
+func isDataType(typ string) bool {
+	return typ == "data" || typ == "index" || typ == "snapshots"
 }
 
 // subRepo is one restic repository inside an area: the default
@@ -240,6 +260,7 @@ func newRepo(ctx context.Context, id, dir string, partner netip.Addr, p Policy, 
 	}
 	r.hold.oldest = oldest
 	r.ledger.init(p.QuotaBytes, counts)
+	r.hasData.Store(counts.hasData)
 	sv := &serving{
 		policy: p,
 		def:    served{sub: &subRepo{id: DefaultRepoID, dir: dir}},
@@ -403,8 +424,8 @@ func (r *Repo) handler(sub *subRepo, p Policy) (*repo.Handler, error) {
 		// Always append-only for rest-server: it removes only lock files.
 		// Object deletes go to the hold before rest-server (serveDelete).
 		AppendOnly: true,
-		BlobMetricFunc: func(_ string, op repo.BlobOperation, n uint64) {
-			r.blobMetric(sub.id, op, n)
+		BlobMetricFunc: func(objectType string, op repo.BlobOperation, n uint64) {
+			r.blobMetric(sub.id, objectType, op, n)
 		},
 		FsyncWarning: r.fsyncWarning,
 	})
@@ -539,10 +560,18 @@ func (r *Repo) addSet(sid string) (*serving, error) {
 // stored under its final name, and a delete only when its own os.Remove
 // succeeded, with the size the file had; so each stored or deleted object
 // is counted exactly once, also when deletes of the same object race.
-func (r *Repo) blobMetric(repoID string, op repo.BlobOperation, n uint64) {
+//
+// The first stored object of backup data in the area (isDataType, not
+// empty) also sets HasData and calls Hooks.OnFirstData, once.
+func (r *Repo) blobMetric(repoID, objectType string, op repo.BlobOperation, n uint64) {
 	switch op {
 	case repo.BlobWrite:
 		r.ledger.commit(repoID, Charge(int64(n)))
+		if n > 0 && isDataType(objectType) && r.hasData.CompareAndSwap(false, true) {
+			if f := r.hold.hooks.OnFirstData; f != nil {
+				f()
+			}
+		}
 	case repo.BlobDelete:
 		r.ledger.remove(repoID, Charge(int64(n)))
 	}

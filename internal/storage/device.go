@@ -70,7 +70,7 @@ type DeviceRepo struct {
 	connMu sync.Mutex
 	conns  map[*deviceConn]struct{}
 
-	onFull func() // see SetOnFull; guarded by mu
+	onFull func(byCap bool) // see SetOnFull; guarded by mu
 
 	// uploads serialises uploads of one path, so that two concurrent
 	// POSTs of the same new object cannot both pass rest-server's
@@ -88,7 +88,10 @@ const (
 
 // SetOnFull sets a function called after an upload was refused for the
 // device's quota or the box-wide cap (the device_store_full warning).
-func (d *DeviceRepo) SetOnFull(fn func()) {
+//
+// byCap tells which refused it: false for the device's own quota, true
+// for the box-wide cap (the device's text differs, contracts §25.2).
+func (d *DeviceRepo) SetOnFull(fn func(byCap bool)) {
 	d.mu.Lock()
 	d.onFull = fn
 	d.mu.Unlock()
@@ -436,7 +439,7 @@ func (d *DeviceRepo) save(w http.ResponseWriter, req *http.Request, lock bool) {
 		fn := d.onFull
 		d.mu.Unlock()
 		if fn != nil {
-			fn()
+			fn(msg == msgDeviceCap)
 		}
 		refuseText(w, http.StatusInsufficientStorage, msg)
 		return

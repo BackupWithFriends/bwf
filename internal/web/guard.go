@@ -74,7 +74,7 @@ func (s *Server) refererCheck(next http.Handler) http.Handler {
 		unsafe := r.Method != http.MethodGet && r.Method != http.MethodHead
 		if origins := r.Header.Values("Origin"); unsafe && len(origins) > 0 {
 			for _, o := range origins {
-				if !strings.EqualFold(o, "https://"+r.Host) {
+				if !strings.EqualFold(o, s.scheme()+"://"+r.Host) {
 					s.renderError(w, r, nil, http.StatusForbidden, "This request came from another site and was refused.")
 					return
 				}
@@ -83,7 +83,7 @@ func (s *Server) refererCheck(next http.Handler) http.Handler {
 		if unsafe && r.Header.Get("Sec-Fetch-Site") == "" && r.Header.Get("Origin") == "" {
 			if ref := r.Header.Get("Referer"); ref != "" {
 				u, err := url.Parse(ref)
-				if err != nil || u.Scheme != "https" || !strings.EqualFold(u.Host, r.Host) {
+				if err != nil || u.Scheme != s.scheme() || !strings.EqualFold(u.Host, r.Host) {
 					s.renderError(w, r, nil, http.StatusForbidden, "This request came from another site and was refused.")
 					return
 				}
@@ -182,8 +182,11 @@ func (s *Server) checkBody(w http.ResponseWriter, r *http.Request, sess *session
 
 // hostAllowed checks a request's Host against the allow-list (contracts
 // §20.4): any IP literal, localhost, the host name and its first label,
-// each also with .local, and settings.web.allowed_hosts. The port is never
-// compared. It returns the normalised host (for the refusal page).
+// each also with .local, and settings.web.allowed_hosts. Over plain HTTP
+// (a device on loopback, §25.1.2) only localhost and loopback IP literals:
+// the pages are for this computer only, and a DNS-rebinding page sends its
+// own name. The port is never compared. It returns the normalised host
+// (for the refusal page).
 func (s *Server) hostAllowed(hostport string) (string, bool) {
 	host := hostport
 	if h, _, err := net.SplitHostPort(hostport); err == nil {
@@ -195,8 +198,8 @@ func (s *Server) hostAllowed(hostport string) (string, bool) {
 		return host, false
 	}
 	// A DNS-rebinding page can only send a name, never an IP literal.
-	if _, err := netip.ParseAddr(host); err == nil {
-		return host, true
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return host, !s.plain || (ip.Zone() == "" && ip.Unmap().IsLoopback())
 	}
 	for _, a := range s.allowList() {
 		if host == a {
@@ -206,9 +209,13 @@ func (s *Server) hostAllowed(hostport string) (string, bool) {
 	return host, false
 }
 
-// allowList is the effective list of DNS names (Info, hostAllowed).
+// allowList is the effective list of DNS names (Info, hostAllowed). Over
+// plain HTTP it is localhost alone (contracts §25.1.2).
 func (s *Server) allowList() []string {
 	out := []string{"localhost"}
+	if s.plain {
+		return out
+	}
 	add := func(n string) {
 		if n == "" {
 			return

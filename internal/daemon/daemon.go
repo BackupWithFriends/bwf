@@ -109,6 +109,11 @@ type Config struct {
 	// WebAddrSource is "flag" or "env" (cmd/bwfd); "" with a non-empty
 	// WebAddr reports "config".
 	WebAddrSource string
+	// WebAllowRemote (bwfd --web-allow-remote, BWF_WEB_ALLOW_REMOTE=1)
+	// lets a device's web UI listen on a WebAddr that is not loopback,
+	// over HTTPS, with a warning at every start (contracts §25.1.1). It is
+	// never stored. On a box it is refused at start.
+	WebAllowRemote bool
 	// WebHostname and WebKDF are web.Config's test hooks (the host name
 	// for the Host allow-list, cheap Argon2id parameters); zero values
 	// mean production.
@@ -411,6 +416,10 @@ func New(cfg Config) (*Daemon, error) {
 		return nil, err
 	}
 	if err := d.checkRole(store, existed); err != nil {
+		lock.Unlock()
+		return nil, err
+	}
+	if err := checkDeviceWebAddr(cfg, store.Get().IsDevice()); err != nil {
 		lock.Unlock()
 		return nil, err
 	}

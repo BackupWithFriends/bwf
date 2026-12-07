@@ -174,6 +174,19 @@ func (r *HoldRecord) Change(v HoldValue, t, approvedAt time.Time, day time.Durat
 	return true
 }
 
+// SetAtOnce records v at t with no delay, whatever its direction, and
+// drops a pending change (contracts §25.6.2): used while this box holds
+// none of the partner's data. A value equal to the one in force with
+// nothing pending changes nothing. It reports whether the record changed.
+func (r *HoldRecord) SetAtOnce(v HoldValue, t, approvedAt time.Time) bool {
+	promoted := r.Promote(t.UTC(), approvedAt)
+	if v == r.Value && r.Pending == nil {
+		return promoted
+	}
+	r.Value, r.Since, r.Pending = v, t.UTC(), nil
+	return true
+}
+
 // InForce is the value in force at t (after promoting a due change).
 func (r HoldRecord) InForce(t, approvedAt time.Time) HoldValue {
 	r.Promote(t, approvedAt)
@@ -200,6 +213,43 @@ type Hold struct {
 	// ApprovedThrough is this box's latest approval for the partner's data
 	// here: files held at or before it are released.
 	ApprovedThrough time.Time
+	// FirstDataAt (schema v9, contracts §25.6.1) is when this box's area
+	// for the partner first held backup data: a non-empty file under
+	// data/, index/ or snapshots/ of any of its repositories, served or
+	// held. Zero until then. It is set once and never cleared (deleting
+	// the data must not reopen the window of Apply), and it is about this
+	// box's area only: the partner's own flag is its business.
+	FirstDataAt time.Time
+}
+
+// HoldsData reports whether this box's area for the partner has ever held
+// backup data (FirstDataAt is set).
+func (h Hold) HoldsData() bool { return !h.FirstDataAt.IsZero() }
+
+// Apply records a hold value for one of the pairing's records on this box
+// (contracts §25.6.2): rec is &h.Mine (this box's user changed its own
+// setting) or &h.Theirs (the partner sent its own). While this box's area
+// for the partner has never held data, the value applies at once
+// (SetAtOnce), whatever its direction: there is nothing here yet that a
+// shorter hold could expose. Once it has, Change's rules C1..C3 apply.
+//
+// areaEmpty is the caller's knowledge of the disk: true only when the
+// area is served and its scan found no data. Unknown (the area is not
+// served yet, as during a start before its scan) is not empty: the rule
+// fails closed, so a pending shortening of a box updated from v8, whose
+// first_data_at the scan has not set yet, is never applied early. It
+// reports whether the record changed.
+func (h *Hold) Apply(rec *HoldRecord, v HoldValue, t time.Time, day time.Duration, areaEmpty bool) bool {
+	if h.ChangesAtOnce(areaEmpty) {
+		return rec.SetAtOnce(v, t, h.ApprovedThrough)
+	}
+	return rec.Change(v, t, h.ApprovedThrough, day)
+}
+
+// ChangesAtOnce reports whether a hold change applies at once here
+// (contracts §25.6.2): no first data recorded and the area known empty.
+func (h Hold) ChangesAtOnce(areaEmpty bool) bool {
+	return !h.HoldsData() && areaEmpty
 }
 
 // NewHold is the hold of a new pairing at t: both settings the default.
@@ -362,6 +412,7 @@ type diskHold struct {
 	FrozenByPartnerAt string         `json:"frozen_by_partner_at,omitempty"`
 	FreezeThereAt     string         `json:"freeze_there_at,omitempty"`
 	ApprovedThrough   string         `json:"approved_through,omitempty"`
+	FirstDataAt       string         `json:"first_data_at,omitempty"` // v9
 }
 
 type diskSetPurge struct {
@@ -417,6 +468,7 @@ func encodeHold(h Hold) diskHold {
 		FrozenByPartnerAt: formatOptTime(h.FrozenByPartnerAt),
 		FreezeThereAt:     formatOptTime(h.FreezeThereAt),
 		ApprovedThrough:   formatOptTime(h.ApprovedThrough),
+		FirstDataAt:       formatOptTime(h.FirstDataAt),
 	}
 }
 
@@ -438,6 +490,7 @@ func decodeHold(d diskHold) (Hold, error) {
 		{"frozen_by_partner_at", d.FrozenByPartnerAt, &h.FrozenByPartnerAt},
 		{"freeze_there_at", d.FreezeThereAt, &h.FreezeThereAt},
 		{"approved_through", d.ApprovedThrough, &h.ApprovedThrough},
+		{"first_data_at", d.FirstDataAt, &h.FirstDataAt},
 	} {
 		if *f.out, err = parseOptTime(f.in); err != nil {
 			return Hold{}, fmt.Errorf("%s: %w", f.name, err)

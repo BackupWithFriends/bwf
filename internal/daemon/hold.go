@@ -133,7 +133,61 @@ func (d *Daemon) holdHooks(pid string) storage.Hooks {
 	return storage.Hooks{
 		OnHold: func(repo, object string) { d.onHold(pid, repo, object) },
 		Now:    d.now,
+		// The first upload of backup data is recorded before the upload
+		// is answered (contracts §25.6.1 rule 1).
+		OnFirstData: func() { d.recordFirstData(pid) },
 	}
+}
+
+// recordFirstData persists that this box's area for pairing pid holds
+// backup data (contracts §25.6.1): hold.first_data_at, set once and never
+// cleared. From then on a shorter hold for the partner's data here waits
+// for the old period (Hold.Apply). It is a no-op when already set.
+func (d *Daemon) recordFirstData(pid string) {
+	now := d.now().UTC()
+	var name string
+	err := d.store.Update(func(s *state.State) error {
+		p, ok := s.Pairing(pid)
+		if !ok || p.Hold.HoldsData() {
+			return errNoChange
+		}
+		p.Hold.FirstDataAt = now
+		name = p.PartnerDisplayName
+		return nil
+	})
+	switch {
+	case err == errNoChange:
+	case err != nil:
+		// The in-memory flag (storage's HasData) still closes the window
+		// for this run, and the next start's scan records it.
+		d.log.Warn("could not record a partner's first data", "partner_id", pid, "err", err)
+	default:
+		d.log.Info("a partner's first data arrived", "partner", name, "partner_id", pid)
+		d.event(evHold, pid, name, "%s's first data arrived on this box. From now on a shorter delete hold for %s's data takes effect only after the old period.", name, name)
+	}
+}
+
+// areaHoldsData reports whether this box's area for pid holds backup data
+// as storage knows it now (contracts §25.6.1 rule 3): a hold change reads
+// it, so an upload in flight cannot slip between its data and the flag.
+func (d *Daemon) areaHoldsData(pid string) bool {
+	if d.storage == nil {
+		return false
+	}
+	r := d.storage.Repo(pid)
+	return r != nil && r.HasData()
+}
+
+// areaKnownEmpty reports whether this box's area for pid is served and
+// holds no backup data. An area that is not served (yet) is not known
+// empty: a hold change then follows C1..C3 (contracts §25.6.2, failing
+// closed).
+func (d *Daemon) areaKnownEmpty(pid string) bool {
+	if d.storage == nil {
+		return false
+	}
+	r := d.storage.Repo(pid)
+	return r != nil && !r.HasData()
 }
 
 // kickHold asks the hold loop for a pass now.
@@ -316,6 +370,7 @@ func (d *Daemon) controlHold(pid string, req control.HoldRequest) (control.HoldR
 		return control.HoldReport{}, control.ErrBadHold
 	}
 	now := d.now()
+	hasData, empty := d.areaHoldsData(pid), d.areaKnownEmpty(pid)
 	var msgs []string
 	var name string
 	err := d.store.Update(func(s *state.State) error {
@@ -325,25 +380,32 @@ func (d *Daemon) controlHold(pid string, req control.HoldRequest) (control.HoldR
 		}
 		name = p.PartnerDisplayName
 		h := &p.Hold
-		before, first := h.Theirs.Value, !h.Theirs.Known
-		var changed bool
+		before := h.Theirs.Value
+		var changed, recChanged, atOnce bool
 		if d.cfg.M7Wire {
 			// M7 learned every value through C1..C3.
-			changed = h.Theirs.Change(v, now, h.ApprovedThrough, d.timing.HoldDay)
+			recChanged = h.Theirs.Change(v, now, h.ApprovedThrough, d.timing.HoldDay)
 		} else {
-			// The first value learned applies at once (contracts §23.4).
-			changed = h.Theirs.Learn(v, now, h.ApprovedThrough, d.timing.HoldDay)
+			// At once while this box holds none of the partner's data,
+			// else C1..C3 (contracts §25.6.2). Data that storage has but
+			// the state does not record yet is recorded first.
+			if !h.HoldsData() && hasData {
+				h.FirstDataAt, changed = now.UTC(), true
+			}
+			atOnce = h.ChangesAtOnce(empty)
+			recChanged = h.Apply(&h.Theirs, v, now, d.timing.HoldDay, empty)
 		}
-		if changed {
+		if recChanged {
+			changed = true
 			switch {
-			case first && h.Theirs.Pending == nil:
-				msgs = append(msgs, fmt.Sprintf("%s's box asks to hold deletes for %s; this applies here now (the first value it sent).", name, describeHold(h.Theirs.Value)))
 			case h.Theirs.Pending != nil:
 				when := "at your next approval"
 				if !h.Theirs.Pending.EffectiveAt.IsZero() {
 					when = "on " + h.Theirs.Pending.EffectiveAt.Local().Format("2006-01-02 15:04") + " (after the old " + describeHold(before) + ")"
 				}
 				msgs = append(msgs, fmt.Sprintf("%s's box asks to hold deletes for %s instead of %s; this takes effect here %s.", name, describeHold(v), describeHold(before), when))
+			case atOnce:
+				msgs = append(msgs, fmt.Sprintf("%s's box asks to hold deletes for %s; this applies here now (%s has stored nothing here yet).", name, describeHold(h.Theirs.Value), name))
 			default:
 				msgs = append(msgs, fmt.Sprintf("%s's box asks to hold deletes for %s; this applies here now.", name, describeHold(h.Theirs.Value)))
 			}
@@ -442,9 +504,12 @@ func (d *Daemon) holdReport(p state.Pairing) *control.HoldReport {
 			rep.WeekMovedBytes = as.WeekMovedBytes
 		}
 	}
-	// The week window (contracts §23.3.4); a box playing M7 has none.
+	// The week window (contracts §23.3.4) and the first-data window
+	// (§25.6.3); a box playing M7 has neither.
 	if !d.cfg.M7Wire {
 		rep.WeekWindowS = int64(d.timing.HoldBurstWeekWindow / time.Second)
+		rep.FirstDataAt = timePtr(h.FirstDataAt)
+		rep.ChangesAtOnce = h.ChangesAtOnce(d.areaKnownEmpty(p.ID))
 	} else {
 		rep.WeekMovedBytes = 0
 	}
@@ -498,6 +563,8 @@ func areaView(r control.HoldReport) localapi.HoldArea {
 		WindowS:          r.WindowS,
 		WeekMovedBytes:   r.WeekMovedBytes,
 		WeekWindowS:      r.WeekWindowS,
+		FirstDataAt:      deref(r.FirstDataAt),
+		ChangesAtOnce:    r.ChangesAtOnce,
 	}
 	a.WaitingApproval = r.Effective.UntilApproved && r.HeldFiles > 0
 	return a

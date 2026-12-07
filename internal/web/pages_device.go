@@ -392,8 +392,10 @@ type deviceBackupData struct {
 	Sources, Excludes string
 	Every             string
 	Choices           []string
-	At, JitterMin     string
-	Paused            bool
+	// At and Until are the backup window, "start between At and Until"
+	// (contracts §25.5): the schedule's at and at + jitter.
+	At, Until string
+	Paused    bool
 }
 
 func (s *Server) deviceBackupPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
@@ -411,7 +413,7 @@ func (s *Server) deviceBackupPage(w http.ResponseWriter, r *http.Request, c *req
 	p.Data = deviceBackupData{
 		Sources: strings.Join(self.Sources, "\n"), Excludes: strings.Join(self.Excludes, "\n"),
 		Every: every, Choices: choicesWith(every), At: self.Schedule.At,
-		JitterMin: itoa64(self.Schedule.JitterS / 60), Paused: self.Paused,
+		Until: localapi.WindowEnd(self.Schedule.At, self.Schedule.JitterS), Paused: self.Paused,
 	}
 	s.render(w, http.StatusOK, "device_backup.html", p)
 }
@@ -420,7 +422,7 @@ func (s *Server) deviceBackupPost(w http.ResponseWriter, r *http.Request, c *req
 	d := deviceBackupData{
 		Sources: r.PostFormValue("sources"), Excludes: r.PostFormValue("excludes"),
 		Every: r.PostFormValue("every"), At: strings.TrimSpace(r.PostFormValue("at")),
-		JitterMin: strings.TrimSpace(r.PostFormValue("jitter_min")), Paused: r.PostFormValue("paused") != "",
+		Until: strings.TrimSpace(r.PostFormValue("until")), Paused: r.PostFormValue("paused") != "",
 	}
 	d.Choices = choicesWith(d.Every)
 	fail := func(status int, msg string) {
@@ -434,12 +436,16 @@ func (s *Server) deviceBackupPost(w http.ResponseWriter, r *http.Request, c *req
 		fail(http.StatusBadRequest, "Choose how often this device backs up.")
 		return
 	}
-	n, ok := atoi(d.JitterMin)
-	if !ok || n > 60 {
-		fail(http.StatusBadRequest, "Random delay: use a number of minutes from 0 to 60.")
+	at, jitter, err := localapi.ParseWindow(d.At, d.Until)
+	if err != nil {
+		fail(http.StatusBadRequest, "Start between: "+err.Error()+".")
 		return
 	}
-	jitter := int64(n) * 60
+	if jitter >= every {
+		fail(http.StatusBadRequest, "Start between: the window must be shorter than the time between backups.")
+		return
+	}
+	d.At = at
 	sources, excludes := splitLines(d.Sources), splitLines(d.Excludes)
 	req := localapi.DeviceSettingsRequest{
 		Sources: &sources, Excludes: &excludes, Paused: &d.Paused,

@@ -37,86 +37,6 @@ func stripV7(doc map[string]any) {
 	}
 }
 
-// TestLearn: the first value learned from the partner applies at once;
-// later ones go through C1..C3 (contracts §23.4).
-func TestLearn(t *testing.T) {
-	day := 24 * time.Hour
-	t0 := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
-	t1 := t0.Add(time.Hour)
-	d := func(n int) HoldValue { return HoldValue{Days: n} }
-	ua := HoldValue{UntilApproved: true}
-	for _, c := range []struct {
-		name string
-		v    HoldValue
-	}{
-		{"shorter", d(7)}, {"longer", d(90)}, {"equal", d(30)}, {"until approved", ua},
-	} {
-		r := NewHoldRecord(t0)
-		if !r.Learn(c.v, t1, time.Time{}, day) {
-			t.Errorf("%s: no change reported", c.name)
-		}
-		if !r.Known || r.Value != c.v || !r.Since.Equal(t1) || r.Pending != nil {
-			t.Errorf("%s: first value not applied at once: %+v", c.name, r)
-		}
-	}
-
-	// The second value goes through Change: a shortening waits for the
-	// old period (C3), a longer one applies at once (C2), a re-send
-	// changes nothing (C1).
-	r := NewHoldRecord(t0)
-	r.Learn(d(90), t1, time.Time{}, day)
-	t2 := t1.Add(time.Hour)
-	if !r.Learn(d(14), t2, time.Time{}, day) || r.Value != d(90) || r.Pending == nil ||
-		r.Pending.Value != d(14) || !r.Pending.EffectiveAt.Equal(t2.Add(90*day)) {
-		t.Errorf("second value, shorter: %+v %+v", r, r.Pending)
-	}
-	if r.Learn(d(14), t2.Add(time.Hour), time.Time{}, day) {
-		t.Error("a re-send changed the record (C1)")
-	}
-	if !r.Learn(d(120), t2.Add(2*time.Hour), time.Time{}, day) || r.Value != d(120) || r.Pending != nil {
-		t.Errorf("second value, longer: %+v", r)
-	}
-
-	// A migrated known record with a pending shortening keeps it.
-	eff := t0.Add(30 * day)
-	m := HoldRecord{Known: true, Value: d(30), Since: t0, Pending: &HoldPending{Value: d(14), RecordedAt: t0, EffectiveAt: eff}}
-	m.Learn(d(14), t1, time.Time{}, day)
-	if m.Value != d(30) || m.Pending == nil || !m.Pending.EffectiveAt.Equal(eff) {
-		t.Errorf("migrated record: %+v %+v", m, m.Pending)
-	}
-
-	// Known survives Clone and a round trip, so a replace or a restart
-	// never gets a second first value.
-	s := &State{Pairings: []Pairing{{Hold: Hold{Theirs: HoldRecord{Known: true, Value: d(60), Since: t0}}}}}
-	if c := s.Clone(); !c.Pairings[0].Hold.Theirs.Known {
-		t.Error("Clone dropped known")
-	}
-	dir := t.TempDir()
-	st := mustOpen(t, dir)
-	if err := st.Update(func(s *State) error {
-		populate(t, s)
-		s.Pairings[0].Hold.Theirs.Learn(d(60), t1, time.Time{}, day)
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if got := mustOpen(t, dir).Get().Pairings[0].Hold.Theirs; !got.Known || got.Value != d(60) {
-		t.Errorf("after a round trip: %+v", got)
-	}
-}
-
-// TestLearnIsNotChange is the mutant check of §23.15: a Learn that
-// delegated to Change would delay a shorter first value.
-func TestLearnIsNotChange(t *testing.T) {
-	t0 := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
-	a, b := NewHoldRecord(t0), NewHoldRecord(t0)
-	a.Learn(HoldValue{Days: 7}, t0, time.Time{}, time.Hour)
-	b.Change(HoldValue{Days: 7}, t0, time.Time{}, time.Hour)
-	if a.Value == b.Value {
-		t.Fatal("Learn behaves as Change for a first value")
-	}
-}
-
 func TestRemovalRecords(t *testing.T) {
 	t0 := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
 	var p Pairing
@@ -295,9 +215,12 @@ func scrubRepoName(i int) string {
 	return string(b)
 }
 
-// TestFollowupBounds: the §23.5.5 bounds, derived as the contract states.
+// TestFollowupBounds: the §23.5.5 bounds, derived as the contract states
+// (with §25.4: a box's own repositories on one friend are all its sets,
+// box sets and device sets, since device sets no longer count towards
+// MaxSets).
 func TestFollowupBounds(t *testing.T) {
-	if MaxScrubRecords != 1025 || MaxInitializedSeen != 1090 || MaxSetPurgesPerPairing != 1024 ||
+	if MaxScrubRecords != 1025 || MaxInitializedSeen != 1025+1089 || MaxSetPurgesPerPairing != 1024 ||
 		MaxScrubCorruptObjectsPerPairing != 1024 || MaxSetsPerFriendCeiling != 1024 || LegacySetsPerFriend != 15 {
 		t.Errorf("bounds %d %d %d %d", MaxScrubRecords, MaxInitializedSeen, MaxSetPurgesPerPairing, MaxScrubCorruptObjectsPerPairing)
 	}
@@ -305,12 +228,12 @@ func TestFollowupBounds(t *testing.T) {
 	// counted per side.
 	theirs := []string{alert.QuotaTheirData, alert.NotInitializedTheirData, alert.ScrubCorruptTheirData, alert.HoldBurstTheirData}
 	mine := []string{alert.SnapshotOld, alert.QuotaMyData, alert.NotInitializedMyData, alert.ScrubCorruptMyData, alert.HoldBurstMyData}
-	want := len(theirs)*(1+MaxSetsPerFriendCeiling) + len(mine)*(1+MaxSets) + 32
+	want := len(theirs)*(1+MaxSetsPerFriendCeiling) + len(mine)*(1+MaxSets+MaxDeviceSets) + 32
 	if MaxActiveAlerts != want {
 		t.Errorf("MaxActiveAlerts %d, derived %d", MaxActiveAlerts, want)
 	}
-	if want != 4457 {
-		t.Errorf("derived %d, the contract says 4457", want)
+	if want != 9577 {
+		t.Errorf("derived %d, the contract says 9577", want)
 	}
 }
 

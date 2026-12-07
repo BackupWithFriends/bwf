@@ -24,6 +24,8 @@ func near(t *testing.T, what string, got, want, slack time.Duration) {
 // are 15 s):
 //   - both sides start at 30 days; the values outside 7..365 and
 //     malformed requests are refused; allow-prune answers its message;
+//   - each box stores the other's first data (§25.6: before it, changes
+//     apply at once);
 //   - A asks for 7 days: a shortening, pending for the old 30 days on A's
 //     own record, and on B (which records it on arrival, with its own
 //     clock), where it raises hold_shortening once; a re-send changes
@@ -78,6 +80,17 @@ func TestHoldRules(t *testing.T) {
 	if code, m := a.rawAPI(http.MethodPost, "/v1/partners/"+a.partnerID(b.name)+"/allow-prune", map[string]any{}); code != http.StatusBadRequest ||
 		!strings.Contains(dump(m), "hold") {
 		t.Errorf("allow-prune = %d %v, want 400 pointing to the hold", code, m)
+	}
+
+	// --- Each box stores the other's first data: from then on the delay
+	// rules apply (before it, every change applies at once, contracts
+	// §25.6).
+	byoChurn(t, a.byoRestic(t, b.name, "pw-rules-a"), srcDir(t, 211), true, 1, 211)
+	byoChurn(t, b.byoRestic(t, a.name, "pw-rules-b"), srcDir(t, 212), true, 1, 212)
+	for _, c := range []struct{ box, peer *box }{{a, b}, {b, a}} {
+		c.box.waitHoldArea(c.peer.name, "here", 30*time.Second, "records the partner's first data", func(h map[string]any) bool {
+			return h["first_data_at"] != nil && !asBool(h["changes_at_once"])
+		})
 	}
 
 	// --- A shortens to 7 days: pending for A's old 30 days.

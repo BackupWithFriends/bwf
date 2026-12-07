@@ -138,7 +138,8 @@ func parseConfig(args []string, getenv func(string) string, stderr io.Writer) (d
 		udpPort    = fs.String("udp-port", "", "UDP port for WireGuard and probes; 0 = random (env BWF_UDP_PORT; default: the stored setting, 41820)")
 		rendezvous = fs.String("rendezvous", "", "rendezvous address: host[:port], https://... or http://... (env BWF_RENDEZVOUS; default: the stored setting)")
 		socket     = fs.String("socket", "", "local API socket (env BWF_SOCKET; default <data>/bwfd.sock)")
-		web        = fs.String("web", "", "web UI listen address: host:port or off (env BWF_WEB; default: the stored setting, :8420)")
+		web        = fs.String("web", "", "web UI listen address: host:port or off (env BWF_WEB; default: the stored setting, :8420 on a box, 127.0.0.1:8420 on a device)")
+		webRemote  = fs.Bool("web-allow-remote", false, "device only: let --web name an address other than 127.0.0.1 or ::1, reachable from the network (HTTPS; env BWF_WEB_ALLOW_REMOTE=1)")
 		webACME    = fs.String("web-acme", "", "Let's Encrypt for the web UI: the box's public DNS name, or off (env BWF_WEB_ACME; default: the stored setting). Giving a name accepts Let's Encrypt's subscriber agreement (https://letsencrypt.org/repository/)")
 		acmeEmail  = fs.String("web-acme-email", "", "contact address given to Let's Encrypt (env BWF_WEB_ACME_EMAIL; default: the stored setting)")
 		acmeChal   = fs.String("web-acme-challenge", "", "tls-alpn-01 (public port 443 forwarded to the web UI's port) or http-01 (public port 80) (env BWF_WEB_ACME_CHALLENGE; default: the stored setting)")
@@ -201,6 +202,19 @@ func parseConfig(args []string, getenv func(string) string, stderr io.Writer) (d
 	cfg.WebUI = true
 	cfg.WebAddr, cfg.WebAddrSource = pick("web", "BWF_WEB", *web)
 	cfg.WebAddr = strings.TrimSpace(cfg.WebAddr)
+	// --web-allow-remote (contracts §25.1.1): the flag, else the variable
+	// set to 1; never stored.
+	if set["web-allow-remote"] {
+		cfg.WebAllowRemote = *webRemote
+	} else {
+		switch v := strings.TrimSpace(getenv("BWF_WEB_ALLOW_REMOTE")); v {
+		case "", "0":
+		case "1":
+			cfg.WebAllowRemote = true
+		default:
+			return cfg, 0, fmt.Errorf("invalid BWF_WEB_ALLOW_REMOTE %q (env): use 1, or leave it unset", v)
+		}
+	}
 	if err := parseACME(&cfg, pick, *webACME, *acmeEmail, *acmeChal, getenv); err != nil {
 		return cfg, 0, err
 	}

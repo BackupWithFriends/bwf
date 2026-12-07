@@ -20,7 +20,7 @@ import (
 // Schema and defaults (contracts §9.3, §18.7, §19.3, §20.12, §21.9,
 // §22.10).
 const (
-	SchemaVersion        = 8
+	SchemaVersion        = 9
 	FileName             = "state.json"
 	DefaultRendezvous    = "rv.backupwithfriends.com"
 	DefaultUDPPort       = 41820
@@ -123,6 +123,10 @@ type Settings struct {
 	// box-wide cap on all device repositories, 0 = none.
 	LocalEndpoint       string
 	DeviceStoreCapBytes uint64
+	// DeviceDefaultQuotaBytes (box, schema v9, contracts §25.2) is the
+	// storage limit a new device gets when its add request names none:
+	// 0 = none. It is copied at add; a later change touches no device.
+	DeviceDefaultQuotaBytes uint64
 }
 
 // AlertSettings say where alerts go and when they fire (plan §10,

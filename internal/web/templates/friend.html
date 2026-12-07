@@ -165,6 +165,7 @@
 <h3>Held for them here</h3>
 {{with .Here}}
 <p id="hold-here">Applies: {{holdValue .Effective}}. {{if .HeldFiles}}{{ubytes .HeldBytes}} in {{.HeldFiles}} files, the oldest from {{template "time" .OldestHeldAt}}{{if and (not .FrozenByOwner) (not .FrozenByStorer) (not (isZero .NextPurgeAt))}}; next deletion {{template "time" .NextPurgeAt}}{{end}}{{if .WaitingApproval}}; waiting for your approval{{end}}.{{else}}Nothing held.{{end}}</p>
+<p id="hold-here-first-data">{{if .ChangesAtOnce}}{{$friend}} has stored nothing here yet: a change of either setting applies here at once.{{else if not (isZero .FirstDataAt)}}{{$friend}}'s first data arrived {{template "time" .FirstDataAt}}: a shorter setting now waits for the old period.{{end}}</p>
 {{if .FrozenByStorer}}<p><strong>Frozen by you</strong> since {{template "time" .FrozenByStorerAt}}.</p>{{end}}
 {{if .FrozenByOwner}}<p><strong>Frozen by {{$friend}}</strong> since {{template "time" .FrozenByOwnerAt}}; only {{$friend}} can unfreeze it.</p>{{end}}
 <div class="buttons">
@@ -185,6 +186,7 @@
 <form id="removal-dismiss" method="post" action="/friends/{{$fid}}/removal/dismiss">{{template "csrf" $page}}<p><button type="submit" class="secondary">Dismiss</button></p></form></div>{{end}}{{end}}
 {{with .There}}{{if not .Supported}}<p id="hold-there">Their bwf cannot delete yet; your copies there only grow.</p>{{else}}
 <p id="hold-there">Applies: {{holdValue .Effective}}. {{if .HeldFiles}}{{ubytes .HeldBytes}} in {{.HeldFiles}} files{{if and (not .FrozenByOwner) (not .FrozenByStorer) (not (isZero .NextPurgeAt))}}; next deletion {{template "time" .NextPurgeAt}}{{end}}{{if .WaitingApproval}}; waiting for {{$friend}}'s approval{{end}}.{{else}}Nothing held.{{end}}</p>
+<p id="hold-there-first-data">{{if .ChangesAtOnce}}You have stored nothing there yet: a change of either setting applies there at once.{{else if not (isZero .FirstDataAt)}}Your first data arrived there {{template "time" .FirstDataAt}}: a shorter setting now waits for the old period.{{end}}</p>
 {{if .FrozenByOwner}}<p><strong>Frozen by you</strong> since {{template "time" .FrozenByOwnerAt}}.</p>{{end}}
 {{if .FrozenByStorer}}<p><strong>Frozen by {{$friend}}</strong> since {{template "time" .FrozenByStorerAt}}; only {{$friend}} can unfreeze it.</p>{{end}}
 <div class="buttons">

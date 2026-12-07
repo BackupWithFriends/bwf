@@ -115,6 +115,10 @@ func (s *Server) parseTemplates() error {
 func (s *Server) funcs() template.FuncMap {
 	return template.FuncMap{
 		"bytes": localapi.FormatQuota,
+		// Where a device's set is copied (contracts §25.3).
+		"copies": localapi.Copies,
+		// The end of a device's backup window (contracts §25.5).
+		"windowEnd": localapi.WindowEnd,
 		"ubytes": func(n int64) string {
 			if n < 0 {
 				n = 0

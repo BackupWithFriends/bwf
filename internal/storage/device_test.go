@@ -194,7 +194,7 @@ func TestDeviceQuotaAndCap(t *testing.T) {
 	s, _ := newService(t)
 	full := 0
 	d, _, _ := deviceRepo(t, s, DevicePolicy{QuotaBytes: 3 * AllocUnit}, nil)
-	d.SetOnFull(func() { full++ })
+	d.SetOnFull(func(bool) { full++ })
 	used0, _ := d.Usage() // the config
 	if used0 != AllocUnit {
 		t.Fatalf("initial usage %d", used0)

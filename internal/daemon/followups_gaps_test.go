@@ -15,11 +15,13 @@ import (
 
 // Test gaps found by the review of the owner follow-ups (contracts §23.3, §23.4, §23.6, §23.2.5).
 
-// TestFirstHoldValueAfterUpgrade: contracts §23.4 on an unedited pairing.
-// Bob's box first plays a box older than S3 (no POST /v1/hold), so Alice's
-// box cannot push; she shortens her hold to 7 days. Once Bob's box is
-// upgraded, her first push is the first value his box learns: 7 days
-// apply there at once (M7's rule would make it wait 30 days).
+// TestFirstHoldValueAfterUpgrade: Bob's box first plays a box older than
+// S3 (no POST /v1/hold), so Alice's box cannot push; she shortens her
+// hold to 7 days. Once Bob's box is upgraded, her first push is the first
+// value his box learns. Bob's box holds none of her data, so 7 days apply
+// there at once (contracts §25.6, which replaced §23.4's first-value
+// rule; M7's rule would make it wait 30 days).
+// TestFirstHoldValueAfterUpgradeWithData is the case §23.4 differed on.
 func TestFirstHoldValueAfterUpgrade(t *testing.T) {
 	a, b, _ := followPair(t, nil, func(c *Config) { c.HoldUnsupported = true })
 	ctx := context.Background()
@@ -40,6 +42,37 @@ func TestFirstHoldValueAfterUpgrade(t *testing.T) {
 	q, _ := b.d.store.Get().Pairing(alice)
 	if r := q.Hold.Theirs; r.Value.Days != 7 || r.Pending != nil {
 		t.Fatalf("Alice's first value on Bob's box: %+v", r)
+	}
+}
+
+// TestFirstHoldValueAfterUpgradeWithData: as above, but Bob's box
+// already holds Alice's data when it learns her first value: the 7 days
+// wait for the old 30 (contracts §25.6.2: after the first data even the
+// first value learned follows C1..C3; §23.4 applied it at once).
+func TestFirstHoldValueAfterUpgradeWithData(t *testing.T) {
+	a, b, fwd := followPair(t, nil, func(c *Config) { c.HoldUnsupported = true })
+	ctx := context.Background()
+	bob, alice := a.onlyPartner().ID, b.onlyPartner().ID
+	data, name := blob("before the push", 3000)
+	if code, st := call(t, fwd, "POST", "/data/"+name, data); code != 200 {
+		t.Fatalf("save: %s", st)
+	}
+	if _, err := a.api.SetHold(ctx, bob, localapi.HoldValue{Days: 7}); err != nil {
+		t.Fatal(err)
+	}
+	b.stop()
+	b.cfg.HoldUnsupported = false
+	b.start()
+	pollUntil(t, 60*time.Second, "Bob's box learns Alice's first value", func() bool {
+		q, _ := b.d.store.Get().Pairing(alice)
+		return q.Hold.Theirs.Known
+	})
+	q, _ := b.d.store.Get().Pairing(alice)
+	if q.Hold.FirstDataAt.IsZero() {
+		t.Fatal("Bob's box did not record Alice's first data")
+	}
+	if r := q.Hold.Theirs; r.Value.Days != 30 || r.Pending == nil || r.Pending.Value.Days != 7 {
+		t.Fatalf("Alice's first value on Bob's box, after her data: %+v", r)
 	}
 }
 

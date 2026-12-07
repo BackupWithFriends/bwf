@@ -109,6 +109,14 @@ type Hooks struct {
 	// time.Now. (A test hook, also used by the daemon so that both use
 	// one clock.)
 	Now func() time.Time
+	// OnFirstData is called once per area, the first time an upload of
+	// backup data completes in it (HasData turns true; contracts
+	// §25.6.1). It runs synchronously on the request's goroutine, after
+	// the object is stored and before the upload is answered, outside
+	// every storage lock: the daemon persists the area's first data there,
+	// so the partner never sees its first data accepted before that. It
+	// is not called for data found by the scan at Add (read HasData).
+	OnFirstData func()
 }
 
 // PurgeResult is what one Purge pass did.

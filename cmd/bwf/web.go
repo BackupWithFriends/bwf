@@ -113,6 +113,13 @@ func (c *cli) printWeb(ws localapi.WebStatus) {
 		}
 		fmt.Fprintf(w, "%-16s %s\n", label, u)
 	}
+	if ws.Scheme == "http" {
+		// A device's pages on loopback (contracts §25.1).
+		fmt.Fprintln(w, "connection       plain HTTP, on this computer only (no certificate)")
+	}
+	if ws.AllowRemote {
+		fmt.Fprintln(w, "warning          reachable from the network (bwfd --web-allow-remote)")
+	}
 	if ws.CertSHA256 != "" {
 		who := "your own"
 		if ws.CertSelfSigned {

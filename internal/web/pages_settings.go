@@ -87,9 +87,12 @@ type settingsData struct {
 	// Devices (contracts §24.13.3), box role: the local endpoint published
 	// to the devices, the space for all device sets together and the
 	// device_backup_old alert's period in days.
-	LocalEndpoint   string
-	DeviceCap       string
-	DeviceAlertDays string
+	LocalEndpoint string
+	DeviceCap     string
+	// DeviceDefaultQuota is the storage limit a new device gets
+	// (contracts §25.2), as the field shows it ("" = none).
+	DeviceDefaultQuota string
+	DeviceAlertDays    string
 	// Self is a device's own view (device role only, device_settings.html).
 	Self *localapi.DeviceSelf
 }
@@ -265,6 +268,9 @@ func (s *Server) loadSettings(r *http.Request, p *page) (*settingsData, error) {
 	d.LocalEndpoint, d.DeviceCap, d.DeviceAlertDays = deref(set.LocalEndpoint), "0", "7"
 	if set.DeviceStoreCapBytes != nil && *set.DeviceStoreCapBytes > 0 {
 		d.DeviceCap = localapi.FormatQuota(*set.DeviceStoreCapBytes)
+	}
+	if q := set.DeviceDefaultQuotaBytes; q != nil && *q > 0 {
+		d.DeviceDefaultQuota = localapi.FormatQuota(*q)
 	}
 	if a := set.Alerts; a != nil && a.DeviceBackupOldDays != nil {
 		d.DeviceAlertDays = strconv.Itoa(*a.DeviceBackupOldDays)

@@ -157,8 +157,11 @@ func TestDeviceWebFlows(t *testing.T) {
 			ticked = true
 		}
 	}
-	if !ticked {
-		t.Errorf("no checkbox is ticked by default on /devices/new: copying to every friend is the default (§24.13.3)")
+	if ticked {
+		t.Errorf("a checkbox is ticked by default on /devices/new: a new device's set is home only until friends are picked (§25.3)")
+	}
+	if !strings.Contains(pn.visibleText(), "on this box only") {
+		t.Errorf("/devices/new does not say that the backups stay on this box only: %s", pn.visibleText())
 	}
 	code := pn.submit(key, fill(nf, "Laptop A", webTestPassword, false))
 	if code.Status != 200 {

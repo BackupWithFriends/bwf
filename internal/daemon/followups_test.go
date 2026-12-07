@@ -499,13 +499,14 @@ func TestOverrides(t *testing.T) {
 	}
 }
 
-// TestFirstHoldValue: contracts §23.4. With the partner's record still
-// unknown (no push arrived), its first value applies at once, also when
-// it is a shortening; a box playing M7 (M7Wire) makes it pending as M7
+// TestFirstHoldValue: contracts §25.6 (which replaced §23.4's "first
+// value"). While Bob's box stores nothing of Alice's, every value of hers
+// applies at once, also a shortening; once data arrived the next
+// shortening waits (C3). A box playing M7 (M7Wire) makes it pending as M7
 // did. The partner is stopped so that its own push cannot come first.
 func TestFirstHoldValue(t *testing.T) {
 	for _, m7 := range []bool{false, true} {
-		t.Run(map[bool]string{false: "learn", true: "m7"}[m7], func(t *testing.T) {
+		t.Run(map[bool]string{false: "first-data", true: "m7"}[m7], func(t *testing.T) {
 			a, b, _ := followPair(t, nil, nil)
 			alice := b.onlyPartner().ID
 			a.stop()
@@ -538,14 +539,31 @@ func TestFirstHoldValue(t *testing.T) {
 			if !r.Known || r.Value.Days != 14 || r.Pending != nil {
 				t.Fatalf("the first value does not apply at once: %+v", r)
 			}
-			// The next shortening waits for the 14 days (C3).
+			// Still no data: the next shortening applies at once too.
 			next := control.HoldValue{Days: 7}
 			if _, err := b.d.controlHold(alice, control.HoldRequest{Setting: &next, Freeze: new(bool)}); err != nil {
 				t.Fatal(err)
 			}
 			q, _ = b.d.store.Get().Pairing(alice)
+			if r := q.Hold.Theirs; r.Value.Days != 7 || r.Pending != nil {
+				t.Fatalf("a shortening before any data: %+v", r)
+			}
+			if !q.Hold.FirstDataAt.IsZero() {
+				t.Fatalf("first data recorded without data: %v", q.Hold.FirstDataAt)
+			}
+			// Data arrives: a lengthening applies at once (C2), the next
+			// shortening waits for the 14 days (C3).
+			b.d.recordFirstData(alice)
+			longer := control.HoldValue{Days: 14}
+			if _, err := b.d.controlHold(alice, control.HoldRequest{Setting: &longer, Freeze: new(bool)}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := b.d.controlHold(alice, control.HoldRequest{Setting: &next, Freeze: new(bool)}); err != nil {
+				t.Fatal(err)
+			}
+			q, _ = b.d.store.Get().Pairing(alice)
 			if r := q.Hold.Theirs; r.Value.Days != 14 || r.Pending == nil || r.Pending.Value.Days != 7 {
-				t.Fatalf("the second value: %+v", r)
+				t.Fatalf("a shortening after the first data: %+v", r)
 			}
 		})
 	}

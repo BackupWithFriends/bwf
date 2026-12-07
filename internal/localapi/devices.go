@@ -49,13 +49,17 @@ const (
 	DeviceRunUnavailable = "unavailable"
 )
 
-// DeviceAddRequest is the body of POST /v1/devices.
+// DeviceAddRequest is the body of POST /v1/devices. Without AllFriends,
+// Destinations and HomeOnly a new set is home only (contracts §25.3).
 type DeviceAddRequest struct {
 	Name         string    `json:"name"`
 	Set          string    `json:"set,omitempty"`          // reattach: a device set ref
-	AllFriends   *bool     `json:"all_friends,omitempty"`  // default true (§24.3.5 step 4)
+	AllFriends   *bool     `json:"all_friends,omitempty"`  // every friend, present and future
 	Destinations *[]string `json:"destinations,omitempty"` // partner refs
 	HomeOnly     bool      `json:"home_only,omitempty"`
+	// QuotaBytes is the new device's storage limit (0 = none); absent:
+	// the box's default for new devices (contracts §25.2).
+	QuotaBytes *uint64 `json:"quota_bytes,omitempty"`
 }
 
 // Enrolment is a pending or finished enrolment on the box.
@@ -76,6 +80,13 @@ type Enrolment struct {
 	ReceivedAt time.Time `json:"received_at,omitzero"`
 	Error      string    `json:"error,omitempty"`     // failed
 	DeviceID   string    `json:"device_id,omitempty"` // done
+	// Where a new set goes (contracts §25.3; not for a reattach, whose
+	// set keeps its destinations): every friend, the named friends, or
+	// home only. QuotaBytes is the new device's storage limit (§25.2).
+	AllFriends   bool     `json:"all_friends,omitempty"`
+	Destinations []string `json:"destinations,omitempty"`
+	HomeOnly     bool     `json:"home_only,omitempty"`
+	QuotaBytes   uint64   `json:"quota_bytes"`
 }
 
 // Device is an enrolled device as the box sees it.
@@ -102,6 +113,28 @@ type Device struct {
 	BackupOldDaysInForce  int         `json:"backup_old_days_in_force"` // 0 = off
 	Runs                  []DeviceRun `json:"runs"`                     // ≤ 10, newest first; never null
 	Warnings              []Warning   `json:"warnings"`                 // §24.15; never null
+	// Where its set's backups are copied (contracts §25.3): every friend
+	// (AllFriends), the named friends (Destinations, never null), or no
+	// friend at all (HomeOnly).
+	AllFriends   bool     `json:"all_friends"`
+	Destinations []string `json:"destinations"`
+	HomeOnly     bool     `json:"home_only"`
+}
+
+// Copies says in words where a device's set (or a pending enrolment's new
+// set) is copied: "every friend", the friends' names, or "home only".
+func Copies(allFriends, homeOnly bool, names []string) string {
+	switch {
+	case allFriends:
+		return "every friend"
+	case homeOnly || len(names) == 0:
+		return "home only"
+	}
+	out := names[0]
+	for _, n := range names[1:] {
+		out += ", " + n
+	}
+	return out
 }
 
 // DeviceRun is one session of a device as the box recorded it (and one
@@ -222,6 +255,13 @@ type DeviceBoxView struct {
 	LastPruneAt           time.Time    `json:"last_prune_at,omitzero"`
 	Copies                []DeviceCopy `json:"copies"`
 	Warnings              []string     `json:"warnings"`
+	// QuotaBytes is this device's storage limit on the box (0 = none),
+	// UsedBytes what its backups take there, and StoreFull "quota" or
+	// "cap" when the box refused an upload for lack of space within 24
+	// hours (contracts §25.2).
+	QuotaBytes uint64 `json:"quota_bytes,omitempty"`
+	UsedBytes  uint64 `json:"used_bytes,omitempty"`
+	StoreFull  string `json:"store_full,omitempty"`
 }
 
 // DeviceCopy is one of the device set's copies on a friend.

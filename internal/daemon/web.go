@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -51,6 +52,22 @@ func (d *Daemon) webListen(st *state.State) (addr, source string) {
 		return state.DefaultDeviceWebListen, "default"
 	}
 	return ":" + strconv.Itoa(state.DefaultWebPort), "default"
+}
+
+// checkDeviceWebAddr refuses, on a device, a WebAddr (flag or variable)
+// that is not a loopback address unless WebAllowRemote forces it, and
+// WebAllowRemote on a box (contracts §25.1.1). A stored listen address is
+// already loopback on a device (state.Validate).
+func checkDeviceWebAddr(cfg Config, device bool) error {
+	switch {
+	case !device && cfg.WebAllowRemote:
+		return errors.New("--web-allow-remote is for a device; a box's web UI already listens where --web says")
+	case !device || cfg.WebAddr == "" || cfg.WebAddr == state.WebListenOff || state.IsLoopbackListen(cfg.WebAddr):
+		return nil
+	case !cfg.WebAllowRemote:
+		return errors.New("a device's web UI listens on this computer only (127.0.0.1 or ::1); to serve it on the network anyway, add --web-allow-remote (it then uses HTTPS with a self-signed certificate)")
+	}
+	return nil
 }
 
 // checkWebAddr checks Config.WebAddr: "", "off" or host:port with an IP
@@ -114,10 +131,19 @@ func (d *Daemon) startWeb(ctx context.Context) (stop func()) {
 		return func() {}
 	}
 	// A device serves its own pages (contracts §24.13.2), on loopback by
-	// default (§24.13.1); Let's Encrypt is a box's feature only.
+	// default (§24.13.1); Let's Encrypt is a box's feature only. On
+	// loopback a device serves plain HTTP (§25.1.1); on another address,
+	// which only --web-allow-remote admits (checked in New), HTTPS as a
+	// box does, with a warning at every start.
 	role, acme := web.RoleBox, func() web.ACMEConfig { return d.webACME(d.store.Get()) }
+	plain := false
 	if d.isDevice() {
 		role, acme = web.RoleDevice, nil
+		plain = state.IsLoopbackListen(addr)
+		if !plain {
+			d.log.Warn("the device's web UI is reachable from the network because of --web-allow-remote", "addr", addr)
+			d.event(evWeb, "", "", "The device's web UI is reachable from the network on %s because of --web-allow-remote.", addr)
+		}
 	}
 	srv, err := web.New(web.Config{
 		Listen:       addr,
@@ -136,6 +162,7 @@ func (d *Daemon) startWeb(ctx context.Context) (stop func()) {
 		ACME:           acme,
 		ACMEHTTPClient: d.webACMEHTTPClient(),
 		Role:           role,
+		PlainHTTP:      plain,
 	})
 	if err != nil {
 		d.log.Error("web UI: cannot start", "err", err)
@@ -207,7 +234,9 @@ func (d *Daemon) webStatus() localapi.WebStatus {
 		ws.CertSHA256, ws.CertNotAfter, ws.CertSelfSigned = in.CertSHA256, in.CertNotAfter, in.CertSelfSigned
 		ws.Sessions, ws.AllowedHosts = in.Sessions, in.AllowedHosts
 		ws.ACME = in.ACME
+		ws.Scheme = in.Scheme
 	}
+	ws.AllowRemote = d.cfg.WebAllowRemote && st.IsDevice()
 	if !d.cfg.WebUI && ws.Error == "" {
 		ws.Error = "this bwfd does not serve the web UI"
 	}

@@ -24,7 +24,11 @@ import (
 // sign-in form out of a store (M6 review).
 
 const (
-	cookieName = "__Host-bwf_session"
+	// cookieName is the session cookie over HTTPS; plainCookieName over
+	// plain HTTP (a device's UI on loopback, contracts §25.1.2), where a
+	// browser refuses a Secure or __Host- cookie.
+	cookieName      = "__Host-bwf_session"
+	plainCookieName = "bwf_session"
 
 	anonAbsolute = time.Hour
 	authIdle     = 30 * time.Minute
@@ -375,27 +379,39 @@ func csrfOK(sess *session, token string) bool {
 	return sess != nil && token != "" && subtle.ConstantTimeCompare([]byte(sess.csrf), []byte(token)) == 1
 }
 
-// setCookie sends the session cookie: Secure, HttpOnly, SameSite=Strict,
-// host-only, for /, without Expires (a browser-session cookie). The
-// __Host- prefix makes the browser refuse it otherwise.
-func setCookie(w http.ResponseWriter, value string) {
+// sessionCookie is the server's session cookie name: __Host-bwf_session
+// over HTTPS, bwf_session over plain HTTP (contracts §25.1.2). Only this
+// name is read, so a cookie of the other mode is ignored.
+func (s *Server) sessionCookie() string {
+	if s.plain {
+		return plainCookieName
+	}
+	return cookieName
+}
+
+// setCookie sends the session cookie: HttpOnly, SameSite=Strict,
+// host-only, for /, without Expires (a browser-session cookie). Over
+// HTTPS it is also Secure, and the __Host- prefix makes the browser
+// refuse it otherwise. Over plain HTTP (a device on loopback) it cannot be
+// Secure: a browser drops a Secure cookie set over HTTP.
+func (s *Server) setCookie(w http.ResponseWriter, value string) {
 	http.SetCookie(w, &http.Cookie{
-		Name: cookieName, Value: value, Path: "/",
-		Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode,
+		Name: s.sessionCookie(), Value: value, Path: "/",
+		Secure: !s.plain, HttpOnly: true, SameSite: http.SameSiteStrictMode,
 	})
 }
 
 // clearCookie expires the session cookie.
-func clearCookie(w http.ResponseWriter) {
+func (s *Server) clearCookie(w http.ResponseWriter) {
 	http.SetCookie(w, &http.Cookie{
-		Name: cookieName, Value: "", Path: "/", MaxAge: -1,
-		Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode,
+		Name: s.sessionCookie(), Value: "", Path: "/", MaxAge: -1,
+		Secure: !s.plain, HttpOnly: true, SameSite: http.SameSiteStrictMode,
 	})
 }
 
 // sessionOf returns the request's live session, or nil.
 func (s *Server) sessionOf(r *http.Request) *session {
-	c, err := r.Cookie(cookieName)
+	c, err := r.Cookie(s.sessionCookie())
 	if err != nil {
 		return nil
 	}

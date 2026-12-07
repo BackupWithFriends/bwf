@@ -349,6 +349,10 @@ func (l *devLink) publish(ctx context.Context, onlyIfChanged bool) error {
 	if err != nil {
 		return err
 	}
+	// Shared pacing of every device link (contracts §25.4).
+	if err := l.d.devs.rvPace.Wait(ctx); err != nil {
+		return err
+	}
 	if err := l.rv.PutEndpoint(ctx, l.keys.PairID, rendezvous.SlotA, body); err != nil {
 		return err
 	}
@@ -406,6 +410,10 @@ func (l *devLink) fetchLoop(ctx context.Context) {
 // is not connected; at start an unchanged one younger than the keepalive
 // window is installed once.
 func (l *devLink) fetch(ctx context.Context, atStart bool) time.Duration {
+	// Shared pacing of every device link (contracts §25.4).
+	if l.d.devs.rvPace.Wait(ctx) != nil {
+		return 0
+	}
 	body, err := l.rv.GetEndpoint(ctx, l.keys.PairID, rendezvous.SlotB)
 	if errors.Is(err, rendezvous.ErrNotFound) {
 		return 0

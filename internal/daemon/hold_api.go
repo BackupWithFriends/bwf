@@ -191,6 +191,7 @@ func (d *Daemon) handleSetHold(_ http.ResponseWriter, r *http.Request) (any, err
 		return nil, badRequest(fmt.Sprintf("a hold is a number of days from %d to %d, or until_approved", state.MinHoldDays, state.MaxHoldDays))
 	}
 	now := d.now()
+	hasData, empty := d.areaHoldsData(p.ID), d.areaKnownEmpty(p.ID)
 	var msg string
 	err = d.store.Update(func(s *state.State) error {
 		sp, ok := s.Pairing(p.ID)
@@ -199,16 +200,34 @@ func (d *Daemon) handleSetHold(_ http.ResponseWriter, r *http.Request) (any, err
 		}
 		h := &sp.Hold
 		before := h.Mine.Value
-		if !h.Mine.Change(v, now, h.ApprovedThrough, d.timing.HoldDay) {
+		// At once while this box holds none of the partner's data, else
+		// C1..C3 (contracts §25.6.2); a box playing M7 keeps C1..C3.
+		var recorded bool
+		if !d.cfg.M7Wire && !h.HoldsData() && hasData {
+			h.FirstDataAt, recorded = now.UTC(), true
+		}
+		var changed bool
+		if d.cfg.M7Wire {
+			changed = h.Mine.Change(v, now, h.ApprovedThrough, d.timing.HoldDay)
+		} else {
+			changed = h.Apply(&h.Mine, v, now, d.timing.HoldDay, empty)
+		}
+		if !changed {
+			if recorded {
+				return nil
+			}
 			return errNoChange
 		}
-		if h.Mine.Pending != nil {
+		switch {
+		case h.Mine.Pending == nil && !d.cfg.M7Wire && h.ChangesAtOnce(empty):
+			msg = fmt.Sprintf("Your delete hold for %s is %s now (%s has stored nothing here yet, so it applies at once).", sp.PartnerDisplayName, describeHold(h.Mine.Value), sp.PartnerDisplayName)
+		case h.Mine.Pending != nil:
 			when := "at your next approval"
 			if !h.Mine.Pending.EffectiveAt.IsZero() {
 				when = "on " + h.Mine.Pending.EffectiveAt.Local().Format("2006-01-02 15:04")
 			}
 			msg = fmt.Sprintf("Your delete hold for %s changes from %s to %s %s (here; %s's box applies its own delay).", sp.PartnerDisplayName, describeHold(before), describeHold(v), when, sp.PartnerDisplayName)
-		} else {
+		default:
 			msg = fmt.Sprintf("Your delete hold for %s is %s now.", sp.PartnerDisplayName, describeHold(h.Mine.Value))
 		}
 		return nil

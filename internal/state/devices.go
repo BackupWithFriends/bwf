@@ -25,9 +25,15 @@ const (
 	RoleBox    = "box"
 	RoleDevice = "device"
 
-	// MaxDevices is the most enrolled devices per box; enrolled plus
-	// pending enrolments are at most MaxDevices too.
-	MaxDevices = 32
+	// MaxDeviceSets is the most device sets per box, with or without a
+	// device (contracts §25.4). It is a technical ceiling against resource
+	// abuse, not a product limit: it bounds the enrolled devices too (one
+	// set each). It replaces slice 1's 32 devices.
+	MaxDeviceSets = 1024
+	// MaxDeviceWindow bounds a device's backup window (its schedule's
+	// jitter, contracts §25.5); a box set's jitter stays at most
+	// MaxScheduleJitter.
+	MaxDeviceWindow = 12 * time.Hour
 	// MaxPendingEnrolments is the most enrolments waiting at once.
 	MaxPendingEnrolments = 4
 	// MaxDeviceRuns is how many session runs the box keeps per device.
@@ -153,6 +159,10 @@ type PendingEnrolment struct {
 	CreatedAt    time.Time
 	ExpiresAt    time.Time
 	Candidate    *EnrolCandidate // nil while waiting
+	// QuotaBytes (schema v9, contracts §25.2) is the new device's storage
+	// limit, resolved at add (the request's, else the box's default for
+	// new devices): 0 = none. The confirm copies it to the device.
+	QuotaBytes uint64
 }
 
 // EnrolCandidate is the device that answered a code.
@@ -339,6 +349,7 @@ func (s *State) ConvertToDevice() bool {
 	s.Settings.MaxSetsPerFriend = DefaultMaxSetsPerFriend
 	s.Settings.UnpairGraceDays = DefaultUnpairGraceDays
 	s.Settings.DeviceStoreCapBytes = 0
+	s.Settings.DeviceDefaultQuotaBytes = 0
 	s.Settings.Alerts = DefaultAlertSettings()
 	s.Settings.Web.Listen = DefaultDeviceWebListen
 	s.AlertOutbox = nil
@@ -411,11 +422,21 @@ func (s *State) validateDevices(own tunnel.PublicKey, partnerKeys map[tunnel.Pub
 	if d := s.Settings.Alerts.DeviceBackupOldDays; d < 0 || d > MaxDeviceBackupOldDays {
 		return fmt.Errorf("state: settings.alerts.device_backup_old_days must be from 0 to %d", MaxDeviceBackupOldDays)
 	}
-	if len(s.Devices) > MaxDevices || len(s.Devices)+len(s.PendingEnrolments) > MaxDevices {
-		return fmt.Errorf("state: at most %d devices, enrolled and pending together", MaxDevices)
+	if s.Role == RoleDevice {
+		if err := CheckDeviceWebListen(s.Settings.Web.Listen); err != nil {
+			return fmt.Errorf("state: settings.web.listen: %w", err)
+		}
 	}
 	if len(s.PendingEnrolments) > MaxPendingEnrolments {
 		return fmt.Errorf("state: at most %d pending enrolments", MaxPendingEnrolments)
+	}
+	if s.Settings.DeviceDefaultQuotaBytes > MaxQuotaBytes {
+		return fmt.Errorf("state: settings.device_default_quota_bytes is above %d", uint64(MaxQuotaBytes))
+	}
+	for i, p := range s.PendingEnrolments {
+		if p.QuotaBytes > MaxQuotaBytes {
+			return fmt.Errorf("state: pending enrolment %d: quota_bytes is above %d", i, uint64(MaxQuotaBytes))
+		}
 	}
 	ids := map[string]bool{}
 	var names []string
@@ -653,7 +674,7 @@ func (c *DeviceConfig) validate() error {
 			return fmt.Errorf("state: device: excludes: %v", err)
 		}
 	}
-	if err := c.Schedule.Validate(); err != nil {
+	if err := c.Schedule.ValidateDevice(); err != nil {
 		return fmt.Errorf("state: device: schedule: %v", err)
 	}
 	if len(c.History) > MaxDeviceHistory {
@@ -769,6 +790,7 @@ type diskPendingEnrolment struct {
 	CreatedAt    string              `json:"created_at"`
 	ExpiresAt    string              `json:"expires_at"`
 	Candidate    *diskEnrolCandidate `json:"candidate"`
+	QuotaBytes   uint64              `json:"quota_bytes"` // v9
 }
 
 type diskEnrolCandidate struct {
@@ -908,6 +930,7 @@ func encodeDevices(s *State, d *diskState) {
 			EnrolRoot: p.EnrolRoot.Base64Secret(), ShareA: p.ShareA.Base64Secret(),
 			MessageA: base64.StdEncoding.EncodeToString(p.MessageA), Rendezvous: p.Rendezvous,
 			CreatedAt: formatTime(p.CreatedAt), ExpiresAt: formatTime(p.ExpiresAt),
+			QuotaBytes: p.QuotaBytes,
 		}
 		if c := p.Candidate; c != nil {
 			dp.Candidate = &diskEnrolCandidate{
@@ -996,7 +1019,8 @@ func decodeDevices(d *diskState, s *State) error {
 		s.Devices = append(s.Devices, v)
 	}
 	for i, dp := range d.PendingEnrolments {
-		p := PendingEnrolment{ID: dp.ID, Name: dp.Name, SetID: dp.SetID, AllFriends: dp.AllFriends, Rendezvous: dp.Rendezvous}
+		p := PendingEnrolment{ID: dp.ID, Name: dp.Name, SetID: dp.SetID, AllFriends: dp.AllFriends, Rendezvous: dp.Rendezvous,
+			QuotaBytes: dp.QuotaBytes}
 		if len(dp.Destinations) > 0 {
 			p.Destinations = dp.Destinations
 		}

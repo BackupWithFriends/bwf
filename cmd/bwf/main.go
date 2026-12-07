@@ -80,6 +80,8 @@ Commands:
            [--forwarder-bind IP] [--rendezvous ADDR] [--udp-port N]
            [--web-listen ADDR|off] [--web-allowed-hosts a,b]
            [--unpair-grace DAYS] [--sets-per-friend N] [--forwarder-port N]
+           [--local-endpoint IP:PORT|none] [--device-cap SIZE|none]
+           [--device-default-quota SIZE|none]
            [alert flags, see below] [--test-alert]
   alerts [--json]                    active alerts and alert delivery
   set create --label L --source P [--source P]... [--exclude PAT]...
@@ -146,8 +148,10 @@ Commands:
 
 Devices (on a box):
   device add NAME [--to FRIEND]... [--all-friends] [--home-only] [--set REF]
-             [--no-wait] [--json]  make a device code for a laptop, then compare
-                                     the six words when it answers
+             [--quota SIZE|none] [--no-wait] [--json]
+                                     make a device code for a laptop, then compare
+                                     the six words when it answers; with no
+                                     friend chosen its backups stay here only
   device confirm REF                 compare the words of a device that answered
   device cancel REF                  cancel or decline a pending enrolment
   device list [--json]               the devices (also: bwf devices)
@@ -163,7 +167,8 @@ On a device (bwfd --mode device):
   backup [show] [--json]             folders, schedule, last backup, the box's view
   backup now [--wait]                back up now
   backup edit [--source P]... [--exclude PAT]... [--no-excludes] [--every D]
-              [--at HH:MM] [--jitter D] [--pause] [--resume]
+              [--window HH:MM-HH:MM | --at HH:MM [--jitter D]]
+              [--pause] [--resume]
   backup history [--json]            the last 50 runs
   snapshots [--json]                 the device's snapshots on the box
   ls SNAPSHOT [PATH] [--json]        one directory level of a snapshot
@@ -980,6 +985,17 @@ func (c *cli) settings(g globals, args []string) error {
 		s.DeviceStoreCapBytes = &n
 		return nil
 	})
+	fs.Func("device-default-quota", "the storage limit a new device gets here: SIZE or none (contracts §25.2)", func(v string) error {
+		var n uint64
+		if v != "none" && v != "0" {
+			var err error
+			if n, err = localapi.ParseQuota(v); err != nil {
+				return err
+			}
+		}
+		s.DeviceDefaultQuotaBytes = &n
+		return nil
+	})
 	fs.Func("alert-device-backup-old", "alert when a device has not backed up for D days (1 to 365), or off", func(v string) error {
 		n := 0
 		if v != "off" && v != "0" {
@@ -1054,6 +1070,13 @@ func (c *cli) settings(g globals, args []string) error {
 	}
 	if cur.DeviceStoreCapBytes != nil && *cur.DeviceStoreCapBytes > 0 {
 		fmt.Fprintf(c.out, "device cap       %s\n", localapi.FormatQuota(*cur.DeviceStoreCapBytes))
+	}
+	if q := cur.DeviceDefaultQuotaBytes; q != nil {
+		limit := "none"
+		if *q > 0 {
+			limit = localapi.FormatQuota(*q)
+		}
+		fmt.Fprintf(c.out, "new device limit %s\n", limit)
 	}
 	if cur.MaxSetsPerFriend != nil {
 		fmt.Fprintf(c.out, "sets per friend  %d\n", *cur.MaxSetsPerFriend)

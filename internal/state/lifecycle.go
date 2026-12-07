@@ -231,7 +231,7 @@ func (p *Pairing) validateLifecycle(own tunnel.PublicKey, keys map[tunnel.Public
 				return errors.New("unpair.dropped_sets: ids must be 32 lowercase hex characters")
 			}
 		}
-		if len(u.DroppedSets) > MaxSets {
+		if len(u.DroppedSets) > MaxSets+MaxDeviceSets {
 			return errors.New("unpair.dropped_sets is too long")
 		}
 		// A replace candidate may wait on a pairing the partner ended,

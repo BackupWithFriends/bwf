@@ -192,17 +192,19 @@ func TestFollowupsBurstAdditions(t *testing.T) {
 	stable(t, 5*time.Second, "burst deliveries", func() string { return hookA.dump() + hookB.dump() })
 }
 
-// TestFollowupsFirstHoldValue (§23.15 scenario 7): on a new pairing
-// Alice's 90 days apply on Bob's box at once; her next push of 14 is
-// pending for 90 days (§21.2 C3). With Dave's box playing M7, Carol's 7
-// days wait 30 days.
+// TestFollowupsFirstHoldValue (§23.15 scenario 7, as amended by §25.6):
+// on a new pairing Alice's 90 days apply on Bob's box at once; once her
+// first data is stored there, her next push of 14 is pending for 90 days
+// (§21.2 C3; before the first data it would apply at once, which
+// TestAppFollowupsHoldFirstData covers). With Dave's box playing M7,
+// Carol's 7 days wait 30 days.
 //
 // Each box pushes its own setting (the default 30 days) as soon as the
 // pairing connects, so on a pairing made here that default is the first
-// value learned, and 90 days is a lengthening: this scenario does not
-// tell §23.4 from M7's rule (contracts §23.17). The daemon test
-// TestFirstHoldValueAfterUpgrade does: a first value of 7 days that
-// reaches a box which could not take a push before.
+// value learned, and 90 days is a lengthening. The daemon tests
+// TestFirstHoldValueAfterUpgrade and ...WithData cover a first value of 7
+// days that reaches a box which could not take a push before, without
+// and with the partner's data there (contracts §25.6.2).
 func TestFollowupsFirstHoldValue(t *testing.T) {
 	w := newWorld(t)
 	a := w.startHoldBox("alice-nas", 2, nil)
@@ -215,6 +217,11 @@ func TestFollowupsFirstHoldValue(t *testing.T) {
 	if v, pending, _, _ := settingOf(b.holdView(a.name)["theirs"]); v != "90d" || pending != "" {
 		t.Errorf("Bob's record of Alice's setting: %s pending %q (%s)", v, pending, dump(h))
 	}
+	// Alice's first data on Bob's box closes the first-data window.
+	byoChurn(t, a.byoRestic(t, b.name, "pw-first-value"), srcDir(t, 207), true, 1, 207)
+	b.waitHoldArea(a.name, "here", 30*time.Second, "Bob's box records Alice's first data", func(h map[string]any) bool {
+		return h["first_data_at"] != nil && !asBool(h["changes_at_once"])
+	})
 	a.mustSetHold(b.name, map[string]any{"days": 14})
 	waitFor(t, 30*time.Second, "the shortening pending on Bob's box", func() string {
 		v, pending, rec, e := settingOf(b.holdView(a.name)["theirs"])

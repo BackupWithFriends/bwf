@@ -1,0 +1,259 @@
+{
+  "schema_version": 8,
+  "private_key": "mPV3uackI0hqANDfkpA3RtJT5KjDksN07e427dzgDEw=",
+  "display_name": "Box A",
+  "settings": {
+    "rendezvous": "rv.backupwithfriends.com",
+    "udp_port": 41820,
+    "manual_endpoint": "",
+    "forwarder_bind": "127.0.0.1",
+    "alerts": {
+      "webhook_url": "",
+      "smtp": {
+        "host": "",
+        "port": 587,
+        "username": "",
+        "password": "",
+        "from": "",
+        "to": "",
+        "insecure": false
+      },
+      "unreachable_after_s": 259200,
+      "snapshot_max_age_s": 604800,
+      "quota_percent": 90,
+      "hold_burst_percent": 20,
+      "hold_burst_bytes": 10737418240,
+      "hold_burst_snapshots": 100,
+      "hold_burst_week_percent": 20,
+      "grace_ending_lead_days": 7,
+      "device_backup_old_days": 7
+    },
+    "web": {
+      "listen": "",
+      "allowed_hosts": [],
+      "acme": {
+        "domain": "",
+        "email": "",
+        "challenge": "",
+        "directory_url": ""
+      }
+    },
+    "unpair_grace_days": 30,
+    "max_sets_per_friend": 64,
+    "forwarder_first_port": 8431,
+    "local_endpoint": "",
+    "device_store_cap_bytes": 0
+  },
+  "pairings": [
+    {
+      "id": "bd06ab4eb98402973cabf66ae7fc8bdc",
+      "kind": "pair",
+      "slot": "a",
+      "rendezvous": "http://127.0.0.1:47080",
+      "partner_public_key": "PKGvVARCBiXPuw/ied2nwERJx40kUUxyWqbZ3RQHyDg=",
+      "partner_display_name": "Box B",
+      "partner_software": "bwf/0.0.0-dev",
+      "alias": "",
+      "pair_secret": "RnBD8C3QNbvClMl28wO3Nj+6Z4HBrj4ayh0AZNvNKSU=",
+      "proto_version": 1,
+      "quota_offered_bytes": 2000000000,
+      "quota_received_bytes": 2000000000,
+      "forwarder_port": 8431,
+      "status": "active",
+      "created_at": "2026-12-07T11:55:03.364851583Z",
+      "first_connected_at": "2026-12-07T11:55:05.370509685Z",
+      "partner_blob_counter": 1796644503365,
+      "our_blob_counter": 1796644520242,
+      "setup": null,
+      "health": {
+        "last_seen_at": "2026-12-07T11:55:05.370710577Z",
+        "initialized_seen": [],
+        "active_alerts": []
+      },
+      "hold": {
+        "mine": {
+          "value": {
+            "days": 30
+          },
+          "since": "2026-12-07T11:55:03.364851623Z",
+          "pending": null
+        },
+        "theirs": {
+          "known": true,
+          "value": {
+            "days": 30
+          },
+          "since": "2026-12-07T11:55:06.369538489Z",
+          "pending": null
+        }
+      },
+      "unpair": null,
+      "partner_identity": null,
+      "identity_push": "registered",
+      "replace_candidate": null,
+      "partner_max_sets": 64,
+      "removal_seq": 0,
+      "removals": [],
+      "partner_removal": null
+    }
+  ],
+  "pending_invites": [],
+  "alert_outbox": [],
+  "recovery": {
+    "household_key": "f5vEBdzZ0DHOqG04L5DRyOMiEV3OHFMPcPPyQgY2K0I=",
+    "created_at": "2026-12-07T11:55:07.385417224Z",
+    "sheet_shown_at": "2026-12-07T11:55:07.386192659Z"
+  },
+  "sets": [
+    {
+      "id": "91c55580e289970174f737339091b7bd",
+      "label": "Box files",
+      "sources": [
+        "/tmp/bwf-fixture/src"
+      ],
+      "excludes": [],
+      "destinations": [
+        {
+          "pairing_id": "bd06ab4eb98402973cabf66ae7fc8bdc",
+          "added_at": "2026-12-07T11:55:07.390491593Z"
+        }
+      ],
+      "all_friends": false,
+      "schedule": {
+        "interval_s": 86400,
+        "at": "02:58",
+        "jitter_s": 1800
+      },
+      "retention": {
+        "keep_daily": 7,
+        "keep_weekly": 4,
+        "keep_monthly": 12,
+        "keep_yearly": 3
+      },
+      "created_at": "2026-12-07T11:55:07.390491593Z",
+      "paused": false,
+      "run": {
+        "last_run_at": "2026-12-07T11:55:07.394716527Z",
+        "last_success_at": "2026-12-07T11:55:11.100966228Z",
+        "snapshots": 1,
+        "size_bytes": 203018,
+        "mirrors": [
+          {
+            "pairing_id": "bd06ab4eb98402973cabf66ae7fc8bdc",
+            "last_mirrored_at": "2026-12-07T11:55:11.116237746Z",
+            "newest_snapshot_mirrored_at": "2026-12-07T11:55:11.089473094Z",
+            "newest_snapshot_mirrored": "c37b73b0c52dc2197f4d02be533f86ed2940ccd79883a86f15a521c0fb970b33"
+          }
+        ],
+        "active_alerts": []
+      },
+      "fetch_needed": false,
+      "fetched_from": "",
+      "merge_pending": [],
+      "source": "box",
+      "device_id": ""
+    },
+    {
+      "id": "776776077900d89a8fcfe545e2d83350",
+      "label": "Laptop A",
+      "sources": [],
+      "excludes": [],
+      "destinations": [],
+      "all_friends": true,
+      "all_friends_since": "2026-12-07T11:55:12.037563321Z",
+      "schedule": {
+        "interval_s": 86400,
+        "at": "12:00",
+        "jitter_s": 1800
+      },
+      "retention": {
+        "keep_daily": 7,
+        "keep_weekly": 4,
+        "keep_monthly": 12,
+        "keep_yearly": 3
+      },
+      "created_at": "2026-12-07T11:55:12.037563321Z",
+      "paused": false,
+      "run": {
+        "last_run_at": "2026-12-07T11:55:17.596214543Z",
+        "last_success_at": "2026-12-07T11:55:18.814468887Z",
+        "snapshots": 1,
+        "size_bytes": 172032,
+        "mirrors": [
+          {
+            "pairing_id": "bd06ab4eb98402973cabf66ae7fc8bdc",
+            "last_mirrored_at": "2026-12-07T11:55:19.819536314Z",
+            "newest_snapshot_mirrored_at": "2026-12-07T11:55:18.808675705Z",
+            "newest_snapshot_mirrored": "d9af741859233a20b990146fc0e1a1e50c06560d3d67e67c61bb6730409e0a7f"
+          }
+        ],
+        "active_alerts": [],
+        "last_snapshot_arrived_at": "2026-12-07T11:55:18.808675705Z"
+      },
+      "fetch_needed": false,
+      "fetched_from": "",
+      "merge_pending": [],
+      "source": "device",
+      "device_id": "8664944702a75817085f5aefe5f8af7f"
+    }
+  ],
+  "web_admin": {
+    "password_hash": ""
+  },
+  "set_purges": [],
+  "retired_blobs": [],
+  "role": "box",
+  "devices": [
+    {
+      "id": "8664944702a75817085f5aefe5f8af7f",
+      "name": "Laptop A",
+      "public_key": "WjIK9UPGCwHwv5cCYFqZZi0rpJbeMFYljMaknhFruF8=",
+      "device_secret": "e4TjDTklerPduZiVitZ80baMOvMYu9c2/xM1uYw8TvQ=",
+      "rendezvous": "http://127.0.0.1:47080",
+      "proto_version": 1,
+      "set_id": "776776077900d89a8fcfe545e2d83350",
+      "software": "bwf/0.0.0-dev",
+      "os": "linux",
+      "arch": "amd64",
+      "created_at": "2026-12-07T11:55:11.516392665Z",
+      "enrolled_at": "2026-12-07T11:55:12.037563321Z",
+      "first_connected_at": "2026-12-07T11:55:13.048864181Z",
+      "last_seen_at": "2026-12-07T11:55:13.048864181Z",
+      "confirmed_endpoint": "10.10.0.2:47013",
+      "our_blob_counter": 1796644520242,
+      "partner_blob_counter": 1796644511580,
+      "backup_old_days": 0,
+      "quota_bytes": 0,
+      "runs": [
+        {
+          "started_at": "2026-12-07T11:55:17.596214543Z",
+          "ended_at": "2026-12-07T11:55:18.814468887Z",
+          "kind": "backup",
+          "result": "ok",
+          "snapshot": "d9af741859233a20b990146fc0e1a1e50c06560d3d67e67c61bb6730409e0a7f",
+          "files_new": 2,
+          "files_changed": 0,
+          "bytes_added": 151865
+        }
+      ]
+    }
+  ],
+  "pending_enrolments": [
+    {
+      "id": "884bdfcee34dc39da97d9ed61e4c581b",
+      "name": "Laptop B",
+      "set_id": "",
+      "all_friends": true,
+      "destinations": [],
+      "enrol_root": "3wh8x8qXBuqbk1yGyD3OyQkkOSpi2T/EKFpvRK3GLrg=",
+      "share_a": "FgOQay9iBWWBmtshBCd6laEW+W5XpdDIO6aC6LDOkMo=",
+      "message_a": "AaovLAF4mz6bN0eEotBI+++cikUwaev6OZ5IT7S9TtIefoUkzKILT2ucQefbYc50qnZkhzf4qxHCsENRFVfly13KmQMie2T+ELV6xG8lOh1b+CCLbCh0McVjo5cpaTiSsBNhP6WK76OU51qQ7Vo+a09en6L9IgfHXHcXa9Pg8K7D/t7uUOlLAw+smlPyIdMlhB5fTtBvxPV5EgYb03koc6h52+k+CBnY6jkunob21Vs2uYNX8H6TehX8kNRuPUsILwByQbgn16ecRnmFxza7qAcMz8cezgS9xrgCvWrgm7nlu7NvMT5Z80qNJ9nx9+pyYLMfeG7c0ywbw2uouzIz84gJbp8/41t3pyfftUORLzsKmVMnGi0WOP4J50DXkj+h",
+      "rendezvous": "http://127.0.0.1:47080",
+      "created_at": "2026-12-07T11:55:20.233524777Z",
+      "expires_at": "2026-12-07T12:10:20.233524777Z",
+      "candidate": null
+    }
+  ],
+  "device_link": null,
+  "device": null
+}

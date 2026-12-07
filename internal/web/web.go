@@ -31,6 +31,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"slices"
 	"strings"
@@ -83,6 +84,13 @@ type Config struct {
 	// its own pages and none of the box's, and a box none of the device's.
 	// A data directory's role never changes while bwfd runs.
 	Role string
+	// PlainHTTP serves plain HTTP instead of HTTPS (contracts §25.1): no
+	// certificate is made or loaded, no Let's Encrypt, the session cookie
+	// is bwf_session without Secure, and only localhost and loopback IP
+	// literals pass the Host allow-list. Only a device whose UI listens on
+	// a loopback address may set it (New refuses it otherwise; a test's
+	// Listener is not checked).
+	PlainHTTP bool
 
 	// Test hooks; zero values mean production.
 
@@ -134,6 +142,8 @@ type Info struct {
 	AllowedHosts   []string
 	// ACME is the Let's Encrypt part; nil while off (acme.go).
 	ACME *localapi.ACMEStatus
+	// Scheme is "http" over plain HTTP (contracts §25.1), else "https".
+	Scheme string
 }
 
 // Roles (a copy of state's role names; this package imports no state
@@ -147,6 +157,7 @@ const (
 type Server struct {
 	cfg      Config
 	device   bool // Config.Role is RoleDevice: the device's route table
+	plain    bool // Config.PlainHTTP: plain HTTP on loopback (contracts §25.1)
 	log      *slog.Logger
 	api      *localapi.Client
 	admin    AdminStore
@@ -199,9 +210,20 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Role != "" && cfg.Role != RoleBox && cfg.Role != RoleDevice {
 		return nil, fmt.Errorf("web: unknown role %q", cfg.Role)
 	}
+	if cfg.PlainHTTP {
+		// Plain HTTP only for a device's pages on this computer
+		// (contracts §25.1.1).
+		if cfg.Role != RoleDevice {
+			return nil, errors.New("web: plain HTTP is only for a device")
+		}
+		if cfg.Listener == nil && !isLoopbackAddr(cfg.Listen) {
+			return nil, fmt.Errorf("web: plain HTTP only on a loopback address, not %q", cfg.Listen)
+		}
+	}
 	s := &Server{
 		cfg:      cfg,
 		device:   cfg.Role == RoleDevice,
+		plain:    cfg.PlainHTTP,
 		log:      cfg.Logger,
 		api:      cfg.API,
 		admin:    cfg.Admin,
@@ -230,16 +252,19 @@ func New(cfg Config) (*Server, error) {
 	if err := s.parseTemplates(); err != nil {
 		return nil, err
 	}
-	if err := s.loadCertificate(); err != nil {
-		return nil, err
-	}
 	// New never contacts a certificate authority: Run starts the Let's
 	// Encrypt obtainer once the listener accepts connections.
 	s.acme = newACMERunner(s)
-	s.tlsConfig = &tls.Config{
-		MinVersion:         tls.VersionTLS12,
-		GetCertificate:     s.getCertificate,
-		GetConfigForClient: s.getConfigForClient,
+	if !s.plain {
+		// Over plain HTTP nothing is written under CertDir.
+		if err := s.loadCertificate(); err != nil {
+			return nil, err
+		}
+		s.tlsConfig = &tls.Config{
+			MinVersion:         tls.VersionTLS12,
+			GetCertificate:     s.getCertificate,
+			GetConfigForClient: s.getConfigForClient,
+		}
 	}
 	if s.admin.Admin().PasswordHash == "" {
 		tok, err := newSetupToken()
@@ -256,11 +281,40 @@ func New(cfg Config) (*Server, error) {
 // in-process tests (httptest.NewUnstartedServer with TLSConfig).
 func (s *Server) Handler() http.Handler { return s.handler }
 
-// TLSConfig returns the server's TLS configuration.
+// TLSConfig returns the server's TLS configuration (nil over plain HTTP).
 func (s *Server) TLSConfig() *tls.Config { return s.tlsConfig.Clone() }
 
-// Certificate returns the certificate served now.
-func (s *Server) Certificate() *x509.Certificate { return s.cert.Load().leaf }
+// Certificate returns the certificate served now (nil over plain HTTP).
+func (s *Server) Certificate() *x509.Certificate {
+	if c := s.cert.Load(); c != nil {
+		return c.leaf
+	}
+	return nil
+}
+
+// PlainHTTP reports whether the server serves plain HTTP (contracts
+// §25.1).
+func (s *Server) PlainHTTP() bool { return s.plain }
+
+// scheme is the URL scheme the server serves: "http" or "https".
+func (s *Server) scheme() string {
+	if s.plain {
+		return "http"
+	}
+	return "https"
+}
+
+// isLoopbackAddr reports whether a host:port names a loopback IP literal
+// (127.0.0.0/8 or ::1). A copy of state.IsLoopbackListen (this package
+// imports no state package).
+func isLoopbackAddr(hostport string) bool {
+	host, _, err := net.SplitHostPort(hostport)
+	if err != nil || host == "" {
+		return false
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.Zone() == "" && ip.Unmap().IsLoopback()
+}
 
 // Run listens (retrying every 30 s while that fails), serves, and renews
 // the certificate daily, until ctx ends. It returns nil when ctx ends.
@@ -279,11 +333,13 @@ func (s *Server) Run(ctx context.Context) error {
 	defer stopJanitor()
 
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		s.renewLoop(ctx)
-	}()
+	if !s.plain {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s.renewLoop(ctx)
+		}()
+	}
 	defer wg.Wait()
 
 	ln := s.cfg.Listener
@@ -308,17 +364,28 @@ func (s *Server) Run(ctx context.Context) error {
 
 	pl := newProtoListener(ln, s)
 	errc := make(chan error, 1)
-	go func() { errc <- srv.ServeTLS(pl, "", "") }()
+	if s.plain {
+		// Plain HTTP/1.1 on loopback (contracts §25.1.1): the connection
+		// limits of the listener stay, nothing is sniffed for TLS.
+		srv.TLSConfig = nil
+		srv.Protocols = new(http.Protocols)
+		srv.Protocols.SetHTTP1(true)
+		go func() { errc <- srv.Serve(pl) }()
+	} else {
+		go func() { errc <- srv.ServeTLS(pl, "", "") }()
+	}
 
 	// The Let's Encrypt obtainer starts once the listener accepts
 	// connections (the TLS-ALPN-01 challenge needs it); it does nothing
-	// while the setting is off.
+	// while the setting is off, and never runs over plain HTTP.
 	acmeCtx, stopACME := context.WithCancel(ctx)
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		s.acme.loop(acmeCtx)
-	}()
+	if !s.plain {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s.acme.loop(acmeCtx)
+		}()
+	}
 	defer stopACME()
 
 	select {
@@ -346,7 +413,11 @@ func (s *Server) logListening(addr net.Addr) {
 	if len(urls) > 0 {
 		first = urls[0]
 	}
-	s.log.Info("web UI listening", "addr", addr.String(), "url", first, "cert_sha256", s.cert.Load().fingerprint)
+	if s.plain {
+		s.log.Info("web UI listening (plain HTTP on this computer only)", "addr", addr.String(), "url", first)
+	} else {
+		s.log.Info("web UI listening", "addr", addr.String(), "url", first, "cert_sha256", s.cert.Load().fingerprint)
+	}
 	s.setupMu.Lock()
 	defer s.setupMu.Unlock()
 	if s.setupToken != "" && !s.tokenShown {
@@ -388,17 +459,17 @@ func (s *Server) Info() Info {
 	addrs := slices.Clone(s.addresses)
 	lerr := s.listenErr
 	s.listenMu.Unlock()
-	c := s.cert.Load()
 	in := Info{
-		Addresses:      nonNilStrings(addrs),
-		URLs:           []string{},
-		Error:          lerr,
-		CertSHA256:     c.fingerprint,
-		CertNotAfter:   c.leaf.NotAfter,
-		CertSelfSigned: c.selfSigned,
-		Sessions:       s.sessions.signedIn(),
-		AllowedHosts:   s.allowList(),
-		ACME:           s.acme.status(),
+		Addresses:    nonNilStrings(addrs),
+		URLs:         []string{},
+		Error:        lerr,
+		Sessions:     s.sessions.signedIn(),
+		AllowedHosts: s.allowList(),
+		ACME:         s.acme.status(),
+		Scheme:       s.scheme(),
+	}
+	if c := s.cert.Load(); c != nil { // none over plain HTTP
+		in.CertSHA256, in.CertNotAfter, in.CertSelfSigned = c.fingerprint, c.leaf.NotAfter, c.selfSigned
 	}
 	if len(addrs) > 0 {
 		in.URLs = s.urls(addrs[0])
@@ -408,13 +479,17 @@ func (s *Server) Info() Info {
 
 // urls suggests where to open the UI: https://<address>:<port>/ for every
 // non-loopback unicast interface address (when listening on every address,
-// else the bound one), then https://<host name>:<port>/.
+// else the bound one), then https://<host name>:<port>/. Over plain HTTP
+// it is http://<the loopback address>:<port>/.
 func (s *Server) urls(listenAddr string) []string {
 	host, port, err := net.SplitHostPort(listenAddr)
 	if err != nil {
 		return []string{}
 	}
 	out := []string{}
+	if s.plain {
+		return []string{"http://" + net.JoinHostPort(host, port) + "/"}
+	}
 	ip := net.ParseIP(host)
 	if ip == nil || ip.IsUnspecified() {
 		for _, a := range interfaceAddrs() {

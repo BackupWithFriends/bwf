@@ -34,7 +34,9 @@ func TestDeviceBackupMirrorRestore(t *testing.T) {
 	b := w.startHome("box-b", 3, nil)
 	w.pair(a, b, 500_000_000, 500_000_000)
 	d := w.startDevice("device-1", false, nil)
-	dev := enrolDevice(t, a, d, "Laptop A", nil) // all_friends is the default (§24.3.5 step 4)
+	// Every friend, asked for: a new device's set is home only by default
+	// (contracts §25.3).
+	dev := enrolDevice(t, a, d, "Laptop A", map[string]any{"all_friends": true})
 	setID := deviceSetID(t, dev)
 
 	// No folders yet: the status says so, and no run starts.

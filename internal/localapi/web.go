@@ -21,12 +21,20 @@ type WebStatus struct {
 	// null, empty while not listening.
 	Addresses []string `json:"addresses"`
 	// URLs are suggestions: https://<address>:<port>/ per non-loopback
-	// unicast interface address, then https://<host name>:<port>/; never
-	// null.
+	// unicast interface address, then https://<host name>:<port>/ (in
+	// plain HTTP, http://<loopback address>:<port>/); never null.
 	URLs []string `json:"urls"`
 	// Error says why the UI is not listening or not running.
 	Error string `json:"error,omitempty"`
-	// CertSHA256 is the certificate's fingerprint, "3A:7F:...".
+	// Scheme is "http" when the UI serves plain HTTP (a device on
+	// loopback, contracts §25.1), else "https". Absent from an older
+	// daemon, which always serves HTTPS.
+	Scheme string `json:"scheme,omitempty"`
+	// AllowRemote: a device's UI listens beyond loopback because bwfd was
+	// started with --web-allow-remote (§25.1.1).
+	AllowRemote bool `json:"allow_remote,omitempty"`
+	// CertSHA256 is the certificate's fingerprint, "3A:7F:..." ("" in
+	// plain HTTP).
 	CertSHA256   string    `json:"cert_sha256,omitempty"`
 	CertNotAfter time.Time `json:"cert_not_after,omitzero"`
 	// CertSelfSigned: the certificate was made by bwf (renewed

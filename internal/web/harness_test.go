@@ -675,7 +675,7 @@ func newEnv(t *testing.T, o envOpts) *env {
 		<-done
 	}
 	t.Cleanup(e.stop)
-	e.base = "https://" + wl.Addr().String()
+	e.base = e.srv.scheme() + "://" + wl.Addr().String()
 	return e
 }
 
@@ -693,6 +693,9 @@ func (e *env) setHosts(h ...string) {
 
 // browser returns a new browser (no cookies) for the server.
 func (e *env) browser() *webtest.Browser {
+	if e.srv.PlainHTTP() {
+		return webtest.NewBrowser(e.t, e.base, "")
+	}
 	return webtest.NewBrowser(e.t, e.base, Fingerprint(e.srv.Certificate().Raw))
 }
 

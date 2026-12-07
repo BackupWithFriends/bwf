@@ -45,6 +45,12 @@ const (
 	deviceProbeMin     = 10 * time.Second
 )
 
+// deviceFullPoll is how often a running backup asks the box whether it
+// refused an upload for lack of space (contracts §25.2). restic retries
+// a 507 with back-off for many minutes; the device stops it instead and
+// says why. A variable for tests.
+var deviceFullPoll = 10 * time.Second
+
 // deviceSide is the device's in-memory state.
 type deviceSide struct {
 	mu       sync.Mutex
@@ -806,7 +812,8 @@ func (d *Daemon) fetchBoxView(ctx context.Context) {
 		return
 	}
 	v := &localapi.DeviceBoxView{FetchedAt: d.now().UTC(), SetID: st.SetID, Snapshots: st.Snapshots, SizeBytes: st.SizeBytes,
-		LastSnapshotArrivedAt: st.LastSnapshotArrivedAt, LastPruneAt: st.LastPruneAt, Copies: []localapi.DeviceCopy{}, Warnings: st.Warnings}
+		LastSnapshotArrivedAt: st.LastSnapshotArrivedAt, LastPruneAt: st.LastPruneAt, Copies: []localapi.DeviceCopy{}, Warnings: st.Warnings,
+		QuotaBytes: st.QuotaBytes, UsedBytes: st.UsedBytes, StoreFull: st.StoreFull}
 	for _, c := range st.Copies {
 		v.Copies = append(v.Copies, localapi.DeviceCopy{Friend: c.Friend, State: c.State,
 			NewestSnapshotMirroredAt: c.NewestSnapshotMirroredAt, LastCompleteAt: c.LastCompleteAt})
@@ -1005,6 +1012,10 @@ func (d *Daemon) deviceSelf() localapi.DeviceSelf {
 	if paused {
 		warn("box_paused", l.BoxName+"'s owner paused this device's backups.")
 	}
+	if view != nil && view.StoreFull != "" {
+		// The box refused an upload for lack of space (contracts §25.2).
+		warn("box_full", boxFullText(l.BoxName, view.StoreFull, view.QuotaBytes, view.UsedBytes))
+	}
 	if view != nil && slices.Contains(view.Warnings, "device_snapshot_time") {
 		warn("time_mismatch", "This laptop's clock seems wrong; check its date and time.")
 	}
@@ -1054,10 +1065,14 @@ func (d *Daemon) handleDeviceSettings(_ http.ResponseWriter, r *http.Request) (a
 		}
 		c := s.Device
 		tmp := state.BackupSet{Excludes: c.Excludes, Schedule: c.Schedule}
-		if err := applySetRequest(s, &tmp, localapi.SetRequest{Excludes: req.Excludes, Schedule: req.Schedule}, d.now()); err != nil {
+		if err := applySetRequest(s, &tmp, localapi.SetRequest{Excludes: req.Excludes}, d.now()); err != nil {
 			return err
 		}
-		c.Excludes, c.Schedule = tmp.Excludes, tmp.Schedule
+		sched, err := applyDeviceSchedule(c.Schedule, req.Schedule)
+		if err != nil {
+			return err
+		}
+		c.Excludes, c.Schedule = tmp.Excludes, sched
 		if req.Sources != nil {
 			c.Sources = sources
 		}
@@ -1419,22 +1434,37 @@ func (d *Daemon) deviceBackupOnce(ctx context.Context, kind string) (deviceRunRe
 	}
 	started := d.now().UTC()
 	_ = r.Unlock(ctx, se.repo)
-	res, berr := r.Backup(ctx, se.repo, restic.BackupOptions{
+	// The box clears its "full" mark when a backup session opens, so a
+	// mark seen while this backup runs is about this backup's uploads.
+	bctx, bcancel := context.WithCancel(ctx)
+	full := d.watchBoxFull(bctx, bcancel)
+	res, berr := r.Backup(bctx, se.repo, restic.BackupOptions{
 		Host:             "bwf-device", // fixed: the laptop's host name never enters the repository
 		Tags:             []string{"bwf-set", deviceTag, labelTag(se.s.Label)},
 		ExcludeIfPresent: []string{dataMarkerName + ":bwf data directory: never backed up"},
 		Excludes:         append(d.dataExcludes(), cfg.Excludes...),
 		Sources:          cfg.Sources,
 	})
+	bcancel()
+	fullStatus := <-full
 	out := deviceRunResult{snapshot: res.SnapshotID, filesNew: res.FilesNew, filesChanged: res.FilesChanged,
 		bytesAdded: res.DataAdded, missing: res.Missing}
 	switch {
 	case ctx.Err() != nil:
 		out.result, out.err = state.RunResultCancelled, "the backup was stopped"
+	case fullStatus != nil && berr != nil:
+		l := d.store.Get().DeviceLink
+		name := ""
+		if l != nil {
+			name = l.BoxName
+		}
+		out.result = state.RunResultFailed
+		out.err = boxFullText(name, fullStatus.StoreFull, fullStatus.QuotaBytes, fullStatus.UsedBytes) +
+			" (the backup was stopped when the box refused an upload: 507 Insufficient Storage)"
 	case berr != nil:
 		out.result, out.err = state.RunResultFailed, se.redact(berr.Error())
 		if strings.Contains(out.err, "507") {
-			out.err = "the box has no more space for this device: " + out.err
+			out.err = d.boxFullMessage(ctx, out.err)
 		}
 	default:
 		out.result = state.RunResultOK
@@ -1448,6 +1478,70 @@ func (d *Daemon) deviceBackupOnce(ctx context.Context, kind string) (deviceRunRe
 		return out, errors.New(out.err)
 	}
 	return out, nil
+}
+
+// watchBoxFull asks the box every deviceFullPoll, while ctx lives,
+// whether it refused an upload of this device for lack of space. When it
+// did, it calls stop (which ends restic) and sends the box's answer on
+// the channel; otherwise it sends nil when ctx ends. The channel always
+// receives exactly one value.
+func (d *Daemon) watchBoxFull(ctx context.Context, stop context.CancelFunc) <-chan *control.DeviceStatus {
+	out := make(chan *control.DeviceStatus, 1)
+	l := d.store.Get().DeviceLink
+	if l == nil {
+		out <- nil
+		return out
+	}
+	box := tunnel.DeriveAddress(l.BoxPublicKey)
+	go func() {
+		for sleep(ctx, deviceFullPoll) {
+			cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			st, err := d.control.DeviceStatus(cctx, box)
+			cancel()
+			if err == nil && st.StoreFull != "" {
+				stop()
+				out <- &st
+				return
+			}
+		}
+		out <- nil
+	}()
+	return out
+}
+
+// boxFullMessage words a backup the box refused for lack of space
+// (contracts §25.2): it asks the box why (the device's storage limit or
+// the box's space for laptops) while the session is still open; restic's
+// own text follows after "restic:".
+func (d *Daemon) boxFullMessage(ctx context.Context, resticErr string) string {
+	l := d.store.Get().DeviceLink
+	if l == nil {
+		return "the box has no more space for this laptop. restic: " + resticErr
+	}
+	var st control.DeviceStatus
+	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	if s, err := d.control.DeviceStatus(cctx, tunnel.DeriveAddress(l.BoxPublicKey)); err == nil {
+		st = s
+	}
+	return boxFullText(l.BoxName, st.StoreFull, st.QuotaBytes, st.UsedBytes) + " restic: " + resticErr
+}
+
+// boxFullText is the sentence for a box that refused this laptop's
+// uploads (contracts §25.2): for its storage limit, for the box's space
+// for laptops ("cap"), or, when the box did not say, plainly.
+func boxFullText(box, why string, quota, used uint64) string {
+	if box == "" {
+		box = "the box"
+	}
+	switch {
+	case why == control.StoreFullQuota && quota > 0:
+		return fmt.Sprintf("%s has no more space for this laptop: its storage limit there is %s and %s is used. Ask %s's owner to raise it.",
+			box, localapi.FormatQuota(quota), localapi.FormatQuota(used), box)
+	case why == control.StoreFullCap:
+		return fmt.Sprintf("%s's space for laptops is full. Ask %s's owner to make room or raise the limit.", box, box)
+	}
+	return fmt.Sprintf("%s has no more space for this laptop. Ask %s's owner to make room.", box, box)
 }
 
 // ---- Snapshots, browsing, restore (§24.9.6)
@@ -1730,6 +1824,36 @@ func (d *Daemon) linkSweepLoop(ctx context.Context) {
 			d.event(evDevice, "", "", "%s", msg)
 		}
 	}
+}
+
+// applyDeviceSchedule applies a schedule request to a device's schedule
+// (contracts §25.5): as a set's, except that the jitter, the device's
+// backup window, may be up to 12 hours (state.MaxDeviceWindow) and must
+// be less than the interval.
+func applyDeviceSchedule(cur state.Schedule, sc *localapi.SetScheduleRequest) (state.Schedule, error) {
+	if sc == nil {
+		return cur, nil
+	}
+	out := cur
+	if sc.IntervalS != nil {
+		if *sc.IntervalS <= 0 || *sc.IntervalS > int64(8*24*time.Hour/time.Second) {
+			return cur, badRequest("schedule: interval must be 1, 2, 3, 4, 6, 8, 12 or 24 hours, or 2 to 7 whole days")
+		}
+		out.Interval = time.Duration(*sc.IntervalS) * time.Second
+	}
+	if sc.At != nil {
+		out.At = strings.TrimSpace(*sc.At)
+	}
+	if sc.JitterS != nil {
+		if *sc.JitterS < 0 || *sc.JitterS > int64(state.MaxDeviceWindow/time.Second) {
+			return cur, badRequest("schedule: the backup window must be from 0 to 12 hours")
+		}
+		out.Jitter = time.Duration(*sc.JitterS) * time.Second
+	}
+	if err := out.ValidateDevice(); err != nil {
+		return cur, badRequest("schedule: " + err.Error())
+	}
+	return out, nil
 }
 
 // deviceSchedule is the device's schedule as a set's, for the box's

@@ -104,7 +104,21 @@ type DeviceStatus struct {
 	LastPruneAt           time.Time    `json:"last_prune_at,omitzero"`
 	Copies                []DeviceCopy `json:"copies"`   // one per destination; never null
 	Warnings              []string     `json:"warnings"` // codes of §24.15 the box shows for this set; never null
+	// QuotaBytes is the device's storage limit on the box (0 = none),
+	// UsedBytes what its repository takes there (what the limit counts),
+	// and StoreFull why the box refused one of its uploads within 24
+	// hours: "quota" (its own limit), "cap" (the box's space for devices)
+	// or "" (contracts §25.2). All absent from an older box.
+	QuotaBytes uint64 `json:"quota_bytes,omitempty"`
+	UsedBytes  uint64 `json:"used_bytes,omitempty"`
+	StoreFull  string `json:"store_full,omitempty"`
 }
+
+// StoreFull values (DeviceStatus.StoreFull).
+const (
+	StoreFullQuota = "quota"
+	StoreFullCap   = "cap"
+)
 
 // DeviceCopy is one destination of the device set.
 type DeviceCopy struct {

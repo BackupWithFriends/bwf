@@ -385,8 +385,17 @@ func (p *protoListener) leave(src string) {
 	}
 }
 
-// classify peeks at the first byte of c.
+// classify peeks at the first byte of c. Over plain HTTP (contracts
+// §25.1.1) every connection goes to the HTTP server unsniffed.
 func (p *protoListener) classify(c *countedConn) {
+	if p.s.plain {
+		select {
+		case p.conns <- c:
+		case <-p.done:
+			c.Close()
+		}
+		return
+	}
 	_ = c.SetReadDeadline(time.Now().Add(peekTimeout))
 	br := bufio.NewReader(c)
 	first, err := br.Peek(1)

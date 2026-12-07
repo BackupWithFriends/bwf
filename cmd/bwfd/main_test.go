@@ -235,3 +235,27 @@ func TestParseMode(t *testing.T) {
 		t.Fatal("--mode laptop accepted")
 	}
 }
+
+// TestParseWebAllowRemote: --web-allow-remote and BWF_WEB_ALLOW_REMOTE=1
+// (contracts §25.1.1); the daemon checks them against the role.
+func TestParseWebAllowRemote(t *testing.T) {
+	cfg, _, err := parseConfig(nil, env(nil), io.Discard)
+	if err != nil || cfg.WebAllowRemote {
+		t.Fatalf("default: %v %v", cfg.WebAllowRemote, err)
+	}
+	cfg, _, err = parseConfig(nil, env(map[string]string{"BWF_WEB_ALLOW_REMOTE": "1"}), io.Discard)
+	if err != nil || !cfg.WebAllowRemote {
+		t.Fatalf("env: %v %v", cfg.WebAllowRemote, err)
+	}
+	cfg, _, err = parseConfig([]string{"--web-allow-remote=false"}, env(map[string]string{"BWF_WEB_ALLOW_REMOTE": "1"}), io.Discard)
+	if err != nil || cfg.WebAllowRemote {
+		t.Fatalf("the flag wins: %v %v", cfg.WebAllowRemote, err)
+	}
+	cfg, _, err = parseConfig([]string{"--web-allow-remote"}, env(nil), io.Discard)
+	if err != nil || !cfg.WebAllowRemote {
+		t.Fatalf("flag: %v %v", cfg.WebAllowRemote, err)
+	}
+	if _, _, err := parseConfig(nil, env(map[string]string{"BWF_WEB_ALLOW_REMOTE": "yes"}), io.Discard); err == nil {
+		t.Fatal("BWF_WEB_ALLOW_REMOTE=yes accepted")
+	}
+}

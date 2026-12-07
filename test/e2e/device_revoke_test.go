@@ -29,7 +29,8 @@ func TestDeviceRevoke(t *testing.T) {
 	b := w.startHome("box-b", 3, nil)
 	w.pair(a, b, 500_000_000, 500_000_000)
 	d := w.startDevice("device-1", false, nil)
-	dev := enrolDevice(t, a, d, "Laptop A", nil)
+	// Copied to Box B, asked for (home only is the default, §25.3).
+	dev := enrolDevice(t, a, d, "Laptop A", map[string]any{"all_friends": true})
 	setID, devID := deviceSetID(t, dev), jstr(dev, "id")
 	src := srcDir(t, 61)
 	d.setDeviceSources(src)

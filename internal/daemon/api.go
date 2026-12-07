@@ -322,8 +322,10 @@ func settingsOf(st *state.State) localapi.Settings {
 		ForwarderBind:       &s.ForwarderBind,
 		LocalEndpoint:       &s.LocalEndpoint,
 		DeviceStoreCapBytes: &s.DeviceStoreCapBytes,
-		Alerts:              alertSettingsOf(s.Alerts),
-		Web:                 &localapi.WebSettings{Listen: &s.Web.Listen, AllowedHosts: &hosts},
+		// Box role (contracts §25.2).
+		DeviceDefaultQuotaBytes: &s.DeviceDefaultQuotaBytes,
+		Alerts:                  alertSettingsOf(s.Alerts),
+		Web:                     &localapi.WebSettings{Listen: &s.Web.Listen, AllowedHosts: &hosts},
 	}
 }
 
@@ -396,9 +398,19 @@ func (d *Daemon) handlePutSettings(_ http.ResponseWriter, r *http.Request) (any,
 		if webListen, webHosts, err = checkWebSettings(req.Web); err != nil {
 			return nil, err
 		}
+		// A device's pages listen on this computer only (contracts
+		// §25.1.1); --web-allow-remote is a start flag, never stored.
+		if webListen != nil && d.isDevice() {
+			if err := state.CheckDeviceWebListen(*webListen); err != nil {
+				return nil, badRequest("A device's web UI listens on this computer only: give 127.0.0.1:PORT or [::1]:PORT (or off).")
+			}
+		}
 		if acme, err = checkACMESettings(req.Web.ACME, d.store.Get().Settings.Web.ACME); err != nil {
 			return nil, err
 		}
+	}
+	if q := req.DeviceDefaultQuotaBytes; q != nil && *q > localapi.MaxQuota {
+		return nil, badRequest(fmt.Sprintf("device_default_quota_bytes: at most %d bytes", uint64(localapi.MaxQuota)))
 	}
 	if g := req.UnpairGraceDays; g != nil && (*g < state.MinGraceDays || *g > state.MaxGraceDays) {
 		return nil, badRequest(fmt.Sprintf("unpair_grace_days: give %d to %d days", state.MinGraceDays, state.MaxGraceDays))
@@ -418,7 +430,7 @@ func (d *Daemon) handlePutSettings(_ http.ResponseWriter, r *http.Request) (any,
 	}
 
 	var manualChanged, rvChanged, bindChanged, alertsChanged, listenChanged, acmeChanged, setsChanged bool
-	var localChanged, capChanged bool
+	var localChanged, capChanged, defQuotaChanged bool
 	now := d.now()
 	err := d.store.Update(func(s *state.State) error {
 		if req.LocalEndpoint != nil && s.Settings.LocalEndpoint != local {
@@ -426,6 +438,10 @@ func (d *Daemon) handlePutSettings(_ http.ResponseWriter, r *http.Request) (any,
 		}
 		if c := req.DeviceStoreCapBytes; c != nil && s.Settings.DeviceStoreCapBytes != *c {
 			s.Settings.DeviceStoreCapBytes, capChanged = *c, true
+		}
+		if q := req.DeviceDefaultQuotaBytes; q != nil && s.Settings.DeviceDefaultQuotaBytes != *q {
+			// New devices only (contracts §25.2).
+			s.Settings.DeviceDefaultQuotaBytes, defQuotaChanged = *q, true
 		}
 		if g := req.UnpairGraceDays; g != nil {
 			// Applies to pairings ended from now on (an ended pairing
@@ -495,6 +511,10 @@ func (d *Daemon) handlePutSettings(_ http.ResponseWriter, r *http.Request) (any,
 	}
 	if capChanged {
 		d.log.Info("device store cap changed", "device_store_cap_bytes", *req.DeviceStoreCapBytes)
+		d.clearStoreFull("") // contracts §25.2
+	}
+	if defQuotaChanged {
+		d.log.Info("default storage limit for new devices changed", "device_default_quota_bytes", *req.DeviceDefaultQuotaBytes)
 	}
 	if bindChanged {
 		// The forwarders listen on the new address at once (contracts
@@ -810,6 +830,8 @@ func boxOnlySettings(req localapi.Settings) string {
 		return "alerts"
 	case req.DeviceStoreCapBytes != nil:
 		return "device_store_cap_bytes"
+	case req.DeviceDefaultQuotaBytes != nil:
+		return "device_default_quota_bytes"
 	}
 	return ""
 }

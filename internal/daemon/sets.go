@@ -242,7 +242,7 @@ func (d *Daemon) handleCreateSet(_ http.ResponseWriter, r *http.Request) (any, e
 	keyMade := false
 	err = d.store.Update(func(s *state.State) error {
 		keyMade = false
-		if len(s.Sets) >= state.MaxSets {
+		if boxSets, _ := s.CountSets(); boxSets >= state.MaxSets {
 			return conflict(fmt.Sprintf("this box already has %d backup sets, the most it allows", state.MaxSets))
 		}
 		nb := b

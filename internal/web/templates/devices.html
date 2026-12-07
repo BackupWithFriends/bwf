@@ -1,10 +1,10 @@
 {{define "content"}}{{with .Data}}
-<p>Laptops and other computers that back up to this box from home or away. Each has its own backup set here, which this box copies to your friends. A device reaches only its own set and cannot delete anything in it.</p>
+<p>Laptops and other computers that back up to this box from home or away. Each has its own backup set here, which this box copies to the friends you choose for it. A device reaches only its own set and cannot delete anything in it.</p>
 <p><a class="button" href="/devices/new">Add a device</a></p>
 {{with .List.PendingEnrolments}}
 <section aria-labelledby="h-pending">
 <h2 id="h-pending">Being added</h2>
-<ul>{{range .}}<li data-enrolment="{{.ID}}"><a href="/devices/enrolments/{{.ID}}">{{.Name}}</a>: {{enrolWord .State}}{{if eq .State "waiting"}} (the code is valid until {{template "time" .ExpiresAt}}){{end}}</li>{{end}}</ul>
+<ul>{{range .}}<li data-enrolment="{{.ID}}"><a href="/devices/enrolments/{{.ID}}">{{.Name}}</a>: {{enrolWord .State}}{{if eq .State "waiting"}} (the code is valid until {{template "time" .ExpiresAt}}){{end}}{{if not .SetID}} · copies: {{copies .AllFriends .HomeOnly .Destinations}}{{end}}</li>{{end}}</ul>
 </section>
 {{end}}
 <section aria-labelledby="h-devices">
@@ -13,7 +13,8 @@
 <article class="card" data-device="{{.ID}}" data-connection="{{.Connection}}">
 <h3><a href="/devices/{{.ID}}">{{.Name}}</a></h3>
 <p>{{devConnWord .Connection}} · last seen {{template "time" .LastSeenAt}}</p>
-<p>Last backup: {{template "time" .LastSnapshotArrivedAt}} · {{bytes .SizeBytes}} on this box{{if .Running}} · ◐ backing up now{{end}}</p>
+<p>Last backup: {{template "time" .LastSnapshotArrivedAt}} · {{bytes .SizeBytes}} on this box{{if .QuotaBytes}} (limit {{bytes .QuotaBytes}}){{end}}{{if .Running}} · ◐ backing up now{{end}}</p>
+<p data-copies="{{if .HomeOnly}}home{{else if .AllFriends}}all{{else}}chosen{{end}}">Copies: {{if .HomeOnly}}Home only{{else}}{{copies .AllFriends .HomeOnly .Destinations}}{{end}}</p>
 {{- template "warnings" .Warnings}}
 </article>
 {{else}}

@@ -1,0 +1,122 @@
+{
+  "schema_version": 8,
+  "private_key": "KHusz2pHSH08+QT2PNB/Oq2TKzg2SnKB0A0XqWru0HQ=",
+  "display_name": "Box B",
+  "settings": {
+    "rendezvous": "rv.backupwithfriends.com",
+    "udp_port": 41820,
+    "manual_endpoint": "",
+    "forwarder_bind": "127.0.0.1",
+    "alerts": {
+      "webhook_url": "",
+      "smtp": {
+        "host": "",
+        "port": 587,
+        "username": "",
+        "password": "",
+        "from": "",
+        "to": "",
+        "insecure": false
+      },
+      "unreachable_after_s": 259200,
+      "snapshot_max_age_s": 604800,
+      "quota_percent": 90,
+      "hold_burst_percent": 20,
+      "hold_burst_bytes": 10737418240,
+      "hold_burst_snapshots": 100,
+      "hold_burst_week_percent": 20,
+      "grace_ending_lead_days": 7,
+      "device_backup_old_days": 7
+    },
+    "web": {
+      "listen": "",
+      "allowed_hosts": [],
+      "acme": {
+        "domain": "",
+        "email": "",
+        "challenge": "",
+        "directory_url": ""
+      }
+    },
+    "unpair_grace_days": 30,
+    "max_sets_per_friend": 64,
+    "forwarder_first_port": 8431,
+    "local_endpoint": "",
+    "device_store_cap_bytes": 0
+  },
+  "pairings": [
+    {
+      "id": "4d9917c755894c47d01ff922b9b6eb1e",
+      "kind": "pair",
+      "slot": "b",
+      "rendezvous": "http://127.0.0.1:47080",
+      "partner_public_key": "Y0VQ9Nwa4UZDZE2cc3ZGW9AjLneRyI9/IKBVp4ZEtAw=",
+      "partner_display_name": "Box A",
+      "partner_software": "bwf/0.0.0-dev",
+      "alias": "",
+      "pair_secret": "RnBD8C3QNbvClMl28wO3Nj+6Z4HBrj4ayh0AZNvNKSU=",
+      "proto_version": 1,
+      "quota_offered_bytes": 2000000000,
+      "quota_received_bytes": 2000000000,
+      "forwarder_port": 8431,
+      "status": "active",
+      "created_at": "2026-12-07T11:55:03.364190466Z",
+      "first_connected_at": "2026-12-07T11:55:05.37035443Z",
+      "partner_blob_counter": 1796644503365,
+      "our_blob_counter": 1796644520247,
+      "setup": null,
+      "health": {
+        "last_seen_at": "2026-12-07T11:55:05.370577584Z",
+        "initialized_seen": [
+          "their_data/91c55580e289970174f737339091b7bd",
+          "their_data/776776077900d89a8fcfe545e2d83350"
+        ],
+        "active_alerts": []
+      },
+      "hold": {
+        "mine": {
+          "value": {
+            "days": 30
+          },
+          "since": "2026-12-07T11:55:03.364190516Z",
+          "pending": null
+        },
+        "theirs": {
+          "known": true,
+          "value": {
+            "days": 30
+          },
+          "since": "2026-12-07T11:55:06.369556704Z",
+          "pending": null
+        }
+      },
+      "unpair": null,
+      "partner_identity": {
+        "public_key": "qqw+smV/DFCJD7Eok1qraQV+mguYD2YJBOe819LvDhs=",
+        "registered_at": "2026-12-07T11:55:07.387728539Z"
+      },
+      "identity_push": "",
+      "replace_candidate": null,
+      "partner_max_sets": 64,
+      "removal_seq": 0,
+      "removals": [],
+      "partner_removal": null
+    }
+  ],
+  "pending_invites": [],
+  "alert_outbox": [],
+  "recovery": {
+    "household_key": ""
+  },
+  "sets": [],
+  "web_admin": {
+    "password_hash": ""
+  },
+  "set_purges": [],
+  "retired_blobs": [],
+  "role": "box",
+  "devices": [],
+  "pending_enrolments": [],
+  "device_link": null,
+  "device": null
+}

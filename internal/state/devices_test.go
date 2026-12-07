@@ -95,7 +95,7 @@ func TestV7StateFileMigrates(t *testing.T) {
 	if err := json.Unmarshal(after, &got); err != nil {
 		t.Fatal(err)
 	}
-	if got["schema_version"].(float64) != 8 || got["role"] != "box" {
+	if got["schema_version"].(float64) != SchemaVersion || got["role"] != "box" {
 		t.Fatalf("schema %v role %v", got["schema_version"], got["role"])
 	}
 	for _, set := range got["sets"].([]any) {

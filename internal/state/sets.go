@@ -23,8 +23,13 @@ import (
 
 // Limits of backup sets (contracts §19.3.2).
 const (
-	// MaxSets is the most backup sets one box defines.
+	// MaxSets is the most box sets (source "box") one box defines. Device
+	// sets are bounded by MaxDeviceSets instead (contracts §25.4).
 	MaxSets = 64
+	// MaxQuotaBytes is the largest storage limit, 2^53-1 bytes (the
+	// largest integer a JSON number carries exactly; localapi.MaxQuota is
+	// the same). Validate bounds the v9 quotas with it (contracts §25.8).
+	MaxQuotaBytes = 1<<53 - 1
 	// How many sets one friend accepts is the friend's setting, learned
 	// from its report (contracts §23.5.4): the daemon checks it, not
 	// Validate. See MaxSetsPerFriendCeiling and LegacySetsPerFriend.
@@ -38,13 +43,15 @@ const (
 	// MaxScheduleJitter bounds a schedule's random delay.
 	MaxScheduleJitter = time.Hour
 	// MaxInitializedSeen and MaxActiveAlerts bound a pairing's health
-	// record (contracts §23.5.5): a pairing has up to 1 +
-	// MaxSetsPerFriendCeiling repositories here and 1 + MaxSets there. The
-	// daemon keys health only by repositories it knows, so they are never
-	// reached in normal operation.
-	MaxInitializedSeen = (1 + MaxSetsPerFriendCeiling) + (1 + MaxSets)
+	// record (contracts §23.5.5, §25.4): a pairing has up to 1 +
+	// MaxSetsPerFriendCeiling repositories here and 1 + MaxSets +
+	// MaxDeviceSets there (every set of this box, box and device sets,
+	// can go to every friend; all_friends sets are not capped on the
+	// owner's side). The daemon keys health only by repositories it
+	// knows, so they are never reached in normal operation.
+	MaxInitializedSeen = (1 + MaxSetsPerFriendCeiling) + (1 + MaxSets + MaxDeviceSets)
 	MaxActiveAlerts    = TheirDataRepoConditions*(1+MaxSetsPerFriendCeiling) +
-		MyDataRepoConditions*(1+MaxSets) + PairingWideAlerts
+		MyDataRepoConditions*(1+MaxSets+MaxDeviceSets) + PairingWideAlerts
 	// TheirDataRepoConditions and MyDataRepoConditions count the alert
 	// conditions kept per repository (internal/alert; a test recounts
 	// them): quota, not_initialized, scrub_corrupt and hold_burst for the
@@ -176,8 +183,8 @@ func (s *State) GoesTo(b *BackupSet, pairingID string) bool {
 // SetsFor returns the ids of the sets that go to the pairing with the
 // given id (AllFriends, or listed), sorted; none for an unpaired pairing
 // (contracts §22.10.2). An id that names no pairing gets the sets that
-// would go to a new one (the all_friends sets). It is at most MaxSets
-// long; the friend's own limit is the daemon's check (contracts §23.5.4).
+// would go to a new one (the all_friends sets). It is at most MaxSets +
+// MaxDeviceSets long; the friend's own limit is the daemon's check (contracts §23.5.4).
 func (s *State) SetsFor(pairingID string) []string {
 	if p, ok := s.Pairing(pairingID); ok && !p.Active() {
 		return nil
@@ -303,6 +310,26 @@ func (sc Schedule) Validate() error {
 	return nil
 }
 
+// ValidateDevice checks a device's schedule (contracts §25.5): as
+// Validate, except that the jitter, which is the device's backup window
+// (each run starts at a time within [slot, slot+jitter)), may be up to
+// MaxDeviceWindow instead of MaxScheduleJitter. It is still whole seconds
+// and less than the interval.
+func (sc Schedule) ValidateDevice() error {
+	if sc.Jitter < 0 || sc.Jitter > MaxDeviceWindow || sc.Jitter%time.Second != 0 {
+		return errors.New("the backup window must be whole seconds from 0 to 12 hours")
+	}
+	rest := sc
+	rest.Jitter = 0
+	if err := rest.Validate(); err != nil {
+		return err
+	}
+	if sc.Jitter >= sc.Interval {
+		return errors.New("the backup window must be shorter than the interval")
+	}
+	return nil
+}
+
 // Validate checks a retention policy's ranges.
 func (r Retention) Validate() error {
 	for _, n := range []int{r.KeepDaily, r.KeepWeekly, r.KeepMonthly, r.KeepYearly} {
@@ -372,8 +399,10 @@ func (s *State) validateSets(pairingIDs map[string]bool) error {
 	if len(s.Sets) > 0 && s.Recovery.HouseholdKey.IsZero() {
 		return errors.New("state: backup sets exist but there is no household key")
 	}
-	if len(s.Sets) > MaxSets {
-		return fmt.Errorf("state: %d backup sets, at most %d", len(s.Sets), MaxSets)
+	if boxSets, deviceSets := s.CountSets(); boxSets > MaxSets {
+		return fmt.Errorf("state: %d backup sets, at most %d", boxSets, MaxSets)
+	} else if deviceSets > MaxDeviceSets {
+		return fmt.Errorf("state: %d device sets, at most %d", deviceSets, MaxDeviceSets)
 	}
 	ids := map[string]bool{}
 	var labels []string
@@ -459,8 +488,22 @@ func (s *State) validateSets(pairingIDs map[string]bool) error {
 	}
 	// No per-friend cap here (contracts §23.5.4): it depends on the
 	// friend's report, which Validate cannot see; the daemon checks it on
-	// set create, edit and adopt. All sets together are bounded by MaxSets.
+	// set create, edit and adopt. Box sets are bounded by MaxSets, device
+	// sets by MaxDeviceSets (contracts §25.4).
 	return nil
+}
+
+// CountSets returns how many box sets and how many device sets s defines
+// (contracts §25.4: MaxSets bounds the first, MaxDeviceSets the second).
+func (s *State) CountSets() (boxSets, deviceSets int) {
+	for i := range s.Sets {
+		if s.Sets[i].IsDeviceSet() {
+			deviceSets++
+		} else {
+			boxSets++
+		}
+	}
+	return boxSets, deviceSets
 }
 
 // cloneSets deep-copies sets and their slices.

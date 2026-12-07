@@ -751,8 +751,12 @@ func (d *Daemon) handleAdopt(_ http.ResponseWriter, r *http.Request) (any, error
 		if _, ok := s.BackupSet(req.SetID); ok {
 			return conflict("this box already has a backup set with that id")
 		}
-		if len(s.Sets) >= state.MaxSets {
+		// Box sets and device sets have their own bounds (contracts
+		// §25.4); device is decided above from the friend's listing.
+		if boxSets, deviceSets := s.CountSets(); !device && boxSets >= state.MaxSets {
 			return conflict(fmt.Sprintf("this box already has %d backup sets, the most it allows", state.MaxSets))
+		} else if device && deviceSets >= state.MaxDeviceSets {
+			return conflict(deviceCeilingMessage)
 		}
 		lbl := label
 		for n := 2; slices.ContainsFunc(s.Sets, func(o state.BackupSet) bool { return strings.EqualFold(o.Label, lbl) }); n++ {

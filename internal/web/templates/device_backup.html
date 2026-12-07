@@ -9,10 +9,11 @@
 <legend>Schedule</legend>
 <p><label for="every">Back up every</label><br>
 <select id="every" name="every">{{$e := .Every}}{{range .Choices}}<option value="{{.}}"{{if eq . $e}} selected{{end}}>{{.}}</option>{{end}}</select></p>
-<p><label for="at">Starting at (HH:MM, this computer's time)</label><br>
-<input id="at" name="at" type="text" inputmode="numeric" pattern="[0-2][0-9]:[0-5][0-9]" value="{{.At}}"></p>
-<p><label for="jitter_min">Random delay, in minutes (0 to 60)</label><br>
-<input id="jitter_min" name="jitter_min" type="number" min="0" max="60" value="{{.JitterMin}}"></p>
+<p id="window-help">Start between <label for="at">from (HH:MM)</label>
+<input id="at" name="at" type="text" inputmode="numeric" pattern="[0-2][0-9]:[0-5][0-9]" size="5" required value="{{.At}}" aria-describedby="window-help">
+and <label for="until">until (HH:MM)</label>
+<input id="until" name="until" type="text" inputmode="numeric" pattern="[0-2][0-9]:[0-5][0-9]" size="5" required value="{{.Until}}" aria-describedby="window-help">
+(this computer's time; at most 12 hours, and it may run past midnight). Each backup starts at a time in this window; a laptop that was off catches up when it is back.</p>
 <p><input id="paused" name="paused" type="checkbox" value="1"{{if .Paused}} checked{{end}}>
 <label for="paused">Paused (no scheduled backups; "Back up now" still works)</label></p>
 </fieldset>

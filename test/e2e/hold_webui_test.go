@@ -100,7 +100,15 @@ func TestHoldWebUI(t *testing.T) {
 	if e := holdValue(b.holdArea(a.name, "here")["effective"]); e != "until_approved" {
 		t.Errorf("effective on B = %s", e)
 	}
-	// Back to days is a shortening that waits for an approval.
+	// Back to days is a shortening that waits for an approval, once A's
+	// area here holds data (before the first data every change applies at
+	// once, contracts §25.6).
+	src := filepath.Join(t.TempDir(), "src")
+	r := a.byoRestic(t, b.name, "pw-ui")
+	byoChurn(t, r, src, true, 1, 700)
+	b.waitHoldArea(a.name, "here", 30*time.Second, "B records A's first data", func(h map[string]any) bool {
+		return h["first_data_at"] != nil
+	})
 	page = br.get(friend)
 	page.submit(formAt(t, page, friend+"/hold", ""), url.Values{"mode": {"days"}, "days": {"7"}})
 	v, pend, _, eff := settingOf(b.holdView(a.name)["mine"])
@@ -172,9 +180,7 @@ func TestHoldWebUI(t *testing.T) {
 
 	// --- A's box deletes everything; B's page shows what is held.
 	area := areaOf(b, a.name)
-	src := filepath.Join(t.TempDir(), "src")
-	r := a.byoRestic(t, b.name, "pw-ui")
-	byoChurn(t, r, src, true, 4, 800)
+	byoChurn(t, r, src, false, 4, 800)
 	pre := objectNames(area)
 	byoForgetAll(t, r)
 	gone := removedData(pre, objectNames(area))

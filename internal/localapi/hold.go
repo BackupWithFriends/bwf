@@ -54,6 +54,13 @@ type HoldArea struct {
 	// (contracts §23.3.4); 0 from an older storer.
 	WeekMovedBytes int64 `json:"week_moved_bytes"`
 	WeekWindowS    int64 `json:"week_window_s"`
+	// The first-data window (contracts §25.6.3): FirstDataAt is when the
+	// storing box's area for this direction first held backup data;
+	// ChangesAtOnce is true while it has held none, so a hold change
+	// applies there at once. "there": from the friend's report (both
+	// zero from an older friend).
+	FirstDataAt   time.Time `json:"first_data_at,omitzero"`
+	ChangesAtOnce bool      `json:"changes_at_once"`
 }
 
 // Frozen reports whether either flag is set.

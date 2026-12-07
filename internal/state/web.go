@@ -76,6 +76,41 @@ func CheckWebListen(s string) error {
 	return nil
 }
 
+// ErrDeviceWebNotLoopback is CheckDeviceWebListen's refusal (contracts
+// §25.1.1); its text is shown to the user as it is.
+var ErrDeviceWebNotLoopback = errors.New("a device's web UI listens on this computer only: give 127.0.0.1:PORT or [::1]:PORT (or off)")
+
+// CheckDeviceWebListen checks a device's web UI listen address (contracts
+// §25.1.1): CheckWebListen's form, and besides "" and off only a loopback
+// IP literal (127.0.0.0/8 or ::1) with a port. An empty host (every
+// address) is refused: a device's pages, which restore files where they
+// are told, must not reach the network unless its owner forces it with
+// bwfd --web-allow-remote, which is never stored.
+func CheckDeviceWebListen(s string) error {
+	if err := CheckWebListen(s); err != nil {
+		return err
+	}
+	if s == "" || s == WebListenOff {
+		return nil
+	}
+	if !IsLoopbackListen(s) {
+		return ErrDeviceWebNotLoopback
+	}
+	return nil
+}
+
+// IsLoopbackListen reports whether a host:port listen address names a
+// loopback IP literal (127.0.0.0/8 or ::1). An empty host, a name or an
+// unparsable address is not loopback.
+func IsLoopbackListen(s string) bool {
+	host, _, err := net.SplitHostPort(s)
+	if err != nil || host == "" {
+		return false
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.Zone() == "" && ip.Unmap().IsLoopback()
+}
+
 // NormalizeWebHost lowercases a DNS name and removes one trailing dot, then
 // checks it (contracts §20.11): at most 253 bytes, labels [a-z0-9-]{1,63}
 // not starting or ending with "-", and not an IP literal (those are always

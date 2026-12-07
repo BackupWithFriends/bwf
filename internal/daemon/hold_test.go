@@ -148,13 +148,14 @@ func TestControlHoldResendIsNoOp(t *testing.T) {
 	seven := control.HoldValue{Days: 7}
 	no := false
 	req := control.HoldRequest{Setting: &seven, Freeze: &no}
-	// Alice's own push of her 30 days comes first; once Bob's box knows a
-	// value, a shorter one is pending (the first value would apply at
-	// once, contracts §23.4).
+	// Alice's own push of her 30 days comes first; once Bob's box holds
+	// data of hers, a shorter one is pending (before, it would apply at
+	// once, contracts §25.6).
 	pollUntil(t, 30*time.Second, "Bob's box knows Alice's setting", func() bool {
 		p, _ := b.d.store.Get().Pairing(alice)
 		return p.Hold.Theirs.Known
 	})
+	b.d.recordFirstData(alice)
 	if _, err := b.d.controlHold(alice, req); err != nil {
 		t.Fatal(err)
 	}

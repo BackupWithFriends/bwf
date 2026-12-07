@@ -10,6 +10,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -22,6 +24,17 @@ import (
 
 // enrolPoll is how often device add and enrol poll the daemon.
 var enrolPoll = 2 * time.Second
+
+// stdinIsTerminal reports whether r is a terminal (a person can answer a
+// question); a test replaces it.
+var stdinIsTerminal = func(r io.Reader) bool {
+	f, ok := r.(*os.File)
+	if !ok {
+		return false
+	}
+	fi, err := f.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+}
 
 // ---- Box role
 
@@ -56,9 +69,10 @@ func (c *cli) deviceAdd(g globals, args []string) error {
 	fs := c.newFlagSet("device add", &g)
 	var to listFlag
 	fs.Var(&to, "to", "a friend the device's backups are copied to (repeatable)")
-	all := fs.Bool("all-friends", false, "copy to every friend, present and future (the default)")
-	home := fs.Bool("home-only", false, "keep the device's backups on this box only")
-	set := fs.String("set", "", "reattach: the device set (of a removed device) to continue")
+	all := fs.Bool("all-friends", false, "copy to every friend, present and future")
+	home := fs.Bool("home-only", false, "keep the device's backups on this box only (without --to and --all-friends: asked, or home only)")
+	set := fs.String("set", "", "reattach: the device set (of a removed device) to continue; it keeps its friends")
+	quota := fs.String("quota", "", "the most the device's set may hold here: SIZE or none (default: the box's setting for new devices)")
 	noWait := fs.Bool("no-wait", false, "print the code and return")
 	asJSON := fs.Bool("json", false, "print JSON")
 	pos, err := parseArgs(fs, args)
@@ -66,9 +80,20 @@ func (c *cli) deviceAdd(g globals, args []string) error {
 		return err
 	}
 	if len(pos) != 1 {
-		return usagef("usage: bwf device add NAME [--to FRIEND]... [--all-friends] [--home-only] [--set REF] [--no-wait] [--json]")
+		return usagef("usage: bwf device add NAME [--to FRIEND]... [--all-friends] [--home-only] [--set REF] [--quota SIZE|none] [--no-wait] [--json]")
 	}
 	req := localapi.DeviceAddRequest{Name: pos[0], Set: *set, HomeOnly: *home}
+	switch v := strings.TrimSpace(*quota); v {
+	case "":
+	case "none", "0":
+		req.QuotaBytes = ptrTo(uint64(0))
+	default:
+		n, err := localapi.ParseQuota(v)
+		if err != nil {
+			return usagef("--quota: %v", err)
+		}
+		req.QuotaBytes = &n
+	}
 	if len(to) > 0 {
 		if *all || *home {
 			return usagef("give --to, --all-friends or --home-only, not several")
@@ -85,6 +110,14 @@ func (c *cli) deviceAdd(g globals, args []string) error {
 	if err := c.connect(g); err != nil {
 		return err
 	}
+	in := bufio.NewReader(c.stdin)
+	// Where a new set goes (contracts §25.3): asked when nothing says and
+	// a person can answer; else home only.
+	if *set == "" && len(to) == 0 && !*all && !*home {
+		if err := c.askDestinations(in, &req, *asJSON); err != nil {
+			return err
+		}
+	}
 	cx, cancel := ctx()
 	en, err := c.api.AddDevice(cx, req)
 	cancel()
@@ -96,6 +129,25 @@ func (c *cli) deviceAdd(g globals, args []string) error {
 	}
 	fmt.Fprintf(c.out, "Device code for %s: %s\n", en.Name, en.Code)
 	fmt.Fprintf(c.out, "It expires at %s.\n", formatTime(en.ExpiresAt))
+	if en.SetID == "" {
+		fmt.Fprintf(c.out, "Copies: %s.\n", localapi.Copies(en.AllFriends, en.HomeOnly, en.Destinations))
+		if en.HomeOnly {
+			fmt.Fprintf(c.out, "Its backups stay on this box only. To copy them to friends: bwf set edit %q --to FRIEND\n", en.Name)
+		}
+	}
+	limit := "none"
+	if en.QuotaBytes > 0 {
+		limit = localapi.FormatQuota(en.QuotaBytes)
+	}
+	fmt.Fprintf(c.out, "Storage limit: %s.\n", limit)
+	if *set != "" {
+		// A reattached set's backups count against the limit at once.
+		cx, cancel := ctx()
+		if b, err := c.api.Set(cx, *set); err == nil {
+			fmt.Fprintf(c.out, "The set %s already takes %s here.\n", b.Label, localapi.FormatQuota(b.Run.SizeBytes))
+		}
+		cancel()
+	}
 	// The command with the code itself, ready to copy (the device's web
 	// pages are not built yet, contracts §24.13).
 	fmt.Fprintf(c.out, "On the laptop, run: bwf enrol %s\n", en.Code)
@@ -115,20 +167,85 @@ func (c *cli) deviceAdd(g globals, args []string) error {
 		case localapi.EnrolWaiting:
 			continue
 		case localapi.EnrolConfirmNeeded:
-			return c.askConfirmEnrolment(cur, *asJSON)
+			return c.askConfirmEnrolment(in, cur, *asJSON)
 		default:
 			return fmt.Errorf("the enrolment ended: %s %s", cur.State, cur.Error)
 		}
 	}
 }
 
+// askDestinations asks which friends a new device's set is copied to
+// (contracts §25.3), when stdin is a terminal and the box has friends.
+// Enter keeps it home only, "all" is every friend; an unknown name asks
+// again. Otherwise the request stays home only.
+func (c *cli) askDestinations(in *bufio.Reader, req *localapi.DeviceAddRequest, asJSON bool) error {
+	req.HomeOnly = true
+	if asJSON || !stdinIsTerminal(c.stdin) {
+		return nil
+	}
+	cx, cancel := ctx()
+	st, err := c.api.Status(cx)
+	cancel()
+	if err != nil || len(st.Partners) == 0 {
+		return nil
+	}
+	names := make([]string, len(st.Partners))
+	for i, p := range st.Partners {
+		names[i] = p.Name
+	}
+	fmt.Fprintf(c.out, "Your friends: %s.\n", strings.Join(names, ", "))
+	for {
+		fmt.Fprint(c.out, "Copy this laptop's backups to which friends? Names separated by commas, \"all\" for every friend, or Enter for this box only: ")
+		line, err := in.ReadString('\n')
+		if err != nil && line == "" {
+			return nil // end of input: home only
+		}
+		line = strings.TrimSpace(line)
+		if strings.EqualFold(line, "all") {
+			req.HomeOnly, req.AllFriends = false, ptrTo(true)
+			return nil
+		}
+		picked, unknown := pickFriends(line, st.Partners)
+		if unknown != "" {
+			fmt.Fprintf(c.out, "No friend is called %q.\n", unknown)
+			continue
+		}
+		if len(picked) == 0 {
+			return nil
+		}
+		req.HomeOnly, req.Destinations = false, &picked
+		return nil
+	}
+}
+
+// pickFriends resolves an answer of askDestinations, friends' names
+// separated by commas (any case), to their ids, in order and without
+// repeats; unknown is the first name that is no friend's. An empty
+// answer picks none.
+func pickFriends(line string, partners []localapi.Partner) (ids []string, unknown string) {
+	for _, n := range strings.Split(line, ",") {
+		n = strings.TrimSpace(n)
+		if n == "" {
+			continue
+		}
+		i := slices.IndexFunc(partners, func(p localapi.Partner) bool { return strings.EqualFold(p.Name, n) })
+		if i < 0 {
+			return nil, n
+		}
+		if id := partners[i].ID; !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids, ""
+}
+
 // askConfirmEnrolment shows a device's answer and asks for the words.
-func (c *cli) askConfirmEnrolment(e localapi.Enrolment, asJSON bool) error {
+func (c *cli) askConfirmEnrolment(in *bufio.Reader, e localapi.Enrolment, asJSON bool) error {
 	fmt.Fprintf(c.out, "A device answered for %s: %s/%s, %s.\n", e.Name, e.OS, e.Arch, e.Software)
 	fmt.Fprintf(c.out, "Its words: %s\n", e.Words)
 	cx, cancel := ctx()
 	defer cancel()
-	if !c.askYes(bufio.NewReader(c.stdin), "Does the device show exactly these six words?") {
+	if !c.askYes(in, "Does the device show exactly these six words?") {
 		if _, err := c.api.CancelEnrolment(cx, e.ID); err != nil {
 			return err
 		}
@@ -181,7 +298,7 @@ func (c *cli) deviceConfirm(g globals, args []string) error {
 	if e.State != localapi.EnrolConfirmNeeded {
 		return fmt.Errorf("the enrolment of %s is %s; no device has answered yet", e.Name, e.State)
 	}
-	return c.askConfirmEnrolment(e, *asJSON)
+	return c.askConfirmEnrolment(bufio.NewReader(c.stdin), e, *asJSON)
 }
 
 func (c *cli) deviceCancel(g globals, args []string) error {
@@ -237,17 +354,29 @@ func (c *cli) deviceList(g globals, args []string) error {
 	}
 	if len(l.Devices) > 0 {
 		tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(tw, "NAME\tCONNECTION\tLAST BACKUP\tLAST SEEN\tSIZE\tSET")
+		fmt.Fprintln(tw, "NAME\tCONNECTION\tLAST BACKUP\tLAST SEEN\tSIZE\tLIMIT\tCOPIES\tSET")
 		for _, d := range l.Devices {
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", d.Name, d.Connection, timeOrNever(d.LastBackupAt),
-				timeOrNever(d.LastSeenAt), localapi.FormatQuota(d.SizeBytes), shortID(d.SetID))
+			limit := "none"
+			if d.QuotaBytes > 0 {
+				limit = localapi.FormatQuota(d.QuotaBytes)
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", d.Name, d.Connection, timeOrNever(d.LastBackupAt),
+				timeOrNever(d.LastSeenAt), localapi.FormatQuota(d.SizeBytes), limit,
+				localapi.Copies(d.AllFriends, d.HomeOnly, d.Destinations), shortID(d.SetID))
 		}
 		tw.Flush()
 	}
 	if len(l.PendingEnrolments) > 0 {
 		fmt.Fprintln(c.out, "Pending enrolments:")
 		for _, e := range l.PendingEnrolments {
-			fmt.Fprintf(c.out, "  %s  %s  expires %s\n", e.Name, e.State, formatTime(e.ExpiresAt))
+			line := fmt.Sprintf("  %s  %s  expires %s", e.Name, e.State, formatTime(e.ExpiresAt))
+			if e.SetID == "" {
+				line += "  copies: " + localapi.Copies(e.AllFriends, e.HomeOnly, e.Destinations)
+			}
+			if e.QuotaBytes > 0 {
+				line += "  limit: " + localapi.FormatQuota(e.QuotaBytes)
+			}
+			fmt.Fprintln(c.out, line)
 		}
 	}
 	return nil
@@ -285,11 +414,12 @@ func (c *cli) deviceShow(g globals, args []string) error {
 	w("last seen", "%s", timeOrNever(d.LastSeenAt))
 	w("last backup", "%s", timeOrNever(d.LastBackupAt))
 	w("set", "%s (%s)", d.SetID, localapi.FormatQuota(d.SizeBytes))
-	quota := "none"
+	w("copies", "%s", localapi.Copies(d.AllFriends, d.HomeOnly, d.Destinations))
 	if d.QuotaBytes > 0 {
-		quota = localapi.FormatQuota(d.QuotaBytes)
+		w("storage limit", "%s (%s used)", localapi.FormatQuota(d.QuotaBytes), localapi.FormatQuota(d.SizeBytes))
+	} else {
+		w("storage limit", "no limit (%s used)", localapi.FormatQuota(d.SizeBytes))
 	}
-	w("quota", "%s", quota)
 	w("backup_old alert", "%s", daysText(d.BackupOldDaysInForce))
 	if d.LastError != "" {
 		w("last error", "%s", d.LastError)
@@ -591,7 +721,7 @@ func (c *cli) printDeviceSelf(s localapi.DeviceSelf) {
 	if len(s.Excludes) > 0 {
 		w("excludes", "%s", strings.Join(s.Excludes, ", "))
 	}
-	w("schedule", "every %s at %s (jitter %s)", time.Duration(s.Schedule.IntervalS)*time.Second, s.Schedule.At, time.Duration(s.Schedule.JitterS)*time.Second)
+	w("schedule", "%s", deviceScheduleText(s.Schedule))
 	w("state", "%s", s.Run.State)
 	if !s.Run.NextRunAt.IsZero() {
 		w("next run", "%s", formatTime(s.Run.NextRunAt))
@@ -671,6 +801,20 @@ func (c *cli) backupNow(g globals, args []string) error {
 	}
 }
 
+// deviceScheduleText is a device's schedule in words (contracts §25.5):
+// "every day, starting between 10:23 and 11:23", or "at 10:23" with no
+// window.
+func deviceScheduleText(sc localapi.SetSchedule) string {
+	every := "every " + formatSeconds(sc.IntervalS)
+	if sc.IntervalS == 86400 {
+		every = "every day"
+	}
+	if sc.JitterS <= 0 {
+		return every + ", at " + sc.At
+	}
+	return fmt.Sprintf("%s, starting between %s and %s", every, sc.At, localapi.WindowEnd(sc.At, sc.JitterS))
+}
+
 func (c *cli) backupEdit(g globals, args []string) error {
 	fs := c.newFlagSet("backup edit", &g)
 	var sources, excludes listFlag
@@ -678,8 +822,9 @@ func (c *cli) backupEdit(g globals, args []string) error {
 	fs.Var(&excludes, "exclude", "a restic exclude pattern (repeatable; replaces the list)")
 	noEx := fs.Bool("no-excludes", false, "remove every exclude pattern")
 	every := fs.String("every", "", "how often: 1h..12h or 1d..7d")
-	at := fs.String("at", "", "the first slot of the day, HH:MM")
-	jitter := fs.String("jitter", "", "a delay of up to this much after each slot, e.g. 1h")
+	at := fs.String("at", "", "the first slot of the day, HH:MM (the window's start)")
+	jitter := fs.String("jitter", "", "the window's length: each run starts up to this much after its slot, 0 to 12h")
+	window := fs.String("window", "", "start each backup between these times, HH:MM-HH:MM (this computer's time, at most 12 hours)")
 	pause := fs.Bool("pause", false, "stop the scheduled backups")
 	resume := fs.Bool("resume", false, "resume the scheduled backups")
 	asJSON := fs.Bool("json", false, "print JSON")
@@ -709,7 +854,10 @@ func (c *cli) backupEdit(g globals, args []string) error {
 	} else if *noEx {
 		req.Excludes = &[]string{}
 	}
-	if given["every"] || given["at"] || given["jitter"] {
+	if given["window"] && (given["at"] || given["jitter"]) {
+		return usagef("give --window, or --at and --jitter, not both")
+	}
+	if given["every"] || given["at"] || given["jitter"] || given["window"] {
 		req.Schedule = &localapi.SetScheduleRequest{}
 		if given["every"] {
 			d, err := parseDays(*every)
@@ -717,6 +865,19 @@ func (c *cli) backupEdit(g globals, args []string) error {
 				return usagef("--every: use for example 6h, 24h, 1d or 7d")
 			}
 			req.Schedule.IntervalS = ptrTo(int64(d / time.Second))
+		}
+		if given["window"] {
+			// The backup window (contracts §25.5): at is its start, the
+			// jitter its length.
+			from, until, ok := strings.Cut(strings.TrimSpace(*window), "-")
+			if !ok {
+				return usagef("--window: use HH:MM-HH:MM, for example 18:00-22:00")
+			}
+			a, j, err := localapi.ParseWindow(strings.TrimSpace(from), strings.TrimSpace(until))
+			if err != nil {
+				return usagef("--window: %v", err)
+			}
+			req.Schedule.At, req.Schedule.JitterS = &a, &j
 		}
 		if given["at"] {
 			req.Schedule.At = at

@@ -104,6 +104,8 @@ type diskSettings struct {
 	// Schema v8 (contracts §24.14.1).
 	LocalEndpoint       string `json:"local_endpoint"`
 	DeviceStoreCapBytes uint64 `json:"device_store_cap_bytes"`
+	// Schema v9 (contracts §25.8).
+	DeviceDefaultQuotaBytes uint64 `json:"device_default_quota_bytes"`
 }
 
 // diskAlertSettings: thresholds are whole seconds (contracts §18.7).
@@ -652,6 +654,8 @@ func encodeSettings(s Settings) diskSettings {
 
 		LocalEndpoint:       s.LocalEndpoint,
 		DeviceStoreCapBytes: s.DeviceStoreCapBytes,
+
+		DeviceDefaultQuotaBytes: s.DeviceDefaultQuotaBytes,
 	}
 }
 
@@ -684,6 +688,8 @@ func decodeSettings(d diskSettings) Settings {
 
 		LocalEndpoint:       d.LocalEndpoint,
 		DeviceStoreCapBytes: d.DeviceStoreCapBytes,
+
+		DeviceDefaultQuotaBytes: d.DeviceDefaultQuotaBytes,
 	}
 }
 

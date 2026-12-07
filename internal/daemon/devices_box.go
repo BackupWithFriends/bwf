@@ -64,7 +64,11 @@ type boxDevState struct {
 	// upload.
 	lastControl map[string]time.Time
 	fullAt      map[string]time.Time
+	fullByCap   map[string]bool   // the last refusal was the box-wide cap, not the quota
 	software    map[string]string // the software each device's hello reported
+	// rvPace paces every device link's rendezvous requests together
+	// (contracts §25.4; rvpace.go).
+	rvPace *tokenBucket
 }
 
 type enrolOutcome struct {
@@ -91,7 +95,9 @@ func (bd *boxDevState) init() {
 	bd.sessions = map[string]*devSession{}
 	bd.lastControl = map[string]time.Time{}
 	bd.fullAt = map[string]time.Time{}
+	bd.fullByCap = map[string]bool{}
 	bd.software = map[string]string{}
+	bd.rvPace = newTokenBucket(deviceRVRate, deviceRVBurst)
 }
 
 // ---- Names and references
@@ -230,7 +236,18 @@ func (d *Daemon) handleAddDevice(_ http.ResponseWriter, r *http.Request) (any, e
 	if n > 1 {
 		return nil, badRequest("give one of all_friends, destinations and home_only")
 	}
-	allFriends := reattach == "" && (n == 0 || (req.AllFriends != nil && *req.AllFriends))
+	// A new set is home only unless the request names friends or every
+	// friend (contracts §25.3): there is no default of every friend.
+	allFriends := reattach == "" && req.AllFriends != nil && *req.AllFriends
+	// The new device's storage limit, resolved now (§25.2): the request's,
+	// else the box's default for new devices.
+	quota := st.Settings.DeviceDefaultQuotaBytes
+	if req.QuotaBytes != nil {
+		if *req.QuotaBytes > localapi.MaxQuota {
+			return nil, badRequest(fmt.Sprintf("quota_bytes: at most %d bytes", uint64(localapi.MaxQuota)))
+		}
+		quota = *req.QuotaBytes
+	}
 	var dests []string
 	if req.Destinations != nil {
 		for _, ref := range *req.Destinations {
@@ -251,11 +268,8 @@ func (d *Daemon) handleAddDevice(_ http.ResponseWriter, r *http.Request) (any, e
 		if len(s.PendingEnrolments) >= state.MaxPendingEnrolments {
 			return conflict(fmt.Sprintf("%d device codes are already waiting; cancel one first", state.MaxPendingEnrolments))
 		}
-		if len(s.Devices)+len(s.PendingEnrolments) >= state.MaxDevices {
-			return conflict(fmt.Sprintf("this box already has %d devices, the most it allows", state.MaxDevices))
-		}
-		if reattach == "" && len(s.Sets)+countNewSets(s) >= state.MaxSets {
-			return conflict(fmt.Sprintf("this box already has %d backup sets, the most it allows", state.MaxSets))
+		if _, deviceSets := s.CountSets(); reattach == "" && deviceSets+countNewSets(s) >= state.MaxDeviceSets {
+			return conflict(deviceCeilingMessage)
 		}
 		return nil
 	}
@@ -300,7 +314,7 @@ func (d *Daemon) handleAddDevice(_ http.ResponseWriter, r *http.Request) (any, e
 	}
 	now := d.now().UTC()
 	pe := state.PendingEnrolment{
-		ID: id, Name: name, SetID: reattach, AllFriends: allFriends, Destinations: dests,
+		ID: id, Name: name, SetID: reattach, AllFriends: allFriends, Destinations: dests, QuotaBytes: quota,
 		EnrolRoot: state.EnrolRoot(root), ShareA: state.SecretShare(share), MessageA: msgA,
 		Rendezvous: addr.String(), CreatedAt: now, ExpiresAt: now.Add(d.timing.EnrolCode),
 	}
@@ -323,10 +337,14 @@ func (d *Daemon) handleAddDevice(_ http.ResponseWriter, r *http.Request) (any, e
 	d.startEnrolWorker(pe)
 	d.log.Info("device code made", "enrolment", id, "name", name, "expires_at", pe.ExpiresAt)
 	d.event(evDevices, "", "", "A device code for %s was made; it is valid until %s.", name, pe.ExpiresAt.Local().Format("15:04"))
-	out := enrolmentView(pe)
+	out := enrolmentView(d.store.Get(), pe)
 	out.Code = code.Display(displayHost(addr))
 	return out, nil
 }
+
+// deviceCeilingMessage refuses a device beyond state.MaxDeviceSets
+// (contracts §25.4): a technical ceiling, not a product limit.
+var deviceCeilingMessage = fmt.Sprintf("This box already keeps %d laptops' backup sets, the most it handles. Delete the set of a laptop you removed first.", state.MaxDeviceSets)
 
 // countNewSets is the sets pending enrolments will create.
 func countNewSets(s *state.State) int {
@@ -356,9 +374,20 @@ func removeEnrolment(s *state.State, id string) bool {
 }
 
 // enrolmentView describes a pending enrolment (no code).
-func enrolmentView(pe state.PendingEnrolment) localapi.Enrolment {
+func enrolmentView(st *state.State, pe state.PendingEnrolment) localapi.Enrolment {
 	e := localapi.Enrolment{ID: pe.ID, Name: pe.Name, SetID: pe.SetID, State: localapi.EnrolWaiting,
-		ExpiresAt: pe.ExpiresAt, CreatedAt: pe.CreatedAt}
+		ExpiresAt: pe.ExpiresAt, CreatedAt: pe.CreatedAt, QuotaBytes: pe.QuotaBytes}
+	// Where a new set will go (contracts §25.3); a reattach keeps its
+	// set's destinations.
+	if pe.SetID == "" {
+		e.AllFriends = pe.AllFriends
+		for _, pid := range pe.Destinations {
+			if p, ok := st.Pairing(pid); ok {
+				e.Destinations = append(e.Destinations, partnerName(*p))
+			}
+		}
+		e.HomeOnly = !e.AllFriends && len(e.Destinations) == 0
+	}
 	if c := pe.Candidate; c != nil {
 		e.State = localapi.EnrolConfirmNeeded
 		e.PublicKey = c.PublicKey.String()
@@ -561,7 +590,7 @@ func (d *Daemon) endEnrolment(id, outcome, msg, deviceID string) {
 	if !found {
 		return
 	}
-	e := enrolmentView(pe)
+	e := enrolmentView(d.store.Get(), pe)
 	e.State, e.Error, e.DeviceID = outcome, msg, deviceID
 	e.PublicKey, e.Words = "", ""
 	d.devs.mu.Lock()
@@ -601,8 +630,9 @@ func (d *Daemon) expireEnrolments(_ context.Context) {
 func (d *Daemon) handleGetEnrolment(_ http.ResponseWriter, r *http.Request) (any, error) {
 	d.expireEnrolments(r.Context())
 	id := r.PathValue("id")
-	if p, ok := d.store.Get().PendingEnrolmentByID(id); ok {
-		e := enrolmentView(*p)
+	st := d.store.Get()
+	if p, ok := st.PendingEnrolmentByID(id); ok {
+		e := enrolmentView(st, *p)
 		d.enrolmentWords(&e, *p)
 		return e, nil
 	}
@@ -665,9 +695,6 @@ func (d *Daemon) handleConfirmEnrolment(_ http.ResponseWriter, r *http.Request) 
 		if reason := d.keyInUse(s, pub, id); reason != "" {
 			return conflict(reason)
 		}
-		if len(s.Devices) >= state.MaxDevices {
-			return conflict(fmt.Sprintf("this box already has %d devices, the most it allows", state.MaxDevices))
-		}
 		// The name is checked against everything but this enrolment.
 		removeEnrolment(s, id)
 		if deviceNameTaken(s, pe.Name, pe.SetID, "") {
@@ -676,7 +703,7 @@ func (d *Daemon) handleConfirmEnrolment(_ http.ResponseWriter, r *http.Request) 
 		dev = state.Device{
 			ID: devID, Name: pe.Name, PublicKey: c.PublicKey, DeviceSecret: c.DeviceSecret,
 			Rendezvous: pe.Rendezvous, ProtoVersion: c.ProtoVersion, Software: c.Software, OS: c.OS, Arch: c.Arch,
-			CreatedAt: pe.CreatedAt, EnrolledAt: now,
+			CreatedAt: pe.CreatedAt, EnrolledAt: now, QuotaBytes: pe.QuotaBytes,
 		}
 		if pe.SetID != "" {
 			b, ok := s.BackupSet(pe.SetID)
@@ -687,8 +714,8 @@ func (d *Daemon) handleConfirmEnrolment(_ http.ResponseWriter, r *http.Request) 
 			dev.SetID = b.ID
 			set = *b
 		} else {
-			if len(s.Sets) >= state.MaxSets {
-				return conflict(fmt.Sprintf("this box already has %d backup sets, the most it allows", state.MaxSets))
+			if _, deviceSets := s.CountSets(); deviceSets >= state.MaxDeviceSets {
+				return conflict(deviceCeilingMessage)
 			}
 			sid, err := state.NewID()
 			if err != nil {
@@ -730,7 +757,7 @@ func (d *Daemon) handleConfirmEnrolment(_ http.ResponseWriter, r *http.Request) 
 		return nil, err
 	}
 	d.stopEnrolWorker(id)
-	outcome := enrolmentView(pe)
+	outcome := enrolmentView(d.store.Get(), pe)
 	outcome.State, outcome.DeviceID, outcome.PublicKey = localapi.EnrolDone, devID, ""
 	d.devs.mu.Lock()
 	d.devs.outcomes[id] = enrolOutcome{e: outcome, at: d.now()}
@@ -747,7 +774,13 @@ func (d *Daemon) handleConfirmEnrolment(_ http.ResponseWriter, r *http.Request) 
 	st := d.store.Get()
 	where := goesTo(d.setView(st, set))
 	d.log.Info("device added", "device", dev.Name, "device_id", dev.ID, "device_key", dev.PublicKey, "set_id", dev.SetID)
-	d.event(evDevices, dev.ID, dev.Name, "%s was added as a device. Its backups go to the set %s (%s).", dev.Name, set.Label, where)
+	hint := ""
+	if where == "home only" && len(st.Pairings) > 0 {
+		// A new set is home only until the owner picks friends
+		// (contracts §25.3).
+		hint = fmt.Sprintf(" To copy them to friends: bwf set edit %s --to FRIEND.", set.Label)
+	}
+	d.event(evDevices, dev.ID, dev.Name, "%s was added as a device. Its backups go to the set %s (%s).%s", dev.Name, set.Label, where, hint)
 	d.wakeRunner()
 	d.wakeMirrors("")
 	d.wakeAlertCheck()
@@ -825,9 +858,10 @@ func (d *Daemon) serveDevice(dv state.Device) error {
 	if err != nil {
 		return err
 	}
-	repo.SetOnFull(func() {
+	repo.SetOnFull(func(byCap bool) {
 		d.devs.mu.Lock()
 		d.devs.fullAt[id] = time.Now()
+		d.devs.fullByCap[id] = byCap
 		d.devs.mu.Unlock()
 	})
 	return nil
@@ -984,6 +1018,10 @@ func (d *Daemon) handleUpdateDevice(_ http.ResponseWriter, r *http.Request) (any
 	if repo := d.storage.Device(after.ID); repo != nil {
 		repo.SetPolicy(storage.DevicePolicy{QuotaBytes: after.QuotaBytes})
 	}
+	if req.QuotaBytes != nil {
+		// A new limit: the device stops saying "full" (contracts §25.2).
+		d.clearStoreFull(after.ID)
+	}
 	if renamed != "" {
 		d.event(evDevices, after.ID, after.Name, "The device %s was renamed to %s.", renamed, after.Name)
 	} else {
@@ -1012,7 +1050,7 @@ func (d *Daemon) deviceList(st *state.State) localapi.DeviceList {
 		out.Devices = append(out.Devices, d.deviceView(st, dv))
 	}
 	for _, pe := range st.PendingEnrolments {
-		e := enrolmentView(pe)
+		e := enrolmentView(st, pe)
 		d.enrolmentWords(&e, pe)
 		out.PendingEnrolments = append(out.PendingEnrolments, e)
 	}
@@ -1039,7 +1077,18 @@ func (d *Daemon) deviceView(st *state.State, dv state.Device) localapi.Device {
 		QuotaBytes: dv.QuotaBytes, BackupOldDays: dv.BackupOldDays,
 		BackupOldDaysInForce: st.DeviceBackupOldDaysInForce(&dv),
 		Runs:                 []localapi.DeviceRun{}, Warnings: []localapi.Warning{},
+		Destinations: []string{},
 	}
+	// Where the set's backups are copied (contracts §25.3).
+	if b, ok := st.BackupSet(dv.SetID); ok {
+		v.AllFriends = b.AllFriends
+		for _, dst := range b.Destinations {
+			if p, ok := st.Pairing(dst.PairingID); ok {
+				v.Destinations = append(v.Destinations, partnerName(*p))
+			}
+		}
+	}
+	v.HomeOnly = !v.AllFriends && len(v.Destinations) == 0
 	if l := d.devLinkFor(dv.ID); l != nil {
 		up, ep, seen := l.status()
 		if up {
@@ -1165,7 +1214,21 @@ func (d *Daemon) controlDeviceStatus(id string) (control.DeviceStatus, error) {
 	v := d.setView(st, *b)
 	out := control.DeviceStatus{SetID: b.ID, Snapshots: b.Run.Snapshots, SizeBytes: b.Run.SizeBytes,
 		LastSnapshotArrivedAt: b.Run.LastSnapshotArrivedAt, LastPruneAt: b.Run.LastPruneAt,
-		Copies: []control.DeviceCopy{}, Warnings: []string{}}
+		Copies: []control.DeviceCopy{}, Warnings: []string{}, QuotaBytes: dv.QuotaBytes}
+	if repo := d.storage.Device(dv.ID); repo != nil {
+		out.UsedBytes, _ = repo.Usage()
+	}
+	// Why an upload was refused lately, so the device can say it clearly
+	// (contracts §25.2).
+	d.devs.mu.Lock()
+	full, byCap := d.devs.fullAt[id], d.devs.fullByCap[id]
+	d.devs.mu.Unlock()
+	if !full.IsZero() && time.Since(full) < 24*time.Hour {
+		out.StoreFull = control.StoreFullQuota
+		if byCap {
+			out.StoreFull = control.StoreFullCap
+		}
+	}
 	for _, dst := range v.Destinations {
 		out.Copies = append(out.Copies, control.DeviceCopy{Friend: dst.Partner, State: dst.Mirror.State,
 			NewestSnapshotMirroredAt: dst.Mirror.NewestSnapshotMirroredAt, LastCompleteAt: dst.Mirror.LastCompleteAt})
@@ -1176,6 +1239,22 @@ func (d *Daemon) controlDeviceStatus(id string) (control.DeviceStatus, error) {
 		}
 	}
 	return out, nil
+}
+
+// clearStoreFull forgets that the box refused an upload of device id for
+// lack of space ("" clears every device's), after a successful backup or
+// a change of the limit, so that the device's box_full warning and the
+// box's device_store_full end at once instead of after 24 hours.
+func (d *Daemon) clearStoreFull(id string) {
+	d.devs.mu.Lock()
+	defer d.devs.mu.Unlock()
+	if id == "" {
+		clear(d.devs.fullAt)
+		clear(d.devs.fullByCap)
+		return
+	}
+	delete(d.devs.fullAt, id)
+	delete(d.devs.fullByCap, id)
 }
 
 // ---- Sessions (contracts §24.7.4)
@@ -1283,6 +1362,9 @@ func (d *Daemon) controlDeviceSession(id string, req control.DeviceSessionReques
 	d.devs.mu.Unlock()
 	if req.Kind == control.DeviceSessionBackup {
 		d.setLiveState(l, localapi.RunRunning, "device_backup")
+		// A new backup starts with a clean "full" mark: the device stops
+		// restic when this backup's own uploads are refused (§25.2).
+		d.clearStoreFull(id)
 	}
 	d.log.Info("device session started", "device", dv.Name, "kind", req.Kind)
 	return control.DeviceSession{ID: sid, Kind: req.Kind, Password: control.SecretString(repo.Password.Reveal()),
@@ -1477,6 +1559,10 @@ func (d *Daemon) recordSession(s *devSession, end control.DeviceSessionEnd) {
 	})
 	if s.kind != control.DeviceSessionBackup {
 		return
+	}
+	if success {
+		// The box took a whole backup: no longer "full" (contracts §25.2).
+		d.clearStoreFull(s.deviceID)
 	}
 	switch {
 	case success && failedBefore:

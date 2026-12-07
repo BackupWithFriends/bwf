@@ -68,7 +68,7 @@ func (s *Server) ensureAnon(w http.ResponseWriter, c *reqCtx) *reqCtx {
 		return c
 	}
 	sess, cookie := s.sessions.newAnon()
-	setCookie(w, cookie)
+	s.setCookie(w, cookie)
 	return &reqCtx{sess: sess}
 }
 
@@ -77,7 +77,7 @@ func (s *Server) ensureAnon(w http.ResponseWriter, c *reqCtx) *reqCtx {
 func (s *Server) signIn(w http.ResponseWriter, c *reqCtx) *reqCtx {
 	s.sessions.delete(c.sess)
 	sess, cookie := s.sessions.create()
-	setCookie(w, cookie)
+	s.setCookie(w, cookie)
 	return &reqCtx{sess: sess}
 }
 
@@ -180,7 +180,7 @@ func (s *Server) loginPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 
 func (s *Server) logoutPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 	s.sessions.delete(c.sess)
-	clearCookie(w)
+	s.clearCookie(w)
 	s.log.Info("web UI sign-out", "from", sourceKey(r.RemoteAddr))
 	s.redirect(w, r, "/login")
 }

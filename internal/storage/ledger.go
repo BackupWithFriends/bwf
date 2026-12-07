@@ -72,9 +72,12 @@ type count struct {
 // (contracts §21.4.5). Files under sets/ that belong to no served set,
 // and held files of no served repository, count in the total only.
 type areaCount struct {
-	total count
-	repos map[string]count // served files, by repository id: DefaultRepoID and the served sets
-	held  map[string]count // held files (.bwf-hold/<repo_id>/), by the same ids
+	// hasData: a non-empty regular file under data/, index/ or snapshots/
+	// of any repository, served or held, was found (Repo.HasData).
+	hasData bool
+	total   count
+	repos   map[string]count // served files, by repository id: DefaultRepoID and the served sets
+	held    map[string]count // held files (.bwf-hold/<repo_id>/), by the same ids
 }
 
 // ledger is one area's running count: one partner's files on this box,
@@ -329,6 +332,23 @@ func scan(ctx context.Context, dir string, removeTemp bool) (used, files int64, 
 	return c.total.used, c.total.files, err
 }
 
+// objectTypeOf returns the restic object type directory of a file's path
+// relative to its area: the first component of the path inside its
+// repository, which is the area itself (the default repository),
+// sets/<set id>/, or .bwf-hold/<repository id>/ for a held file. It
+// returns "" for anything else (a config, a stray file): the type is a
+// directory, so a file directly in a repository has none.
+func objectTypeOf(rel string) string {
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	switch {
+	case len(parts) >= 4 && (parts[0] == SetsDir || parts[0] == HoldDir):
+		return parts[2]
+	case len(parts) >= 2 && parts[0] != SetsDir && parts[0] != HoldDir:
+		return parts[0]
+	}
+	return ""
+}
+
 // heldFile is a file in the holding area, as scanArea reports it to its
 // onHeld callback: its repository ("" for one that is not served), its
 // type directory, its charge and its held-since time (mtime).
@@ -407,6 +427,9 @@ func scanArea(ctx context.Context, dir string, setIDs []string, removeTemp bool,
 		c.total.files++
 		repo := DefaultRepoID
 		rel, relErr := filepath.Rel(dir, path)
+		if relErr == nil && info.Size() > 0 && isDataType(objectTypeOf(rel)) {
+			c.hasData = true
+		}
 		if relErr == nil && strings.HasPrefix(rel, holdPrefix) {
 			// .bwf-hold/<repo_id>/<type>/...: held, never served.
 			parts := strings.Split(filepath.ToSlash(strings.TrimPrefix(rel, holdPrefix)), "/")

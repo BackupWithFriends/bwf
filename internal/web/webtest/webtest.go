@@ -45,12 +45,22 @@ func fingerprint(der []byte) string {
 
 // NewBrowser returns a browser for baseURL ("https://127.0.0.1:8420")
 // that accepts only the certificate with this SHA-256 fingerprint
-// (uppercase hex pairs joined with ":", as GET /v1/web reports it).
+// (uppercase hex pairs joined with ":", as GET /v1/web reports it). For a
+// device's plain HTTP pages (contracts §25.1) baseURL is
+// "http://127.0.0.1:8420" and the fingerprint empty.
 func NewBrowser(t testing.TB, baseURL, certSHA256 string) *Browser {
 	t.Helper()
 	u, err := url.Parse(baseURL)
-	if err != nil || u.Scheme != "https" || u.Host == "" {
-		t.Fatalf("webtest: base URL %q must be https://host:port", baseURL)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		t.Fatalf("webtest: base URL %q must be https://host:port or http://host:port", baseURL)
+	}
+	// Over plain HTTP (a device's pages on loopback, contracts §25.1)
+	// there is no certificate to pin.
+	if u.Scheme == "http" && certSHA256 != "" {
+		t.Fatalf("webtest: a plain HTTP URL %q has no certificate fingerprint", baseURL)
+	}
+	if u.Scheme == "https" && certSHA256 == "" {
+		t.Fatalf("webtest: an HTTPS URL %q needs the certificate fingerprint", baseURL)
 	}
 	jar, err := cookiejar.New(nil)
 	if err != nil {
