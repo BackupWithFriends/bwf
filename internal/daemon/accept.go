@@ -47,7 +47,14 @@ func (d *Daemon) acceptWith(ctx context.Context, req localapi.AcceptRequest) (lo
 	// 1. Parse. The error messages never contain the secret.
 	inv, err := pairing.ParseInvite(inviteStr)
 	if err != nil {
-		return localapi.Partner{}, pairingFailed(err.Error())
+		msg := err.Error()
+		if errors.Is(err, pairing.ErrNotInvite) {
+			if _, _, _, derr := pairing.ParseEnrolCode(inviteStr); derr == nil {
+				// A device code typed on the box (contracts §24.3.2).
+				msg += ". A device code is entered on the device (bwf enrol)."
+			}
+		}
+		return localapi.Partner{}, pairingFailed(msg)
 	}
 	st := d.store.Get()
 	if !pairing.ValidDisplayName(st.DisplayName) {
@@ -159,6 +166,10 @@ func (d *Daemon) acceptWith(ctx context.Context, req localapi.AcceptRequest) (lo
 		// Check again under the store's lock: our inviter worker may have
 		// paired with the same box since the snapshot in step 5 (both
 		// sides invited each other; contracts §12.7).
+		if msg := deviceKeyUse(s, msgA.PublicKey); msg != "" {
+			existing = msg
+			return errNoChange
+		}
 		for _, q := range s.Pairings {
 			if q.PartnerPublicKey == msgA.PublicKey {
 				existing = d.alreadyPaired(q)

@@ -143,6 +143,33 @@ Commands:
                                      name (forward public port 443, or 80 with
                                      http-01, to the web UI's port)
   web acme off                       stop using Let's Encrypt
+
+Devices (on a box):
+  device add NAME [--to FRIEND]... [--all-friends] [--home-only] [--set REF]
+             [--no-wait] [--json]  make a device code for a laptop, then compare
+                                     the six words when it answers
+  device confirm REF                 compare the words of a device that answered
+  device cancel REF                  cancel or decline a pending enrolment
+  device list [--json]               the devices (also: bwf devices)
+  device show REF [--json]           one device, its last runs
+  device rename REF NEW_NAME         rename a device (its set too)
+  device edit REF [--backup-old-days N|off|default] [--quota SIZE|none]
+  device revoke REF [--confirm-name NAME]
+                                     remove a device; its backups stay as a set
+
+On a device (bwfd --mode device):
+  enrol CODE                         enrol with a box (compare the six words)
+  enrol status [--json] | enrol --cancel | enrol --forget
+  backup [show] [--json]             folders, schedule, last backup, the box's view
+  backup now [--wait]                back up now
+  backup edit [--source P]... [--exclude PAT]... [--no-excludes] [--every D]
+              [--at HH:MM] [--jitter D] [--pause] [--resume]
+  backup history [--json]            the last 50 runs
+  snapshots [--json]                 the device's snapshots on the box
+  ls SNAPSHOT [PATH] [--json]        one directory level of a snapshot
+  restore [--snapshot ID] --target DIR [--include PATH]... [--wait]
+                                     restore from the box
+
   diagnose [--json]                  check the rendezvous and this box's network,
                                      explain partners that are not connected,
                                      and list recent connection events
@@ -179,6 +206,9 @@ Alert flags of settings (alerts go to a webhook, by email, or both):
 Sizes: 500G = 500 GB = 500,000,000,000 bytes (decimal units, like disk
 labels); 200GiB = 200 x 2^30 bytes; 1.5T is allowed.
 `
+
+// flagT is flag.Flag, for fs.Visit callbacks.
+type flagT = flag.Flag
 
 // pollInterval is how often invite --wait and accept poll the daemon.
 var pollInterval = 2 * time.Second
@@ -375,6 +405,16 @@ func (c *cli) dispatch(args []string) error {
 		return c.restore(g, rest)
 	case "web":
 		return c.web(g, rest)
+	case "device":
+		return c.device(g, rest)
+	case "devices":
+		return c.device(g, append([]string{"list"}, rest...))
+	case "enrol", "enroll":
+		return c.enrol(g, rest)
+	case "backup":
+		return c.backup(g, rest)
+	case "ls":
+		return c.ls(g, rest)
 	case "version":
 		fmt.Fprintln(c.out, version.Software())
 		return nil
@@ -414,6 +454,16 @@ func (c *cli) status(g globals, args []string) error {
 		return printJSON(c.out, s)
 	}
 	b := s.Box
+	if s.Role == "device" && s.Device != nil {
+		// A device (contracts §24.12): its box, the run and warnings.
+		fmt.Fprintf(c.out, "This device: %s\n", b.DisplayName)
+		fmt.Fprintf(c.out, "  public key      %s\n", b.PublicKey)
+		fmt.Fprintf(c.out, "  UDP port        %d\n", b.UDPPort)
+		fmt.Fprintf(c.out, "  software        %s\n", b.Software)
+		fmt.Fprintln(c.out)
+		c.printDeviceSelf(*s.Device)
+		return nil
+	}
 	fmt.Fprintf(c.out, "This box: %s\n", b.DisplayName)
 	fmt.Fprintf(c.out, "  public key      %s\n", b.PublicKey)
 	fmt.Fprintf(c.out, "  tunnel address  %s\n", b.TunnelAddress)
@@ -433,6 +483,36 @@ func (c *cli) status(g globals, args []string) error {
 				continue // a box-wide line, or in the copy's line
 			}
 			fmt.Fprintf(c.out, "    warning: %s\n", w.Message)
+		}
+	}
+	if len(s.Devices) > 0 || len(s.PendingEnrolments) > 0 {
+		ok := 0
+		var late []string
+		for _, d := range s.Devices {
+			bad := false
+			for _, w := range d.Warnings {
+				bad = bad || w.Code == localapi.WarnDeviceNeverConnected
+			}
+			for _, set := range s.Sets {
+				if set.ID != d.SetID {
+					continue
+				}
+				for _, w := range set.Warnings {
+					bad = bad || w.Code == localapi.WarnDeviceBackupOld
+				}
+			}
+			if bad {
+				late = append(late, fmt.Sprintf("  %s: last backup %s, last seen %s", d.Name, timeOrNever(d.LastBackupAt), timeOrNever(d.LastSeenAt)))
+			} else {
+				ok++
+			}
+		}
+		fmt.Fprintf(c.out, "Devices: %d (%d backed up within their alert period)\n", len(s.Devices), ok)
+		for _, l := range late {
+			fmt.Fprintln(c.out, l)
+		}
+		for _, e := range s.PendingEnrolments {
+			fmt.Fprintf(c.out, "  pending: %s (%s)\n", e.Name, e.State)
 		}
 	}
 	if s.Recovery.Warning != "" {
@@ -881,6 +961,39 @@ func (c *cli) settings(g globals, args []string) error {
 		s.Web.AllowedHosts = &hosts
 		return nil
 	})
+	// Devices (contracts §24.12).
+	fs.Func("local-endpoint", "this box's LAN address for its devices, IP:PORT, or none", func(v string) error {
+		if v == "none" {
+			v = ""
+		}
+		s.LocalEndpoint = &v
+		return nil
+	})
+	fs.Func("device-cap", "the most all devices' sets together may hold here: SIZE or none", func(v string) error {
+		var n uint64
+		if v != "none" && v != "0" {
+			var err error
+			if n, err = localapi.ParseQuota(v); err != nil {
+				return err
+			}
+		}
+		s.DeviceStoreCapBytes = &n
+		return nil
+	})
+	fs.Func("alert-device-backup-old", "alert when a device has not backed up for D days (1 to 365), or off", func(v string) error {
+		n := 0
+		if v != "off" && v != "0" {
+			var err error
+			if n, err = strconv.Atoi(strings.TrimSuffix(v, "d")); err != nil || n < 1 || n > 365 {
+				return errors.New("use a number of days from 1 to 365, or off")
+			}
+		}
+		if s.Alerts == nil {
+			s.Alerts = &localapi.AlertSettings{}
+		}
+		s.Alerts.DeviceBackupOldDays = &n
+		return nil
+	})
 	alertFlags := c.registerAlertFlags(fs)
 	testAlert := fs.Bool("test-alert", false, "send a test alert to every destination")
 	fs.Func("udp-port", "UDP port (takes effect when bwfd restarts)", func(v string) error {
@@ -935,6 +1048,12 @@ func (c *cli) settings(g globals, args []string) error {
 	fmt.Fprintf(c.out, "forwarder bind   %s\n", deref(cur.ForwarderBind))
 	if cur.UnpairGraceDays != nil {
 		fmt.Fprintf(c.out, "unpair grace     %d days\n", *cur.UnpairGraceDays)
+	}
+	if le := deref(cur.LocalEndpoint); le != "" {
+		fmt.Fprintf(c.out, "local endpoint   %s (for devices)\n", le)
+	}
+	if cur.DeviceStoreCapBytes != nil && *cur.DeviceStoreCapBytes > 0 {
+		fmt.Fprintf(c.out, "device cap       %s\n", localapi.FormatQuota(*cur.DeviceStoreCapBytes))
 	}
 	if cur.MaxSetsPerFriend != nil {
 		fmt.Fprintf(c.out, "sets per friend  %d\n", *cur.MaxSetsPerFriend)

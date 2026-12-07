@@ -428,7 +428,8 @@ func (d *Daemon) runnerLoop(ctx context.Context) {
 			if k := schedKey(b); l.next.IsZero() || l.schedKey != k {
 				l.next, l.schedKey = firstRun(b, now), k
 			}
-			if b.Paused || b.FetchNeeded || l.state != localapi.RunIdle {
+			// A device set is backed up by its device (contracts §24.8.2).
+			if b.IsDeviceSet() || b.Paused || b.FetchNeeded || l.state != localapi.RunIdle {
 				continue
 			}
 			if !now.Before(l.next) {
@@ -475,6 +476,13 @@ func (d *Daemon) handleRunSet(_ http.ResponseWriter, r *http.Request) (any, erro
 		return nil, err
 	}
 	id, label := b.ID, b.Label
+	if b.IsDeviceSet() {
+		name := label
+		if dv, ok := st.DeviceByID(b.DeviceID); ok {
+			name = dv.Name
+		}
+		return nil, conflict("this set is backed up by " + name + "; start a backup on that device")
+	}
 	if b.FetchNeeded {
 		return nil, conflict(fmt.Sprintf("bring the copy home first: bwf set fetch %s --from FRIEND", label))
 	}
@@ -837,6 +845,19 @@ func (d *Daemon) maintain(ctx context.Context, r *restic.Restic, l *setLive, id 
 		// do not hold the lock prune needs (§19.9.1).
 		d.wakeMirrors(id)
 	}
+	d.runChecks(ctx, r, l, set, repo)
+}
+
+// checksDue reports whether a set's periodic check or read check is due.
+func checksDue(set state.BackupSet, now time.Time) bool {
+	return now.Sub(latest(set.Run.LastCheckAt, set.CreatedAt)) >= checkEvery ||
+		now.Sub(latest(set.Run.LastReadCheckAt, set.CreatedAt)) >= readCheckEvery
+}
+
+// runChecks runs the periodic checks that are due. The caller holds l.op.
+func (d *Daemon) runChecks(ctx context.Context, r *restic.Restic, l *setLive, set state.BackupSet, repo restic.Repo) {
+	id := set.ID
+	now := d.now()
 	for _, c := range []struct {
 		subset string
 		last   time.Time

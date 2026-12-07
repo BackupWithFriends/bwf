@@ -8,6 +8,8 @@
 // use "bwf settings" for that.
 //
 //	--data        BWF_DATA        data directory (state.json, socket)
+//	--mode        BWF_MODE        box or device (only for a new data directory, or to turn an
+//	                              empty box into a device; default box)
 //	--udp-port    BWF_UDP_PORT    UDP port for WireGuard and probes (default: setting, 41820)
 //	--rendezvous  BWF_RENDEZVOUS  rendezvous: host[:port], https://... or http://...
 //	--socket      BWF_SOCKET      local API socket (default <data>/bwfd.sock)
@@ -132,6 +134,7 @@ func parseConfig(args []string, getenv func(string) string, stderr io.Writer) (d
 	fs.SetOutput(stderr)
 	var (
 		dataDir    = fs.String("data", "", "data directory (env BWF_DATA)")
+		mode       = fs.String("mode", "", "box or device: the role of a new data directory; a device backs up to its home box (env BWF_MODE; default: the data directory's role, else box)")
 		udpPort    = fs.String("udp-port", "", "UDP port for WireGuard and probes; 0 = random (env BWF_UDP_PORT; default: the stored setting, 41820)")
 		rendezvous = fs.String("rendezvous", "", "rendezvous address: host[:port], https://... or http://... (env BWF_RENDEZVOUS; default: the stored setting)")
 		socket     = fs.String("socket", "", "local API socket (env BWF_SOCKET; default <data>/bwfd.sock)")
@@ -184,6 +187,13 @@ func parseConfig(args []string, getenv func(string) string, stderr io.Writer) (d
 			return cfg, 0, err
 		}
 		cfg.DataDir = d
+	}
+	if m, src := pick("mode", "BWF_MODE", *mode); src != "" {
+		m = strings.ToLower(strings.TrimSpace(m))
+		if m != "box" && m != "device" {
+			return cfg, 0, fmt.Errorf("invalid mode %q (%s): use box or device", m, src)
+		}
+		cfg.Mode = m
 	}
 	cfg.SocketPath, _ = pick("socket", "BWF_SOCKET", *socket)
 	// bwfd serves the web UI (contracts §20.3); programs that embed the

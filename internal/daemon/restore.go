@@ -201,10 +201,20 @@ func (d *Daemon) handleSnapshots(_ http.ResponseWriter, r *http.Request) (any, e
 		}
 	}
 	out.Warnings = append(out.Warnings, warnings...)
+	device := p == nil && b.IsDeviceSet()
+	dir := filepath.Join(d.setLocalRepo(b.ID), "snapshots")
 	for _, s := range snaps {
-		out.Snapshots = append(out.Snapshots, localapi.SnapshotInfo{
+		info := localapi.SnapshotInfo{
 			ID: s.ID, Time: s.Time, Paths: nonNilStrings(s.Paths), TagsLabel: labelFromTags(s.Tags),
-		})
+		}
+		if device {
+			// The arrival time and whether retention counts it (§24.10).
+			if fi, err := os.Stat(filepath.Join(dir, s.ID)); err == nil {
+				ok := d.consistentArrival(s.Time, fi.ModTime())
+				info.ArrivedAt, info.Consistent = fi.ModTime().UTC(), &ok
+			}
+		}
+		out.Snapshots = append(out.Snapshots, info)
 	}
 	return out, nil
 }
@@ -601,6 +611,10 @@ func (d *Daemon) remoteSet(ctx context.Context, rr *restic.Restic, st *state.Sta
 	}
 	newest := snaps[len(snaps)-1]
 	rs.Label, rs.NewestSnapshotAt = labelFromTags(newest.Tags), newest.Time.UTC()
+	rs.Source = state.SetSourceBox
+	if slices.Contains(newest.Tags, deviceTag) {
+		rs.Source = state.SetSourceDevice
+	}
 	return rs, newest.Paths, nil
 }
 
@@ -668,6 +682,7 @@ func (d *Daemon) handleAdopt(_ http.ResponseWriter, r *http.Request) (any, error
 		return nil, conflict("restic is not available: " + err.Error())
 	}
 	rs, paths, err := d.remoteSet(r.Context(), rr, st, p, req.SetID)
+	device := rs.Source == state.SetSourceDevice
 	if err != nil {
 		var ae *apiError
 		if errors.As(err, &ae) {
@@ -683,7 +698,11 @@ func (d *Daemon) handleAdopt(_ http.ResponseWriter, r *http.Request) (any, error
 		label = "Recovered " + shortID(req.SetID)
 	}
 	sources := slices.Clone(paths)
-	if len(sources) == 0 {
+	if device {
+		// A laptop's set (contracts §24.8.6): no sources; a device is
+		// enrolled for it later (bwf device add NAME --set REF).
+		sources = []string{}
+	} else if len(sources) == 0 {
 		return nil, conflict("the newest snapshot names no paths")
 	}
 	now := d.now().UTC()
@@ -737,6 +756,12 @@ func (d *Daemon) handleAdopt(_ http.ResponseWriter, r *http.Request) (any, error
 			Paused:       true,
 			AdoptedAt:    now,
 			FetchNeeded:  fetchNeeded,
+			Source:       state.SetSourceBox,
+		}
+		if device {
+			// Not paused: the box never backs it up, and a device enrolled
+			// for it must not find it paused.
+			b.Source, b.DeviceRevokedAt, b.Paused = state.SetSourceDevice, now, false
 		}
 		for _, pid := range dests {
 			b.Destinations = append(b.Destinations, state.SetDestination{PairingID: pid, AddedAt: now})

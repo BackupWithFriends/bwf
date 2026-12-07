@@ -133,6 +133,24 @@ type Timing struct {
 	// (doubling up to StatusPoll).
 	ReplaceConfirm time.Duration
 	UnpairRetry    time.Duration
+
+	// Devices (contracts §24.18).
+	EnrolCode             time.Duration // a device code's life
+	EnrolConfirm          time.Duration // a candidate's and a confirm_needed link's life
+	EnrolWait             time.Duration // a waiting_box link's life
+	NetWatch              time.Duration // the device's net watch tick
+	WakeGap               time.Duration // the wake rule (§24.5.5)
+	EventHelloTimeout     time.Duration // the hello after a network event
+	EventFastWindow       time.Duration // fast fetches after an event
+	LocalAddrWatch        time.Duration // the box re-reads its local candidates
+	DeviceFetchDown       time.Duration // the box fetches a device's slot
+	DeviceFetchLongDown   time.Duration // the same, after LongDownAfter
+	DeviceKeepaliveWindow time.Duration // the box's keepalive after a newer blob
+	SessionLease          time.Duration // a session's lease
+	SessionRenew          time.Duration // the device renews
+	DeviceRunRetry        time.Duration // a failed run's retry
+	DeviceSnapshotLag     time.Duration // §24.10 step 4
+	DeviceClockSkew       time.Duration // §24.10 step 4
 }
 
 // DefaultTiming is the production schedule.
@@ -175,6 +193,23 @@ func DefaultTiming() Timing {
 		HoldBurstWeekWindow: 7 * 24 * time.Hour,
 		ReplaceConfirm:      24 * time.Hour,
 		UnpairRetry:         30 * time.Second,
+
+		EnrolCode:             15 * time.Minute,
+		EnrolConfirm:          15 * time.Minute,
+		EnrolWait:             time.Hour,
+		NetWatch:              5 * time.Second,
+		WakeGap:               10 * time.Second,
+		EventHelloTimeout:     3 * time.Second,
+		EventFastWindow:       2 * time.Minute,
+		LocalAddrWatch:        60 * time.Second,
+		DeviceFetchDown:       30 * time.Second,
+		DeviceFetchLongDown:   60 * time.Second,
+		DeviceKeepaliveWindow: 10 * time.Minute,
+		SessionLease:          10 * time.Minute,
+		SessionRenew:          2 * time.Minute,
+		DeviceRunRetry:        30 * time.Minute,
+		DeviceSnapshotLag:     24 * time.Hour,
+		DeviceClockSkew:       10 * time.Minute,
 	}
 }
 
@@ -213,6 +248,16 @@ func FastTiming() Timing {
 	t.HoldPurge = time.Minute
 	t.HoldPushRetry = 3 * time.Second
 	t.UnpairRetry = 3 * time.Second
+	// Devices (contracts §24.18, the fast column).
+	t.NetWatch = time.Second
+	t.EventFastWindow = 30 * time.Second
+	t.LocalAddrWatch = 5 * time.Second
+	t.DeviceFetchDown = 3 * time.Second
+	t.DeviceFetchLongDown = 6 * time.Second
+	t.DeviceKeepaliveWindow = time.Minute
+	t.SessionLease = time.Minute
+	t.SessionRenew = 10 * time.Second
+	t.DeviceRunRetry = time.Minute
 	return t
 }
 
@@ -266,6 +311,22 @@ func (t Timing) withDefaults() Timing {
 	fill(&t.HoldBurstWeekWindow, d.HoldBurstWeekWindow)
 	fill(&t.ReplaceConfirm, d.ReplaceConfirm)
 	fill(&t.UnpairRetry, d.UnpairRetry)
+	fill(&t.EnrolCode, d.EnrolCode)
+	fill(&t.EnrolConfirm, d.EnrolConfirm)
+	fill(&t.EnrolWait, d.EnrolWait)
+	fill(&t.NetWatch, d.NetWatch)
+	fill(&t.WakeGap, d.WakeGap)
+	fill(&t.EventHelloTimeout, d.EventHelloTimeout)
+	fill(&t.EventFastWindow, d.EventFastWindow)
+	fill(&t.LocalAddrWatch, d.LocalAddrWatch)
+	fill(&t.DeviceFetchDown, d.DeviceFetchDown)
+	fill(&t.DeviceFetchLongDown, d.DeviceFetchLongDown)
+	fill(&t.DeviceKeepaliveWindow, d.DeviceKeepaliveWindow)
+	fill(&t.SessionLease, d.SessionLease)
+	fill(&t.SessionRenew, d.SessionRenew)
+	fill(&t.DeviceRunRetry, d.DeviceRunRetry)
+	fill(&t.DeviceSnapshotLag, d.DeviceSnapshotLag)
+	fill(&t.DeviceClockSkew, d.DeviceClockSkew)
 	return t
 }
 

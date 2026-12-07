@@ -131,6 +131,9 @@ func (d *Daemon) evaluateAlerts() {
 	setObs := make(map[string][]alert.Observation, len(st.Sets))
 	for _, b := range st.Sets {
 		setObs[b.ID] = setObservations(d.alertSettings(st), b, now)
+		if b.IsDeviceSet() {
+			setObs[b.ID] = d.deviceSetObservations(st, b, setObs[b.ID], now)
+		}
 	}
 
 	type recorded struct {
@@ -1058,6 +1061,7 @@ func alertSettingsOf(a state.AlertSettings) *localapi.AlertSettings {
 	pct := a.QuotaPercent
 	burst := a.HoldBurstPercent
 	burstBytes, burstSnaps, burstWeek, lead := a.HoldBurstBytes, a.HoldBurstSnapshots, a.HoldBurstWeekPercent, a.GraceLeadDays()
+	devDays := a.DeviceBackupOldDays
 	port := int(a.SMTP.Port)
 	if port == 0 {
 		port = state.DefaultSMTPPort
@@ -1078,6 +1082,7 @@ func alertSettingsOf(a state.AlertSettings) *localapi.AlertSettings {
 		HoldBurstSnapshots:   &burstSnaps,
 		HoldBurstWeekPercent: &burstWeek,
 		GraceEndingLeadDays:  &lead,
+		DeviceBackupOldDays:  &devDays,
 	}
 }
 
@@ -1141,6 +1146,12 @@ func applyAlertSettings(cur state.AlertSettings, req *localapi.AlertSettings) (s
 			return cur, badRequest("hold_burst_week_percent must be from 0 (off) to 100")
 		}
 		next.HoldBurstWeekPercent = *w
+	}
+	if n := req.DeviceBackupOldDays; n != nil {
+		if *n < 0 || *n > state.MaxDeviceBackupOldDays {
+			return cur, badRequest(fmt.Sprintf("device_backup_old_days must be from 0 (off) to %d", state.MaxDeviceBackupOldDays))
+		}
+		next.DeviceBackupOldDays = *n
 	}
 	if g := req.GraceEndingLeadDays; g != nil {
 		if *g < state.MinGraceEndingLeadDays || *g > state.MaxGraceEndingLeadDays {

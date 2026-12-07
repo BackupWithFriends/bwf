@@ -74,6 +74,17 @@ func (d *Daemon) setView(st *state.State, b state.BackupSet) localapi.Set {
 		// M7 (contracts §22.5.6, §22.8).
 		AdoptedAt: b.AdoptedAt, FetchNeeded: b.FetchNeeded, FetchedAt: b.FetchedAt, FetchedFrom: b.FetchedFrom,
 		MergePending: slices.Clone(b.MergePending), FetchJob: d.setJob(b.ID),
+		// Devices (contracts §24.11.2).
+		Source: b.Source, DeviceID: b.DeviceID, DeviceRevokedAt: b.DeviceRevokedAt,
+		TimeMismatch: b.Run.TimeMismatch, LastSnapshotArrivedAt: b.Run.LastSnapshotArrivedAt,
+	}
+	if v.Source == "" {
+		v.Source = state.SetSourceBox
+	}
+	if b.DeviceID != "" {
+		if dv, ok := st.DeviceByID(b.DeviceID); ok {
+			v.Device = dv.Name
+		}
 	}
 	if v.MergePending == nil {
 		v.MergePending = []string{}
@@ -221,6 +232,7 @@ func (d *Daemon) handleCreateSet(_ http.ResponseWriter, r *http.Request) (any, e
 	m := rand.IntN(defaultSetHours * 60)
 	b := state.BackupSet{
 		ID:        id,
+		Source:    state.SetSourceBox,
 		Excludes:  []string{},
 		Schedule:  state.Schedule{Interval: defaultSetInterval, At: fmt.Sprintf("%02d:%02d", defaultSetFirstHour+m/60, m%60), Jitter: defaultSetJitter},
 		Retention: state.DefaultRetention(),
@@ -289,6 +301,9 @@ func (d *Daemon) handleUpdateSet(_ http.ResponseWriter, r *http.Request) (any, e
 		if err != nil {
 			return err
 		}
+		if err := checkDeviceSetRequest(s, cur, req); err != nil {
+			return err
+		}
 		old := *cur
 		old.Destinations = slices.Clone(cur.Destinations)
 		if err := applySetRequest(s, cur, req, now); err != nil {
@@ -329,6 +344,9 @@ func (d *Daemon) deleteSetDefinition(ref string) (localapi.Set, error) {
 	err := d.store.Update(func(s *state.State) error {
 		b, err := findSet(s, ref)
 		if err != nil {
+			return err
+		}
+		if err := deviceSetDeletable(s, b); err != nil {
 			return err
 		}
 		removed = d.setView(s, *b)
@@ -571,4 +589,34 @@ func (d *Daemon) checkSources(in []string) ([]string, error) {
 		out = append(out, p)
 	}
 	return out, nil
+}
+
+// checkDeviceSetRequest refuses the fields of PUT /v1/sets/{ref} that a
+// device set does not take (contracts §24.8.2): its folders and schedule
+// are chosen on the device, and its label is the device's name while it
+// has one.
+func checkDeviceSetRequest(s *state.State, b *state.BackupSet, req localapi.SetRequest) error {
+	if !b.IsDeviceSet() {
+		return nil
+	}
+	if req.Sources != nil || req.Excludes != nil || req.Schedule != nil {
+		return badRequest("set on the device: its folders and schedule are chosen there")
+	}
+	if req.Label != nil && b.DeviceID != "" {
+		return badRequest("rename the device instead: bwf device rename")
+	}
+	return nil
+}
+
+// deviceSetDeletable refuses to delete a set that still has a device
+// (contracts §24.8.2).
+func deviceSetDeletable(s *state.State, b *state.BackupSet) error {
+	if b.DeviceID == "" {
+		return nil
+	}
+	name := b.Label
+	if dv, ok := s.DeviceByID(b.DeviceID); ok {
+		name = dv.Name
+	}
+	return conflict("revoke the device " + name + " first: bwf device revoke " + name)
 }

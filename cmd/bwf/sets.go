@@ -424,6 +424,20 @@ func (c *cli) setDelete(g globals, args []string) error {
 func (c *cli) printSet(s localapi.Set) {
 	fmt.Fprintf(c.out, "  id                 %s\n", s.ID)
 	fmt.Fprintf(c.out, "  label              %s\n", s.Label)
+	if s.Source == "device" {
+		// A device set (contracts §24.12): no sources or schedule here.
+		if s.Device != "" {
+			fmt.Fprintf(c.out, "  %-18s %s\n", "backed up by", "the device "+s.Device)
+		} else if !s.DeviceRevokedAt.IsZero() {
+			fmt.Fprintf(c.out, "  %-18s %s\n", "device", "its device was removed on "+formatTime(s.DeviceRevokedAt))
+		}
+		if !s.LastSnapshotArrivedAt.IsZero() {
+			fmt.Fprintf(c.out, "  %-18s %s\n", "last arrival", formatTime(s.LastSnapshotArrivedAt))
+		}
+		if s.TimeMismatch > 0 {
+			fmt.Fprintf(c.out, "  %-18s %d snapshots with a time that does not match their arrival (kept)\n", "excluded", s.TimeMismatch)
+		}
+	}
 	for i, src := range s.Sources {
 		fmt.Fprintf(c.out, "  %-18s %s\n", map[bool]string{true: "sources", false: ""}[i == 0], src)
 	}
@@ -434,7 +448,9 @@ func (c *cli) printSet(s localapi.Set) {
 	for _, d := range s.Destinations {
 		fmt.Fprintf(c.out, "    %-16s since %s; copy: %s\n", d.Partner, formatTime(d.AddedAt), mirrorLine(d.Mirror))
 	}
-	fmt.Fprintf(c.out, "  schedule           %s\n", scheduleText(s.Schedule))
+	if s.Source != "device" {
+		fmt.Fprintf(c.out, "  schedule           %s\n", scheduleText(s.Schedule))
+	}
 	r := s.Retention
 	fmt.Fprintf(c.out, "  keeps              %d daily, %d weekly, %d monthly, %d yearly\n", r.KeepDaily, r.KeepWeekly, r.KeepMonthly, r.KeepYearly)
 	fmt.Fprintf(c.out, "  paused             %s\n", yesNo(s.Paused))

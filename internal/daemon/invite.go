@@ -357,6 +357,11 @@ func (d *Daemon) completeInvite(pi state.PendingInvite, mailbox pairing.MailboxI
 			inviteGone = true // cancelled or expired meanwhile
 			return errNoChange
 		}
+		// A device's key is never a friend's (contracts §24.5.1).
+		if msg := deviceKeyUse(s, msgB.PublicKey); msg != "" {
+			existing = msg
+			return errNoChange
+		}
 		for _, q := range s.Pairings {
 			if q.PartnerPublicKey != msgB.PublicKey {
 				continue

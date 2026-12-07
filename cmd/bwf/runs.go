@@ -53,6 +53,13 @@ func (c *cli) snapshots(g globals, args []string) error {
 	if err != nil {
 		return err
 	}
+	if len(pos) == 0 {
+		// A device has one set: its snapshots on the box (§24.12).
+		if err := c.connect(g); err != nil {
+			return err
+		}
+		return c.deviceSnapshots(*asJSON)
+	}
 	if len(pos) != 1 {
 		return usagef("usage: bwf snapshots SET [--from local|FRIEND] [--json]")
 	}
@@ -85,7 +92,15 @@ func (c *cli) snapshots(g globals, args []string) error {
 		if len(id) > 8 {
 			id = id[:8]
 		}
-		fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\n", id, formatTime(s.Time), s.TagsLabel, strings.Join(s.Paths, ", "))
+		line := fmt.Sprintf("  %s\t%s\t%s\t%s", id, formatTime(s.Time), s.TagsLabel, strings.Join(s.Paths, ", "))
+		if !s.ArrivedAt.IsZero() {
+			// A device set: when it reached the box (contracts §24.10).
+			line += "\tarrived " + formatTime(s.ArrivedAt)
+			if s.Consistent != nil && !*s.Consistent {
+				line += " (time does not match: excluded from retention)"
+			}
+		}
+		fmt.Fprintln(tw, line)
 	}
 	return tw.Flush()
 }
@@ -130,6 +145,13 @@ func (c *cli) restore(g globals, args []string) error {
 		}
 		return nil
 	}
+	if len(pos) == 0 && *target != "" {
+		// A device restores from its one set on the box (§24.12).
+		if err := c.connect(g); err != nil {
+			return err
+		}
+		return c.deviceRestore(*snapshot, *target, includes, *wait, *asJSON)
+	}
 	if len(pos) != 1 || *target == "" {
 		return usagef("usage: bwf restore SET [--from local|FRIEND] [--snapshot ID] --target DIR [--include PATH]... [--wait]\n       bwf restore --cancel JOB")
 	}
@@ -142,8 +164,15 @@ func (c *cli) restore(g globals, args []string) error {
 	if err != nil {
 		return err
 	}
-	if !*wait {
-		if *asJSON {
+	return c.followRestore(job, *wait, *asJSON)
+}
+
+// followRestore prints a started restore, or with wait follows it to its
+// end.
+func (c *cli) followRestore(job localapi.RestoreJob, wait, asJSON bool) error {
+	var err error
+	if !wait {
+		if asJSON {
 			return printJSON(c.out, job)
 		}
 		fmt.Fprintf(c.out, "Restore %s started from %s into %s (stop it with: bwf restore --cancel %s).\n", job.ID, job.From, job.Target, job.ID)
@@ -158,7 +187,7 @@ func (c *cli) restore(g globals, args []string) error {
 			return err
 		}
 	}
-	if *asJSON {
+	if asJSON {
 		if err := printJSON(c.out, job); err != nil {
 			return err
 		}
@@ -166,7 +195,7 @@ func (c *cli) restore(g globals, args []string) error {
 	if job.State == localapi.RestoreFailed {
 		return errors.New("the restore failed: " + job.Error)
 	}
-	if !*asJSON {
+	if !asJSON {
 		fmt.Fprintf(c.out, "Restored %d files (%s) from %s into %s.\n", job.Files, localapi.FormatQuota(uint64(max(job.Bytes, 0))), job.From, job.Target)
 		for _, w := range job.Warnings {
 			fmt.Fprintf(c.out, "warning: %s\n", w)

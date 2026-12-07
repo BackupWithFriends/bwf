@@ -33,7 +33,9 @@ type webState struct {
 }
 
 // webListen resolves the listen address (contracts §20.3): Config.WebAddr
-// (flag or environment variable), then settings.web.listen, then ":8420".
+// (flag or environment variable), then settings.web.listen, then the
+// role's default: ":8420" on a box, "127.0.0.1:8420" on a device, whose
+// pages must not reach the network unless asked (contracts §24.13.1).
 func (d *Daemon) webListen(st *state.State) (addr, source string) {
 	if d.cfg.WebAddr != "" {
 		source = d.cfg.WebAddrSource
@@ -44,6 +46,9 @@ func (d *Daemon) webListen(st *state.State) (addr, source string) {
 	}
 	if l := st.Settings.Web.Listen; l != "" {
 		return l, "state"
+	}
+	if st.IsDevice() {
+		return state.DefaultDeviceWebListen, "default"
 	}
 	return ":" + strconv.Itoa(state.DefaultWebPort), "default"
 }
@@ -108,6 +113,12 @@ func (d *Daemon) startWeb(ctx context.Context) (stop func()) {
 	if !d.cfg.WebUI || addr == state.WebListenOff {
 		return func() {}
 	}
+	// A device serves its own pages (contracts §24.13.2), on loopback by
+	// default (§24.13.1); Let's Encrypt is a box's feature only.
+	role, acme := web.RoleBox, func() web.ACMEConfig { return d.webACME(d.store.Get()) }
+	if d.isDevice() {
+		role, acme = web.RoleDevice, nil
+	}
 	srv, err := web.New(web.Config{
 		Listen:       addr,
 		ListenSource: source,
@@ -122,8 +133,9 @@ func (d *Daemon) startWeb(ctx context.Context) (stop func()) {
 		Hostname:     d.cfg.WebHostname,
 		KDF:          d.cfg.WebKDF,
 		// Let's Encrypt (contracts §21.12; web_acme.go).
-		ACME:           func() web.ACMEConfig { return d.webACME(d.store.Get()) },
+		ACME:           acme,
 		ACMEHTTPClient: d.webACMEHTTPClient(),
+		Role:           role,
 	})
 	if err != nil {
 		d.log.Error("web UI: cannot start", "err", err)
@@ -181,6 +193,13 @@ func (d *Daemon) webStatus() localapi.WebStatus {
 			len(st.Sets) > 0 || !st.Recovery.HouseholdKey.IsZero(),
 			!st.Recovery.SheetConfirmedAt.IsZero(), len(st.Pairings)),
 		AllowedHosts: []string{},
+	}
+	if st.IsDevice() {
+		// The device wizard (contracts §24.13.2): enrolled (or removed
+		// by its box) and folders chosen.
+		l := st.DeviceLink
+		ws.SetupComplete = l != nil && (l.State == state.LinkRevoked ||
+			(l.State == state.LinkActive && st.Device != nil && len(st.Device.Sources) > 0))
 	}
 	if srv != nil {
 		in := srv.Info()

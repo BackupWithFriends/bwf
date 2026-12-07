@@ -284,6 +284,10 @@ func (a *alertFlagValues) finish(stdin io.Reader, s *localapi.Settings) error {
 		sm := a.smtp
 		al.SMTP = &sm
 	}
+	if s.Alerts != nil {
+		// --alert-device-backup-old was given too.
+		al.DeviceBackupOldDays = s.Alerts.DeviceBackupOldDays
+	}
 	s.Alerts = al
 	return nil
 }

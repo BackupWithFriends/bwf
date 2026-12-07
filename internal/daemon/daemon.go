@@ -39,6 +39,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -186,6 +187,20 @@ type Config struct {
 	// set for this run (followups.go).
 	AlertOverrides AlertOverrides
 
+	// Mode is the role asked for (contracts §24.2.1, bwfd --mode,
+	// BWF_MODE): "" = from the state (a new state: box), "box" or
+	// "device". A mode that differs from an existing state's role is
+	// refused, except --mode device on an empty box state, which converts
+	// it.
+	Mode string
+	// EnrolKDF replaces the enrolment code's Argon2id parameters (tests
+	// only; both ends must set the same; never set by a flag).
+	EnrolKDF *pairing.EnrolKDFParams
+	// OldBoxWire plays a box older than device support towards devices
+	// (tests only, contracts §24.18): the device routes of the control API
+	// answer 404 unknown_api, while the device's hello still answers.
+	OldBoxWire bool
+
 	// hooks are crash-injection points, set only by tests in this package.
 	hooks testHooks
 }
@@ -208,6 +223,11 @@ type testHooks struct {
 	// 503, so that a test sees the notice arrive through the status
 	// report instead (contracts §23.2.5).
 	refuseRemovalPush bool
+	// interfaces fakes the interface list for local candidates and the
+	// device's net watch (contracts §24.18): names with their addresses.
+	interfaces func() ([]net.Interface, map[string][]netip.Prefix, error)
+	// clock fakes the device's wall and monotonic readings (the wake rule).
+	clock devClock
 }
 
 // upWindow is TunnelUpWindow, or a test's replacement.
@@ -251,6 +271,10 @@ type Daemon struct {
 	web             webState          // the web UI (web.go)
 	limits          setLimits         // the partners' status requests (followups.go)
 	removals        removalState      // the partners' removal notices (removal.go)
+	devs            boxDevState       // box role: enrolments, devices, sessions (devices_box.go)
+	dev             deviceSide        // device role: the link, its runs (device_role.go)
+	// convertedToDevice: New converted an empty box state (--mode device).
+	convertedToDevice bool
 	// upWindowNow, if positive, replaces the up window while the daemon
 	// runs; set only by tests in this package (see testHooks.upWindow).
 	upWindowNow atomic.Int64
@@ -323,6 +347,11 @@ func New(cfg Config) (*Daemon, error) {
 		limits:          newSetLimits(),
 		removals:        newRemovalState(),
 	}
+	d.devs.init()
+	// The device's channels exist before any API request can use them.
+	d.dev.event = make(chan bool, 2)
+	d.dev.downKick = make(chan struct{}, 1)
+	d.dev.runKick = make(chan string, 1)
 	if d.log == nil {
 		d.log = slog.New(slog.DiscardHandler)
 	}
@@ -367,10 +396,37 @@ func New(cfg Config) (*Daemon, error) {
 	if err != nil {
 		return nil, err
 	}
-	store, err := state.Open(cfg.DataDir, state.Options{Logger: d.log, Now: d.now})
+	switch cfg.Mode {
+	case "", state.RoleBox, state.RoleDevice:
+	default:
+		lock.Unlock()
+		return nil, fmt.Errorf("unknown mode %q: use box or device", cfg.Mode)
+	}
+	_, statErr := os.Stat(filepath.Join(cfg.DataDir, state.FileName))
+	existed := statErr == nil
+	store, err := state.Open(cfg.DataDir, state.Options{Logger: d.log, Now: d.now, Role: cfg.Mode})
 	if err != nil {
 		lock.Unlock()
 		return nil, err
+	}
+	if err := d.checkRole(store, existed); err != nil {
+		lock.Unlock()
+		return nil, err
+	}
+	if store.Get().IsDevice() {
+		// Box-only overrides are refused at start (contracts §24.18).
+		o := cfg.AlertOverrides
+		var flags []string
+		if cfg.ForwarderFirstPort != nil {
+			flags = append(flags, "--forwarder-port")
+		}
+		if o.UnreachableAfter != nil || o.SnapshotMaxAge != nil || o.GraceLeadDays != nil {
+			flags = append(flags, "the --alert-* options")
+		}
+		if len(flags) > 0 {
+			lock.Unlock()
+			return nil, fmt.Errorf("%s: not used on a device", strings.Join(flags, " and "))
+		}
 	}
 	d.lock = lock
 	d.store = store
@@ -466,6 +522,10 @@ func (d *Daemon) Run(ctx context.Context) (err error) {
 	defer tun.Close()
 	defer d.prober.Close()
 
+	// A device (contracts §24.2) has no partners, storage or control
+	// server: it listens on nothing inside the tunnel.
+	device := d.isDevice()
+
 	// Peers for every pairing, including those whose reply is still being
 	// posted: their keys are final (contracts §11.2 step 4).
 	for _, p := range st.Pairings {
@@ -480,50 +540,85 @@ func (d *Daemon) Run(ctx context.Context) (err error) {
 	// Storage for the partners (contracts §17.2): the only other port a
 	// partner can reach. Repositories are added as the managers start.
 	// Started before the control server, whose GET /v1/status reads it.
-	if err := d.startStorage(); err != nil {
+	var ctrlSrv *http.Server
+	if !device {
+		if err := d.startStorage(); err != nil {
+			return err
+		}
+		defer d.storage.Close()
+		// Deletions cut off by a stop are finished before any area is
+		// served (contracts §22.3.5 step 4).
+		d.reconcileDeletions()
+		// The enrolled devices: peers, storage areas, link managers
+		// (contracts §24.5.1).
+		if err := d.startDevices(st); err != nil {
+			return err
+		}
+		if ctrlSrv, err = d.startControl(tun); err != nil {
+			return err
+		}
+		defer ctrlSrv.Close()
+	}
+
+	apiLn, err := listenSocket(d.socketPath)
+	if err != nil {
 		return err
 	}
-	defer d.storage.Close()
-	// Deletions cut off by a stop are finished before any area is served
-	// (contracts §22.3.5 step 4).
-	d.reconcileDeletions()
+	return d.serve(ctx, runCtx, cancelRun, apiLn, st, rv, rvSource, device)
+}
 
+// startControl serves the control API inside the tunnel (a box).
+func (d *Daemon) startControl(tun *tunnel.Tunnel) (*http.Server, error) {
 	ctrlLn, err := tun.Net().ListenTCPAddrPort(netip.AddrPortFrom(tun.Address(), control.Port))
 	if err != nil {
-		return fmt.Errorf("cannot listen for the control API inside the tunnel: %w", err)
+		return nil, fmt.Errorf("cannot listen for the control API inside the tunnel: %w", err)
+	}
+	cfg := control.ServerConfig{
+		Software: d.software,
+		Versions: d.controlVersions,
+		Identify: d.identifyPartner,
+		OnHello:  d.onHello,
+		Status:   d.controlStatus,
+		// A box playing M7 ignores max_repositories and has no
+		// POST /v1/removal (contracts §23.14).
+		LegacyStatus: d.cfg.M7Wire,
+		Removal:      d.controlRemovalFunc(),
+		Hold:         d.controlHoldFunc(),
+		PutBack:      d.controlPutBackFunc(),
+		// The lifecycle endpoints (contracts §22.7.4); nil plays an
+		// older box.
+		Unpair:           d.lifecycleFunc(d.controlUnpair),
+		CancelUnpair:     d.cancelUnpairFunc(),
+		RegisterIdentity: d.registerIdentityFunc(),
+		Logger:           d.log,
+	}
+	// Devices (contracts §24.6). A box playing the previous protocol
+	// (OldBoxWire) knows its devices' peers but has no device routes:
+	// they answer 404 unknown_api, as an older bwf does.
+	cfg.IdentifyDevice = d.identifyDevice
+	if !d.cfg.OldBoxWire {
+		cfg.OnDeviceHello = d.onDeviceHello
+		cfg.DeviceConfig = d.controlDeviceConfig
+		cfg.DeviceStatus = d.controlDeviceStatus
+		cfg.DeviceSession = d.controlDeviceSession
+		cfg.DeviceRenew = d.controlDeviceRenew
+		cfg.DeviceEnd = d.controlDeviceEnd
 	}
 	ctrlSrv := &http.Server{
-		Handler: control.NewServer(control.ServerConfig{
-			Software: d.software,
-			Versions: d.controlVersions,
-			Identify: d.identifyPartner,
-			OnHello:  d.onHello,
-			Status:   d.controlStatus,
-			// A box playing M7 ignores max_repositories and has no
-			// POST /v1/removal (contracts §23.14).
-			LegacyStatus: d.cfg.M7Wire,
-			Removal:      d.controlRemovalFunc(),
-			Hold:         d.controlHoldFunc(),
-			PutBack:      d.controlPutBackFunc(),
-			// The lifecycle endpoints (contracts §22.7.4); nil plays an
-			// older box.
-			Unpair:           d.lifecycleFunc(d.controlUnpair),
-			CancelUnpair:     d.cancelUnpairFunc(),
-			RegisterIdentity: d.registerIdentityFunc(),
-			Logger:           d.log,
-		}),
+		Handler:           control.NewServer(cfg),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,
 		ErrorLog:          discardLog,
 	}
 	go ctrlSrv.Serve(d.hookListener(ctrlLn))
-	defer ctrlSrv.Close()
+	return ctrlSrv, nil
+}
 
-	apiLn, err := listenSocket(d.socketPath)
-	if err != nil {
-		return err
-	}
+// serve runs the local API and the workers until ctx ends.
+func (d *Daemon) serve(ctx, runCtx context.Context, cancelRun context.CancelFunc, apiLn net.Listener, st *state.State,
+	rv rendezvous.Address, rvSource string, device bool) (err error) {
+	tun := d.tun
 	// Closing the listener normally unlinks the socket; make sure, but
 	// only for a socket this daemon created.
 	defer func() {
@@ -532,7 +627,7 @@ func (d *Daemon) Run(ctx context.Context) (err error) {
 		}
 	}()
 	apiSrv := &http.Server{
-		Handler:           d.apiHandler(),
+		Handler:           d.roleGate(d.apiHandler()),
 		ReadHeaderTimeout: 10 * time.Second,
 		ErrorLog:          discardLog,
 	}
@@ -556,10 +651,27 @@ func (d *Daemon) Run(ctx context.Context) (err error) {
 		"rendezvous", rv.String(),
 		"rendezvous_source", rvSource,
 		"socket", d.socketPath,
-		"partners", len(st.Pairings))
+		"partners", len(st.Pairings),
+		"role", roleName(st))
 
 	d.event(evStarted, "", "", "bwfd started on UDP port %d.", tun.LocalPort())
 	d.spawn(func() { d.discoveryLoop(runCtx) })
+	if device {
+		d.startDeviceRole(runCtx)
+	} else {
+		d.startBoxRole(runCtx, st)
+	}
+
+	select {
+	case <-ctx.Done():
+	case err = <-fatal:
+		d.log.Error("fatal error; stopping", "err", err)
+	}
+	return d.shutdown(apiSrv, stopWeb, cancelRun, err)
+}
+
+// startBoxRole starts a box's workers.
+func (d *Daemon) startBoxRole(runCtx context.Context, st *state.State) {
 	d.resumeInvites(runCtx, st)
 	d.spawn(func() { d.inviteSweepLoop(runCtx) })
 	d.spawn(func() { d.storageRescanLoop(runCtx) })
@@ -577,13 +689,28 @@ func (d *Daemon) Run(ctx context.Context) (err error) {
 		}
 		d.startManager(p)
 	}
-
-	select {
-	case <-ctx.Done():
-	case err = <-fatal:
-		d.log.Error("fatal error; stopping", "err", err)
+	// Devices (contracts §24.7): sessions and enrolments expire; the local
+	// candidates are watched for the device links.
+	d.spawn(func() { d.sessionSweepLoop(runCtx) })
+	d.spawn(func() { d.localAddrLoop(runCtx) })
+	// Enrolments waiting for the device's reply keep waiting.
+	for _, pe := range st.PendingEnrolments {
+		if pe.Candidate == nil {
+			d.startEnrolWorker(pe)
+		}
 	}
+}
 
+// roleName is the data directory's role for the log.
+func roleName(st *state.State) string {
+	if st.IsDevice() {
+		return state.RoleDevice
+	}
+	return state.RoleBox
+}
+
+// shutdown stops the daemon (contracts §11.2).
+func (d *Daemon) shutdown(apiSrv *http.Server, stopWeb func(), cancelRun context.CancelFunc, err error) error {
 	// Shutdown (contracts §11.2): the local API first, so no new work
 	// starts, then every worker and manager, then (deferred above) the
 	// control server, the tunnel and the socket file.
@@ -672,7 +799,11 @@ func (d *Daemon) spawn(fn func()) bool {
 // from (contracts §11.1: flag or environment, else the state setting).
 func (d *Daemon) rendezvous() (rendezvous.Address, string, error) {
 	s, source := d.cfg.Rendezvous, d.cfg.RendezvousSource
-	if s == "" {
+	if l := d.store.Get().DeviceLink; s == "" && l != nil && l.Rendezvous != "" {
+		// A device uses the rendezvous its enrolment code named
+		// (contracts §24.4).
+		s, source = l.Rendezvous, "enrolment"
+	} else if s == "" {
 		s, source = d.store.Get().Settings.Rendezvous, "state"
 	} else if source == "" {
 		source = "config"

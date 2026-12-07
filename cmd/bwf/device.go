@@ -1,0 +1,905 @@
+package main
+
+// Devices (contracts §24.12): the box's `bwf device ...` and the device's
+// `bwf enrol`, `bwf backup`, `bwf ls`, and `bwf snapshots` / `bwf restore`
+// without a set. The CLI decides nothing by role: the daemon answers
+// wrong_role for the other role's routes.
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/bwf/bwf/internal/localapi"
+)
+
+// enrolPoll is how often device add and enrol poll the daemon.
+var enrolPoll = 2 * time.Second
+
+// ---- Box role
+
+func (c *cli) device(g globals, args []string) error {
+	sub := "list"
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		sub, args = args[0], args[1:]
+	}
+	switch sub {
+	case "add":
+		return c.deviceAdd(g, args)
+	case "confirm":
+		return c.deviceConfirm(g, args)
+	case "cancel":
+		return c.deviceCancel(g, args)
+	case "list", "ls":
+		return c.deviceList(g, args)
+	case "show":
+		return c.deviceShow(g, args)
+	case "rename":
+		return c.deviceRename(g, args)
+	case "edit":
+		return c.deviceEdit(g, args)
+	case "revoke":
+		return c.deviceRevoke(g, args)
+	default:
+		return usagef("unknown device command %q (add, confirm, cancel, list, show, rename, edit, revoke)", sub)
+	}
+}
+
+func (c *cli) deviceAdd(g globals, args []string) error {
+	fs := c.newFlagSet("device add", &g)
+	var to listFlag
+	fs.Var(&to, "to", "a friend the device's backups are copied to (repeatable)")
+	all := fs.Bool("all-friends", false, "copy to every friend, present and future (the default)")
+	home := fs.Bool("home-only", false, "keep the device's backups on this box only")
+	set := fs.String("set", "", "reattach: the device set (of a removed device) to continue")
+	noWait := fs.Bool("no-wait", false, "print the code and return")
+	asJSON := fs.Bool("json", false, "print JSON")
+	pos, err := parseArgs(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 {
+		return usagef("usage: bwf device add NAME [--to FRIEND]... [--all-friends] [--home-only] [--set REF] [--no-wait] [--json]")
+	}
+	req := localapi.DeviceAddRequest{Name: pos[0], Set: *set, HomeOnly: *home}
+	if len(to) > 0 {
+		if *all || *home {
+			return usagef("give --to, --all-friends or --home-only, not several")
+		}
+		d := slices.Clone([]string(to))
+		req.Destinations = &d
+		req.AllFriends = ptrTo(false)
+	} else if *all {
+		if *home {
+			return usagef("give --all-friends or --home-only, not both")
+		}
+		req.AllFriends = ptrTo(true)
+	}
+	if err := c.connect(g); err != nil {
+		return err
+	}
+	cx, cancel := ctx()
+	en, err := c.api.AddDevice(cx, req)
+	cancel()
+	if err != nil {
+		return err
+	}
+	if *asJSON && *noWait {
+		return printJSON(c.out, en)
+	}
+	fmt.Fprintf(c.out, "Device code for %s: %s\n", en.Name, en.Code)
+	fmt.Fprintf(c.out, "It expires at %s.\n", formatTime(en.ExpiresAt))
+	// The command with the code itself, ready to copy (the device's web
+	// pages are not built yet, contracts §24.13).
+	fmt.Fprintf(c.out, "On the laptop, run: bwf enrol %s\n", en.Code)
+	if *noWait {
+		return nil
+	}
+	fmt.Fprintln(c.out, "Waiting for the device to answer...")
+	for {
+		time.Sleep(enrolPoll)
+		cx, cancel := ctx()
+		cur, err := c.api.Enrolment(cx, en.ID)
+		cancel()
+		if err != nil {
+			return err
+		}
+		switch cur.State {
+		case localapi.EnrolWaiting:
+			continue
+		case localapi.EnrolConfirmNeeded:
+			return c.askConfirmEnrolment(cur, *asJSON)
+		default:
+			return fmt.Errorf("the enrolment ended: %s %s", cur.State, cur.Error)
+		}
+	}
+}
+
+// askConfirmEnrolment shows a device's answer and asks for the words.
+func (c *cli) askConfirmEnrolment(e localapi.Enrolment, asJSON bool) error {
+	fmt.Fprintf(c.out, "A device answered for %s: %s/%s, %s.\n", e.Name, e.OS, e.Arch, e.Software)
+	fmt.Fprintf(c.out, "Its words: %s\n", e.Words)
+	cx, cancel := ctx()
+	defer cancel()
+	if !c.askYes(bufio.NewReader(c.stdin), "Does the device show exactly these six words?") {
+		if _, err := c.api.CancelEnrolment(cx, e.ID); err != nil {
+			return err
+		}
+		return errors.New("declined: the device was not added")
+	}
+	dv, err := c.api.ConfirmEnrolment(cx, e.ID, e.PublicKey)
+	if err != nil {
+		return err
+	}
+	if asJSON {
+		return printJSON(c.out, dv)
+	}
+	fmt.Fprintf(c.out, "%s is added; its backups go to the set %s.\n", dv.Name, shortID(dv.SetID))
+	return nil
+}
+
+// findEnrolment resolves a pending enrolment by id or name.
+func (c *cli) findEnrolment(cx context.Context, ref string) (localapi.Enrolment, error) {
+	l, err := c.api.Devices(cx)
+	if err != nil {
+		return localapi.Enrolment{}, err
+	}
+	for _, e := range l.PendingEnrolments {
+		if e.ID == ref || strings.EqualFold(e.Name, ref) {
+			return e, nil
+		}
+	}
+	return localapi.Enrolment{}, fmt.Errorf("no pending enrolment %q (bwf device list)", ref)
+}
+
+func (c *cli) deviceConfirm(g globals, args []string) error {
+	fs := c.newFlagSet("device confirm", &g)
+	asJSON := fs.Bool("json", false, "print JSON")
+	pos, err := parseArgs(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 {
+		return usagef("usage: bwf device confirm REF")
+	}
+	if err := c.connect(g); err != nil {
+		return err
+	}
+	cx, cancel := ctx()
+	e, err := c.findEnrolment(cx, pos[0])
+	cancel()
+	if err != nil {
+		return err
+	}
+	if e.State != localapi.EnrolConfirmNeeded {
+		return fmt.Errorf("the enrolment of %s is %s; no device has answered yet", e.Name, e.State)
+	}
+	return c.askConfirmEnrolment(e, *asJSON)
+}
+
+func (c *cli) deviceCancel(g globals, args []string) error {
+	fs := c.newFlagSet("device cancel", &g)
+	pos, err := parseArgs(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 {
+		return usagef("usage: bwf device cancel REF")
+	}
+	if err := c.connect(g); err != nil {
+		return err
+	}
+	cx, cancel := ctx()
+	defer cancel()
+	e, err := c.findEnrolment(cx, pos[0])
+	if err != nil {
+		return err
+	}
+	if _, err := c.api.CancelEnrolment(cx, e.ID); err != nil {
+		return err
+	}
+	fmt.Fprintf(c.out, "The enrolment of %s was cancelled.\n", e.Name)
+	return nil
+}
+
+func (c *cli) deviceList(g globals, args []string) error {
+	fs := c.newFlagSet("device list", &g)
+	asJSON := fs.Bool("json", false, "print JSON")
+	pos, err := parseArgs(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 0 {
+		return usagef("usage: bwf device list [--json]")
+	}
+	if err := c.connect(g); err != nil {
+		return err
+	}
+	cx, cancel := ctx()
+	defer cancel()
+	l, err := c.api.Devices(cx)
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		return printJSON(c.out, l)
+	}
+	if len(l.Devices) == 0 && len(l.PendingEnrolments) == 0 {
+		fmt.Fprintln(c.out, "No devices. Add a laptop with: bwf device add NAME")
+		return nil
+	}
+	if len(l.Devices) > 0 {
+		tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(tw, "NAME\tCONNECTION\tLAST BACKUP\tLAST SEEN\tSIZE\tSET")
+		for _, d := range l.Devices {
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", d.Name, d.Connection, timeOrNever(d.LastBackupAt),
+				timeOrNever(d.LastSeenAt), localapi.FormatQuota(d.SizeBytes), shortID(d.SetID))
+		}
+		tw.Flush()
+	}
+	if len(l.PendingEnrolments) > 0 {
+		fmt.Fprintln(c.out, "Pending enrolments:")
+		for _, e := range l.PendingEnrolments {
+			fmt.Fprintf(c.out, "  %s  %s  expires %s\n", e.Name, e.State, formatTime(e.ExpiresAt))
+		}
+	}
+	return nil
+}
+
+func (c *cli) deviceShow(g globals, args []string) error {
+	fs := c.newFlagSet("device show", &g)
+	asJSON := fs.Bool("json", false, "print JSON")
+	pos, err := parseArgs(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 {
+		return usagef("usage: bwf device show REF [--json]")
+	}
+	if err := c.connect(g); err != nil {
+		return err
+	}
+	cx, cancel := ctx()
+	defer cancel()
+	d, err := c.api.Device(cx, pos[0])
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		return printJSON(c.out, d)
+	}
+	w := func(k, f string, a ...any) { fmt.Fprintf(c.out, "  %-18s %s\n", k, fmt.Sprintf(f, a...)) }
+	fmt.Fprintf(c.out, "%s\n", d.Name)
+	w("connection", "%s %s", d.Connection, d.Endpoint)
+	w("system", "%s/%s, %s", d.OS, d.Arch, d.Software)
+	w("public key", "%s", d.PublicKey)
+	w("tunnel address", "%s", d.TunnelAddress)
+	w("enrolled", "%s", formatTime(d.EnrolledAt))
+	w("last seen", "%s", timeOrNever(d.LastSeenAt))
+	w("last backup", "%s", timeOrNever(d.LastBackupAt))
+	w("set", "%s (%s)", d.SetID, localapi.FormatQuota(d.SizeBytes))
+	quota := "none"
+	if d.QuotaBytes > 0 {
+		quota = localapi.FormatQuota(d.QuotaBytes)
+	}
+	w("quota", "%s", quota)
+	w("backup_old alert", "%s", daysText(d.BackupOldDaysInForce))
+	if d.LastError != "" {
+		w("last error", "%s", d.LastError)
+	}
+	if len(d.Runs) > 0 {
+		fmt.Fprintln(c.out, "  runs:")
+		for _, r := range d.Runs {
+			line := fmt.Sprintf("    %s  %-6s %-9s", formatTime(r.StartedAt), r.Kind, r.Result)
+			if r.Snapshot != "" {
+				line += " " + shortID(r.Snapshot)
+			}
+			if r.Error != "" {
+				line += " " + r.Error
+			}
+			fmt.Fprintln(c.out, line)
+		}
+	}
+	for _, x := range d.Warnings {
+		fmt.Fprintf(c.out, "warning: %s\n", x.Message)
+	}
+	return nil
+}
+
+func (c *cli) deviceRename(g globals, args []string) error {
+	fs := c.newFlagSet("device rename", &g)
+	pos, err := parseArgs(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 2 {
+		return usagef("usage: bwf device rename REF NEW_NAME")
+	}
+	if err := c.connect(g); err != nil {
+		return err
+	}
+	cx, cancel := ctx()
+	defer cancel()
+	d, err := c.api.UpdateDevice(cx, pos[0], localapi.DeviceUpdate{Name: &pos[1]})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(c.out, "Renamed to %s (its backup set too).\n", d.Name)
+	return nil
+}
+
+func (c *cli) deviceEdit(g globals, args []string) error {
+	fs := c.newFlagSet("device edit", &g)
+	days := fs.String("backup-old-days", "", "the device_backup_old alert: N days (1 to 365), off, or default (the box setting)")
+	quota := fs.String("quota", "", "the most this device's set may hold here: SIZE or none")
+	asJSON := fs.Bool("json", false, "print JSON")
+	pos, err := parseArgs(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 || (*days == "" && *quota == "") {
+		return usagef("usage: bwf device edit REF [--backup-old-days N|off|default] [--quota SIZE|none]")
+	}
+	var req localapi.DeviceUpdate
+	switch v := strings.TrimSpace(*days); v {
+	case "":
+	case "off":
+		req.BackupOldDays = ptrTo(-1)
+	case "default":
+		req.BackupOldDays = ptrTo(0)
+	default:
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 365 {
+			return usagef("--backup-old-days: 1 to 365, off or default")
+		}
+		req.BackupOldDays = &n
+	}
+	switch v := strings.TrimSpace(*quota); v {
+	case "":
+	case "none", "0":
+		req.QuotaBytes = ptrTo(uint64(0))
+	default:
+		n, err := localapi.ParseQuota(v)
+		if err != nil {
+			return usagef("--quota: %v", err)
+		}
+		req.QuotaBytes = &n
+	}
+	if err := c.connect(g); err != nil {
+		return err
+	}
+	cx, cancel := ctx()
+	defer cancel()
+	d, err := c.api.UpdateDevice(cx, pos[0], req)
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		return printJSON(c.out, d)
+	}
+	fmt.Fprintf(c.out, "%s changed.\n", d.Name)
+	return nil
+}
+
+func (c *cli) deviceRevoke(g globals, args []string) error {
+	fs := c.newFlagSet("device revoke", &g)
+	confirm := fs.String("confirm-name", "", "the device's name, for scripts")
+	asJSON := fs.Bool("json", false, "print JSON")
+	pos, err := parseArgs(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 {
+		return usagef("usage: bwf device revoke REF [--confirm-name NAME]")
+	}
+	if err := c.connect(g); err != nil {
+		return err
+	}
+	cx, cancel := ctx()
+	defer cancel()
+	d, err := c.api.Device(cx, pos[0])
+	if err != nil {
+		return err
+	}
+	name := *confirm
+	set := false
+	fs.Visit(func(f *flagT) {
+		if f.Name == "confirm-name" {
+			set = true
+		}
+	})
+	if !set {
+		fmt.Fprintf(c.out, "Removing %s: its key is removed from this box now and it can no longer connect or back up.\n", d.Name)
+		fmt.Fprintf(c.out, "Its backups stay on this box as the set %s; delete that set later if you no longer need them.\n", d.Name)
+		fmt.Fprintf(c.errw, "Type the device's name, %s, to confirm: ", d.Name)
+		line, _ := bufio.NewReader(c.stdin).ReadString('\n')
+		name = line
+	}
+	if !strings.EqualFold(strings.TrimSpace(name), d.Name) {
+		return errNotConfirmed
+	}
+	res, err := c.api.RevokeDevice(cx, d.ID, d.Name)
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		return printJSON(c.out, res)
+	}
+	fmt.Fprintf(c.out, "%s was removed. Its backups stay on this box as the set %s.\n", d.Name, res.Set.Label)
+	return nil
+}
+
+// ---- Device role
+
+func (c *cli) enrol(g globals, args []string) error {
+	fs := c.newFlagSet("enrol", &g)
+	cancelIt := fs.Bool("cancel", false, "cancel an enrolment in progress")
+	forget := fs.Bool("forget", false, "forget the box (after a revoke, or to enrol with another box)")
+	asJSON := fs.Bool("json", false, "print JSON")
+	pos, err := parseArgs(fs, args)
+	if err != nil {
+		return err
+	}
+	if err := c.connect(g); err != nil {
+		return err
+	}
+	cx, cancel := ctx()
+	defer cancel()
+	switch {
+	case *cancelIt:
+		if len(pos) != 0 {
+			return usagef("usage: bwf enrol --cancel")
+		}
+		if err := c.api.EnrolCancel(cx); err != nil {
+			return err
+		}
+		fmt.Fprintln(c.out, "The enrolment was cancelled.")
+		return nil
+	case *forget:
+		if len(pos) != 0 {
+			return usagef("usage: bwf enrol --forget")
+		}
+		if !c.askYes(bufio.NewReader(c.stdin), "Forget the box? This device stops backing up until it is enrolled again.") {
+			return errNotConfirmed
+		}
+		if err := c.api.EnrolForget(cx); err != nil {
+			return err
+		}
+		fmt.Fprintln(c.out, "The box was forgotten. Your folders and schedule are kept for a new enrolment.")
+		return nil
+	case len(pos) == 1 && pos[0] == "status":
+		s, err := c.api.EnrolStatus(cx)
+		if err != nil {
+			return err
+		}
+		if *asJSON {
+			return printJSON(c.out, s)
+		}
+		fmt.Fprintf(c.out, "Enrolment: %s\n", s.State)
+		if s.BoxName != "" {
+			fmt.Fprintf(c.out, "  box     %s\n  device  %s\n", s.BoxName, s.DeviceName)
+		}
+		if s.Words != "" {
+			fmt.Fprintf(c.out, "  words   %s\n", s.Words)
+		}
+		if !s.ExpiresAt.IsZero() {
+			fmt.Fprintf(c.out, "  expires %s\n", formatTime(s.ExpiresAt))
+		}
+		return nil
+	case len(pos) != 1:
+		return usagef("usage: bwf enrol CODE | bwf enrol status | bwf enrol --cancel | bwf enrol --forget")
+	}
+	s, err := c.api.Enrol(cx, pos[0])
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(c.out, "Box: %s\nThis device will be called: %s\n", s.BoxName, s.DeviceName)
+	fmt.Fprintf(c.out, "Words: %s\n", s.Words)
+	if !c.askYes(bufio.NewReader(c.stdin), "Does your box show exactly these six words?") {
+		_ = c.api.EnrolCancel(cx)
+		return errors.New("cancelled: the words were not confirmed")
+	}
+	if _, err := c.api.EnrolConfirm(cx, s.BoxPublicKey); err != nil {
+		return err
+	}
+	fmt.Fprintf(c.out, "Now confirm on the box: Devices, %s, Confirm (or bwf device confirm %s on the box).\n", s.DeviceName, s.DeviceName)
+	for {
+		time.Sleep(enrolPoll)
+		wx, wcancel := context.WithTimeout(context.Background(), 30*time.Second)
+		cur, err := c.api.EnrolStatus(wx)
+		wcancel()
+		if err != nil {
+			var ae *localapi.APIError
+			if errors.As(err, &ae) && ae.Status == 404 {
+				return errors.New("the enrolment ended without the box's confirmation; ask for a new code")
+			}
+			return err
+		}
+		switch cur.State {
+		case "active":
+			fmt.Fprintf(c.out, "This device is now backed up by %s. Choose folders with: bwf backup edit --source PATH\n", cur.BoxName)
+			return nil
+		case "revoked":
+			return errors.New("the box removed this device")
+		}
+	}
+}
+
+func (c *cli) backup(g globals, args []string) error {
+	sub := "show"
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		sub, args = args[0], args[1:]
+	}
+	switch sub {
+	case "show":
+		return c.backupShow(g, args)
+	case "now":
+		return c.backupNow(g, args)
+	case "edit":
+		return c.backupEdit(g, args)
+	case "history":
+		return c.backupHistory(g, args)
+	default:
+		return usagef("unknown backup command %q (show, now, edit, history)", sub)
+	}
+}
+
+func (c *cli) backupShow(g globals, args []string) error {
+	fs := c.newFlagSet("backup", &g)
+	asJSON := fs.Bool("json", false, "print JSON")
+	if _, err := parseArgs(fs, args); err != nil {
+		return err
+	}
+	if err := c.connect(g); err != nil {
+		return err
+	}
+	cx, cancel := ctx()
+	defer cancel()
+	s, err := c.api.DeviceSelf(cx)
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		return printJSON(c.out, s)
+	}
+	c.printDeviceSelf(s)
+	return nil
+}
+
+// printDeviceSelf is the device's status for backup show and status.
+func (c *cli) printDeviceSelf(s localapi.DeviceSelf) {
+	w := func(k, f string, a ...any) { fmt.Fprintf(c.out, "  %-16s %s\n", k, fmt.Sprintf(f, a...)) }
+	if s.Box.Name != "" {
+		fmt.Fprintf(c.out, "Box: %s (%s", s.Box.Name, s.Box.Connection)
+		if s.Box.Endpoint != "" {
+			fmt.Fprintf(c.out, " at %s", s.Box.Endpoint)
+		}
+		fmt.Fprintln(c.out, ")")
+		if s.Box.LastError != "" {
+			w("problem", "%s", s.Box.LastError)
+		}
+	}
+	w("link", "%s", s.Link.State)
+	w("folders", "%s", strings.Join(s.Sources, ", "))
+	if len(s.Excludes) > 0 {
+		w("excludes", "%s", strings.Join(s.Excludes, ", "))
+	}
+	w("schedule", "every %s at %s (jitter %s)", time.Duration(s.Schedule.IntervalS)*time.Second, s.Schedule.At, time.Duration(s.Schedule.JitterS)*time.Second)
+	w("state", "%s", s.Run.State)
+	if !s.Run.NextRunAt.IsZero() {
+		w("next run", "%s", formatTime(s.Run.NextRunAt))
+	}
+	w("last success", "%s", timeOrNever(s.Run.LastSuccessAt))
+	if s.Run.LastError != "" {
+		w("last error", "%s", s.Run.LastError)
+	}
+	if v := s.BoxView; v != nil {
+		w("on the box", "%d snapshots, %s (as of %s)", v.Snapshots, localapi.FormatQuota(v.SizeBytes), formatTime(v.FetchedAt))
+		for _, cp := range v.Copies {
+			w("copy", "%s: %s", cp.Friend, cp.State)
+		}
+	}
+	for _, x := range s.Warnings {
+		fmt.Fprintf(c.out, "warning: %s\n", x.Message)
+	}
+}
+
+func (c *cli) backupNow(g globals, args []string) error {
+	fs := c.newFlagSet("backup now", &g)
+	wait := fs.Bool("wait", false, "follow the run; exit 1 if it fails")
+	asJSON := fs.Bool("json", false, "print JSON")
+	if _, err := parseArgs(fs, args); err != nil {
+		return err
+	}
+	if err := c.connect(g); err != nil {
+		return err
+	}
+	cx, cancel := ctx()
+	defer cancel()
+	before, err := c.api.DeviceHistory(cx)
+	if err != nil {
+		return err
+	}
+	info, err := c.api.DeviceRunNow(cx)
+	if err != nil {
+		return err
+	}
+	if !*wait {
+		if *asJSON {
+			return printJSON(c.out, info)
+		}
+		if info.State == localapi.DeviceRunWaiting {
+			fmt.Fprintln(c.out, "The backup waits for the box; it starts as soon as the box is connected.")
+		} else {
+			fmt.Fprintln(c.out, "Backup started.")
+		}
+		return nil
+	}
+	for {
+		time.Sleep(enrolPoll)
+		wx, wcancel := context.WithTimeout(context.Background(), 30*time.Second)
+		h, err := c.api.DeviceHistory(wx)
+		wcancel()
+		if err != nil {
+			return err
+		}
+		if len(h.Runs) > len(before.Runs) || (len(h.Runs) > 0 && len(before.Runs) > 0 && h.Runs[0].ID != before.Runs[0].ID) {
+			r := h.Runs[0]
+			if *asJSON {
+				if err := printJSON(c.out, r); err != nil {
+					return err
+				}
+			} else {
+				fmt.Fprintf(c.out, "Backup %s: snapshot %s, %d new files, %s added.\n", r.Result, shortID(r.Snapshot), r.FilesNew,
+					localapi.FormatQuota(uint64(max(r.BytesAdded, 0))))
+				if r.Warning != "" {
+					fmt.Fprintf(c.out, "warning: %s\n", r.Warning)
+				}
+			}
+			if r.Result == "failed" || r.Result == "cancelled" {
+				return errors.New("the backup " + r.Result + ": " + r.Error)
+			}
+			return nil
+		}
+	}
+}
+
+func (c *cli) backupEdit(g globals, args []string) error {
+	fs := c.newFlagSet("backup edit", &g)
+	var sources, excludes listFlag
+	fs.Var(&sources, "source", "a folder to back up (repeatable; replaces the list)")
+	fs.Var(&excludes, "exclude", "a restic exclude pattern (repeatable; replaces the list)")
+	noEx := fs.Bool("no-excludes", false, "remove every exclude pattern")
+	every := fs.String("every", "", "how often: 1h..12h or 1d..7d")
+	at := fs.String("at", "", "the first slot of the day, HH:MM")
+	jitter := fs.String("jitter", "", "a delay of up to this much after each slot, e.g. 1h")
+	pause := fs.Bool("pause", false, "stop the scheduled backups")
+	resume := fs.Bool("resume", false, "resume the scheduled backups")
+	asJSON := fs.Bool("json", false, "print JSON")
+	if _, err := parseArgs(fs, args); err != nil {
+		return err
+	}
+	given := map[string]bool{}
+	fs.Visit(func(f *flagT) { given[f.Name] = true })
+	var req localapi.DeviceSettingsRequest
+	if given["source"] {
+		srcs := make([]string, len(sources))
+		for i, s := range sources {
+			abs, err := filepath.Abs(s)
+			if err != nil {
+				return err
+			}
+			srcs[i] = abs
+		}
+		req.Sources = &srcs
+	}
+	if given["exclude"] {
+		if *noEx {
+			return usagef("--no-excludes cannot be combined with --exclude")
+		}
+		ex := slices.Clone([]string(excludes))
+		req.Excludes = &ex
+	} else if *noEx {
+		req.Excludes = &[]string{}
+	}
+	if given["every"] || given["at"] || given["jitter"] {
+		req.Schedule = &localapi.SetScheduleRequest{}
+		if given["every"] {
+			d, err := parseDays(*every)
+			if err != nil || d <= 0 {
+				return usagef("--every: use for example 6h, 24h, 1d or 7d")
+			}
+			req.Schedule.IntervalS = ptrTo(int64(d / time.Second))
+		}
+		if given["at"] {
+			req.Schedule.At = at
+		}
+		if given["jitter"] {
+			d, err := parseDays(*jitter)
+			if err != nil {
+				return usagef("--jitter: use for example 30m, 1h or 0")
+			}
+			req.Schedule.JitterS = ptrTo(int64(d / time.Second))
+		}
+	}
+	switch {
+	case *pause && *resume:
+		return usagef("give --pause or --resume, not both")
+	case *pause:
+		req.Paused = ptrTo(true)
+	case *resume:
+		req.Paused = ptrTo(false)
+	}
+	if err := c.connect(g); err != nil {
+		return err
+	}
+	cx, cancel := ctx()
+	defer cancel()
+	s, err := c.api.UpdateDeviceSettings(cx, req)
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		return printJSON(c.out, s)
+	}
+	c.printDeviceSelf(s)
+	return nil
+}
+
+func (c *cli) backupHistory(g globals, args []string) error {
+	fs := c.newFlagSet("backup history", &g)
+	asJSON := fs.Bool("json", false, "print JSON")
+	if _, err := parseArgs(fs, args); err != nil {
+		return err
+	}
+	if err := c.connect(g); err != nil {
+		return err
+	}
+	cx, cancel := ctx()
+	defer cancel()
+	h, err := c.api.DeviceHistory(cx)
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		return printJSON(c.out, h)
+	}
+	if len(h.Runs) == 0 {
+		fmt.Fprintln(c.out, "No backups yet.")
+		return nil
+	}
+	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "STARTED\tKIND\tRESULT\tSNAPSHOT\tNEW FILES\tADDED\tERROR")
+	for _, r := range h.Runs {
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%s\t%s\n", formatTime(r.StartedAt), r.Kind, r.Result, shortID(r.Snapshot),
+			r.FilesNew, localapi.FormatQuota(uint64(max(r.BytesAdded, 0))), firstLine(r.Error+r.Warning))
+	}
+	return tw.Flush()
+}
+
+// deviceSnapshots is `bwf snapshots` without a set (a device).
+func (c *cli) deviceSnapshots(asJSON bool) error {
+	cx, cancel := ctx()
+	defer cancel()
+	l, err := c.api.DeviceSnapshots(cx)
+	if err != nil {
+		var ae *localapi.APIError
+		if errors.As(err, &ae) && ae.Code == localapi.CodeWrongRole {
+			return usagef("usage: bwf snapshots SET [--from local|FRIEND] [--json]")
+		}
+		return err
+	}
+	if asJSON {
+		return printJSON(c.out, l)
+	}
+	if len(l.Snapshots) == 0 {
+		fmt.Fprintln(c.out, "No snapshots on the box yet.")
+	} else {
+		tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(tw, "ID\tTIME\tPATHS")
+		for _, s := range l.Snapshots {
+			fmt.Fprintf(tw, "%s\t%s\t%s\n", shortID(s.ID), formatTime(s.Time), strings.Join(s.Paths, ", "))
+		}
+		tw.Flush()
+	}
+	for _, w := range l.Warnings {
+		fmt.Fprintf(c.out, "warning: %s\n", w)
+	}
+	return nil
+}
+
+func (c *cli) ls(g globals, args []string) error {
+	fs := c.newFlagSet("ls", &g)
+	asJSON := fs.Bool("json", false, "print JSON")
+	pos, err := parseArgs(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) < 1 || len(pos) > 2 {
+		return usagef("usage: bwf ls SNAPSHOT [PATH] [--json]")
+	}
+	path := "/"
+	if len(pos) == 2 {
+		path = pos[1]
+	}
+	if err := c.connect(g); err != nil {
+		return err
+	}
+	cx, cancel := ctx()
+	defer cancel()
+	l, err := c.api.DeviceLs(cx, pos[0], path)
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		return printJSON(c.out, l)
+	}
+	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
+	for _, e := range l.Entries {
+		size := ""
+		if e.Type == "file" {
+			size = localapi.FormatQuota(e.Size)
+		}
+		name := e.Name
+		if e.Type == "dir" {
+			name += "/"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\n", name, size, formatTime(e.MTime))
+	}
+	tw.Flush()
+	if l.Truncated {
+		fmt.Fprintln(c.out, "(more entries not shown)")
+	}
+	return nil
+}
+
+// deviceRestore is `bwf restore` without a set (a device).
+func (c *cli) deviceRestore(snapshot, target string, includes []string, wait, asJSON bool) error {
+	cx, cancel := ctx()
+	job, err := c.api.DeviceRestore(cx, localapi.DeviceRestoreRequest{Snapshot: snapshot, Target: target, Include: includes})
+	cancel()
+	if err != nil {
+		return err
+	}
+	return c.followRestore(job, wait, asJSON)
+}
+
+// ---- helpers
+
+func timeOrNever(t time.Time) string {
+	if t.IsZero() {
+		return "never"
+	}
+	return formatTime(t)
+}
+
+func daysText(n int) string {
+	if n <= 0 {
+		return "off"
+	}
+	return fmt.Sprintf("after %d days without a backup", n)
+}
+
+func shortID(id string) string {
+	if len(id) > 8 {
+		return id[:8]
+	}
+	return id
+}
+
+func firstLine(s string) string {
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i]
+	}
+	if len(s) > 80 {
+		s = s[:77] + "..."
+	}
+	return s
+}

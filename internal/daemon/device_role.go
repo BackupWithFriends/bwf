@@ -1,0 +1,1661 @@
+package daemon
+
+// The device role (contracts §24.3.6, §24.5.2, §24.5.4, §24.5.5, §24.9):
+// enrolment, the link to the box, the net watch, the runner and the
+// device's own local API routes. A device listens on nothing inside the
+// tunnel: it only dials [box]:8000 and [box]:8001.
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"math/big"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/bwf/bwf/internal/control"
+	"github.com/bwf/bwf/internal/forwarder"
+	"github.com/bwf/bwf/internal/localapi"
+	"github.com/bwf/bwf/internal/pairing"
+	"github.com/bwf/bwf/internal/rendezvous"
+	"github.com/bwf/bwf/internal/restic"
+	"github.com/bwf/bwf/internal/state"
+	"github.com/bwf/bwf/internal/tunnel"
+)
+
+// Device constants (contracts §24.18).
+const (
+	maxLsEntries       = 5000
+	deviceBusyRetryFor = 30 * time.Minute
+	deviceBusyRetryMax = 5 * time.Minute
+	maxRetriesPerSlot  = 3
+	boxViewEvery       = 15 * time.Minute
+	devicePublishMin   = 30 * time.Second
+	deviceProbeMin     = 10 * time.Second
+)
+
+// deviceSide is the device's in-memory state.
+type deviceSide struct {
+	mu        sync.Mutex
+	linkStop  context.CancelFunc
+	linkDone  chan struct{}
+	event     chan bool     // capacity 2: a network event (true: a wake), one per loop
+	downKick  chan struct{} // capacity 1: the tunnel went down: fetch fast now
+	runKick   chan string
+	hs        *handshakeClock
+	helloAt   time.Time // monotonic: the last answered hello
+	misses    int
+	connected bool
+	lastErr   string
+	boxSW     string
+	seenAt    time.Time // wall clock of the last answered hello (the view's last_seen_at)
+	fastUntil time.Time // monotonic: fast fetches after an event
+	published []pairing.Candidate
+	pubAt     time.Time
+
+	boxView     *localapi.DeviceBoxView
+	unsupported bool
+	boxPaused   bool
+	oldDays     int
+
+	run     localapi.DeviceRunInfo
+	running bool
+	runStop context.CancelFunc
+	waiting string // the kind of a run waiting for the box
+	retries int
+	retryAt time.Time
+	next    time.Time // the next scheduled run (with its jitter)
+	nextKey string    // the schedule next was computed for
+}
+
+// ---- Enrolment (§24.3.6)
+
+func (d *Daemon) linkView(l *state.DeviceLink) localapi.DeviceEnrolment {
+	if l == nil {
+		return localapi.DeviceEnrolment{State: localapi.LinkNone}
+	}
+	e := localapi.DeviceEnrolment{State: l.State, BoxName: l.BoxName, DeviceName: l.DeviceName,
+		BoxPublicKey: l.BoxPublicKey.String(), Rendezvous: l.Rendezvous}
+	switch l.State {
+	case state.LinkConfirmNeeded:
+		e.ExpiresAt = l.ExpiresAt
+		if w, err := pairing.VerificationPhrase(l.BoxPublicKey, d.ownPub); err == nil {
+			e.Words = w
+		}
+	case state.LinkWaitingBox:
+		e.ExpiresAt = l.CreatedAt.Add(d.timing.EnrolWait)
+	}
+	return e
+}
+
+func (d *Daemon) handleEnrolStatus(_ http.ResponseWriter, _ *http.Request) (any, error) {
+	l := d.store.Get().DeviceLink
+	if l == nil {
+		return nil, notFound("this device is not enrolled with a box (bwf enrol CODE)")
+	}
+	return d.linkView(l), nil
+}
+
+// handleEnrol is POST /v1/enrol.
+func (d *Daemon) handleEnrol(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var req localapi.EnrolRequest
+	if err := decodeStrict(r, &req); err != nil {
+		return nil, err
+	}
+	ctx := r.Context()
+	if l := d.store.Get().DeviceLink; l != nil && l.State != state.LinkRevoked {
+		name := l.BoxName
+		return nil, conflict("this device is already enrolled with " + name + "; run bwf enrol --forget first")
+	}
+	// 1.
+	code, host, port, err := pairing.ParseEnrolCode(req.Code)
+	if err != nil {
+		return nil, pairingFailed(err.Error())
+	}
+	// 2. The rendezvous from the code.
+	rvText := pairing.EnrolCodeHostPort(host, port)
+	if host == "" {
+		rvText = pairing.DefaultRendezvousHost
+	}
+	addr, err := rendezvous.ParseAddress(rvText)
+	if err != nil {
+		return nil, pairingFailed("the code's rendezvous address is invalid: " + err.Error())
+	}
+	if ours, _, err := d.ownRendezvous(); err == nil && ours.Host == addr.Host && ours.Port == addr.Port {
+		addr = ours // the device's own setting decides http (tests, a private rendezvous)
+	}
+	rv := d.client(addr)
+	if err := d.checkRendezvous(ctx, rv, addr); err != nil {
+		return nil, err
+	}
+	// 3.
+	root := pairing.StretchEnrolCode(code, d.enrolKDF())
+	mailbox, key := pairing.DeriveEnrolKeys(root)
+	body, err := rv.GetMailbox(ctx, mailbox, rendezvous.SlotA, 0)
+	switch {
+	case errors.Is(err, rendezvous.ErrNotFound):
+		return nil, pairingFailed("device code not found: it may have expired (codes last 15 minutes) or been cancelled; make a new one on the box")
+	case errors.Is(err, rendezvous.ErrGone):
+		return nil, pairingFailed("this device code has already been used, cancelled or has expired")
+	case err != nil:
+		return nil, rendezvousError(err)
+	}
+	// 4.
+	msg, err := pairing.OpenEnrolMessage(key, mailbox, pairing.SlotA, body)
+	if err != nil {
+		return nil, pairingFailed("could not read the box's message; check the code")
+	}
+	if msg.PublicKey == d.ownPub {
+		return nil, pairingFailed("the box's message carries this device's own key")
+	}
+	share, err := pairing.NewSecretShare()
+	if err != nil {
+		return nil, err
+	}
+	// 5.
+	v, verr := pairing.NegotiateVersion(pairing.EnrolProtoVersions, msg.ProtoVersions)
+	msgB, err := pairing.SealEnrolMessage(key, mailbox, pairing.SlotB, pairing.EnrolMessage{
+		Role: pairing.EnrolRoleDevice, PublicKey: d.ownPub, ProtoVersions: pairing.EnrolProtoVersions,
+		KeyShare: share.KeyShare(), Software: d.software, OS: runtime.GOOS, Arch: runtime.GOARCH,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if verr != nil {
+		_ = rv.PutMailbox(ctx, mailbox, rendezvous.SlotB, msgB)
+		return nil, pairingFailed("the box speaks no common enrolment protocol version; update the older side")
+	}
+	// 6.
+	ds, err := pairing.DeriveDeviceSecret(share, pairing.SlotB, msg.KeyShare)
+	if err != nil {
+		return nil, pairingFailed("the box's message is invalid")
+	}
+	// 7.
+	now := d.now().UTC()
+	link := &state.DeviceLink{
+		State: state.LinkConfirmNeeded, BoxPublicKey: msg.PublicKey, BoxName: msg.DisplayName, DeviceName: msg.DeviceName,
+		DeviceSecret: state.PairSecret(ds), Rendezvous: addr.String(), ProtoVersion: v, CreatedAt: now,
+		ExpiresAt: now.Add(d.timing.EnrolConfirm), Setup: &state.DeviceSetup{MessageB: msgB},
+	}
+	if err := d.store.Update(func(s *state.State) error {
+		if s.DeviceLink != nil && s.DeviceLink.State != state.LinkRevoked {
+			return conflict("this device is already enrolled; run bwf enrol --forget first")
+		}
+		s.DeviceLink = link
+		if s.Device == nil {
+			s.Device = &state.DeviceConfig{Sources: []string{}, Excludes: []string{}, Schedule: defaultDeviceSchedule()}
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	d.event(evDevice, "", msg.DisplayName, "Enrolling with %s: compare the six words on both screens.", msg.DisplayName)
+	// 8.
+	err = rv.PutMailbox(ctx, mailbox, rendezvous.SlotB, msgB)
+	switch {
+	case err == nil:
+		_ = d.store.Update(func(s *state.State) error {
+			if s.DeviceLink == nil || s.DeviceLink.Setup == nil {
+				return errNoChange
+			}
+			s.DeviceLink.Setup = nil
+			return nil
+		})
+	case errors.Is(err, rendezvous.ErrConflict), errors.Is(err, rendezvous.ErrGone):
+		_ = d.store.Update(func(s *state.State) error { s.DeviceLink = nil; return nil })
+		return nil, pairingFailed("this device code has already been used")
+	default:
+		d.spawn(func() { d.retrySlotB(d.runCtx, rv, mailbox, msgB) })
+		return nil, rendezvousError(errors.New("saved; bwfd keeps trying to reach the rendezvous"))
+	}
+	// 9.
+	return d.linkView(d.store.Get().DeviceLink), nil
+}
+
+// ownRendezvous is the device's own rendezvous setting (not the link's).
+func (d *Daemon) ownRendezvous() (rendezvous.Address, string, error) {
+	s := d.cfg.Rendezvous
+	if s == "" {
+		s = d.store.Get().Settings.Rendezvous
+	}
+	a, err := rendezvous.ParseAddress(s)
+	return a, s, err
+}
+
+// retrySlotB posts slot b again until it is stored or the link expires.
+func (d *Daemon) retrySlotB(ctx context.Context, rv *rendezvous.Client, mailbox pairing.MailboxID, msgB []byte) {
+	wait := 30 * time.Second
+	for {
+		l := d.store.Get().DeviceLink
+		if l == nil || l.Setup == nil || !d.now().Before(l.ExpiresAt) {
+			return
+		}
+		if !sleep(ctx, wait) {
+			return
+		}
+		err := rv.PutMailbox(ctx, mailbox, rendezvous.SlotB, msgB)
+		switch {
+		case err == nil:
+			_ = d.store.Update(func(s *state.State) error {
+				if s.DeviceLink == nil || s.DeviceLink.Setup == nil {
+					return errNoChange
+				}
+				s.DeviceLink.Setup = nil
+				return nil
+			})
+			return
+		case errors.Is(err, rendezvous.ErrConflict), errors.Is(err, rendezvous.ErrGone):
+			_ = d.store.Update(func(s *state.State) error { s.DeviceLink = nil; return nil })
+			d.event(evDevice, "", "", "This device code had already been used; the enrolment was removed.")
+			return
+		}
+		wait = max(min(wait*2, 5*time.Minute), rendezvousBackoff(err))
+	}
+}
+
+// handleEnrolConfirm is POST /v1/enrol/confirm.
+func (d *Daemon) handleEnrolConfirm(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var req localapi.EnrolConfirmRequest
+	if err := decodeStrict(r, &req); err != nil {
+		return nil, err
+	}
+	if req.BoxPublicKey == "" || !req.WordsMatch {
+		return nil, badRequest("box_public_key and words_match: true are required: confirm only when the six words match")
+	}
+	pub, err := tunnel.ParsePublicKey(req.BoxPublicKey)
+	if err != nil {
+		return nil, badRequest("box_public_key: " + err.Error())
+	}
+	now := d.now().UTC()
+	err = d.store.Update(func(s *state.State) error {
+		l := s.DeviceLink
+		switch {
+		case l == nil || l.State != state.LinkConfirmNeeded:
+			return conflict("there is no enrolment to confirm")
+		case !now.Before(l.ExpiresAt):
+			return conflict("the enrolment has expired; ask the box for a new code")
+		case l.BoxPublicKey != pub:
+			return conflict("the box's key differs; reload and compare the words again")
+		case l.Setup != nil:
+			return conflict("the reply to the box is not posted yet; try again in a moment")
+		}
+		l.State, l.ConfirmedAt, l.ExpiresAt = state.LinkWaitingBox, now, time.Time{}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	st := d.store.Get()
+	d.event(evDevice, "", st.DeviceLink.BoxName, "Confirmed on this device. Now confirm on %s.", st.DeviceLink.BoxName)
+	d.startBoxLink()
+	return d.linkView(st.DeviceLink), nil
+}
+
+// handleEnrolCancel is POST /v1/enrol/cancel.
+func (d *Daemon) handleEnrolCancel(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var req struct{}
+	if err := decodeStrict(r, &req); err != nil {
+		return nil, err
+	}
+	var link state.DeviceLink
+	err := d.store.Update(func(s *state.State) error {
+		l := s.DeviceLink
+		if l == nil {
+			return notFound("there is no enrolment")
+		}
+		if l.State == state.LinkActive || l.State == state.LinkRevoked {
+			return conflict("the enrolment is complete; use bwf enrol --forget")
+		}
+		link = *l
+		s.DeviceLink = nil
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	d.stopBoxLink()
+	_ = d.tun.RemovePeer(link.BoxPublicKey)
+	d.event(evDevice, "", link.BoxName, "The enrolment with %s was cancelled.", link.BoxName)
+	return nil, nil
+}
+
+// handleEnrolForget is POST /v1/enrol/forget.
+func (d *Daemon) handleEnrolForget(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var req struct{}
+	if err := decodeStrict(r, &req); err != nil {
+		return nil, err
+	}
+	var link state.DeviceLink
+	err := d.store.Update(func(s *state.State) error {
+		l := s.DeviceLink
+		if l == nil || (l.State != state.LinkActive && l.State != state.LinkRevoked) {
+			return conflict("there is no completed enrolment to forget")
+		}
+		link = *l
+		s.DeviceLink = nil
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	d.stopBoxLink()
+	_ = d.tun.RemovePeer(link.BoxPublicKey)
+	d.event(evDevice, "", link.BoxName, "This device forgot %s. Its folders and schedule are kept for a new enrolment.", link.BoxName)
+	return nil, nil
+}
+
+// ---- The link to the box (§24.5.2, §24.5.4, §24.5.5)
+
+func (d *Daemon) boxKeys(l *state.DeviceLink) pairing.PairKeys {
+	return pairing.DerivePairKeys(pairing.PairSecret(l.DeviceSecret))
+}
+
+// startBoxLink adds the box's peer, installs the persisted candidates and
+// starts the link's loops (a waiting_box or active link).
+func (d *Daemon) startBoxLink() {
+	d.stopBoxLink()
+	st := d.store.Get()
+	l := st.DeviceLink
+	if l == nil || (l.State != state.LinkWaitingBox && l.State != state.LinkActive) {
+		return
+	}
+	keys := d.boxKeys(l)
+	if err := d.tun.AddPeer(tunnel.PeerConfig{PublicKey: l.BoxPublicKey, PresharedKey: keys.WireGuardPSK, PersistentKeepalive: -1}); err != nil {
+		d.log.Warn("could not add the box's peer", "err", err)
+		return
+	}
+	rv, err := d.clientFor(l.Rendezvous)
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(d.runCtx)
+	done := make(chan struct{})
+	d.dev.mu.Lock()
+	d.dev.linkStop, d.dev.linkDone = cancel, done
+	d.dev.hs = newHandshakeClock(time.Now())
+	d.dev.connected, d.dev.misses = false, 0
+	d.dev.fastUntil = time.Now().Add(d.timing.EventFastWindow)
+	d.dev.mu.Unlock()
+	d.installBoxCandidates(ctx, l)
+	bl := &boxLink{d: d, pub: l.BoxPublicKey, addr: tunnel.DeriveAddress(l.BoxPublicKey), keys: keys, rv: rv}
+	if !d.spawn(func() {
+		defer close(done)
+		var wg sync.WaitGroup
+		for _, fn := range []func(context.Context){bl.publishLoop, bl.fetchLoop, bl.helloLoop} {
+			wg.Add(1)
+			go func() { defer wg.Done(); fn(ctx) }()
+		}
+		wg.Wait()
+	}) {
+		cancel()
+		close(done)
+	}
+	d.kickDiscovery()
+}
+
+func (d *Daemon) stopBoxLink() {
+	d.dev.mu.Lock()
+	stop, done := d.dev.linkStop, d.dev.linkDone
+	d.dev.linkStop, d.dev.linkDone = nil, nil
+	d.dev.connected = false
+	d.dev.mu.Unlock()
+	if stop != nil {
+		stop()
+		<-done
+	}
+}
+
+// boxConnected reports whether the box answered a hello recently and the
+// tunnel has not been declared down.
+func (d *Daemon) boxConnected() bool {
+	d.dev.mu.Lock()
+	defer d.dev.mu.Unlock()
+	return d.dev.connected
+}
+
+// installBoxCandidates installs the persisted candidate set (at start and
+// at every network event, also while up).
+func (d *Daemon) installBoxCandidates(ctx context.Context, l *state.DeviceLink) {
+	var cands []pairing.Candidate
+	for _, c := range l.BoxCandidates {
+		cands = append(cands, pairing.Candidate{Addr: c.Addr, Source: pairing.CandidateSource(c.Source)})
+	}
+	var confirmed netip.AddrPort
+	if l.ConfirmedEndpoint != "" {
+		confirmed, _ = netip.ParseAddrPort(l.ConfirmedEndpoint)
+	}
+	set := deviceCandidateSet(ctx, confirmed, cands, d.cfg.AcceptLoopbackPeers)
+	if len(set) == 0 {
+		return
+	}
+	if err := d.tun.SetPeerCandidates(l.BoxPublicKey, set); err != nil {
+		return
+	}
+	// Turning the keepalive on from off kicks a handshake (§24.5.6).
+	_ = d.tun.SetPeerKeepalive(l.BoxPublicKey, 0)
+	_ = d.tun.SetPeerKeepalive(l.BoxPublicKey, deviceKeepalive)
+	d.log.Debug("trying the box at its addresses", "addresses", set)
+}
+
+type boxLink struct {
+	d    *Daemon
+	pub  tunnel.PublicKey
+	addr netip.Addr
+	keys pairing.PairKeys
+	rv   *rendezvous.Client
+}
+
+func (b *boxLink) publishLoop(ctx context.Context) {
+	d := b.d
+	d.waitFirstDiscovery(ctx, d.timing.FirstPublishWait)
+	for {
+		wait := jitter(d.timing.Publish)
+		if err := b.publish(ctx, false); err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			wait = max(jitter(d.timing.PublishRetry), rendezvousBackoff(err))
+		}
+		if !sleep(ctx, wait) {
+			return
+		}
+	}
+}
+
+// deviceCandidates: observed addresses, then local candidates (at most 3).
+func (d *Daemon) deviceCandidates() []pairing.Candidate {
+	var out []pairing.Candidate
+	_, _, observed := d.netSnapshot()
+	for _, ap := range observed {
+		if len(out) == pairing.MaxCandidates-3 {
+			break
+		}
+		out = append(out, pairing.Candidate{Addr: ap.String(), Source: pairing.SourceObserved})
+	}
+	for i, ap := range d.localAddrs() {
+		if i == 3 {
+			break
+		}
+		out = append(out, pairing.Candidate{Addr: ap.String(), Source: pairing.SourceLocal})
+	}
+	return out
+}
+
+func (b *boxLink) publish(ctx context.Context, onlyIfChanged bool) error {
+	d := b.d
+	cands := d.deviceCandidates()
+	d.dev.mu.Lock()
+	same := slices.Equal(cands, d.dev.published)
+	recent := time.Since(d.dev.pubAt) < devicePublishMin
+	d.dev.mu.Unlock()
+	if onlyIfChanged && (same || recent) {
+		return nil
+	}
+	now := d.now()
+	var counter uint64
+	if err := d.store.Update(func(s *state.State) error {
+		if s.DeviceLink == nil {
+			return errPairingGone
+		}
+		counter = pairing.NextCounter(s.DeviceLink.OurBlobCounter, now)
+		s.DeviceLink.OurBlobCounter = counter
+		return nil
+	}); err != nil {
+		return err
+	}
+	body, err := pairing.SealEndpointBlob(b.keys.SealKey(pairing.SlotB), b.keys.PairID, pairing.SlotB,
+		pairing.EndpointBlob{Candidates: cands, Timestamp: now, Counter: counter}, deviceBlobOpts)
+	if err != nil {
+		return err
+	}
+	if err := b.rv.PutEndpoint(ctx, b.keys.PairID, rendezvous.SlotB, body); err != nil {
+		return err
+	}
+	d.dev.mu.Lock()
+	d.dev.published, d.dev.pubAt = cands, time.Now()
+	d.dev.mu.Unlock()
+	return nil
+}
+
+func (b *boxLink) fetchLoop(ctx context.Context) {
+	d := b.d
+	var downSince time.Time
+	for {
+		up := d.boxConnected()
+		d.dev.mu.Lock()
+		fast := time.Now().Before(d.dev.fastUntil)
+		d.dev.mu.Unlock()
+		var wait time.Duration
+		switch {
+		case up:
+			downSince = time.Time{}
+			wait = d.timing.FetchUp
+		case fast:
+			wait = d.timing.FetchChecking
+		default:
+			if downSince.IsZero() {
+				downSince = time.Now()
+			}
+			wait = jitter(d.timing.fetchInterval(false, time.Since(downSince)))
+		}
+		if bo := b.fetch(ctx); bo > 0 {
+			wait = max(wait, bo)
+		}
+		t := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return
+		case <-t.C:
+		case <-d.dev.event:
+			t.Stop()
+			// The net watch's event: also republish, at most every 30 s.
+			_ = b.publish(ctx, true)
+		case <-d.dev.downKick:
+			t.Stop()
+		}
+	}
+}
+
+// fetch reads the box's slot a; a newer blob is persisted (its candidates
+// for the next start) and installed while the box is not connected. A
+// retired blob ("revoked") ends the link.
+func (b *boxLink) fetch(ctx context.Context) time.Duration {
+	d := b.d
+	body, err := b.rv.GetEndpoint(ctx, b.keys.PairID, rendezvous.SlotA)
+	if errors.Is(err, rendezvous.ErrNotFound) {
+		return 0
+	}
+	if err != nil {
+		return rendezvousBackoff(err)
+	}
+	blob, err := pairing.OpenEndpointBlob(b.keys.SealKey(pairing.SlotA), b.keys.PairID, pairing.SlotA, body, deviceBlobOpts)
+	if err != nil {
+		d.log.Debug("ignoring the box's endpoint blob", "err", err)
+		return 0
+	}
+	l := d.store.Get().DeviceLink
+	if l == nil {
+		return 0
+	}
+	if pairing.CheckCounter(l.PartnerBlobCounter, blob.Counter) != nil {
+		return 0
+	}
+	if blob.Retired == pairing.RetiredRevoked {
+		d.onRevoked(blob.Counter)
+		return 0
+	}
+	var cands []state.BoxCandidate
+	for _, c := range blob.Candidates {
+		cands = append(cands, state.BoxCandidate{Addr: c.Addr, Source: string(c.Source)})
+	}
+	_ = d.store.Update(func(s *state.State) error {
+		if s.DeviceLink == nil || blob.Counter <= s.DeviceLink.PartnerBlobCounter {
+			return errNoChange
+		}
+		s.DeviceLink.PartnerBlobCounter = blob.Counter
+		s.DeviceLink.BoxCandidates = cands
+		return nil
+	})
+	if !d.boxConnected() {
+		if nl := d.store.Get().DeviceLink; nl != nil {
+			d.installBoxCandidates(ctx, nl)
+		}
+	}
+	return 0
+}
+
+// onRevoked applies the box's retired blob (§24.5.3).
+func (d *Daemon) onRevoked(counter uint64) {
+	var link state.DeviceLink
+	err := d.store.Update(func(s *state.State) error {
+		l := s.DeviceLink
+		if l == nil || l.State == state.LinkRevoked {
+			return errNoChange
+		}
+		l.State, l.RevokedAt, l.PartnerBlobCounter = state.LinkRevoked, d.now().UTC(), counter
+		link = *l
+		return nil
+	})
+	if err != nil {
+		return
+	}
+	d.dev.mu.Lock()
+	stop := d.dev.runStop
+	d.dev.connected = false
+	d.dev.mu.Unlock()
+	if stop != nil {
+		stop()
+	}
+	_ = d.tun.RemovePeer(link.BoxPublicKey)
+	d.dev.mu.Lock()
+	if d.dev.linkStop != nil {
+		d.dev.linkStop() // the loops end; stopBoxLink is not called from inside them
+	}
+	d.dev.mu.Unlock()
+	d.log.Warn("the box removed this device", "box", link.BoxName)
+	d.event(evDevice, "", link.BoxName, "%s", revokedMessage(link.BoxName))
+}
+
+func revokedMessage(box string) string {
+	return box + " removed this device. Its backups stay on " + box + ". To back up again, ask for a new device code and run bwf enrol --forget, then bwf enrol CODE."
+}
+
+// helloLoop pings the box (liveness, §18.2) and completes the link at its
+// first answer.
+func (b *boxLink) helloLoop(ctx context.Context) {
+	d := b.d
+	for {
+		up := d.boxConnected()
+		timeout := d.timing.HelloAttemptTimeout
+		wait := d.timing.HelloInterval
+		if up {
+			timeout, wait = d.timing.LivenessTimeout, d.timing.LivenessInterval
+		}
+		event := false
+		t := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return
+		case wake := <-d.dev.event:
+			t.Stop()
+			timeout, event = d.timing.EventHelloTimeout, true
+			d.onNetEvent(ctx, wake)
+		case <-t.C:
+		}
+		b.hello(ctx, timeout, event)
+	}
+}
+
+// hello sends one POST /v1/hello. After a network event (event) one
+// unanswered hello marks the tunnel down at once (§24.5.5 step 4);
+// otherwise LivenessMisses do (§18.2).
+func (b *boxLink) hello(ctx context.Context, timeout time.Duration, event bool) {
+	d := b.d
+	cctx, cancel := context.WithTimeout(ctx, timeout)
+	hr, err := d.control.Hello(cctx, b.addr)
+	cancel()
+	if ctx.Err() != nil {
+		return
+	}
+	if err != nil {
+		d.dev.mu.Lock()
+		d.dev.misses++
+		wasUp := d.dev.connected
+		if event || d.dev.misses >= d.timing.LivenessMisses || !wasUp {
+			d.dev.connected = false
+		}
+		down := wasUp && !d.dev.connected
+		d.dev.lastErr = "no answer from the box: " + err.Error()
+		d.dev.mu.Unlock()
+		if down {
+			d.dev.mu.Lock()
+			d.dev.fastUntil = time.Now().Add(d.timing.EventFastWindow)
+			d.dev.mu.Unlock()
+			select {
+			case d.dev.downKick <- struct{}{}:
+			default:
+			}
+			name := ""
+			if l := d.store.Get().DeviceLink; l != nil {
+				name = l.BoxName
+			}
+			d.event(evDevice, "", name, "The connection to %s was lost.", name)
+		}
+		return
+	}
+	d.dev.mu.Lock()
+	wasUp := d.dev.connected
+	d.dev.connected, d.dev.misses, d.dev.lastErr, d.dev.boxSW = true, 0, "", hr.Software
+	d.dev.helloAt = time.Now()
+	now := d.now().UTC()
+	d.dev.seenAt = now
+	d.dev.mu.Unlock()
+	if !wasUp {
+		d.onBoxConnected(ctx, b)
+		return
+	}
+	// While connected, last_seen_at is persisted at most every
+	// deviceSeenPersist (onBoxConnected writes it at each connection).
+	if l := d.store.Get().DeviceLink; l != nil && now.Sub(l.LastSeenAt) >= deviceSeenPersist {
+		_ = d.store.Update(func(s *state.State) error {
+			if s.DeviceLink == nil || s.DeviceLink.State != state.LinkActive {
+				return errNoChange
+			}
+			s.DeviceLink.LastSeenAt = now
+			return nil
+		})
+	}
+}
+
+// onBoxConnected runs at each (re)connection: the config, and for a
+// waiting_box link the step to active.
+func (d *Daemon) onBoxConnected(ctx context.Context, b *boxLink) {
+	cfg, err := d.control.DeviceConfig(ctx, b.addr)
+	if err != nil {
+		if control.DeviceUnsupported(err) {
+			d.dev.mu.Lock()
+			d.dev.unsupported = true
+			d.dev.mu.Unlock()
+		}
+		return
+	}
+	d.dev.mu.Lock()
+	d.dev.unsupported, d.dev.boxPaused, d.dev.oldDays = false, cfg.Paused, cfg.BackupOldDays
+	d.dev.mu.Unlock()
+	now := d.now().UTC()
+	first := false
+	var ep string
+	if st, err := d.tun.PeerStats(b.pub); err == nil && st.Endpoint.IsValid() {
+		ep = st.Endpoint.String()
+	}
+	var boxName string
+	_ = d.store.Update(func(s *state.State) error {
+		l := s.DeviceLink
+		if l == nil || l.State == state.LinkRevoked {
+			return errNoChange
+		}
+		if l.State == state.LinkWaitingBox {
+			l.State, first = state.LinkActive, true
+			l.FirstConnectedAt = now
+		}
+		l.SetID, l.DeviceName, l.BoxName, l.LastSeenAt = cfg.SetID, cfg.Name, cfg.BoxName, now
+		if ep != "" {
+			l.ConfirmedEndpoint = ep
+		}
+		boxName = l.BoxName
+		return nil
+	})
+	if first {
+		d.event(evDevice, "", boxName, "This device is now backed up by %s.", boxName)
+	} else {
+		d.event(evDevice, "", boxName, "Connected to %s.", boxName)
+	}
+	d.kickRun("catch_up")
+	d.spawn(func() { d.fetchBoxView(d.runCtx) })
+}
+
+// fetchBoxView keeps the box's view of the device set (box_view).
+func (d *Daemon) fetchBoxView(ctx context.Context) {
+	l := d.store.Get().DeviceLink
+	if l == nil {
+		return
+	}
+	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	st, err := d.control.DeviceStatus(cctx, tunnel.DeriveAddress(l.BoxPublicKey))
+	if err != nil {
+		return
+	}
+	v := &localapi.DeviceBoxView{FetchedAt: d.now().UTC(), SetID: st.SetID, Snapshots: st.Snapshots, SizeBytes: st.SizeBytes,
+		LastSnapshotArrivedAt: st.LastSnapshotArrivedAt, LastPruneAt: st.LastPruneAt, Copies: []localapi.DeviceCopy{}, Warnings: st.Warnings}
+	for _, c := range st.Copies {
+		v.Copies = append(v.Copies, localapi.DeviceCopy{Friend: c.Friend, State: c.State,
+			NewestSnapshotMirroredAt: c.NewestSnapshotMirroredAt, LastCompleteAt: c.LastCompleteAt})
+	}
+	d.dev.mu.Lock()
+	d.dev.boxView = v
+	d.dev.mu.Unlock()
+}
+
+// ---- The net watch (§24.5.5)
+
+type netSig string
+
+func (d *Daemon) interfaceSignature() netSig {
+	ifs, addrs, err := d.interfaces()
+	if err != nil {
+		return ""
+	}
+	var parts []string
+	for _, ifc := range ifs {
+		if ifc.Flags&net.FlagUp == 0 {
+			continue
+		}
+		var as []string
+		for _, p := range addrs[ifc.Name] {
+			if a := p.Addr(); a.IsGlobalUnicast() || a.IsPrivate() {
+				as = append(as, a.String())
+			}
+		}
+		slices.Sort(as)
+		parts = append(parts, ifc.Name+"="+strings.Join(as, ","))
+	}
+	slices.Sort(parts)
+	return netSig(strings.Join(parts, ";"))
+}
+
+func (d *Daemon) netWatchLoop(ctx context.Context) {
+	c := d.clock()
+	sig := d.interfaceSignature()
+	w0, m0 := c.Wall(), c.Mono()
+	for sleep(ctx, d.timing.NetWatch) {
+		w1, m1 := c.Wall(), c.Mono()
+		wd, md := w1.Sub(w0), m1-m0
+		w0, m0 = w1, m1
+		wake := wd-md > d.timing.WakeGap || md > d.timing.NetWatch+d.timing.WakeGap
+		now := d.interfaceSignature()
+		changed := now != sig
+		sig = now
+		if !wake && !changed {
+			continue
+		}
+		d.log.Info("network event", "wake", wake, "interfaces_changed", changed)
+		select {
+		case d.dev.event <- wake:
+		default:
+		}
+		select {
+		case d.dev.event <- wake: // one for the fetch loop and one for the hello loop
+		default:
+		}
+	}
+}
+
+// onNetEvent: re-read candidates (discovery), install the persisted set,
+// fast fetches, and after a wake the catch-up rule.
+func (d *Daemon) onNetEvent(ctx context.Context, wake bool) {
+	d.kickDiscovery()
+	d.dev.mu.Lock()
+	d.dev.fastUntil = time.Now().Add(d.timing.EventFastWindow)
+	d.dev.mu.Unlock()
+	if l := d.store.Get().DeviceLink; l != nil {
+		d.installBoxCandidates(ctx, l)
+	}
+	if wake {
+		d.kickRun("catch_up")
+	}
+}
+
+// ---- Settings and views (§24.9.3, §24.11.3)
+
+func defaultDeviceSchedule() state.Schedule {
+	n, _ := rand.Int(rand.Reader, big.NewInt(6*60))
+	m := int(n.Int64())
+	return state.Schedule{Interval: 24 * time.Hour, At: fmt.Sprintf("%02d:%02d", 10+m/60, m%60), Jitter: time.Hour}
+}
+
+func (d *Daemon) handleDeviceSelf(_ http.ResponseWriter, _ *http.Request) (any, error) {
+	return d.deviceSelf(), nil
+}
+
+func (d *Daemon) deviceSelf() localapi.DeviceSelf {
+	st := d.store.Get()
+	l := st.DeviceLink
+	cfg := st.Device
+	if cfg == nil {
+		cfg = &state.DeviceConfig{Schedule: defaultDeviceSchedule()}
+	}
+	out := localapi.DeviceSelf{Link: d.linkView(l), Sources: nonNilStrings(cfg.Sources), Excludes: nonNilStrings(cfg.Excludes),
+		Schedule: localapi.SetSchedule{IntervalS: int64(cfg.Schedule.Interval / time.Second), At: cfg.Schedule.At,
+			JitterS: int64(cfg.Schedule.Jitter / time.Second)},
+		Paused: cfg.Paused, Warnings: []localapi.Warning{}}
+	rs, _ := d.resticStatus()
+	out.Restic = rs
+	d.dev.mu.Lock()
+	run := d.dev.run
+	// The runner recomputes the next run on its own schedule; a view taken
+	// right after a change of folders or schedule computes it here, so
+	// that the answer to the change shows the new time (§24.9.4).
+	if l != nil && l.State == state.LinkActive && len(cfg.Sources) > 0 {
+		sched := deviceSchedule(d.ownPub.String(), cfg, l)
+		if run.NextRunAt.IsZero() || d.dev.nextKey != schedKey(sched) {
+			run.NextRunAt = scheduledRun(sched, d.now())
+			if !d.dev.retryAt.IsZero() && d.dev.retryAt.Before(run.NextRunAt) {
+				run.NextRunAt = d.dev.retryAt
+			}
+		}
+	} else {
+		run.NextRunAt = time.Time{}
+	}
+	view := d.dev.boxView
+	conn, lastErr, sw, seen := d.dev.connected, d.dev.lastErr, d.dev.boxSW, d.dev.seenAt
+	unsupported, paused := d.dev.unsupported, d.dev.boxPaused
+	d.dev.mu.Unlock()
+	run.LastRunAt, run.LastSuccessAt = cfg.Run.LastRunAt, cfg.Run.LastSuccessAt
+	run.LastError, run.Warning, run.MissingSources = cfg.Run.LastError, cfg.Run.Warning, cfg.Run.MissingSources
+	if run.State == "" {
+		run.State = localapi.DeviceRunIdle
+	}
+	if cfg.Paused && run.State == localapi.DeviceRunIdle {
+		run.State = localapi.DeviceRunPaused
+	}
+	out.Run = run
+	out.BoxView = view
+	warn := func(code, msg string) {
+		out.Warnings = append(out.Warnings, localapi.Warning{Code: code, Message: msg})
+	}
+	if l == nil {
+		warn("not_enrolled", "This device is not connected to a box yet. Ask your box for a device code.")
+		return out
+	}
+	out.SetID = l.SetID
+	out.Box = localapi.DeviceBox{Name: l.BoxName, PublicKey: l.BoxPublicKey.String(),
+		TunnelAddress: tunnel.DeriveAddress(l.BoxPublicKey).String(), LastSeenAt: latest(l.LastSeenAt, seen), Software: sw,
+		Connection: localapi.BoxDisconnected}
+	if conn {
+		out.Box.Connection = localapi.BoxConnected
+		if ps, err := d.tun.PeerStats(l.BoxPublicKey); err == nil && ps.Endpoint.IsValid() {
+			out.Box.Endpoint = ps.Endpoint.String()
+		}
+	} else if l.State == state.LinkWaitingBox || l.State == state.LinkActive {
+		out.Box.Connection = localapi.BoxConnecting
+		out.Box.LastError = lastErr
+	}
+	switch l.State {
+	case state.LinkConfirmNeeded:
+		warn("enrol_pending", "Compare the six words with the box and confirm on this device: bwf enrol status.")
+	case state.LinkWaitingBox:
+		warn("enrol_pending", "Now confirm on the box: Devices, "+l.DeviceName+", Confirm.")
+	case state.LinkRevoked:
+		warn("revoked", revokedMessage(l.BoxName))
+	case state.LinkActive:
+		if len(cfg.Sources) == 0 {
+			warn("no_sources", "Choose the folders to back up: bwf backup edit --source PATH.")
+		}
+		if !conn && !l.LastSeenAt.IsZero() && d.now().Sub(l.LastSeenAt) > 24*time.Hour {
+			warn("box_unreachable", l.BoxName+" has not been reachable for more than a day.")
+		}
+	}
+	if unsupported {
+		warn("box_unsupported", l.BoxName+" runs a bwf that does not support devices yet; update it.")
+	}
+	if paused {
+		warn("box_paused", l.BoxName+"'s owner paused this device's backups.")
+	}
+	if view != nil && slices.Contains(view.Warnings, "device_snapshot_time") {
+		warn("time_mismatch", "This laptop's clock seems wrong; check its date and time.")
+	}
+	days := 7
+	d.dev.mu.Lock()
+	if d.dev.oldDays > 0 {
+		days = d.dev.oldDays
+	}
+	d.dev.mu.Unlock()
+	if l.State == state.LinkActive && len(cfg.Sources) > 0 {
+		base := cfg.Run.LastSuccessAt
+		if base.IsZero() {
+			base = l.FirstConnectedAt
+		}
+		if !base.IsZero() && d.now().Sub(base) > time.Duration(days)*24*time.Hour {
+			warn("backup_old", fmt.Sprintf("This device has not backed up to %s for more than %d days.", l.BoxName, days))
+		}
+	}
+	if !rs.Available {
+		warn("restic_unavailable", "restic is not available: "+rs.Error)
+	}
+	if len(cfg.Run.MissingSources) > 0 {
+		warn("source_missing", "Some folders did not exist at the last backup: "+strings.Join(cfg.Run.MissingSources, ", "))
+	}
+	if cfg.Run.Warning != "" {
+		warn("backup_partial", cfg.Run.Warning)
+	}
+	return out
+}
+
+// handleDeviceSettings is PUT /v1/device.
+func (d *Daemon) handleDeviceSettings(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var req localapi.DeviceSettingsRequest
+	if err := decodeStrict(r, &req); err != nil {
+		return nil, err
+	}
+	var sources []string
+	if req.Sources != nil {
+		var err error
+		if sources, err = d.checkSources(*req.Sources); err != nil {
+			return nil, err
+		}
+	}
+	err := d.store.Update(func(s *state.State) error {
+		if s.Device == nil {
+			s.Device = &state.DeviceConfig{Sources: []string{}, Excludes: []string{}, Schedule: defaultDeviceSchedule()}
+		}
+		c := s.Device
+		tmp := state.BackupSet{Excludes: c.Excludes, Schedule: c.Schedule}
+		if err := applySetRequest(s, &tmp, localapi.SetRequest{Excludes: req.Excludes, Schedule: req.Schedule}, d.now()); err != nil {
+			return err
+		}
+		c.Excludes, c.Schedule = tmp.Excludes, tmp.Schedule
+		if req.Sources != nil {
+			c.Sources = sources
+		}
+		if req.Paused != nil {
+			c.Paused = *req.Paused
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	d.kickRun("")
+	return d.deviceSelf(), nil
+}
+
+func (d *Daemon) handleDeviceHistory(_ http.ResponseWriter, _ *http.Request) (any, error) {
+	out := localapi.DeviceHistory{Runs: []localapi.DeviceRun{}}
+	if c := d.store.Get().Device; c != nil {
+		for _, h := range c.History {
+			out.Runs = append(out.Runs, localapi.DeviceRun{ID: h.ID, Kind: h.Kind, StartedAt: h.StartedAt, EndedAt: h.EndedAt,
+				Result: h.Result, Snapshot: h.Snapshot, FilesNew: h.FilesNew, FilesChanged: h.FilesChanged,
+				BytesAdded: h.BytesAdded, Error: h.Error, Warning: h.Warning})
+		}
+	}
+	return out, nil
+}
+
+// ---- Runs (§24.9.2, §24.9.4)
+
+func (d *Daemon) kickRun(kind string) {
+	select {
+	case d.dev.runKick <- kind:
+	default:
+	}
+}
+
+// handleDeviceRun is POST /v1/device/run: 200 started, 202 waiting, 409
+// running.
+func (d *Daemon) handleDeviceRun(w http.ResponseWriter, r *http.Request) (any, error) {
+	var req struct{}
+	if err := decodeStrict(r, &req); err != nil {
+		return nil, err
+	}
+	l := d.store.Get().DeviceLink
+	if l == nil || l.State != state.LinkActive {
+		return nil, conflict("this device is not enrolled with a box yet")
+	}
+	d.dev.mu.Lock()
+	if d.dev.running {
+		d.dev.mu.Unlock()
+		return nil, conflict("a backup is already running")
+	}
+	d.dev.waiting = state.HistoryNow
+	d.dev.retries = 0
+	d.dev.mu.Unlock()
+	d.kickRun(state.HistoryNow)
+	if !d.boxConnected() {
+		d.dev.mu.Lock()
+		d.dev.run.State = localapi.DeviceRunWaiting
+		info := d.dev.run
+		d.dev.mu.Unlock()
+		writeJSON(w, http.StatusAccepted, info)
+		return nil, errWritten
+	}
+	// Give the runner a moment to take it.
+	for range 20 {
+		d.dev.mu.Lock()
+		running := d.dev.running
+		info := d.dev.run
+		d.dev.mu.Unlock()
+		if running {
+			return info, nil
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	d.dev.mu.Lock()
+	defer d.dev.mu.Unlock()
+	return d.dev.run, nil
+}
+
+// errWritten: the handler wrote its answer itself.
+var errWritten = errors.New("answer written")
+
+// deviceRunnerLoop decides when a backup runs.
+func (d *Daemon) deviceRunnerLoop(ctx context.Context) {
+	d.probeRestic(ctx)
+	d.kickRun(state.HistoryCatchUp) // catch-up at start
+	pending := ""
+	for {
+		st := d.store.Get()
+		l, cfg := st.DeviceLink, st.Device
+		now := d.now()
+		wait := time.Minute
+		active := l != nil && l.State == state.LinkActive && cfg != nil && len(cfg.Sources) > 0
+		if active {
+			// The next scheduled run, as a box set's (§24.9.4).
+			sched := deviceSchedule(d.ownPub.String(), cfg, l)
+			d.dev.mu.Lock()
+			if k := schedKey(sched); d.dev.next.IsZero() || d.dev.nextKey != k {
+				d.dev.next, d.dev.nextKey = scheduledRun(sched, now), k
+			}
+			if !now.Before(d.dev.next) {
+				d.dev.next = scheduledRun(sched, now)
+				if !cfg.Paused && pending == "" {
+					d.dev.retries = 0
+					pending = state.HistoryScheduled
+				}
+			}
+			wait = min(wait, max(d.dev.next.Sub(now), time.Second))
+			if d.dev.retryAt.After(time.Time{}) && !now.Before(d.dev.retryAt) && pending == "" {
+				d.dev.retryAt = time.Time{}
+				pending = state.HistoryRetry
+			}
+			if w := d.dev.waiting; w != "" && pending == "" {
+				pending = w
+			}
+			d.dev.run.NextRunAt = d.dev.next
+			if !d.dev.retryAt.IsZero() && d.dev.retryAt.Before(d.dev.run.NextRunAt) {
+				d.dev.run.NextRunAt = d.dev.retryAt
+			}
+			if !d.dev.retryAt.IsZero() {
+				wait = min(wait, max(d.dev.retryAt.Sub(now), time.Second))
+			}
+			d.dev.mu.Unlock()
+			if pending != "" && d.boxConnected() {
+				kind := pending
+				pending = ""
+				d.dev.mu.Lock()
+				d.dev.waiting = ""
+				d.dev.mu.Unlock()
+				d.runDeviceBackup(ctx, kind)
+				continue
+			}
+			d.dev.mu.Lock()
+			if pending != "" {
+				d.dev.run.State = localapi.DeviceRunWaiting
+				d.dev.waiting = pending
+			} else if !d.dev.running {
+				d.dev.run.State = localapi.DeviceRunIdle
+			}
+			d.dev.mu.Unlock()
+			if pending != "" {
+				wait = time.Second
+			}
+		}
+		t := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return
+		case <-t.C:
+		case k := <-d.dev.runKick:
+			t.Stop()
+			if k == state.HistoryCatchUp && active && pending == "" && !cfg.Paused {
+				iv := cfg.Schedule.Interval
+				if iv <= 0 {
+					iv = 24 * time.Hour
+				}
+				if cfg.Run.LastSuccessAt.IsZero() || now.Sub(cfg.Run.LastSuccessAt) > iv {
+					pending = state.HistoryCatchUp
+				}
+			} else if k == state.HistoryNow {
+				pending = state.HistoryNow
+			}
+		}
+	}
+}
+
+// runDeviceBackup runs one backup (§24.9.2) and records it.
+func (d *Daemon) runDeviceBackup(ctx context.Context, kind string) {
+	id, _ := state.NewID()
+	started := d.now().UTC()
+	rctx, cancel := context.WithCancel(ctx)
+	d.dev.mu.Lock()
+	d.dev.running, d.dev.runStop = true, cancel
+	d.dev.run.State, d.dev.run.Operation = localapi.DeviceRunRunning, "backup"
+	d.dev.mu.Unlock()
+	defer func() {
+		cancel()
+		d.dev.mu.Lock()
+		d.dev.running, d.dev.runStop = false, nil
+		d.dev.run.State, d.dev.run.Operation = localapi.DeviceRunIdle, ""
+		d.dev.mu.Unlock()
+	}()
+	d.event(evDevice, "", "", "Backup started (%s).", kind)
+	res, err := d.deviceBackupOnce(rctx, kind)
+	ended := d.now().UTC()
+	h := state.DeviceHistoryEntry{ID: id, Kind: kind, StartedAt: started, EndedAt: ended, Result: res.result,
+		Snapshot: res.snapshot, FilesNew: res.filesNew, FilesChanged: res.filesChanged, BytesAdded: res.bytesAdded,
+		Error: control.SanitizeDeviceText(res.err), Warning: control.SanitizeDeviceText(res.warning)}
+	_ = d.store.Update(func(s *state.State) error {
+		if s.Device == nil {
+			return errNoChange
+		}
+		c := s.Device
+		c.AddHistory(h)
+		c.Run.LastRunAt = started
+		switch h.Result {
+		case state.RunResultOK, state.RunResultWarning:
+			c.Run.LastSuccessAt, c.Run.LastError, c.Run.Warning = ended, "", h.Warning
+			c.Run.MissingSources = slices.Clone(res.missing)
+		case state.RunResultFailed:
+			c.Run.LastError = h.Error
+		}
+		return nil
+	})
+	d.dev.mu.Lock()
+	if h.Result == state.RunResultFailed && err != errBusyGaveUp {
+		if d.dev.retries < maxRetriesPerSlot {
+			d.dev.retries++
+			d.dev.retryAt = d.now().Add(d.timing.DeviceRunRetry)
+		}
+	}
+	d.dev.mu.Unlock()
+	d.event(evDevice, "", "", "Backup ended: %s.", h.Result)
+	d.spawn(func() { d.fetchBoxView(d.runCtx) })
+}
+
+var errBusyGaveUp = errors.New("the box stayed busy")
+
+type deviceRunResult struct {
+	result, snapshot, err, warning     string
+	filesNew, filesChanged, bytesAdded int64
+	missing                            []string
+}
+
+// session is a device session with its forwarder.
+type session struct {
+	s     control.DeviceSession
+	fwd   *forwarder.Forwarder
+	token string
+	repo  restic.Repo
+	stop  func()
+}
+
+// openSession starts a session of the given kind, its renewals and its
+// forwarder. busy answers are retried (§24.7.6) for up to 30 minutes.
+func (d *Daemon) openSession(ctx context.Context, kind string, retryBusy bool) (*session, error) {
+	l := d.store.Get().DeviceLink
+	if l == nil || l.State != state.LinkActive {
+		return nil, errors.New("this device is not enrolled with a box")
+	}
+	box := tunnel.DeriveAddress(l.BoxPublicKey)
+	deadline := time.Now().Add(deviceBusyRetryFor)
+	var s control.DeviceSession
+	for {
+		var err error
+		s, err = d.control.DeviceSession(ctx, box, control.DeviceSessionRequest{Kind: kind})
+		if err == nil {
+			break
+		}
+		if control.DeviceUnsupported(err) {
+			d.dev.mu.Lock()
+			d.dev.unsupported = true
+			d.dev.mu.Unlock()
+			return nil, errors.New(l.BoxName + " runs a bwf without device support; update it")
+		}
+		var re *control.ResponseError
+		if errors.As(err, &re) && re.Status == http.StatusConflict && re.Code == "paused" {
+			d.dev.mu.Lock()
+			d.dev.boxPaused = true
+			d.dev.mu.Unlock()
+			return nil, errors.New(l.BoxName + "'s owner paused this device's backups")
+		}
+		ra := control.DeviceRetryAfter(err)
+		if ra == 0 || !retryBusy || time.Now().Add(ra).After(deadline) {
+			if ra > 0 {
+				return nil, errBusyGaveUp
+			}
+			return nil, err
+		}
+		if !sleep(ctx, min(ra, deviceBusyRetryMax)) {
+			return nil, ctx.Err()
+		}
+	}
+	d.dev.mu.Lock()
+	d.dev.boxPaused = false
+	d.dev.mu.Unlock()
+	var tok [32]byte
+	if _, err := rand.Read(tok[:]); err != nil {
+		return nil, err
+	}
+	token := base64.RawURLEncoding.EncodeToString(tok[:])
+	fwd, err := forwarder.Listen(forwarder.Config{
+		Listen: netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), 0),
+		Dial: func(ctx context.Context) (net.Conn, error) {
+			c, err := d.tun.Net().DialContextTCPAddrPort(ctx, netip.AddrPortFrom(box, 8000))
+			if err != nil {
+				return nil, err
+			}
+			return d.hookConn(c, true), nil
+		},
+		Ready:      d.boxConnected,
+		Token:      token,
+		DownReason: "bwf tunnel to the box is down",
+		Logger:     d.log,
+	})
+	if err != nil {
+		_ = d.control.DeviceEnd(context.Background(), box, s.ID, control.DeviceSessionEnd{Result: state.RunResultFailed, Error: "the device could not open its forwarder"})
+		return nil, err
+	}
+	rctx, cancel := context.WithCancel(ctx)
+	renewDone := make(chan struct{})
+	go func() {
+		defer close(renewDone)
+		every := time.Duration(s.RenewS) * time.Second
+		for sleep(rctx, every) {
+			cctx, cc := context.WithTimeout(rctx, 10*time.Second)
+			_, err := d.control.DeviceRenew(cctx, box, s.ID)
+			cc()
+			var re *control.ResponseError
+			if errors.As(err, &re) && re.Status == http.StatusNotFound {
+				return // over: restic's requests are refused from now on
+			}
+		}
+	}()
+	url := "rest:http://bwf:" + token + "@" + fwd.Addr().String() + "/"
+	return &session{s: s, fwd: fwd, token: token,
+		repo: restic.Repo{URL: url, Password: state.SecretString(s.Password.Reveal()), URLInEnv: true},
+		stop: func() { cancel(); <-renewDone; fwd.Close() }}, nil
+}
+
+// end ends a session at the box.
+func (d *Daemon) endSession(se *session, end control.DeviceSessionEnd) {
+	se.stop()
+	l := d.store.Get().DeviceLink
+	if l == nil {
+		return
+	}
+	end.Error = control.SanitizeDeviceText(strings.ReplaceAll(end.Error, se.token, "***"))
+	end.Warning = control.SanitizeDeviceText(strings.ReplaceAll(end.Warning, se.token, "***"))
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = d.control.DeviceEnd(ctx, tunnel.DeriveAddress(l.BoxPublicKey), se.s.ID, end)
+}
+
+// redact removes a session's token from a restic message.
+func (se *session) redact(s string) string { return strings.ReplaceAll(s, se.token, "***") }
+
+func (d *Daemon) deviceBackupOnce(ctx context.Context, kind string) (deviceRunResult, error) {
+	fail := func(err error) (deviceRunResult, error) {
+		return deviceRunResult{result: state.RunResultFailed, err: err.Error()}, err
+	}
+	st := d.store.Get()
+	cfg := st.Device
+	if cfg == nil || len(cfg.Sources) == 0 {
+		return fail(errors.New("no folders are chosen"))
+	}
+	r, err := d.resticFor(ctx)
+	if err != nil {
+		return fail(fmt.Errorf("restic is not available: %w", err))
+	}
+	if err := d.writeDataMarker(); err != nil {
+		return fail(err)
+	}
+	se, err := d.openSession(ctx, control.DeviceSessionBackup, true)
+	if err != nil {
+		return fail(err)
+	}
+	started := d.now().UTC()
+	_ = r.Unlock(ctx, se.repo)
+	res, berr := r.Backup(ctx, se.repo, restic.BackupOptions{
+		Host:             "bwf-device", // fixed: the laptop's host name never enters the repository
+		Tags:             []string{"bwf-set", deviceTag, labelTag(se.s.Label)},
+		ExcludeIfPresent: []string{dataMarkerName + ":bwf data directory: never backed up"},
+		Excludes:         append(d.dataExcludes(), cfg.Excludes...),
+		Sources:          cfg.Sources,
+	})
+	out := deviceRunResult{snapshot: res.SnapshotID, filesNew: res.FilesNew, bytesAdded: res.DataAdded, missing: res.Missing}
+	switch {
+	case ctx.Err() != nil:
+		out.result, out.err = state.RunResultCancelled, "the backup was stopped"
+	case berr != nil:
+		out.result, out.err = state.RunResultFailed, se.redact(berr.Error())
+		if strings.Contains(out.err, "507") {
+			out.err = "the box has no more space for this device: " + out.err
+		}
+	default:
+		out.result = state.RunResultOK
+		if w := backupWarning(res); w != "" {
+			out.result, out.warning = state.RunResultWarning, se.redact(w)
+		}
+	}
+	d.endSession(se, control.DeviceSessionEnd{Result: out.result, Snapshot: out.snapshot, StartedAt: started,
+		Error: out.err, Warning: out.warning, FilesNew: out.filesNew, BytesAdded: out.bytesAdded})
+	if out.result == state.RunResultFailed {
+		return out, errors.New(out.err)
+	}
+	return out, nil
+}
+
+// ---- Snapshots, browsing, restore (§24.9.6)
+
+func (d *Daemon) withReadSession(ctx context.Context, fn func(r *restic.Restic, se *session) error) error {
+	if !d.boxConnected() {
+		return conflict("the box is not connected; try again when it is")
+	}
+	r, err := d.resticFor(ctx)
+	if err != nil {
+		return conflict("restic is not available: " + err.Error())
+	}
+	se, err := d.openSession(ctx, control.DeviceSessionRead, false)
+	if err != nil {
+		return conflict(err.Error())
+	}
+	se.repo.NoLock = true
+	ferr := fn(r, se)
+	res := state.RunResultOK
+	msg := ""
+	if ferr != nil {
+		res, msg = state.RunResultFailed, se.redact(ferr.Error())
+	}
+	d.endSession(se, control.DeviceSessionEnd{Result: res, Error: msg})
+	if ferr != nil {
+		return errors.New(se.redact(ferr.Error()))
+	}
+	return nil
+}
+
+func (d *Daemon) handleDeviceSnapshots(_ http.ResponseWriter, r *http.Request) (any, error) {
+	out := localapi.SnapshotList{From: "box", Snapshots: []localapi.SnapshotInfo{}, Warnings: []string{}}
+	err := d.withReadSession(r.Context(), func(rr *restic.Restic, se *session) error {
+		snaps, warns, err := rr.SnapshotsWithWarnings(r.Context(), se.repo)
+		if err != nil {
+			return err
+		}
+		slices.SortStableFunc(snaps, func(a, b restic.Snapshot) int { return b.Time.Compare(a.Time) })
+		for _, s := range snaps {
+			out.Snapshots = append(out.Snapshots, localapi.SnapshotInfo{ID: s.ID, Time: s.Time, Paths: nonNilStrings(s.Paths), TagsLabel: labelFromTags(s.Tags)})
+		}
+		for _, w := range warns {
+			out.Warnings = append(out.Warnings, se.redact(w))
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func validSnapshotID(s string) bool {
+	if len(s) < 8 || len(s) > 64 {
+		return false
+	}
+	for _, c := range s {
+		if !('0' <= c && c <= '9' || 'a' <= c && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func (d *Daemon) handleDeviceLs(_ http.ResponseWriter, r *http.Request) (any, error) {
+	id := r.PathValue("id")
+	if !validSnapshotID(id) && id != "latest" {
+		return nil, badRequest("snapshot: 8 to 64 hex characters, or latest")
+	}
+	p := r.URL.Query().Get("path")
+	if p == "" {
+		p = "/"
+	}
+	if !strings.HasPrefix(filepath.ToSlash(p), "/") && !filepath.IsAbs(p) {
+		return nil, badRequest("path: an absolute path")
+	}
+	out := localapi.LsResult{Path: p, Entries: []localapi.LsEntry{}}
+	err := d.withReadSession(r.Context(), func(rr *restic.Restic, se *session) error {
+		es, trunc, err := rr.Ls(r.Context(), se.repo, id, p, maxLsEntries)
+		if err != nil {
+			return err
+		}
+		for _, e := range es {
+			out.Entries = append(out.Entries, localapi.LsEntry{Name: e.Name, Type: e.Type, Size: e.Size, MTime: e.MTime})
+		}
+		out.Truncated = trunc
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (d *Daemon) handleDeviceRestore(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var req localapi.DeviceRestoreRequest
+	if err := decodeStrict(r, &req); err != nil {
+		return nil, err
+	}
+	if req.Snapshot == "" {
+		req.Snapshot = "latest"
+	}
+	if req.Snapshot != "latest" && !validSnapshotID(req.Snapshot) {
+		return nil, badRequest("snapshot: latest or a snapshot id")
+	}
+	target, err := d.checkTarget(req.Target)
+	if err != nil {
+		return nil, err
+	}
+	for _, inc := range req.Include {
+		if !filepath.IsAbs(inc) {
+			return nil, badRequest("include: absolute paths")
+		}
+	}
+	if !d.boxConnected() {
+		return nil, conflict("the box is not connected; try again when it is")
+	}
+	l := d.store.Get().DeviceLink
+	if l == nil || l.State != state.LinkActive {
+		return nil, conflict("this device is not enrolled with a box")
+	}
+	id, err := state.NewID()
+	if err != nil {
+		return nil, err
+	}
+	from := "box"
+	job := &localapi.RestoreJob{ID: id, SetID: l.SetID, From: from, Snapshot: req.Snapshot, Target: target,
+		State: localapi.RestoreRunning, StartedAt: d.now().UTC()}
+	ctx, cancel := context.WithCancel(d.runCtx)
+	d.restores.mu.Lock()
+	if j := d.restores.running(from); j != nil {
+		d.restores.mu.Unlock()
+		cancel()
+		return nil, conflict("a restore is already running (" + j.ID + "); one at a time")
+	}
+	if d.restores.cancel == nil {
+		d.restores.cancel = map[string]context.CancelFunc{}
+	}
+	d.restores.cancel[id] = cancel
+	d.restores.jobs = append(d.restores.jobs, job)
+	if n := len(d.restores.jobs) - maxRestoreJobs; n > 0 {
+		d.restores.jobs = slices.Delete(d.restores.jobs, 0, n)
+	}
+	out := *job
+	d.restores.mu.Unlock()
+	includes := make([]string, 0, len(req.Include))
+	for _, inc := range req.Include {
+		includes = append(includes, restic.EscapePattern(filepath.Clean(inc)))
+	}
+	d.event(evDevice, "", "", "Restoring snapshot %s into %s.", req.Snapshot, target)
+	if !d.spawn(func() {
+		defer cancel()
+		var warnings []string
+		err := d.withReadSession(ctx, func(rr *restic.Restic, se *session) error {
+			w, err := rr.RestoreWithWarnings(ctx, se.repo, req.Snapshot, target, includes)
+			for _, x := range w {
+				warnings = append(warnings, se.redact(x))
+			}
+			return err
+		})
+		files, bytes := treeSize(target)
+		d.restores.mu.Lock()
+		delete(d.restores.cancel, id)
+		job.EndedAt, job.Files, job.Bytes, job.Warnings = d.now().UTC(), files, bytes, warnings
+		if err != nil {
+			job.State, job.Error = localapi.RestoreFailed, err.Error()
+			if ctx.Err() != nil {
+				job.Error = "cancelled; the files restored so far stay in the target"
+			}
+		} else {
+			job.State = localapi.RestoreDone
+		}
+		d.restores.mu.Unlock()
+		d.event(evDevice, "", "", "Restore into %s ended (%d files).", target, files)
+	}) {
+		cancel()
+		return nil, conflict("bwfd is stopping")
+	}
+	return out, nil
+}
+
+// deviceRoutes registers the device's own local API routes.
+func (d *Daemon) deviceRoutes(handle func(string, func(http.ResponseWriter, *http.Request) (any, error))) {
+	handle("POST /v1/enrol", d.handleEnrol)
+	handle("GET /v1/enrol", d.handleEnrolStatus)
+	handle("POST /v1/enrol/confirm", d.handleEnrolConfirm)
+	handle("POST /v1/enrol/cancel", d.handleEnrolCancel)
+	handle("POST /v1/enrol/forget", d.handleEnrolForget)
+	handle("GET /v1/device", d.handleDeviceSelf)
+	handle("PUT /v1/device", d.handleDeviceSettings)
+	handle("POST /v1/device/run", d.handleDeviceRun)
+	handle("GET /v1/device/history", d.handleDeviceHistory)
+	handle("GET /v1/device/snapshots", d.handleDeviceSnapshots)
+	handle("GET /v1/device/snapshots/{id}/ls", d.handleDeviceLs)
+	handle("POST /v1/device/restore", d.handleDeviceRestore)
+}
+
+// startDeviceRole starts the device's loops (Run, device role).
+func (d *Daemon) startDeviceRole(ctx context.Context) {
+	if d.convertedToDevice {
+		d.event(evDevice, "", "", "This data directory was an empty box; it is now a device.")
+	}
+	// Expire links that were never confirmed or never connected.
+	d.spawn(func() { d.linkSweepLoop(ctx) })
+	d.spawn(func() { d.netWatchLoop(ctx) })
+	d.spawn(func() { d.deviceRunnerLoop(ctx) })
+	d.startBoxLink()
+	_ = os.MkdirAll(filepath.Join(d.cfg.DataDir, "cache"), 0o700)
+}
+
+// linkSweepLoop removes a confirm_needed link at its expiry and a
+// waiting_box link EnrolWait after it was made (§24.3.6).
+func (d *Daemon) linkSweepLoop(ctx context.Context) {
+	for sleep(ctx, time.Second) {
+		l := d.store.Get().DeviceLink
+		if l == nil {
+			continue
+		}
+		now := d.now()
+		var msg string
+		switch {
+		case l.State == state.LinkConfirmNeeded && !now.Before(l.ExpiresAt):
+			msg = "The enrolment was not confirmed on this device in time."
+		case l.State == state.LinkWaitingBox && now.Sub(l.CreatedAt) >= d.timing.EnrolWait:
+			msg = l.BoxName + " did not confirm this device within an hour; make a new code on the box."
+		default:
+			continue
+		}
+		pub := l.BoxPublicKey
+		if err := d.store.Update(func(s *state.State) error { s.DeviceLink = nil; return nil }); err == nil {
+			d.stopBoxLink()
+			_ = d.tun.RemovePeer(pub)
+			d.event(evDevice, "", "", "%s", msg)
+		}
+	}
+}
+
+// deviceSchedule is the device's schedule as a set's, for the box's
+// schedule functions: the jitter is drawn from the device's key, and the
+// interval's days count from the first connection.
+func deviceSchedule(id string, cfg *state.DeviceConfig, l *state.DeviceLink) state.BackupSet {
+	return state.BackupSet{ID: id, Schedule: cfg.Schedule, CreatedAt: l.FirstConnectedAt}
+}

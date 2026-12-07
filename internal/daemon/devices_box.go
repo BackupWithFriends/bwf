@@ -1,0 +1,1548 @@
+package daemon
+
+// The box side of devices (contracts §24.3.5, §24.5.1, §24.6 to §24.8):
+// enrolments, the enrolled devices' links, their sessions and the device
+// routes of the local and control APIs.
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/bwf/bwf/internal/control"
+	"github.com/bwf/bwf/internal/household"
+	"github.com/bwf/bwf/internal/localapi"
+	"github.com/bwf/bwf/internal/pairing"
+	"github.com/bwf/bwf/internal/rendezvous"
+	"github.com/bwf/bwf/internal/restic"
+	"github.com/bwf/bwf/internal/state"
+	"github.com/bwf/bwf/internal/storage"
+	"github.com/bwf/bwf/internal/tunnel"
+)
+
+// Event kinds of devices (contracts §24.15).
+const (
+	evDevices = "devices" // box: enrolments, devices, their runs
+	evDevice  = "device"  // device: its link and runs
+)
+
+// Session limits per device (contracts §24.7.4).
+const (
+	maxBackupSessions = 1
+	maxReadSessions   = 2
+	// deviceRecentControl: a device whose last control request is younger
+	// than this counts as connected (§24.5.1).
+	deviceRecentControl = 60 * time.Second
+	// deviceSeenPersist: last_seen_at is written at most this often.
+	deviceSeenPersist = 10 * time.Minute
+	// enrolOutcomeTTL: finished enrolments are remembered this long.
+	enrolOutcomeTTL = 24 * time.Hour
+	// deviceKeepalive is the keepalive while a device is connected or in
+	// a window after a newer blob.
+	deviceKeepalive = 25 * time.Second
+)
+
+// boxDevState is the box's in-memory device state.
+type boxDevState struct {
+	mu       sync.Mutex
+	workers  map[string]context.CancelFunc // enrolment workers by enrolment id
+	outcomes map[string]enrolOutcome       // finished enrolments by id
+	links    map[string]*devLink           // device link managers by device id
+	sessions map[string]*devSession        // by session id
+	// lastControl is when each device last called the control API
+	// (monotonic), and fullAt when its quota or the cap last refused an
+	// upload.
+	lastControl map[string]time.Time
+	fullAt      map[string]time.Time
+	software    map[string]string // the software each device's hello reported
+}
+
+type enrolOutcome struct {
+	e  localapi.Enrolment
+	at time.Time
+}
+
+// devSession is one live session (contracts §24.7.4). Sessions live in
+// memory only.
+type devSession struct {
+	id       string
+	deviceID string
+	setID    string
+	kind     string
+	started  time.Time // box clock
+	expires  time.Time
+	release  func() // releases the set's shared operation; called once
+}
+
+func (bd *boxDevState) init() {
+	bd.workers = map[string]context.CancelFunc{}
+	bd.outcomes = map[string]enrolOutcome{}
+	bd.links = map[string]*devLink{}
+	bd.sessions = map[string]*devSession{}
+	bd.lastControl = map[string]time.Time{}
+	bd.fullAt = map[string]time.Time{}
+	bd.software = map[string]string{}
+}
+
+// ---- Names and references
+
+// deviceNameTaken reports whether name (trimmed, case-insensitive) is the
+// name of an enrolled device, a pending enrolment or a set label, except
+// the set exceptSet (a reattach keeps its set's label).
+func deviceNameTaken(s *state.State, name, exceptSet, exceptDevice string) bool {
+	n := strings.ToLower(strings.TrimSpace(name))
+	for _, dv := range s.Devices {
+		if dv.ID != exceptDevice && strings.ToLower(dv.Name) == n {
+			return true
+		}
+	}
+	for _, pe := range s.PendingEnrolments {
+		if strings.ToLower(pe.Name) == n {
+			return true
+		}
+	}
+	for _, b := range s.Sets {
+		if b.ID == exceptSet {
+			continue
+		}
+		if dv, ok := s.DeviceForSet(b.ID); ok && dv.ID == exceptDevice {
+			continue
+		}
+		if strings.ToLower(b.Label) == n {
+			return true
+		}
+	}
+	return false
+}
+
+// checkDeviceName applies the label rule (§19.3.2) and the display name
+// rule (the name travels in slot a).
+func checkDeviceName(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if !state.ValidSetLabel(name) || !pairing.ValidDisplayName(name) {
+		return "", badRequest("name: 1 to 64 printable characters, no control characters")
+	}
+	return name, nil
+}
+
+// findDevice resolves a device reference: its id, a unique id prefix of
+// at least 4 hex characters, or its name (case-insensitive).
+func findDevice(s *state.State, ref string) (*state.Device, error) {
+	ref = strings.TrimSpace(ref)
+	if dv, ok := s.DeviceByID(ref); ok {
+		return dv, nil
+	}
+	var hits []*state.Device
+	if len(ref) >= 4 && isHex(ref) {
+		for i := range s.Devices {
+			if strings.HasPrefix(s.Devices[i].ID, ref) {
+				hits = append(hits, &s.Devices[i])
+			}
+		}
+	}
+	if len(hits) == 0 {
+		for i := range s.Devices {
+			if strings.EqualFold(s.Devices[i].Name, ref) {
+				hits = append(hits, &s.Devices[i])
+			}
+		}
+	}
+	switch len(hits) {
+	case 0:
+		return nil, notFound("no device " + ref + " (see bwf device list)")
+	case 1:
+		return hits[0], nil
+	}
+	return nil, conflict("the reference " + ref + " matches several devices; use more of the id")
+}
+
+func isHex(s string) bool {
+	_, err := hex.DecodeString(s + strings.Repeat("0", len(s)%2))
+	return err == nil && strings.ToLower(s) == s
+}
+
+// ---- Enrolment (contracts §24.3.5)
+
+func (d *Daemon) enrolKDF() pairing.EnrolKDFParams {
+	if d.cfg.EnrolKDF != nil {
+		return *d.cfg.EnrolKDF
+	}
+	return pairing.DefaultEnrolKDF
+}
+
+// handleAddDevice is POST /v1/devices.
+func (d *Daemon) handleAddDevice(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var req localapi.DeviceAddRequest
+	if err := decodeStrict(r, &req); err != nil {
+		return nil, err
+	}
+	ctx := r.Context()
+	d.expireEnrolments(ctx)
+	name, err := checkDeviceName(req.Name)
+	if err != nil {
+		return nil, err
+	}
+	st := d.store.Get()
+	if !pairing.ValidDisplayName(st.DisplayName) {
+		return nil, badRequest("this box's display name is not valid; set one with: bwf settings --display-name NAME")
+	}
+	// Steps 1 to 4, checked again in the write.
+	var reattach string
+	if req.Set != "" {
+		if req.AllFriends != nil || req.Destinations != nil || req.HomeOnly {
+			return nil, badRequest("set: a reattached device keeps its set's destinations; give no all_friends, destinations or home_only")
+		}
+		b, err := findSet(st, req.Set)
+		if err != nil {
+			return nil, err
+		}
+		if !b.IsDeviceSet() {
+			return nil, badRequest("set: " + b.Label + " is not a device's set")
+		}
+		if b.DeviceID != "" {
+			return nil, conflict("the set " + b.Label + " already has a device")
+		}
+		if b.FetchNeeded {
+			return nil, conflict("bring this set's copy home first: bwf set fetch " + b.Label + " --from FRIEND")
+		}
+		reattach = b.ID
+	}
+	n := 0
+	if req.AllFriends != nil {
+		n++
+	}
+	if req.Destinations != nil {
+		n++
+	}
+	if req.HomeOnly {
+		n++
+	}
+	if n > 1 {
+		return nil, badRequest("give one of all_friends, destinations and home_only")
+	}
+	allFriends := reattach == "" && (n == 0 || (req.AllFriends != nil && *req.AllFriends))
+	var dests []string
+	if req.Destinations != nil {
+		for _, ref := range *req.Destinations {
+			p, err := findPartner(st, ref)
+			if err != nil {
+				return nil, badRequest("destinations: " + err.Error())
+			}
+			if slices.Contains(dests, p.ID) {
+				return nil, badRequest("destinations: " + partnerName(*p) + " is listed twice")
+			}
+			dests = append(dests, p.ID)
+		}
+	}
+	check := func(s *state.State) error {
+		if deviceNameTaken(s, name, reattach, "") {
+			return conflict("the name " + name + " is already used by a device, an enrolment or a backup set")
+		}
+		if len(s.PendingEnrolments) >= state.MaxPendingEnrolments {
+			return conflict(fmt.Sprintf("%d device codes are already waiting; cancel one first", state.MaxPendingEnrolments))
+		}
+		if len(s.Devices)+len(s.PendingEnrolments) >= state.MaxDevices {
+			return conflict(fmt.Sprintf("this box already has %d devices, the most it allows", state.MaxDevices))
+		}
+		if reattach == "" && len(s.Sets)+countNewSets(s) >= state.MaxSets {
+			return conflict(fmt.Sprintf("this box already has %d backup sets, the most it allows", state.MaxSets))
+		}
+		return nil
+	}
+	if err := check(st); err != nil {
+		return nil, err
+	}
+	// Step 6: the rendezvous.
+	addr, _, err := d.rendezvous()
+	if err != nil {
+		return nil, err
+	}
+	rv := d.client(addr)
+	if err := d.checkRendezvous(ctx, rv, addr); err != nil {
+		return nil, err
+	}
+	// Step 7: the code and its keys, outside every lock.
+	code, err := pairing.NewEnrolCode()
+	if err != nil {
+		return nil, err
+	}
+	root := pairing.StretchEnrolCode(code, d.enrolKDF())
+	mailbox, key := pairing.DeriveEnrolKeys(root)
+	share, err := pairing.NewSecretShare()
+	if err != nil {
+		return nil, err
+	}
+	msgA, err := pairing.SealEnrolMessage(key, mailbox, pairing.SlotA, pairing.EnrolMessage{
+		Role:          pairing.EnrolRoleBox,
+		PublicKey:     d.ownPub,
+		DisplayName:   st.DisplayName,
+		DeviceName:    name,
+		ProtoVersions: pairing.EnrolProtoVersions,
+		KeyShare:      share.KeyShare(),
+		Software:      d.software,
+	})
+	if err != nil {
+		return nil, err
+	}
+	id, err := state.NewID()
+	if err != nil {
+		return nil, err
+	}
+	now := d.now().UTC()
+	pe := state.PendingEnrolment{
+		ID: id, Name: name, SetID: reattach, AllFriends: allFriends, Destinations: dests,
+		EnrolRoot: state.EnrolRoot(root), ShareA: state.SecretShare(share), MessageA: msgA,
+		Rendezvous: addr.String(), CreatedAt: now, ExpiresAt: now.Add(d.timing.EnrolCode),
+	}
+	// Step 8.
+	if err := d.store.Update(func(s *state.State) error {
+		if err := check(s); err != nil {
+			return err
+		}
+		s.PendingEnrolments = append(s.PendingEnrolments, pe)
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	// Step 9.
+	if err := rv.PutMailbox(ctx, mailbox, rendezvous.SlotA, msgA); err != nil {
+		_ = d.store.Update(func(s *state.State) error { removeEnrolment(s, id); return nil })
+		return nil, rendezvousError(err)
+	}
+	// Step 10.
+	d.startEnrolWorker(pe)
+	d.log.Info("device code made", "enrolment", id, "name", name, "expires_at", pe.ExpiresAt)
+	d.event(evDevices, "", "", "A device code for %s was made; it is valid until %s.", name, pe.ExpiresAt.Local().Format("15:04"))
+	out := enrolmentView(pe)
+	out.Code = code.Display(displayHost(addr))
+	return out, nil
+}
+
+// countNewSets is the sets pending enrolments will create.
+func countNewSets(s *state.State) int {
+	n := 0
+	for _, pe := range s.PendingEnrolments {
+		if pe.SetID == "" {
+			n++
+		}
+	}
+	return n
+}
+
+// displayHost is the code's @host[:port] part (§24.3.2): empty for the
+// default rendezvous on port 443.
+func displayHost(addr rendezvous.Address) (string, uint16) {
+	return addr.Host, addr.Port // Display leaves out the default
+}
+
+func removeEnrolment(s *state.State, id string) bool {
+	for i := range s.PendingEnrolments {
+		if s.PendingEnrolments[i].ID == id {
+			s.PendingEnrolments = slices.Delete(s.PendingEnrolments, i, i+1)
+			return true
+		}
+	}
+	return false
+}
+
+// enrolmentView describes a pending enrolment (no code).
+func enrolmentView(pe state.PendingEnrolment) localapi.Enrolment {
+	e := localapi.Enrolment{ID: pe.ID, Name: pe.Name, SetID: pe.SetID, State: localapi.EnrolWaiting,
+		ExpiresAt: pe.ExpiresAt, CreatedAt: pe.CreatedAt}
+	if c := pe.Candidate; c != nil {
+		e.State = localapi.EnrolConfirmNeeded
+		e.PublicKey = c.PublicKey.String()
+		e.OS, e.Arch, e.Software, e.ReceivedAt = c.OS, c.Arch, c.Software, c.ReceivedAt
+	}
+	return e
+}
+
+// enrolmentWords adds the six words to a candidate's view.
+func (d *Daemon) enrolmentWords(e *localapi.Enrolment, pe state.PendingEnrolment) {
+	if pe.Candidate != nil {
+		if w, err := pairing.VerificationPhrase(d.ownPub, pe.Candidate.PublicKey); err == nil {
+			e.Words = w
+		}
+	}
+}
+
+func (d *Daemon) startEnrolWorker(pe state.PendingEnrolment) {
+	ctx, cancel := context.WithCancel(d.runCtx)
+	d.devs.mu.Lock()
+	if old := d.devs.workers[pe.ID]; old != nil {
+		old()
+	}
+	d.devs.workers[pe.ID] = cancel
+	d.devs.mu.Unlock()
+	if !d.spawn(func() { d.runEnrolWorker(ctx, pe) }) {
+		cancel()
+	}
+}
+
+func (d *Daemon) stopEnrolWorker(id string) {
+	d.devs.mu.Lock()
+	cancel := d.devs.workers[id]
+	delete(d.devs.workers, id)
+	d.devs.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+// runEnrolWorker re-puts slot a and long-polls slot b until a reply, the
+// expiry or a cancel (§12.2's inviter worker).
+func (d *Daemon) runEnrolWorker(ctx context.Context, pe state.PendingEnrolment) {
+	rv, err := d.clientFor(pe.Rendezvous)
+	if err != nil {
+		d.endEnrolment(pe.ID, localapi.EnrolFailed, "the enrolment's rendezvous address is invalid", "")
+		return
+	}
+	mailbox, key := pairing.DeriveEnrolKeys(pairing.EnrolRoot(pe.EnrolRoot))
+	backoff := inviteBackoffMin
+	retry := func(err error) bool {
+		wait := backoff
+		if ra, ok := rendezvous.RetryAfter(err); ok && ra > wait {
+			wait = ra
+		}
+		backoff = min(backoff*2, inviteBackoffMax)
+		return sleep(ctx, wait)
+	}
+	for ctx.Err() == nil {
+		left := pe.ExpiresAt.Sub(d.now())
+		if left <= 0 {
+			d.deleteMailbox(pe.Rendezvous, mailbox)
+			d.endEnrolment(pe.ID, localapi.EnrolExpired, "", "")
+			return
+		}
+		err := rv.PutMailbox(ctx, mailbox, rendezvous.SlotA, pe.MessageA)
+		switch {
+		case errors.Is(err, rendezvous.ErrConflict), errors.Is(err, rendezvous.ErrGone):
+			d.endEnrolment(pe.ID, localapi.EnrolFailed, "the device code was cancelled or tampered with at the rendezvous", "")
+			return
+		case err != nil:
+			if !retry(err) {
+				return
+			}
+			continue
+		}
+		body, err := rv.GetMailbox(ctx, mailbox, rendezvous.SlotB, min(rendezvous.MaxWait, left))
+		switch {
+		case err == nil:
+			d.completeEnrolment(pe, mailbox, key, body)
+			return
+		case errors.Is(err, rendezvous.ErrNotFound):
+			backoff = inviteBackoffMin
+		case errors.Is(err, rendezvous.ErrGone):
+			d.endEnrolment(pe.ID, localapi.EnrolFailed, "the device code was cancelled at the rendezvous", "")
+			return
+		default:
+			if !retry(err) {
+				return
+			}
+		}
+	}
+}
+
+// completeEnrolment handles slot b: check it and store the candidate.
+func (d *Daemon) completeEnrolment(pe state.PendingEnrolment, mailbox pairing.MailboxID, key pairing.PairingKey, body []byte) {
+	fail := func(msg string) {
+		d.log.Warn("device enrolment failed", "enrolment", pe.ID, "name", pe.Name, "reason", msg)
+		d.deleteMailbox(pe.Rendezvous, mailbox)
+		d.endEnrolment(pe.ID, localapi.EnrolFailed, msg, "")
+	}
+	msg, err := pairing.OpenEnrolMessage(key, mailbox, pairing.SlotB, body)
+	if err != nil {
+		fail("the reply to this device code could not be read")
+		return
+	}
+	if msg.PublicKey == d.ownPub {
+		fail("the reply carries this box's own key")
+		return
+	}
+	st := d.store.Get()
+	if reason := d.keyInUse(st, msg.PublicKey, pe.ID); reason != "" {
+		fail(reason)
+		return
+	}
+	v, err := pairing.NegotiateVersion(pairing.EnrolProtoVersions, msg.ProtoVersions)
+	if err != nil {
+		fail("the device speaks no common enrolment protocol version; update the older side")
+		return
+	}
+	ds, err := pairing.DeriveDeviceSecret(pairing.SecretShare(pe.ShareA), pairing.SlotA, msg.KeyShare)
+	if err != nil {
+		fail("the device's reply is invalid")
+		return
+	}
+	now := d.now().UTC()
+	err = d.store.Update(func(s *state.State) error {
+		p, ok := s.PendingEnrolmentByID(pe.ID)
+		if !ok {
+			return errNoChange // cancelled meanwhile
+		}
+		if reason := d.keyInUse(s, msg.PublicKey, pe.ID); reason != "" {
+			return errors.New(reason)
+		}
+		p.Candidate = &state.EnrolCandidate{
+			PublicKey: msg.PublicKey, DeviceSecret: state.PairSecret(ds), ProtoVersion: v,
+			Software: msg.Software, OS: msg.OS, Arch: msg.Arch, ReceivedAt: now,
+		}
+		p.ExpiresAt = now.Add(d.timing.EnrolConfirm)
+		return nil
+	})
+	if errors.Is(err, errNoChange) {
+		return
+	}
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	d.deleteMailbox(pe.Rendezvous, mailbox)
+	d.stopEnrolWorkerEntry(pe.ID)
+	d.log.Info("a device answered a device code", "enrolment", pe.ID, "name", pe.Name, "device_key", msg.PublicKey,
+		"os", msg.OS, "arch", msg.Arch, "software", msg.Software)
+	d.event(evDevices, "", "", "A device answered the code for %s. Compare the six words on both screens and confirm on this box.", pe.Name)
+}
+
+// stopEnrolWorkerEntry forgets a worker that ends by itself.
+func (d *Daemon) stopEnrolWorkerEntry(id string) {
+	d.devs.mu.Lock()
+	delete(d.devs.workers, id)
+	d.devs.mu.Unlock()
+}
+
+// keyInUse says why a device key cannot be enrolled: it is a partner's,
+// an enrolled device's or another candidate's ("" if free).
+func (d *Daemon) keyInUse(s *state.State, pub tunnel.PublicKey, exceptEnrolment string) string {
+	if pub == d.ownPub {
+		return "the key is this box's own"
+	}
+	for _, p := range s.Pairings {
+		if p.PartnerPublicKey == pub {
+			return "the key is a friend's box key"
+		}
+	}
+	for _, dv := range s.Devices {
+		if dv.PublicKey == pub {
+			return "this device is already enrolled as " + dv.Name
+		}
+	}
+	for _, pe := range s.PendingEnrolments {
+		if pe.ID != exceptEnrolment && pe.Candidate != nil && pe.Candidate.PublicKey == pub {
+			return "this device already answered another device code"
+		}
+	}
+	return ""
+}
+
+// endEnrolment removes a pending enrolment and records its outcome.
+func (d *Daemon) endEnrolment(id, outcome, msg, deviceID string) {
+	var pe state.PendingEnrolment
+	found := false
+	_ = d.store.Update(func(s *state.State) error {
+		if p, ok := s.PendingEnrolmentByID(id); ok {
+			pe, found = *p, true
+			removeEnrolment(s, id)
+			return nil
+		}
+		return errNoChange
+	})
+	d.stopEnrolWorker(id)
+	if !found {
+		return
+	}
+	e := enrolmentView(pe)
+	e.State, e.Error, e.DeviceID = outcome, msg, deviceID
+	e.PublicKey, e.Words = "", ""
+	d.devs.mu.Lock()
+	d.devs.outcomes[id] = enrolOutcome{e: e, at: d.now()}
+	d.devs.mu.Unlock()
+	switch outcome {
+	case localapi.EnrolExpired:
+		d.event(evDevices, "", "", "The device code for %s expired.", pe.Name)
+	case localapi.EnrolFailed:
+		d.event(evDevices, "", "", "The enrolment of %s failed: %s", pe.Name, msg)
+	}
+}
+
+// expireEnrolments ends enrolments past their expiry and forgets old
+// outcomes.
+func (d *Daemon) expireEnrolments(_ context.Context) {
+	now := d.now()
+	for _, pe := range d.store.Get().PendingEnrolments {
+		if !now.Before(pe.ExpiresAt) {
+			if pe.Candidate == nil {
+				mailbox, _ := pairing.DeriveEnrolKeys(pairing.EnrolRoot(pe.EnrolRoot))
+				d.spawn(func() { d.deleteMailbox(pe.Rendezvous, mailbox) })
+			}
+			d.endEnrolment(pe.ID, localapi.EnrolExpired, "", "")
+		}
+	}
+	d.devs.mu.Lock()
+	for id, o := range d.devs.outcomes {
+		if now.Sub(o.at) > enrolOutcomeTTL {
+			delete(d.devs.outcomes, id)
+		}
+	}
+	d.devs.mu.Unlock()
+}
+
+// handleGetEnrolment is GET /v1/devices/enrolments/{id}.
+func (d *Daemon) handleGetEnrolment(_ http.ResponseWriter, r *http.Request) (any, error) {
+	d.expireEnrolments(r.Context())
+	id := r.PathValue("id")
+	if p, ok := d.store.Get().PendingEnrolmentByID(id); ok {
+		e := enrolmentView(*p)
+		d.enrolmentWords(&e, *p)
+		return e, nil
+	}
+	d.devs.mu.Lock()
+	o, ok := d.devs.outcomes[id]
+	d.devs.mu.Unlock()
+	if ok {
+		return o.e, nil
+	}
+	return nil, notFound("no such enrolment (finished enrolments are kept for 24 hours)")
+}
+
+// handleConfirmEnrolment is POST /v1/devices/enrolments/{id}/confirm.
+func (d *Daemon) handleConfirmEnrolment(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var req localapi.ConfirmEnrolmentRequest
+	if err := decodeStrict(r, &req); err != nil {
+		return nil, err
+	}
+	if req.PublicKey == "" || !req.WordsMatch {
+		return nil, badRequest("public_key and words_match: true are required: confirm only when the six words match")
+	}
+	pub, err := tunnel.ParsePublicKey(req.PublicKey)
+	if err != nil {
+		return nil, badRequest("public_key: " + err.Error())
+	}
+	d.expireEnrolments(r.Context())
+	id := r.PathValue("id")
+	devID, err := state.NewID()
+	if err != nil {
+		return nil, err
+	}
+	key, err := household.NewKey() // used only if the box has none yet
+	if err != nil {
+		return nil, err
+	}
+	holdsRepo := d.setsDirHoldsRepo()
+	caps := d.friendCaps()
+	now := d.now().UTC()
+	var dev state.Device
+	var set state.BackupSet
+	var pe state.PendingEnrolment
+	keyMade := false
+	err = d.store.Update(func(s *state.State) error {
+		keyMade = false
+		p, ok := s.PendingEnrolmentByID(id)
+		if !ok {
+			return notFound("no such enrolment")
+		}
+		pe = *p
+		c := p.Candidate
+		if c == nil {
+			return conflict("no device has answered this code yet")
+		}
+		if !now.Before(p.ExpiresAt) {
+			return conflict("the device's reply has expired; make a new code")
+		}
+		if c.PublicKey != pub {
+			return conflict("the device's reply changed; reload the page and compare the words again")
+		}
+		if reason := d.keyInUse(s, pub, id); reason != "" {
+			return conflict(reason)
+		}
+		if len(s.Devices) >= state.MaxDevices {
+			return conflict(fmt.Sprintf("this box already has %d devices, the most it allows", state.MaxDevices))
+		}
+		// The name is checked against everything but this enrolment.
+		removeEnrolment(s, id)
+		if deviceNameTaken(s, pe.Name, pe.SetID, "") {
+			return conflict("the name " + pe.Name + " is now used by another device or set; cancel and make a new code")
+		}
+		dev = state.Device{
+			ID: devID, Name: pe.Name, PublicKey: c.PublicKey, DeviceSecret: c.DeviceSecret,
+			Rendezvous: pe.Rendezvous, ProtoVersion: c.ProtoVersion, Software: c.Software, OS: c.OS, Arch: c.Arch,
+			CreatedAt: pe.CreatedAt, EnrolledAt: now,
+		}
+		if pe.SetID != "" {
+			b, ok := s.BackupSet(pe.SetID)
+			if !ok || !b.IsDeviceSet() || b.DeviceID != "" {
+				return conflict("the set to continue is gone or has a device now")
+			}
+			b.DeviceID, b.DeviceRevokedAt = devID, time.Time{}
+			dev.SetID = b.ID
+			set = *b
+		} else {
+			if len(s.Sets) >= state.MaxSets {
+				return conflict(fmt.Sprintf("this box already has %d backup sets, the most it allows", state.MaxSets))
+			}
+			sid, err := state.NewID()
+			if err != nil {
+				return err
+			}
+			b := state.BackupSet{
+				ID: sid, Label: pe.Name, Sources: []string{}, Excludes: []string{},
+				Schedule:  state.Schedule{Interval: defaultSetInterval, At: "12:00", Jitter: defaultSetJitter},
+				Retention: state.DefaultRetention(), CreatedAt: now,
+				Source: state.SetSourceDevice, DeviceID: devID,
+			}
+			all := pe.AllFriends
+			dests := slices.Clone(pe.Destinations)
+			sreq := localapi.SetRequest{AllFriends: &all}
+			if !all {
+				sreq.Destinations = &dests
+			}
+			if err := applyDestinations(s, &b, sreq, now); err != nil {
+				return err
+			}
+			if err := checkPerFriendCap(s, nil, &b, caps); err != nil {
+				return err
+			}
+			dev.SetID = sid
+			s.Sets = append(s.Sets, b)
+			set = b
+		}
+		if s.Recovery.HouseholdKey.IsZero() {
+			if holdsRepo {
+				return errSetsNeedImport
+			}
+			s.Recovery = state.Recovery{HouseholdKey: key.Secret(), CreatedAt: now}
+			keyMade = true
+		}
+		s.Devices = append(s.Devices, dev)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	d.stopEnrolWorker(id)
+	outcome := enrolmentView(pe)
+	outcome.State, outcome.DeviceID, outcome.PublicKey = localapi.EnrolDone, devID, ""
+	d.devs.mu.Lock()
+	d.devs.outcomes[id] = enrolOutcome{e: outcome, at: d.now()}
+	d.devs.mu.Unlock()
+	if keyMade {
+		d.log.Info("household key created with the first device")
+		d.event(evRecovery, "", "", "A household key was created. Save the recovery sheet: bwf recovery show, then bwf recovery confirm.")
+		d.kickLifecycles()
+	}
+	if err := d.startDevice(dev); err != nil {
+		d.log.Warn("could not start serving a new device", "device", dev.Name, "err", err)
+	}
+	d.spawn(func() { d.initDeviceRepo(d.runCtx, set.ID) })
+	st := d.store.Get()
+	where := goesTo(d.setView(st, set))
+	d.log.Info("device added", "device", dev.Name, "device_id", dev.ID, "device_key", dev.PublicKey, "set_id", dev.SetID)
+	d.event(evDevices, dev.ID, dev.Name, "%s was added as a device. Its backups go to the set %s (%s).", dev.Name, set.Label, where)
+	d.wakeRunner()
+	d.wakeMirrors("")
+	d.wakeAlertCheck()
+	nd, _ := st.DeviceByID(dev.ID)
+	if nd == nil {
+		return nil, notFound("the device was removed meanwhile")
+	}
+	return d.deviceView(st, *nd), nil
+}
+
+// handleCancelEnrolment is DELETE /v1/devices/enrolments/{id}.
+func (d *Daemon) handleCancelEnrolment(_ http.ResponseWriter, r *http.Request) (any, error) {
+	id := r.PathValue("id")
+	p, ok := d.store.Get().PendingEnrolmentByID(id)
+	if !ok {
+		return nil, notFound("no such pending enrolment")
+	}
+	pe := *p
+	outcome := localapi.EnrolDeclined
+	if pe.Candidate == nil {
+		outcome = localapi.EnrolCancelled
+		d.stopEnrolWorker(id)
+		mailbox, _ := pairing.DeriveEnrolKeys(pairing.EnrolRoot(pe.EnrolRoot))
+		d.deleteMailbox(pe.Rendezvous, mailbox)
+	}
+	d.endEnrolment(id, outcome, "", "")
+	d.event(evDevices, "", "", "The enrolment of %s was %s.", pe.Name, outcome)
+	d.devs.mu.Lock()
+	o := d.devs.outcomes[id]
+	d.devs.mu.Unlock()
+	return o.e, nil
+}
+
+// ---- Starting and stopping devices
+
+// deviceKeys are a device link's keys.
+func deviceKeys(dv state.Device) pairing.PairKeys {
+	return pairing.DerivePairKeys(pairing.PairSecret(dv.DeviceSecret))
+}
+
+// startDevice adds the device's peer (no address, keepalive off), serves
+// its repository and starts its link manager.
+func (d *Daemon) startDevice(dv state.Device) error {
+	keys := deviceKeys(dv)
+	if err := d.tun.AddPeer(tunnel.PeerConfig{PublicKey: dv.PublicKey, PresharedKey: keys.WireGuardPSK, PersistentKeepalive: -1}); err != nil {
+		return fmt.Errorf("configure WireGuard peer for the device %s: %w", dv.Name, err)
+	}
+	if err := d.serveDevice(dv); err != nil {
+		d.log.Warn("cannot serve a device's repository", "device", dv.Name, "err", err)
+	}
+	d.startDevLink(dv)
+	return nil
+}
+
+// serveDevice registers the device's repository with the storage service.
+func (d *Daemon) serveDevice(dv state.Device) error {
+	id, setID, quota := dv.ID, dv.SetID, dv.QuotaBytes
+	repoDir := d.setLocalRepo(setID)
+	if err := os.MkdirAll(filepath.Dir(repoDir), 0o700); err != nil {
+		return err
+	}
+	cap := func() uint64 {
+		c := d.store.Get().Settings.DeviceStoreCapBytes
+		if c == 0 {
+			return ^uint64(0)
+		}
+		used := d.storage.DeviceUsage()
+		if used >= c {
+			return 0
+		}
+		return c - used
+	}
+	repo, err := d.storage.AddDevice(d.runCtx, id, tunnel.DeriveAddress(dv.PublicKey), repoDir,
+		storage.DevicePolicy{QuotaBytes: quota}, func() storage.DeviceAccess { return d.deviceAccess(id) }, cap)
+	if err != nil {
+		return err
+	}
+	repo.SetOnFull(func() {
+		d.devs.mu.Lock()
+		d.devs.fullAt[id] = time.Now()
+		d.devs.mu.Unlock()
+	})
+	return nil
+}
+
+// startDevices starts every enrolled device (Run, box role).
+func (d *Daemon) startDevices(st *state.State) error {
+	for _, dv := range st.Devices {
+		if err := d.startDevice(dv); err != nil {
+			return err
+		}
+	}
+	for _, pe := range st.PendingEnrolments {
+		if pe.Candidate == nil {
+			d.startEnrolWorker(pe)
+		}
+	}
+	return nil
+}
+
+// stopDevice ends a device's sessions, removes its peer, stops serving it
+// and stops its manager.
+func (d *Daemon) stopDevice(dv state.Device, reason string) {
+	d.endDeviceSessions(dv.ID, state.RunResultFailed, reason)
+	_ = d.tun.RemovePeer(dv.PublicKey)
+	d.storage.RemoveDevice(dv.ID)
+	d.stopDevLink(dv.ID)
+}
+
+// initDeviceRepo initialises a device set's repository in the background
+// after a confirmation (§24.8.2), if restic is usable.
+func (d *Daemon) initDeviceRepo(ctx context.Context, setID string) {
+	if _, err := os.Stat(filepath.Join(d.setLocalRepo(setID), "config")); err == nil {
+		return
+	}
+	r, err := d.resticFor(ctx)
+	if err != nil {
+		return // the first session does it, or answers 503
+	}
+	l := d.live(setID)
+	if !l.op.TryLock() {
+		return
+	}
+	defer l.op.Unlock()
+	if err := d.initDeviceRepoLocked(ctx, r, setID); err != nil {
+		d.log.Warn("could not initialise a device's repository", "set_id", setID, "err", err)
+	}
+}
+
+// ---- Revoke, rename, edit
+
+// handleRevokeDevice is POST /v1/devices/{ref}/revoke (§24.8.4).
+func (d *Daemon) handleRevokeDevice(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var req localapi.RevokeRequest
+	if err := decodeStrict(r, &req); err != nil {
+		return nil, err
+	}
+	st := d.store.Get()
+	dv, err := findDevice(st, r.PathValue("ref"))
+	if err != nil {
+		return nil, err
+	}
+	if !strings.EqualFold(strings.TrimSpace(req.ConfirmName), dv.Name) {
+		return nil, badRequest("confirm_name: type the device's name, " + dv.Name + ", to remove it")
+	}
+	was := d.deviceView(st, *dv)
+	dev := *dv
+	keys := deviceKeys(dev)
+	now := d.now().UTC()
+	err = d.store.Update(func(s *state.State) error {
+		cur, ok := s.DeviceByID(dev.ID)
+		if !ok {
+			return notFound("the device was removed meanwhile")
+		}
+		counter := pairing.NextCounter(cur.OurBlobCounter, now)
+		body, err := pairing.SealEndpointBlob(keys.SealKey(pairing.SlotA), keys.PairID, pairing.SlotA, pairing.EndpointBlob{
+			Candidates: []pairing.Candidate{}, Timestamp: now, Counter: counter, Retired: pairing.RetiredRevoked,
+		}, pairing.BlobOptions{DeviceLink: true})
+		if err != nil {
+			return err
+		}
+		s.RetiredBlobs = append(s.RetiredBlobs, state.RetiredBlob{
+			Rendezvous: dev.Rendezvous, PairID: keys.PairID, Slot: string(pairing.SlotA), Blob: body, Since: now,
+		})
+		s.RemoveDevice(dev.ID, now)
+		clearDeviceAlert(s, dev.SetID, dev.Name, now)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	d.stopDevice(dev, "revoked")
+	d.kickRetired()
+	st = d.store.Get()
+	b, _ := st.BackupSet(dev.SetID)
+	var setView localapi.Set
+	if b != nil {
+		setView = d.setView(st, *b)
+	}
+	d.log.Info("device revoked", "device", dev.Name, "device_id", dev.ID)
+	d.event(evDevices, dev.ID, dev.Name, "%s was removed. Its backups stay on this box as the set %s (%s); delete the set if you no longer need them.",
+		dev.Name, setView.Label, goesTo(setView))
+	d.wakeAlertCheck()
+	return localapi.RevokeResult{Device: was, Set: setView}, nil
+}
+
+// handleUpdateDevice is PUT /v1/devices/{ref} (§24.8.5).
+func (d *Daemon) handleUpdateDevice(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var req localapi.DeviceUpdate
+	if err := decodeStrict(r, &req); err != nil {
+		return nil, err
+	}
+	var name string
+	if req.Name != nil {
+		n, err := checkDeviceName(*req.Name)
+		if err != nil {
+			return nil, err
+		}
+		name = n
+	}
+	if req.BackupOldDays != nil && (*req.BackupOldDays < -1 || *req.BackupOldDays > state.MaxDeviceBackupOldDays) {
+		return nil, badRequest("backup_old_days: -1 (off), 0 (the box setting) or 1 to 365")
+	}
+	ref := r.PathValue("ref")
+	var after state.Device
+	var renamed string
+	err := d.store.Update(func(s *state.State) error {
+		dv, err := findDevice(s, ref)
+		if err != nil {
+			return err
+		}
+		if req.Name != nil && name != dv.Name {
+			if deviceNameTaken(s, name, dv.SetID, dv.ID) {
+				return conflict("the name " + name + " is already used by a device, an enrolment or a backup set")
+			}
+			renamed = dv.Name
+			dv.Name = name
+			if b, ok := s.BackupSet(dv.SetID); ok {
+				b.Label = name
+			}
+		}
+		if req.BackupOldDays != nil {
+			dv.BackupOldDays = *req.BackupOldDays
+		}
+		if req.QuotaBytes != nil {
+			dv.QuotaBytes = *req.QuotaBytes
+		}
+		after = *dv
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if repo := d.storage.Device(after.ID); repo != nil {
+		repo.SetPolicy(storage.DevicePolicy{QuotaBytes: after.QuotaBytes})
+	}
+	if renamed != "" {
+		d.event(evDevices, after.ID, after.Name, "The device %s was renamed to %s.", renamed, after.Name)
+	} else {
+		d.event(evDevices, after.ID, after.Name, "The settings of the device %s were changed.", after.Name)
+	}
+	d.wakeAlertCheck()
+	st := d.store.Get()
+	dv, _ := st.DeviceByID(after.ID)
+	if dv == nil {
+		return nil, notFound("the device was removed meanwhile")
+	}
+	return d.deviceView(st, *dv), nil
+}
+
+// ---- Views
+
+// handleDevices is GET /v1/devices.
+func (d *Daemon) handleDevices(_ http.ResponseWriter, r *http.Request) (any, error) {
+	d.expireEnrolments(r.Context())
+	return d.deviceList(d.store.Get()), nil
+}
+
+func (d *Daemon) deviceList(st *state.State) localapi.DeviceList {
+	out := localapi.DeviceList{Devices: []localapi.Device{}, PendingEnrolments: []localapi.Enrolment{}}
+	for _, dv := range st.Devices {
+		out.Devices = append(out.Devices, d.deviceView(st, dv))
+	}
+	for _, pe := range st.PendingEnrolments {
+		e := enrolmentView(pe)
+		d.enrolmentWords(&e, pe)
+		out.PendingEnrolments = append(out.PendingEnrolments, e)
+	}
+	return out
+}
+
+// handleGetDevice is GET /v1/devices/{ref}.
+func (d *Daemon) handleGetDevice(_ http.ResponseWriter, r *http.Request) (any, error) {
+	st := d.store.Get()
+	dv, err := findDevice(st, r.PathValue("ref"))
+	if err != nil {
+		return nil, err
+	}
+	return d.deviceView(st, *dv), nil
+}
+
+// deviceView is a device's local API view.
+func (d *Daemon) deviceView(st *state.State, dv state.Device) localapi.Device {
+	v := localapi.Device{
+		ID: dv.ID, Name: dv.Name, PublicKey: dv.PublicKey.String(),
+		TunnelAddress: tunnel.DeriveAddress(dv.PublicKey).String(), SetID: dv.SetID,
+		OS: dv.OS, Arch: dv.Arch, Software: dv.Software, EnrolledAt: dv.EnrolledAt,
+		Connection: localapi.DeviceNeverConnected, LastSeenAt: dv.LastSeenAt,
+		QuotaBytes: dv.QuotaBytes, BackupOldDays: dv.BackupOldDays,
+		BackupOldDaysInForce: st.DeviceBackupOldDaysInForce(&dv),
+		Runs:                 []localapi.DeviceRun{}, Warnings: []localapi.Warning{},
+	}
+	if l := d.devLinkFor(dv.ID); l != nil {
+		up, ep, seen := l.status()
+		if up {
+			v.Connection = localapi.DeviceConnected
+		} else if !dv.FirstConnectedAt.IsZero() || !seen.IsZero() {
+			v.Connection = localapi.DeviceOffline
+		}
+		if ep.IsValid() {
+			v.Endpoint = ep.String()
+		}
+		if seen.After(v.LastSeenAt) {
+			v.LastSeenAt = seen
+		}
+	} else if !dv.FirstConnectedAt.IsZero() {
+		v.Connection = localapi.DeviceOffline
+	}
+	if sw := d.deviceSoftware(dv.ID); sw != "" {
+		v.Software = sw
+	}
+	if b, ok := st.BackupSet(dv.SetID); ok {
+		v.LastBackupAt = b.Run.LastSuccessAt
+		v.LastSnapshotArrivedAt = b.Run.LastSnapshotArrivedAt
+		v.LastError = b.Run.LastError
+	}
+	if repo := d.storage.Device(dv.ID); repo != nil {
+		v.SizeBytes, _ = repo.Usage()
+	}
+	d.devs.mu.Lock()
+	for _, s := range d.devs.sessions {
+		if s.deviceID == dv.ID && s.kind == control.DeviceSessionBackup {
+			v.Running = true
+		}
+	}
+	full := d.devs.fullAt[dv.ID]
+	d.devs.mu.Unlock()
+	for _, r := range dv.Runs {
+		v.Runs = append(v.Runs, localapi.DeviceRun{StartedAt: r.StartedAt, EndedAt: r.EndedAt, Kind: r.Kind,
+			Result: r.Result, Snapshot: r.Snapshot, FilesNew: r.FilesNew, FilesChanged: r.FilesChanged,
+			BytesAdded: r.BytesAdded, Error: r.Error, Warning: r.Warning})
+	}
+	if v.Connection == localapi.DeviceNeverConnected && d.now().Sub(dv.EnrolledAt) > time.Hour {
+		v.Warnings = append(v.Warnings, localapi.Warning{Code: localapi.WarnDeviceNeverConnected, Repository: dv.SetID,
+			Message: dv.Name + " has never connected since it was enrolled; check that bwf runs on " + dv.Name + "."})
+	}
+	if !full.IsZero() && time.Since(full) < 24*time.Hour {
+		v.Warnings = append(v.Warnings, localapi.Warning{Code: localapi.WarnDeviceStoreFull, Repository: dv.SetID,
+			Message: "The space for " + dv.Name + " on this box is full: its last backup could not be stored."})
+	}
+	return v
+}
+
+func (d *Daemon) deviceSoftware(id string) string {
+	d.devs.mu.Lock()
+	defer d.devs.mu.Unlock()
+	return d.devs.software[id]
+}
+
+// ---- The control API for devices (contracts §24.6)
+
+// identifyDevice maps a tunnel address to an enrolled device's id.
+func (d *Daemon) identifyDevice(remote netip.Addr) (string, bool) {
+	d.devs.mu.Lock()
+	defer d.devs.mu.Unlock()
+	for id, l := range d.devs.links {
+		if l.addr == remote {
+			d.devs.lastControl[id] = time.Now()
+			return id, true
+		}
+	}
+	return "", false
+}
+
+func (d *Daemon) onDeviceHello(id string, req control.HelloRequest, _ int) {
+	d.devs.mu.Lock()
+	changed := d.devs.software[id] != req.Software
+	d.devs.software[id] = req.Software
+	d.devs.mu.Unlock()
+	if l := d.devLinkFor(id); l != nil {
+		l.sawControl()
+	}
+	if changed {
+		sw := req.Software
+		d.spawn(func() {
+			_ = d.store.Update(func(s *state.State) error {
+				dv, ok := s.DeviceByID(id)
+				if !ok || dv.Software == sw {
+					return errNoChange
+				}
+				dv.Software = sw
+				return nil
+			})
+		})
+	}
+}
+
+func (d *Daemon) controlDeviceConfig(id string) (control.DeviceConfig, error) {
+	st := d.store.Get()
+	dv, ok := st.DeviceByID(id)
+	if !ok {
+		return control.DeviceConfig{}, control.ErrSessionNotFound
+	}
+	c := control.DeviceConfig{DeviceID: dv.ID, Name: dv.Name, BoxName: st.DisplayName, SetID: dv.SetID,
+		BackupOldDays: st.DeviceBackupOldDaysInForce(dv)}
+	if b, ok := st.BackupSet(dv.SetID); ok {
+		c.Paused = b.Paused
+	}
+	if l := d.devLinkFor(id); l != nil {
+		l.sawControl()
+	}
+	return c, nil
+}
+
+func (d *Daemon) controlDeviceStatus(id string) (control.DeviceStatus, error) {
+	st := d.store.Get()
+	dv, ok := st.DeviceByID(id)
+	if !ok {
+		return control.DeviceStatus{}, control.ErrSessionNotFound
+	}
+	b, ok := st.BackupSet(dv.SetID)
+	if !ok {
+		return control.DeviceStatus{}, errors.New("the device's set is gone")
+	}
+	v := d.setView(st, *b)
+	out := control.DeviceStatus{SetID: b.ID, Snapshots: b.Run.Snapshots, SizeBytes: b.Run.SizeBytes,
+		LastSnapshotArrivedAt: b.Run.LastSnapshotArrivedAt, LastPruneAt: b.Run.LastPruneAt,
+		Copies: []control.DeviceCopy{}, Warnings: []string{}}
+	for _, dst := range v.Destinations {
+		out.Copies = append(out.Copies, control.DeviceCopy{Friend: dst.Partner, State: dst.Mirror.State,
+			NewestSnapshotMirroredAt: dst.Mirror.NewestSnapshotMirroredAt, LastCompleteAt: dst.Mirror.LastCompleteAt})
+	}
+	for _, w := range v.Warnings {
+		if !slices.Contains(out.Warnings, w.Code) {
+			out.Warnings = append(out.Warnings, w.Code)
+		}
+	}
+	return out, nil
+}
+
+// ---- Sessions (contracts §24.7.4)
+
+// deviceAccess is the storage gate: the highest kind of the device's live
+// sessions. It reads only the in-memory session table.
+func (d *Daemon) deviceAccess(id string) storage.DeviceAccess {
+	now := time.Now()
+	acc := storage.DeviceNone
+	d.devs.mu.Lock()
+	defer d.devs.mu.Unlock()
+	for _, s := range d.devs.sessions {
+		if s.deviceID != id || !now.Before(s.expires) {
+			continue
+		}
+		if s.kind == control.DeviceSessionBackup {
+			return storage.DeviceBackup
+		}
+		acc = storage.DeviceRead
+	}
+	return acc
+}
+
+func newSessionID() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b[:]), nil
+}
+
+// controlDeviceSession starts a session.
+func (d *Daemon) controlDeviceSession(id string, req control.DeviceSessionRequest) (control.DeviceSession, error) {
+	ctx := d.runCtx
+	st := d.store.Get()
+	dv, ok := st.DeviceByID(id)
+	if !ok {
+		return control.DeviceSession{}, control.ErrSessionNotFound
+	}
+	b, ok := st.BackupSet(dv.SetID)
+	if !ok {
+		return control.DeviceSession{}, control.ErrDeviceUnavailable
+	}
+	if b.Paused {
+		return control.DeviceSession{}, control.ErrDevicePaused
+	}
+	if b.FetchNeeded {
+		return control.DeviceSession{}, &control.BusyError{RetryAfter: 5 * time.Minute, Reason: "the box is bringing this device's backups home"}
+	}
+	limit := maxReadSessions
+	if req.Kind == control.DeviceSessionBackup {
+		limit = maxBackupSessions
+	}
+	d.devs.mu.Lock()
+	n := 0
+	for _, s := range d.devs.sessions {
+		if s.deviceID == id && s.kind == req.Kind {
+			n++
+		}
+	}
+	d.devs.mu.Unlock()
+	if n >= limit {
+		reason := "a backup is already running"
+		if req.Kind == control.DeviceSessionRead {
+			reason = "two listings or restores are already running"
+		}
+		return control.DeviceSession{}, &control.BusyError{RetryAfter: time.Minute, Reason: reason}
+	}
+	repo, err := d.setRepo(st, b.ID)
+	if err != nil {
+		return control.DeviceSession{}, control.ErrDeviceUnavailable
+	}
+	l := d.live(b.ID)
+	if _, err := os.Stat(filepath.Join(repo.URL, "config")); err != nil {
+		r, rerr := d.resticFor(ctx)
+		if rerr != nil {
+			return control.DeviceSession{}, control.ErrDeviceUnavailable
+		}
+		if !l.op.TryLock() {
+			return control.DeviceSession{}, &control.BusyError{RetryAfter: time.Minute, Reason: "the box is preparing this device's repository"}
+		}
+		ierr := d.initDeviceRepoLocked(ctx, r, b.ID)
+		l.op.Unlock()
+		if ierr != nil {
+			d.log.Warn("could not initialise a device's repository", "set_id", b.ID, "err", ierr)
+			return control.DeviceSession{}, control.ErrDeviceUnavailable
+		}
+	}
+	// The shared operation: retention and checks hold it exclusively.
+	if !l.rw.TryRLock() {
+		return control.DeviceSession{}, &control.BusyError{RetryAfter: 2 * time.Minute, Reason: "the box is tidying this device's backups (retention)"}
+	}
+	sid, err := newSessionID()
+	if err != nil {
+		l.rw.RUnlock()
+		return control.DeviceSession{}, err
+	}
+	var once sync.Once
+	now := d.now().UTC()
+	s := &devSession{id: sid, deviceID: id, setID: b.ID, kind: req.Kind, started: now,
+		expires: time.Now().Add(d.timing.SessionLease),
+		release: func() { once.Do(l.rw.RUnlock) }}
+	d.devs.mu.Lock()
+	d.devs.sessions[sid] = s
+	d.devs.mu.Unlock()
+	if req.Kind == control.DeviceSessionBackup {
+		d.setLiveState(l, localapi.RunRunning, "device_backup")
+	}
+	d.log.Info("device session started", "device", dv.Name, "kind", req.Kind)
+	return control.DeviceSession{ID: sid, Kind: req.Kind, Password: control.SecretString(repo.Password.Reveal()),
+		Label: b.Label, SetID: b.ID, ExpiresAt: now.Add(d.timing.SessionLease),
+		RenewS: int64(d.timing.SessionRenew / time.Second)}, nil
+}
+
+// initDeviceRepoLocked runs restic init on a device set (box-side, the
+// derived password on stdin; the caller holds the set's op lock) and
+// remeasures the device's ledger.
+func (d *Daemon) initDeviceRepoLocked(ctx context.Context, r *restic.Restic, setID string) error {
+	repo, err := d.setRepo(d.store.Get(), setID)
+	if err != nil {
+		return err
+	}
+	if err := d.ensureRepo(ctx, r, repo); err != nil {
+		return err
+	}
+	d.rescanDeviceOfSet(setID)
+	return nil
+}
+
+// rescanDeviceOfSet remeasures the device repository of a set after a
+// box-side write (§24.7.5).
+func (d *Daemon) rescanDeviceOfSet(setID string) {
+	if dv, ok := d.store.Get().DeviceForSet(setID); ok {
+		if repo := d.storage.Device(dv.ID); repo != nil {
+			_ = repo.Rescan()
+		}
+	}
+}
+
+// sessionFor returns a device's live session.
+func (d *Daemon) sessionFor(deviceID, sid string) *devSession {
+	d.devs.mu.Lock()
+	defer d.devs.mu.Unlock()
+	s := d.devs.sessions[sid]
+	if s == nil || s.deviceID != deviceID || !time.Now().Before(s.expires) {
+		return nil
+	}
+	return s
+}
+
+func (d *Daemon) controlDeviceRenew(id, sid string) (control.DeviceRenewal, error) {
+	d.devs.mu.Lock()
+	s := d.devs.sessions[sid]
+	ok := s != nil && s.deviceID == id && time.Now().Before(s.expires)
+	if ok {
+		s.expires = time.Now().Add(d.timing.SessionLease)
+	}
+	d.devs.mu.Unlock()
+	if !ok {
+		return control.DeviceRenewal{}, control.ErrSessionNotFound
+	}
+	return control.DeviceRenewal{ExpiresAt: d.now().UTC().Add(d.timing.SessionLease)}, nil
+}
+
+func (d *Daemon) controlDeviceEnd(id, sid string, end control.DeviceSessionEnd) error {
+	d.devs.mu.Lock()
+	s := d.devs.sessions[sid]
+	if s == nil || s.deviceID != id {
+		d.devs.mu.Unlock()
+		return control.ErrSessionNotFound
+	}
+	delete(d.devs.sessions, sid)
+	d.devs.mu.Unlock()
+	d.finishSession(s, end)
+	return nil
+}
+
+// endDeviceSessions ends every session of a device (revoke, stop).
+func (d *Daemon) endDeviceSessions(deviceID, result, msg string) {
+	var ended []*devSession
+	d.devs.mu.Lock()
+	for id, s := range d.devs.sessions {
+		if deviceID == "" || s.deviceID == deviceID {
+			ended = append(ended, s)
+			delete(d.devs.sessions, id)
+		}
+	}
+	d.devs.mu.Unlock()
+	for _, s := range ended {
+		d.finishSession(s, control.DeviceSessionEnd{Result: result, Error: msg})
+	}
+}
+
+// expireSessions ends sessions past their lease as failed.
+func (d *Daemon) expireSessions() {
+	now := time.Now()
+	var ended []*devSession
+	d.devs.mu.Lock()
+	for id, s := range d.devs.sessions {
+		if !now.Before(s.expires) {
+			ended = append(ended, s)
+			delete(d.devs.sessions, id)
+		}
+	}
+	d.devs.mu.Unlock()
+	for _, s := range ended {
+		d.finishSession(s, control.DeviceSessionEnd{Result: state.RunResultFailed,
+			Error: "the device stopped renewing its session; it may have gone to sleep or lost its connection"})
+	}
+}
+
+// finishSession releases a session's shared operation, closes the
+// device's connections when it has no session left, and records the run
+// (§24.8.3). The session is already out of the table.
+func (d *Daemon) finishSession(s *devSession, end control.DeviceSessionEnd) {
+	s.release()
+	left := false
+	backupLeft := false
+	d.devs.mu.Lock()
+	for _, o := range d.devs.sessions {
+		if o.deviceID == s.deviceID {
+			left = true
+			if o.kind == control.DeviceSessionBackup {
+				backupLeft = true
+			}
+		}
+	}
+	d.devs.mu.Unlock()
+	if !left {
+		if repo := d.storage.Device(s.deviceID); repo != nil {
+			repo.CloseConns()
+		}
+	}
+	l := d.live(s.setID)
+	if s.kind == control.DeviceSessionBackup && !backupLeft {
+		d.setLiveState(l, localapi.RunIdle, "")
+	}
+	d.recordSession(s, end)
+}
+
+// recordSession writes what the box records from a session.
+func (d *Daemon) recordSession(s *devSession, end control.DeviceSessionEnd) {
+	repoDir := d.setLocalRepo(s.setID)
+	if repo := d.storage.Device(s.deviceID); repo != nil {
+		_ = repo.Rescan()
+	}
+	snaps, _ := repoStats(repoDir)
+	var size uint64
+	if repo := d.storage.Device(s.deviceID); repo != nil {
+		size, _ = repo.Usage()
+	}
+	now := d.now().UTC()
+	success := false
+	gotSnapshot := false
+	var name string
+	var failedBefore, grew bool
+	if end.Snapshot != "" {
+		if _, err := os.Stat(filepath.Join(repoDir, "snapshots", end.Snapshot)); err == nil {
+			gotSnapshot = true
+		}
+	}
+	_ = d.store.Update(func(st *state.State) error {
+		dv, ok := st.DeviceByID(s.deviceID)
+		if ok {
+			name = dv.Name
+			if now.Sub(dv.LastSeenAt) > time.Minute {
+				dv.LastSeenAt = now
+			}
+			dv.AddDeviceRun(state.DeviceRun{StartedAt: s.started, EndedAt: now, Kind: s.kind, Result: end.Result,
+				Snapshot: end.Snapshot, FilesNew: end.FilesNew, FilesChanged: end.FilesChanged, BytesAdded: end.BytesAdded,
+				Error: end.Error, Warning: end.Warning})
+		}
+		b, ok := st.BackupSet(s.setID)
+		if !ok || s.kind != control.DeviceSessionBackup {
+			return nil
+		}
+		failedBefore = b.Run.LastError != ""
+		// The box goes by its own disk, not by the device's report: a
+		// session that left new snapshot files gets the arrival pass and
+		// the mirror round even when the device claims nothing (§24.10).
+		grew = snaps > b.Run.Snapshots
+		b.Run.LastRunAt = s.started
+		b.Run.Snapshots, b.Run.SizeBytes = snaps, size
+		switch {
+		case (end.Result == state.RunResultOK || end.Result == state.RunResultWarning) && gotSnapshot:
+			b.Run.LastSuccessAt, b.Run.LastError, b.Run.Warning = now, "", truncRunError(end.Warning)
+			success = true
+		case end.Snapshot != "" && !gotSnapshot && end.Result != state.RunResultFailed && end.Result != state.RunResultCancelled:
+			b.Run.LastError = "the device reported snapshot " + shortID(end.Snapshot) + ", which the box does not have"
+		case end.Result == state.RunResultCancelled:
+		default:
+			msg := end.Error
+			if msg == "" {
+				msg = "the device's backup failed"
+			}
+			b.Run.LastError = truncRunError(msg)
+		}
+		return nil
+	})
+	if s.kind != control.DeviceSessionBackup {
+		return
+	}
+	switch {
+	case success && failedBefore:
+		d.event(evDevices, s.deviceID, name, "%s backed up again.", name)
+	case !success && end.Result != state.RunResultCancelled:
+		d.event(evDevices, s.deviceID, name, "A backup of %s failed: %s", name, end.Error)
+	}
+	if success {
+		// The arrival times before the device gets its answer, so that the
+		// box's views agree with the device's "backed up" at once (one
+		// unlocked restic listing, bounded well inside the device's 10 s
+		// call). Only for a reported success: a revoke, an expiry or a
+		// stop must not wait on restic. afterDeviceBackup repeats it, so
+		// a timeout here loses nothing.
+		if b, ok := d.store.Get().BackupSet(s.setID); ok {
+			ctx, cancel := context.WithTimeout(d.runCtx, 5*time.Second)
+			if r, err := d.resticFor(ctx); err == nil {
+				d.updateArrivals(ctx, r, *b)
+			}
+			cancel()
+		}
+	}
+	if success || grew {
+		d.spawn(func() { d.afterDeviceBackup(d.runCtx, s.setID) })
+	}
+	d.wakeAlertCheck()
+}
+
+// sessionSweepLoop expires sessions and enrolments.
+func (d *Daemon) sessionSweepLoop(ctx context.Context) {
+	tick := min(d.timing.SessionLease/10, 5*time.Second)
+	for {
+		if !sleep(ctx, tick) {
+			d.endDeviceSessions("", state.RunResultCancelled, "the box stopped")
+			return
+		}
+		d.expireSessions()
+		d.expireEnrolments(ctx)
+	}
+}
+
+// deviceRoutes registers the box's device routes of the local API.
+func (d *Daemon) deviceBoxRoutes(handle func(string, func(http.ResponseWriter, *http.Request) (any, error))) {
+	handle("GET /v1/devices", d.handleDevices)
+	handle("POST /v1/devices", d.handleAddDevice)
+	handle("GET /v1/devices/enrolments/{id}", d.handleGetEnrolment)
+	handle("POST /v1/devices/enrolments/{id}/confirm", d.handleConfirmEnrolment)
+	handle("DELETE /v1/devices/enrolments/{id}", d.handleCancelEnrolment)
+	handle("GET /v1/devices/{ref}", d.handleGetDevice)
+	handle("PUT /v1/devices/{ref}", d.handleUpdateDevice)
+	handle("POST /v1/devices/{ref}/revoke", d.handleRevokeDevice)
+}
+
+// deviceKeyUse reports whether pub is an enrolled device's key or the key
+// of a device that answered a code ("" if neither): such a key is never
+// paired as a friend (contracts §24.5.1).
+func deviceKeyUse(s *state.State, pub tunnel.PublicKey) string {
+	for _, dv := range s.Devices {
+		if dv.PublicKey == pub {
+			return "that key belongs to this box's device " + dv.Name + "; a device cannot be a friend"
+		}
+	}
+	for _, pe := range s.PendingEnrolments {
+		if pe.Candidate != nil && pe.Candidate.PublicKey == pub {
+			return "that key belongs to a device being enrolled on this box; a device cannot be a friend"
+		}
+	}
+	return ""
+}

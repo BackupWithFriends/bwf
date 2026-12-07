@@ -66,6 +66,9 @@ func (d *Daemon) apiHandler() http.Handler {
 	handle := func(pattern string, fn func(http.ResponseWriter, *http.Request) (any, error)) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			v, err := fn(w, r)
+			if errors.Is(err, errWritten) {
+				return // the handler wrote its answer itself
+			}
 			if err != nil {
 				d.writeAPIError(w, r, err)
 				return
@@ -124,6 +127,10 @@ func (d *Daemon) apiHandler() http.Handler {
 	handle("POST /v1/web/setup-token", d.handleWebSetupToken)
 	handle("POST /v1/web/password", d.handleWebPassword)
 	handle("POST /v1/web/logout-all", d.handleWebLogoutAll)
+	// Devices (contracts §24.11): the box's and the device's routes;
+	// roleGate answers 409 wrong_role for the other role's.
+	d.deviceBoxRoutes(handle)
+	d.deviceRoutes(handle)
 	// Everything else: an unknown path, or a CLI of another version.
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, localapi.ErrorBody{
@@ -204,6 +211,18 @@ func (d *Daemon) handleStatus(_ http.ResponseWriter, r *http.Request) (any, erro
 	for _, pi := range st.PendingInvites {
 		s.PendingInvites = append(s.PendingInvites, pendingInfo(pi))
 	}
+	s.Role = roleName(st)
+	if st.IsDevice() {
+		// A device has no partners, invites or sets of its own (§24.11.1).
+		ds := d.deviceSelf()
+		s.Device = &ds
+		s.Sets = []localapi.Set{}
+		s.Restic = ds.Restic
+		s.Warnings = ds.Warnings
+		return s, nil
+	}
+	dl := d.deviceList(st)
+	s.Devices, s.PendingEnrolments = dl.Devices, dl.PendingEnrolments
 	s.Sets = d.setsOf(st)
 	s.Recovery = recoveryStatus(st)
 	s.Restic, _ = d.resticStatus()
@@ -293,16 +312,18 @@ func settingsOf(st *state.State) localapi.Settings {
 	grace := s.GraceDays()
 	sets, port := s.SetsPerFriend(), s.FirstForwarderPort()
 	return localapi.Settings{
-		UnpairGraceDays:    &grace,
-		MaxSetsPerFriend:   &sets,
-		ForwarderFirstPort: &port,
-		DisplayName:        &name,
-		Rendezvous:         &s.Rendezvous,
-		UDPPort:            &s.UDPPort,
-		ManualEndpoint:     &s.ManualEndpoint,
-		ForwarderBind:      &s.ForwarderBind,
-		Alerts:             alertSettingsOf(s.Alerts),
-		Web:                &localapi.WebSettings{Listen: &s.Web.Listen, AllowedHosts: &hosts},
+		UnpairGraceDays:     &grace,
+		MaxSetsPerFriend:    &sets,
+		ForwarderFirstPort:  &port,
+		DisplayName:         &name,
+		Rendezvous:          &s.Rendezvous,
+		UDPPort:             &s.UDPPort,
+		ManualEndpoint:      &s.ManualEndpoint,
+		ForwarderBind:       &s.ForwarderBind,
+		LocalEndpoint:       &s.LocalEndpoint,
+		DeviceStoreCapBytes: &s.DeviceStoreCapBytes,
+		Alerts:              alertSettingsOf(s.Alerts),
+		Web:                 &localapi.WebSettings{Listen: &s.Web.Listen, AllowedHosts: &hosts},
 	}
 }
 
@@ -327,9 +348,20 @@ func (d *Daemon) handlePutSettings(_ http.ResponseWriter, r *http.Request) (any,
 	if err := decodeBody(r, &req); err != nil {
 		return nil, err
 	}
+	if d.isDevice() {
+		if f := boxOnlySettings(req); f != "" {
+			return nil, wrongRole(msgDeviceRole + " (" + f + " is a box setting)")
+		}
+	}
 	var (
-		name, rv, manual, bind string
+		name, rv, manual, bind, local string
 	)
+	if req.LocalEndpoint != nil {
+		var err error
+		if local, err = checkLocalEndpoint(*req.LocalEndpoint); err != nil {
+			return nil, err
+		}
+	}
 	if req.DisplayName != nil {
 		if !pairing.ValidDisplayName(*req.DisplayName) {
 			return nil, badRequest("invalid display name: use 1 to 64 characters, without control or text-direction characters")
@@ -386,8 +418,15 @@ func (d *Daemon) handlePutSettings(_ http.ResponseWriter, r *http.Request) (any,
 	}
 
 	var manualChanged, rvChanged, bindChanged, alertsChanged, listenChanged, acmeChanged, setsChanged bool
+	var localChanged, capChanged bool
 	now := d.now()
 	err := d.store.Update(func(s *state.State) error {
+		if req.LocalEndpoint != nil && s.Settings.LocalEndpoint != local {
+			s.Settings.LocalEndpoint, localChanged = local, true
+		}
+		if c := req.DeviceStoreCapBytes; c != nil && s.Settings.DeviceStoreCapBytes != *c {
+			s.Settings.DeviceStoreCapBytes, capChanged = *c, true
+		}
 		if g := req.UnpairGraceDays; g != nil {
 			// Applies to pairings ended from now on (an ended pairing
 			// keeps the setting it recorded, contracts §22.3.5).
@@ -450,6 +489,12 @@ func (d *Daemon) handlePutSettings(_ http.ResponseWriter, r *http.Request) (any,
 	if manualChanged {
 		d.log.Info("manual endpoint changed; republishing", "manual_endpoint", manual)
 		d.republishAll()
+	}
+	if manualChanged || localChanged {
+		d.republishDevices()
+	}
+	if capChanged {
+		d.log.Info("device store cap changed", "device_store_cap_bytes", *req.DeviceStoreCapBytes)
 	}
 	if bindChanged {
 		// The forwarders listen on the new address at once (contracts
@@ -741,4 +786,44 @@ func findPartner(st *state.State, ref string) (*state.Pairing, error) {
 	}
 	sort.Strings(list)
 	return nil, conflict(fmt.Sprintf("%q matches more than one partner: %s; use the ID", ref, strings.Join(list, ", ")))
+}
+
+// boxOnlySettings names the first box-only setting in a request ("" if
+// none): on a device they answer 409 wrong_role (contracts §24.2.3).
+func boxOnlySettings(req localapi.Settings) string {
+	switch {
+	case req.ForwarderBind != nil:
+		return "forwarder_bind"
+	case req.ForwarderFirstPort != nil:
+		return "forwarder_first_port"
+	case req.ManualEndpoint != nil:
+		return "manual_endpoint"
+	case req.LocalEndpoint != nil:
+		return "local_endpoint"
+	case req.Rendezvous != nil:
+		return "rendezvous"
+	case req.MaxSetsPerFriend != nil:
+		return "max_sets_per_friend"
+	case req.UnpairGraceDays != nil:
+		return "unpair_grace_days"
+	case req.Alerts != nil:
+		return "alerts"
+	case req.DeviceStoreCapBytes != nil:
+		return "device_store_cap_bytes"
+	}
+	return ""
+}
+
+// checkLocalEndpoint checks the local_endpoint setting: "" or an IP
+// literal with a port, no name (contracts §24.14.2).
+func checkLocalEndpoint(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "", nil
+	}
+	ap, err := netip.ParseAddrPort(s)
+	if err != nil || ap.Port() == 0 || ap.Addr().Zone() != "" || ap.Addr().IsUnspecified() {
+		return "", badRequest("invalid local endpoint: use an IP address and port, for example 192.168.1.20:41820")
+	}
+	return netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port()).String(), nil
 }

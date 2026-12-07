@@ -260,6 +260,8 @@ func (d *Daemon) setWarnings(st *state.State, b state.BackupSet, v localapi.Set)
 			code = localapi.WarnSourceMissing
 		case alert.CheckFailed:
 			code = localapi.WarnCheckFailed
+		case alert.DeviceBackupOld:
+			code = localapi.WarnDeviceBackupOld
 		}
 		if code != "" {
 			out = append(out, localapi.Warning{Code: code, Repository: b.ID, Message: a.Message})
@@ -283,6 +285,15 @@ func (d *Daemon) setWarnings(st *state.State, b state.BackupSet, v localapi.Set)
 	}
 	if msg := checkProblem(b.Run); msg != "" && !has(localapi.WarnCheckFailed) {
 		out = append(out, localapi.Warning{Code: localapi.WarnCheckFailed, Repository: b.ID, Message: "restic check found a problem: " + msg})
+	}
+	// Device sets (contracts §24.15).
+	if b.Run.TimeMismatch > 0 {
+		out = append(out, localapi.Warning{Code: localapi.WarnDeviceSnapshotTime, Repository: b.ID,
+			Message: fmt.Sprintf("%d snapshots carry a time that does not match when they reached this box; they are kept and left out of the retention. Check the laptop's clock. If the laptop was stolen, revoke it.", b.Run.TimeMismatch)})
+	}
+	if b.IsDeviceSet() && b.DeviceID == "" && !b.DeviceRevokedAt.IsZero() {
+		out = append(out, localapi.Warning{Code: localapi.WarnDeviceRevoked, Repository: b.ID,
+			Message: "Its device was removed on " + b.DeviceRevokedAt.UTC().Format("2006-01-02") + "; nothing new is added."})
 	}
 	if t := b.Run.PrunePostponedAt; !t.IsZero() && d.now().Sub(t) >= retentionPostponedAfter {
 		out = append(out, localapi.Warning{Code: localapi.WarnRetentionPostponed, Repository: b.ID,

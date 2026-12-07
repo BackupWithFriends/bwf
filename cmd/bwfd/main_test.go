@@ -215,3 +215,23 @@ func TestWeekWindowVariable(t *testing.T) {
 		t.Fatalf("%+v %v", cfg.Timing, err)
 	}
 }
+
+// TestParseMode: --mode wins over BWF_MODE; anything but box or device is
+// refused (contracts §24.2.1).
+func TestParseMode(t *testing.T) {
+	cfg, _, err := parseConfig([]string{"--data", "/d"}, env(map[string]string{"BWF_MODE": "device"}), io.Discard)
+	if err != nil || cfg.Mode != "device" {
+		t.Fatalf("env: %q, %v", cfg.Mode, err)
+	}
+	cfg, _, err = parseConfig([]string{"--data", "/d", "--mode", "box"}, env(map[string]string{"BWF_MODE": "device"}), io.Discard)
+	if err != nil || cfg.Mode != "box" {
+		t.Fatalf("flag over env: %q, %v", cfg.Mode, err)
+	}
+	cfg, _, err = parseConfig([]string{"--data", "/d"}, env(nil), io.Discard)
+	if err != nil || cfg.Mode != "" {
+		t.Fatalf("none: %q, %v", cfg.Mode, err)
+	}
+	if _, _, err := parseConfig([]string{"--data", "/d", "--mode", "laptop"}, env(nil), io.Discard); err == nil {
+		t.Fatal("--mode laptop accepted")
+	}
+}

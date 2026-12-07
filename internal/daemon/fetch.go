@@ -342,6 +342,10 @@ func (d *Daemon) fetchDone(job *localapi.FetchJob, repoDir, name, label string) 
 		}
 	}
 	files, bytes := treeSize(repoDir)
+	if b, ok := d.store.Get().BackupSet(id); ok && b.IsDeviceSet() {
+		// Every snapshot came from the friend's copy (§24.8.6).
+		d.backdateDeviceSnapshots(d.runCtx, id, nil)
+	}
 	now := d.now().UTC()
 	err := d.store.Update(func(s *state.State) error {
 		sb, ok := s.BackupSet(id)
@@ -398,6 +402,7 @@ func (d *Daemon) runMerge(ctx context.Context, m *manager, job *localapi.FetchJo
 	defer tr.CloseIdleConnections()
 	local := d.setLocalRepo(id)
 	fc := d.fetchConfig(m, job, local, client)
+	before := snapshotNames(local)
 	// The friend's objects go into a hard-linked clone of the local
 	// repository first; restic check runs on the clone; only then do the
 	// new objects move into the local repository (contracts §22.8.2).
@@ -450,6 +455,16 @@ func (d *Daemon) runMerge(ctx context.Context, m *manager, job *localapi.FetchJo
 	}
 	if err != nil {
 		return err
+	}
+	if b.IsDeviceSet() {
+		// Only the snapshots the merge added (§24.8.6).
+		added := map[string]bool{}
+		for n := range snapshotNames(local) {
+			if !before[n] {
+				added[n] = true
+			}
+		}
+		d.backdateDeviceSnapshots(ctx, id, added)
 	}
 	d.log.Info("merge done", "set_id", id, "label", label, "from", name, "files", res.Files, "snapshots", res.Snapshots)
 	d.event(evFetch, pid, name, "Merged %d newer snapshots from %s's copy of %q.", res.Snapshots, name, label)

@@ -142,6 +142,9 @@ func (d *Daemon) handleDeleteSetPurging(_ http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		return nil, err
 	}
+	if err := deviceSetDeletable(st, b); err != nil {
+		return nil, err
+	}
 	id := b.ID
 	var pids []string
 	for _, p := range st.Pairings {
