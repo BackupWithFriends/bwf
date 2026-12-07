@@ -384,6 +384,68 @@ func TestDeviceScheduleWindowAPI(t *testing.T) {
 	}
 }
 
+// windowOffset is how long after the slot at "22:00" (local time) t is:
+// the slot of t's evening, or of the evening before when t is earlier
+// than 22:00.
+func windowOffset(t time.Time) time.Duration {
+	lt := t.In(time.Local)
+	slot := time.Date(lt.Year(), lt.Month(), lt.Day(), 22, 0, 0, 0, time.Local)
+	if slot.After(lt) {
+		slot = slot.AddDate(0, 0, -1)
+	}
+	return lt.Sub(slot)
+}
+
+// TestDeviceScheduleWindowDraws: the device's runs are drawn within its
+// configured window, not the default hour (contracts §25.5). With a
+// window from 22:00 to 01:30 every scheduled run over two months falls
+// in it, and some fall after 23:00, which the old one-hour window never
+// gives. The device's runner and its next_run_at both schedule through
+// deviceSchedule. May and June have no daylight saving change in either
+// hemisphere.
+func TestDeviceScheduleWindowDraws(t *testing.T) {
+	const window = 3*time.Hour + 30*time.Minute
+	cfg := &state.DeviceConfig{Schedule: state.Schedule{Interval: 24 * time.Hour, At: "22:00", Jitter: window}}
+	start := time.Date(2026, 5, 1, 12, 0, 0, 0, time.Local)
+	l := &state.DeviceLink{FirstConnectedAt: start.Add(-48 * time.Hour)}
+	late := 0
+	for _, id := range []string{"device-key-1", "device-key-2", "device-key-3"} {
+		for day := range 60 {
+			now := start.AddDate(0, 0, day)
+			next := scheduledRun(deviceSchedule(id, cfg, l), now)
+			if off := windowOffset(next); !next.After(now) || off < 0 || off >= window {
+				t.Fatalf("%s at %s: next run %s is outside 22:00-01:30", id, now, next.In(time.Local))
+			} else if off > time.Hour {
+				late++
+			}
+		}
+	}
+	if late == 0 {
+		t.Fatal("no run after 23:00 in 180 draws: the configured window is not used")
+	}
+}
+
+// TestDeviceNextRunInWindow: an enrolled device with folders reports its
+// next run inside the window it was given (contracts §25.5).
+func TestDeviceNextRunInWindow(t *testing.T) {
+	ctx := context.Background()
+	w := newEchoWorld(t)
+	box := w.newBox("Home", deviceBoxConfig)
+	dev := w.newBox("laptop-a", deviceConfig)
+	enrolDevice(t, box, dev, "Laptop A")
+	interval, jitter, at := int64(86400), int64(3*3600+1800), "22:00"
+	src := []string{sourceDir(t, "notes")}
+	self, err := dev.api.UpdateDeviceSettings(ctx, localapi.DeviceSettingsRequest{Sources: &src,
+		Schedule: &localapi.SetScheduleRequest{IntervalS: &interval, At: &at, JitterS: &jitter}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := self.Run.NextRunAt
+	if next.IsZero() || windowOffset(next) >= time.Duration(jitter)*time.Second {
+		t.Fatalf("next run %s is not within 22:00-01:30", next.In(time.Local))
+	}
+}
+
 // TestBoxFullText: what the laptop says when the box refused its upload
 // (contracts §25.2).
 func TestBoxFullText(t *testing.T) {
