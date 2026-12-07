@@ -71,6 +71,20 @@ Schema v7 (§23.8). The decisions of contracts §23.17 are for the owner: the we
 
 Builder's notes: the §23.8.3 fixture recipe used `--udp-port 0`, which cannot connect three daemons on one host; fixed UDP ports with a `--manual-endpoint` on the LAN address (cleared before the copy) were used and the contract was corrected. A box run with `M7Wire` (tests) writes no removal records, as M7 did. The friend's notice uses neutral wording ("their", the friend's name) instead of "his"/"her".
 
+## Owner decisions after laptop app slice 1 (2026-12-07)
+
+- **The laptop does not store its set password.** It gets the password from the box for each run, inside the tunnel. Accepted; this departs from product-model §4.
+- **Per-laptop storage limit: configurable.** The default is no limit. The box has a setting for the default limit for new laptops, and each laptop can have its own limit.
+- **The laptop's web UI uses plain HTTP, listening only on the laptop itself (127.0.0.1), with no certificate.** Boxes keep HTTPS. This was proposed on 2026-12-07 and answered "This is fine".
+- **The 10-character enrolment code with six words is enough.** A PAKE is not needed now.
+- **Laptop sets get destinations assigned like any set.** There is no default of every friend: a new device set is home only until the owner picks destinations, and the "add a device" flow asks for them.
+- **No practical limit on laptops per box.** The 32-device cap is removed; only a technical ceiling against resource abuse remains.
+- **The laptop backup window is configurable.**
+- **The 7-day "laptop has not backed up" alert is confirmed.**
+- **Hold changes take effect at once until the friend has stored the pairing's first data.** After that, the shortening delay applies.
+- **No `--confirm-burst` flag.** While a burst alert is on, a person must type the friend's name at the prompt.
+- **The WireGuard netstack shutdown race is not patched.** It stays documented as a known gap. No fork or `replace` directive.
+
 ## Public deployment (2026-12-04)
 
 - **Host:** the owner's server at `backupwithfriends.com` (Ubuntu 24.04, 1 vCPU, 1 GB RAM), which already runs nginx and certbot for other sites. The website (apex, `www` redirect) and the rendezvous (`rv`) share it. Files and steps are in `deploy/`.
