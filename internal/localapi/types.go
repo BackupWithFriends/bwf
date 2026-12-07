@@ -27,6 +27,15 @@ type Status struct {
 	// Warnings are box-wide warnings (Side ""), such as restic missing;
 	// never null.
 	Warnings []Warning `json:"warnings"`
+	// Role is "box" or "device" (contracts §24.11.1); absent from an
+	// older daemon, which is a box.
+	Role string `json:"role,omitempty"`
+	// Box role: the enrolled devices and the pending enrolments; never
+	// null on a box.
+	Devices           []Device    `json:"devices,omitempty"`
+	PendingEnrolments []Enrolment `json:"pending_enrolments,omitempty"`
+	// Device role: this device.
+	Device *DeviceSelf `json:"device,omitempty"`
 }
 
 // BoxStatus describes this box.
@@ -346,6 +355,11 @@ type Settings struct {
 	// ForwarderFirstPort is the first forwarder port given to a new
 	// friend (contracts §23.6), 1024 to 65535.
 	ForwarderFirstPort *uint16 `json:"forwarder_first_port,omitempty"`
+	// Box role (contracts §24.11.1): LocalEndpoint is "" or an IP literal
+	// host:port published to the devices as their local candidate;
+	// DeviceStoreCapBytes caps all device sets together (0 = none).
+	LocalEndpoint       *string `json:"local_endpoint,omitempty"`
+	DeviceStoreCapBytes *uint64 `json:"device_store_cap_bytes,omitempty"`
 	// Overridden (GET only) lists the settings a bwfd flag or environment
 	// variable overrides for this run, as JSON paths
 	// ("forwarder_first_port", "alerts.unreachable_after_s", ...): the
@@ -384,6 +398,9 @@ type AlertSettings struct {
 	// GraceEndingLeadDays: the grace_ending alerts start this many days
 	// before an ended pairing's data is deleted, 1 to 365.
 	GraceEndingLeadDays *int `json:"grace_ending_lead_days,omitempty"`
+	// DeviceBackupOldDays: the device_backup_old alert's period in days
+	// (contracts §24.15): 0 = off, 1..365.
+	DeviceBackupOldDays *int `json:"device_backup_old_days,omitempty"`
 }
 
 // SMTPSettings is the email part of AlertSettings. Email is on when host,
@@ -506,6 +523,9 @@ const (
 	CodeRendezvousError = "rendezvous_error"
 	CodeUnknownAPI      = "unknown_api"
 	CodeInternal        = "internal"
+	// CodeWrongRole: the route belongs to the other role (contracts
+	// §24.2.3).
+	CodeWrongRole = "wrong_role"
 )
 
 // ---- Backup sets and the household key (contracts §19.4)
@@ -550,6 +570,16 @@ type Set struct {
 	// Warnings are the set's own warnings and notes (Side ""): restic
 	// unavailable, backup_old, local_corrupt, mirrors_grow; never null.
 	Warnings []Warning `json:"warnings"`
+	// Devices (contracts §24.11.2): "box" or "device"; for a device set
+	// the device's id and name ("" after a revoke), when it was revoked,
+	// the count of excluded snapshots (§24.10) and the newest consistent
+	// snapshot's arrival.
+	Source                string    `json:"source,omitempty"`
+	DeviceID              string    `json:"device_id,omitempty"`
+	Device                string    `json:"device,omitempty"`
+	DeviceRevokedAt       time.Time `json:"device_revoked_at,omitzero"`
+	TimeMismatch          int       `json:"time_mismatch,omitempty"`
+	LastSnapshotArrivedAt time.Time `json:"last_snapshot_arrived_at,omitzero"`
 }
 
 // SetDestination is one friend a set goes to.

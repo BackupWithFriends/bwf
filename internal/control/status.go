@@ -187,6 +187,9 @@ type ResponseError struct {
 	// (lowercase letters and '_'), else "". The partner's free-text
 	// message is never kept: it is another box's text.
 	Code string
+	// RetryAfter is a 409 busy answer's retry_after_s (device routes,
+	// contracts §24.6); 0 otherwise.
+	RetryAfter time.Duration
 	// reason replaces the "HTTP n" part for malformed answers.
 	reason string
 }

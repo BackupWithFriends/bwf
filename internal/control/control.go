@@ -59,6 +59,8 @@ type errorBody struct {
 	Error           string `json:"error"`
 	Message         string `json:"message"`
 	ControlVersions []int  `json:"control_versions,omitempty"`
+	// RetryAfterS is set only for a device's 409 busy (contracts §24.6).
+	RetryAfterS int64 `json:"retry_after_s,omitempty"`
 }
 
 // VersionError reports that two boxes share no control API version. It is

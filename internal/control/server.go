@@ -59,6 +59,25 @@ type ServerConfig struct {
 	Unpair           func(pairingID string) (UnpairReport, error)
 	CancelUnpair     func(pairingID string) (resumed bool, err error)
 	RegisterIdentity func(pairingID string, pub []byte) (IdentityReport, error)
+	// IdentifyDevice maps a caller's tunnel address to an enrolled
+	// device's local id (contracts §24.6). nil: no device is served (404
+	// unknown_api on every device route for a caller that is not a
+	// partner). Identify and IdentifyDevice never both know an address.
+	IdentifyDevice func(remote netip.Addr) (deviceID string, ok bool)
+	// Device handlers; each answers only callers that IdentifyDevice
+	// knows. A nil handler answers 404 unknown_api (daemon.Config.
+	// OldBoxWire: the box behaves as one older than device support while
+	// still answering the device's hello). Errors: a *BusyError or
+	// ErrDeviceBusy answers 409 busy, ErrDevicePaused 409 paused,
+	// ErrSessionNotFound 404 not_found, anything else 503 unavailable.
+	DeviceConfig  func(deviceID string) (DeviceConfig, error)
+	DeviceStatus  func(deviceID string) (DeviceStatus, error)
+	DeviceSession func(deviceID string, req DeviceSessionRequest) (DeviceSession, error)
+	DeviceRenew   func(deviceID, sessionID string) (DeviceRenewal, error)
+	DeviceEnd     func(deviceID, sessionID string, req DeviceSessionEnd) error
+	// OnDeviceHello is called after a device's successful hello (it must
+	// not wait for the state store, as OnHello).
+	OnDeviceHello func(deviceID string, req HelloRequest, agreed int)
 	// Logger receives one debug line per refused request; nil discards.
 	Logger *slog.Logger
 }
@@ -95,6 +114,34 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	} else {
 		ok = false
 	}
+	if !ok && remote.IsValid() {
+		// Not a partner: an enrolled device? A device reaches hello and
+		// the device routes only (contracts §24.6).
+		if s.cfg.IdentifyDevice == nil {
+			if isDevicePath(r.URL.Path) {
+				s.unknownAPI(w)
+				return
+			}
+		} else if deviceID, isDev := s.cfg.IdentifyDevice(remote); isDev {
+			switch {
+			case r.URL.Path == "/v1/hello":
+				if allowMethod(w, r, http.MethodPost) {
+					s.hello(w, r, deviceID, true)
+				}
+			case isDevicePath(r.URL.Path):
+				s.device(w, r, deviceID)
+			default:
+				s.log.Debug("control partner route refused to a device")
+				writeError(w, http.StatusForbidden, "unknown_peer", "this address is not a partner of this box")
+			}
+			return
+		}
+	}
+	if ok && isDevicePath(r.URL.Path) {
+		s.log.Debug("control device route refused to a partner")
+		writeError(w, http.StatusForbidden, "unknown_peer", "this address is not a device of this box")
+		return
+	}
 	if !ok {
 		s.log.Debug("control request from an unknown address refused")
 		writeError(w, http.StatusForbidden, "unknown_peer", "this address is not a partner of this box")
@@ -106,7 +153,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !allowMethod(w, r, http.MethodPost) {
 			return
 		}
-		s.hello(w, r, pairingID)
+		s.hello(w, r, pairingID, false)
 	case "/v1/status":
 		if !allowMethod(w, r, http.MethodGet) {
 			return
@@ -176,7 +223,8 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // hello handles POST /v1/hello.
-func (s *server) hello(w http.ResponseWriter, r *http.Request, pairingID string) {
+// For a device (isDevice) OnDeviceHello is called instead of OnHello.
+func (s *server) hello(w http.ResponseWriter, r *http.Request, pairingID string, isDevice bool) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
 	if err != nil {
 		var tooLarge *http.MaxBytesError
@@ -210,7 +258,10 @@ func (s *server) hello(w http.ResponseWriter, r *http.Request, pairingID string)
 		})
 		return
 	}
-	if s.cfg.OnHello != nil {
+	switch {
+	case isDevice && s.cfg.OnDeviceHello != nil:
+		s.cfg.OnDeviceHello(pairingID, req, agreed)
+	case !isDevice && s.cfg.OnHello != nil:
 		s.cfg.OnHello(pairingID, req, agreed)
 	}
 	writeJSON(w, http.StatusOK, HelloResponse{

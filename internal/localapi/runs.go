@@ -112,6 +112,12 @@ const (
 	// WarnBackupOld: the set's last successful backup is older than the
 	// snapshot_max_age_s threshold.
 	WarnBackupOld = "backup_old"
+	// Devices (contracts §24.15): on a device, on a device set.
+	WarnDeviceNeverConnected = "device_never_connected"
+	WarnDeviceStoreFull      = "device_store_full"
+	WarnDeviceBackupOld      = "device_backup_old"
+	WarnDeviceSnapshotTime   = "device_snapshot_time"
+	WarnDeviceRevoked        = "device_revoked"
 	// WarnLocalCorrupt: a mirror round found damaged files in the set's
 	// local repository.
 	WarnLocalCorrupt = "local_corrupt"
@@ -176,6 +182,10 @@ type SnapshotInfo struct {
 	// TagsLabel is the set's label as the snapshot's bwf-label tag holds
 	// it (the label when the snapshot was made).
 	TagsLabel string `json:"tags_label,omitempty"`
+	// A device set's snapshots on the box (contracts §24.11.2): when the
+	// snapshot reached the box, and whether its own time fits (§24.10).
+	ArrivedAt  time.Time `json:"arrived_at,omitzero"`
+	Consistent *bool     `json:"consistent,omitempty"`
 }
 
 // RestoreRequest is the body of POST /v1/sets/{ref}/restore.
@@ -242,6 +252,9 @@ type RemoteSet struct {
 	NewestSnapshotAt time.Time `json:"newest_snapshot_at,omitzero"`
 	Snapshots        int       `json:"snapshots"`
 	Error            string    `json:"error,omitempty"` // e.g. "cannot be opened with this household key"
+	// Source is "device" when the newest snapshot carries the tag
+	// bwf-device (a laptop's set, contracts §24.8.6), else "box".
+	Source string `json:"source,omitempty"`
 }
 
 // AdoptRequest is the body of POST /v1/recovery/adopt.

@@ -10,14 +10,19 @@
 package forwarder
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"crypto/subtle"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"net/netip"
+	"strings"
 	"sync"
 	"time"
 )
@@ -53,7 +58,25 @@ type Config struct {
 	// Logger receives debug lines about refused connections; nil
 	// discards.
 	Logger *slog.Logger
+	// Token, when not "", is required on every connection (contracts
+	// §24.5.2, a device's session forwarder): the first HTTP request on
+	// each accepted connection must carry "Authorization: Basic
+	// base64(bwf:TOKEN)". Its head (at most 8 KiB, read within 5 s) is
+	// checked in constant time; on a match the bytes already read are
+	// forwarded and the rest is spliced as without a token, otherwise the
+	// client gets 401 and the connection is closed. "" = no check (the
+	// partner forwarders).
+	Token string
+	// DownReason replaces the status text of the "tunnel is down" answer
+	// ("" = "bwf tunnel to partner is down").
+	DownReason string
 }
+
+// Limits of the token check.
+const (
+	maxTokenHead     = 8 << 10
+	tokenHeadTimeout = 5 * time.Second
+)
 
 // Forwarder is one listening forwarder. Make it with Listen.
 type Forwarder struct {
@@ -200,9 +223,26 @@ func (f *Forwarder) handle(local net.Conn) {
 	defer f.untrack(local)
 	defer local.Close()
 
+	var head []byte
+	if f.cfg.Token != "" {
+		var ok bool
+		if head, ok = f.checkToken(local); !ok {
+			f.log.Debug("forwarder connection refused: no valid token")
+			answer(local, 401, "Unauthorized", "bwfd: this forwarder needs its session token.\n")
+			return
+		}
+	}
 	if f.cfg.Ready != nil && !f.cfg.Ready() {
 		f.log.Debug("forwarder connection refused: the tunnel is down")
-		refuse(local, reasonDown, "bwfd: the tunnel to this partner is down. Check the partner with: bwf status\n")
+		reason, body := reasonDown, "bwfd: the tunnel to this partner is down. Check the partner with: bwf status\n"
+		if f.cfg.DownReason != "" {
+			reason, body = f.cfg.DownReason, "bwfd: "+f.cfg.DownReason+".\n"
+		}
+		if head != nil {
+			answer(local, 503, reason, body)
+		} else {
+			refuse(local, reason, body)
+		}
 		return
 	}
 	ctx, cancel := context.WithTimeout(f.ctx, f.cfg.DialTimeout)
@@ -219,7 +259,68 @@ func (f *Forwarder) handle(local net.Conn) {
 	}
 	defer f.untrack(remote)
 	defer remote.Close()
+	if len(head) > 0 {
+		// The token check read the start of the first request.
+		_ = remote.SetWriteDeadline(time.Now().Add(f.cfg.DialTimeout))
+		if _, err := remote.Write(head); err != nil {
+			return
+		}
+		_ = remote.SetWriteDeadline(time.Time{})
+	}
 	splice(local, remote)
+}
+
+// checkToken reads the head of the connection's first request (at most
+// maxTokenHead bytes within tokenHeadTimeout) and checks its
+// Authorization header against the token in constant time. It returns the
+// bytes read, to be forwarded, and whether the token matched. The token
+// is never logged.
+func (f *Forwarder) checkToken(c net.Conn) ([]byte, bool) {
+	_ = c.SetReadDeadline(time.Now().Add(tokenHeadTimeout))
+	defer c.SetReadDeadline(time.Time{})
+	var head []byte
+	buf := make([]byte, 4096)
+	end := -1
+	for {
+		if end = bytes.Index(head, []byte("\r\n\r\n")); end >= 0 {
+			break
+		}
+		if len(head) >= maxTokenHead {
+			return head, false
+		}
+		n, err := c.Read(buf[:min(len(buf), maxTokenHead-len(head))])
+		head = append(head, buf[:n]...)
+		if err != nil {
+			if end = bytes.Index(head, []byte("\r\n\r\n")); end >= 0 {
+				break
+			}
+			return head, false
+		}
+	}
+	req, err := http.ReadRequest(bufio.NewReader(bytes.NewReader(head[:end+4])))
+	if err != nil {
+		return head, false
+	}
+	want := "Basic " + base64.StdEncoding.EncodeToString([]byte("bwf:"+f.cfg.Token))
+	got := req.Header.Get("Authorization")
+	// The scheme is case-insensitive (RFC 9110); compare it apart.
+	if len(got) > 6 && strings.EqualFold(got[:6], "basic ") {
+		got = "Basic " + got[6:]
+	}
+	return head, subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
+}
+
+// answer writes a complete HTTP error response to a client whose request
+// head was already read, then drains briefly and closes.
+func answer(c net.Conn, code int, reason, body string) {
+	_ = c.SetWriteDeadline(time.Now().Add(drainTimeout))
+	_, _ = fmt.Fprintf(c, "HTTP/1.1 %d %s\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s",
+		code, reason, len(body), body)
+	if cw, ok := c.(interface{ CloseWrite() error }); ok {
+		_ = cw.CloseWrite()
+	}
+	_ = c.SetReadDeadline(time.Now().Add(drainTimeout))
+	_, _ = io.Copy(io.Discard, io.LimitReader(c, 16<<20))
 }
 
 // splice copies in both directions until both are finished. When one

@@ -79,8 +79,12 @@ type Service struct {
 	mu       sync.RWMutex
 	byID     map[string]*Repo
 	bySource map[netip.Addr]*Repo
-	closed   bool
-	lns      []net.Listener // listeners passed to Serve, closed by Close
+	// Devices' repositories (contracts §24.7), in maps of their own: a
+	// device's address never identifies a pairing, and the reverse.
+	devByID     map[string]*DeviceRepo
+	devBySource map[netip.Addr]*DeviceRepo
+	closed      bool
+	lns         []net.Listener // listeners passed to Serve, closed by Close
 }
 
 // New returns a service whose repositories live in dir (<data>/repos). It
@@ -168,6 +172,9 @@ func (s *Service) checkFreeLocked(id string, partner netip.Addr) error {
 	if _, ok := s.bySource[partner]; ok {
 		return errors.New("storage: another pairing already uses this tunnel address")
 	}
+	if _, ok := s.devBySource[partner]; ok {
+		return errors.New("storage: a device already uses this tunnel address")
+	}
 	return nil
 }
 
@@ -231,7 +238,18 @@ func (s *Service) RescanAll() (failed []string) {
 	for _, r := range s.byID {
 		repos = append(repos, r)
 	}
+	devs := make([]*DeviceRepo, 0, len(s.devByID))
+	for _, d := range s.devByID {
+		devs = append(devs, d)
+	}
 	s.mu.RUnlock()
+	// Device repositories too (contracts §24.7.5).
+	for _, d := range devs {
+		if err := d.Rescan(); err != nil {
+			s.log.Debug("could not measure a device's repository; will retry", "device_id", d.id, "err", err)
+			failed = append(failed, d.id)
+		}
+	}
 	for _, r := range repos {
 		err := r.Rescan()
 		switch {
@@ -256,6 +274,12 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var repo *Repo
 	if ap, err := netip.ParseAddrPort(r.RemoteAddr); err == nil {
 		repo = s.repoFor(ap.Addr())
+		if repo == nil {
+			if d := s.deviceFor(ap.Addr()); d != nil {
+				d.ServeHTTP(w, r)
+				return
+			}
+		}
 	}
 	if repo == nil {
 		s.log.Debug("storage request from an address that is not a partner refused")
@@ -313,12 +337,19 @@ func (s *Service) Close() error {
 	for _, r := range s.byID {
 		repos = append(repos, r)
 	}
+	devs := make([]*DeviceRepo, 0, len(s.devByID))
+	for _, d := range s.devByID {
+		devs = append(devs, d)
+	}
 	s.mu.Unlock()
 	for _, ln := range lns {
 		ln.Close()
 	}
 	for _, r := range repos {
 		r.closeConns()
+	}
+	for _, d := range devs {
+		d.closeAll()
 	}
 	return nil
 }
@@ -339,6 +370,17 @@ func (l *filterListener) Accept() (net.Conn, error) {
 		var repo *Repo
 		if ap, err := netip.ParseAddrPort(c.RemoteAddr().String()); err == nil {
 			repo = l.s.repoFor(ap.Addr())
+			if repo == nil {
+				if d := l.s.deviceFor(ap.Addr()); d != nil {
+					dc, ok := d.track(c)
+					if !ok {
+						l.s.log.Debug("storage connection over the per-device limit closed", "device_id", d.id)
+						c.Close()
+						continue
+					}
+					return dc, nil
+				}
+			}
 		}
 		if repo == nil {
 			l.s.log.Debug("storage connection from an address that is not a partner closed")
