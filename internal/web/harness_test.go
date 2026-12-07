@@ -43,6 +43,8 @@ const (
 	fetchID   = "fedcba9876543210fedcba9876543210"
 	jobID     = "fedcba9876543210fedcba9876543210"
 	chalID    = "c0ffee00c0ffee00c0ffee00c0ffee00"
+	enrolID   = "e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0"
+	deviceID  = "d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0"
 	// Secrets the fake hands out; none may appear where it should not.
 	secretInvite  = "bwf1-SECRET-INVITE-STRING-0123456789"
 	secretWebhook = "https://hooks.example/SECRET-WEBHOOK-TOKEN"
@@ -92,6 +94,8 @@ type fakeAPI struct {
 	importResult *localapi.RecoveryStatus
 	// fetchState is the state GET /v1/fetches/{id} reports.
 	fetchState string
+	// device is what GET and PUT /v1/devices/{id} answer for its ID.
+	device localapi.Device
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -479,6 +483,32 @@ func (f *fakeAPI) handler() http.Handler {
 	})
 	h("POST /v1/fetches/{id}/cancel", func(w http.ResponseWriter, r *http.Request, _ string) {
 		f.reply(w, localapi.FetchJob{ID: r.PathValue("id"), SetID: setID, State: localapi.FetchRunning})
+	})
+	// Devices (contracts §24.13.3, §25.2, §25.3): the add form's request
+	// is in Calls; the code is not a secret here.
+	h("POST /v1/devices", func(w http.ResponseWriter, r *http.Request, body string) {
+		var req localapi.DeviceAddRequest
+		json.Unmarshal([]byte(body), &req)
+		f.reply(w, localapi.Enrolment{ID: enrolID, Name: req.Name, State: localapi.EnrolWaiting,
+			Code: "abcde-fghjk@127.0.0.1:41820", ExpiresAt: time.Now().Add(time.Hour), CreatedAt: time.Now()})
+	})
+	deviceOf := func(w http.ResponseWriter, id string) bool {
+		if f.device.ID == "" || id != f.device.ID {
+			w.WriteHeader(404)
+			json.NewEncoder(w).Encode(localapi.ErrorBody{Error: "not_found", Message: "no device matches"})
+			return false
+		}
+		return true
+	}
+	h("GET /v1/devices/{id}", func(w http.ResponseWriter, r *http.Request, _ string) {
+		if deviceOf(w, r.PathValue("id")) {
+			f.reply(w, f.device)
+		}
+	})
+	h("PUT /v1/devices/{id}", func(w http.ResponseWriter, r *http.Request, _ string) {
+		if deviceOf(w, r.PathValue("id")) {
+			f.reply(w, f.device)
+		}
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		f.record(r)

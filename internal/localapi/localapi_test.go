@@ -90,6 +90,49 @@ func TestFormatQuota(t *testing.T) {
 	}
 }
 
+// TestQuotaField: a form field's text reads back as the exact value
+// (FormatQuota would lower 1 GiB to "1 GB"), in the shortest of a decimal
+// unit, a whole binary unit and bytes.
+func TestQuotaField(t *testing.T) {
+	for _, tc := range []struct {
+		in   uint64
+		want string
+	}{
+		{0, "0"},
+		{999, "999 B"},
+		{500_000_000_000, "500 GB"},
+		{1_500_000_000_000, "1.5 TB"},
+		{1_250_000_000_000, "1.25 TB"},
+		{1_990_000_000_000, "1.99 TB"},
+		{214_700_000_000, "214.7 GB"},
+		{1 << 30, "1 GiB"},
+		{200 << 30, "200 GiB"},
+		{3 << 29, "1536 MiB"},
+		{1<<30 + 1, "1073741825 B"},
+		{MaxQuota, "9007199254740991 B"},
+	} {
+		if got := QuotaField(tc.in); got != tc.want {
+			t.Errorf("QuotaField(%d) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+	// Exact for any value: powers, their neighbours and a spread.
+	vals := []uint64{1, 7, 1000, 1024, 999_999, MaxQuota - 1}
+	for i := uint(0); i < 53; i++ {
+		vals = append(vals, 1<<i, 1<<i+1, 1<<i-1)
+	}
+	for v := uint64(12345); v < MaxQuota/3; v = v*7 + 13 {
+		vals = append(vals, v)
+	}
+	for _, v := range vals {
+		if v == 0 || v > MaxQuota {
+			continue
+		}
+		if n, err := ParseQuota(QuotaField(v)); err != nil || n != v {
+			t.Errorf("QuotaField(%d) = %q reads back as %d, %v", v, QuotaField(v), n, err)
+		}
+	}
+}
+
 // fakeDaemon serves h on a unix socket in a short temporary directory.
 func fakeDaemon(t *testing.T, h http.Handler) string {
 	t.Helper()

@@ -266,11 +266,12 @@ func (s *Server) loadSettings(r *http.Request, p *page) (*settingsData, error) {
 		d.Destinations = al.Destinations
 	}
 	d.LocalEndpoint, d.DeviceCap, d.DeviceAlertDays = deref(set.LocalEndpoint), "0", "7"
+	// Exact text (QuotaField): the section posts both back on every save.
 	if set.DeviceStoreCapBytes != nil && *set.DeviceStoreCapBytes > 0 {
-		d.DeviceCap = localapi.FormatQuota(*set.DeviceStoreCapBytes)
+		d.DeviceCap = localapi.QuotaField(*set.DeviceStoreCapBytes)
 	}
 	if q := set.DeviceDefaultQuotaBytes; q != nil && *q > 0 {
-		d.DeviceDefaultQuota = localapi.FormatQuota(*q)
+		d.DeviceDefaultQuota = localapi.QuotaField(*q)
 	}
 	if a := set.Alerts; a != nil && a.DeviceBackupOldDays != nil {
 		d.DeviceAlertDays = strconv.Itoa(*a.DeviceBackupOldDays)

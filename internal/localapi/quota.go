@@ -99,3 +99,54 @@ func FormatQuota(n uint64) string {
 	}
 	return fmt.Sprintf("%d B", n)
 }
+
+// QuotaField prints n for a form field whose text is read back with
+// ParseQuota, so that a form saved unchanged keeps the value to the byte
+// (FormatQuota rounds down and would lower it: 1 GiB shows as "1 GB").
+// It picks the shortest exact text among a decimal unit with up to three
+// decimals ("500 GB", "1.25 TB"), a whole binary unit ("1 GiB",
+// "1536 MiB") and bytes ("1073741825 B"); a tie goes to the decimal
+// form. 0 is "0".
+func QuotaField(n uint64) string {
+	if n == 0 {
+		return "0"
+	}
+	best := fmt.Sprintf("%d B", n)
+	try := func(s string) {
+		if len(s) < len(best) {
+			if v, err := ParseQuota(s); err == nil && v == n {
+				best = s
+			}
+		}
+	}
+	decimal := []struct {
+		name string
+		size uint64
+	}{{"PB", 1e15}, {"TB", 1e12}, {"GB", 1e9}, {"MB", 1e6}, {"KB", 1e3}}
+	for _, u := range decimal {
+		if n < u.size {
+			continue
+		}
+		whole, rem := n/u.size, n%u.size
+		if rem == 0 {
+			try(fmt.Sprintf("%d %s", whole, u.name))
+			continue
+		}
+		// rem/size as a decimal fraction of at most three digits.
+		for d, scale := 1, u.size/10; d <= 3 && scale > 0; d, scale = d+1, scale/10 {
+			if rem%scale == 0 {
+				try(fmt.Sprintf("%d.%0*d %s", whole, d, rem/scale, u.name))
+				break
+			}
+		}
+	}
+	for _, u := range []struct {
+		name  string
+		shift uint
+	}{{"PiB", 50}, {"TiB", 40}, {"GiB", 30}, {"MiB", 20}, {"KiB", 10}} {
+		if n>>u.shift > 0 && n%(1<<u.shift) == 0 {
+			try(fmt.Sprintf("%d %s", n>>u.shift, u.name))
+		}
+	}
+	return best
+}

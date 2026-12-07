@@ -118,10 +118,11 @@ func (s *Server) deviceNewPage(w http.ResponseWriter, r *http.Request, c *reqCtx
 		s.apiError(w, r, c, err, "/devices")
 		return
 	}
-	// The storage limit starts as the box's default for new devices.
+	// The storage limit starts as the box's default for new devices, in
+	// exact text: the form posts it back as the device's limit.
 	quota := ""
 	if set, err := s.api.Settings(ctx); err == nil && set.DeviceDefaultQuotaBytes != nil && *set.DeviceDefaultQuotaBytes > 0 {
-		quota = localapi.FormatQuota(*set.DeviceDefaultQuotaBytes)
+		quota = localapi.QuotaField(*set.DeviceDefaultQuotaBytes)
 	}
 	p := s.newPage(c, "Add a device", "devices")
 	s.withStatus(p, st)
@@ -321,7 +322,7 @@ func (s *Server) renderDevice(w http.ResponseWriter, r *http.Request, c *reqCtx,
 	}
 	d := deviceData{D: dev, Name: dev.Name, OldDays: strconv.Itoa(dev.BackupOldDays), QuotaTxt: "0"}
 	if dev.QuotaBytes > 0 {
-		d.QuotaTxt = localapi.FormatQuota(dev.QuotaBytes)
+		d.QuotaTxt = localapi.QuotaField(dev.QuotaBytes) // exact: saved back unchanged
 	}
 	ctx, cancel := apiCtx(r, apiDefault)
 	defer cancel()

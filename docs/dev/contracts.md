@@ -16061,7 +16061,13 @@ box-side schedule for devices (§25.5), any rendezvous change.
   existing backups count against it at once (the add page and `bwf
   device add --set` print the set's size). The web add form has
   "Storage limit" pre-filled with the default (empty = none); `bwf
-  device add --quota SIZE|none`.
+  device add --quota SIZE|none`. A size the web UI puts into a form
+  field (this one, the device page's limit, and Settings' cap and
+  default) is printed by `localapi.QuotaField`, exact text that
+  `ParseQuota` reads back to the same byte count ("1 GiB", "1.25 TB",
+  else bytes), because the form posts it back: `FormatQuota` rounds down
+  ("1 GB" for 1 GiB) and a form saved unchanged would lower the limit
+  (review of §25). Text that is only shown keeps `FormatQuota`.
 - **Enforcement** is §24.7.5's (`507`). **Clear errors to the device:**
   `control.DeviceStatus` gains `quota_bytes` (the device's limit, 0 =
   none), `used_bytes` (what its backups take on the box) and `store_full`
