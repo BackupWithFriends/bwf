@@ -1,0 +1,44 @@
+{{define "content"}}{{with .Data}}{{$set := .Set}}{{with .D}}
+<section aria-labelledby="h-state">
+<h2 id="h-state">State</h2>
+<p id="device-connection" data-state="{{.Connection}}">{{devConnWord .Connection}}{{with .Endpoint}} from <code>{{.}}</code>{{end}} · last seen {{template "time" .LastSeenAt}}</p>
+<p>Last backup that reached this box: {{template "time" .LastSnapshotArrivedAt}}{{if .Running}} · ◐ backing up now{{end}}</p>
+<p>{{bytes .SizeBytes}} on this box{{if .QuotaBytes}}, of at most {{bytes .QuotaBytes}}{{end}}.</p>
+{{with .LastError}}<p class="problem-text"><strong>Problem:</strong> {{plainError .}}</p>{{end}}
+{{template "warnings" .Warnings}}
+<p>Enrolled {{template "time" .EnrolledAt}} · {{.OS}} {{.Arch}} · {{.Software}}</p>
+<p>Its backups are the set <a href="/sets/{{.SetID}}">{{if $set}}{{$set.Label}}{{else}}{{short .SetID}}{{end}}</a>{{if $set}}{{with $set.Destinations}}, copied to {{range $i, $d := .}}{{if $i}}, {{end}}{{$d.Partner}}{{end}}{{else}}, kept on this box only{{end}}{{end}}.</p>
+</section>
+
+<section aria-labelledby="h-runs">
+<h2 id="h-runs">Recent sessions</h2>
+{{if .Runs}}
+<table>
+<thead><tr><th scope="col">Started</th><th scope="col">Kind</th><th scope="col">Result</th><th scope="col">Snapshot</th></tr></thead>
+<tbody>
+{{range .Runs}}<tr><td data-label="Started">{{template "time" .StartedAt}}</td><td data-label="Kind">{{.Kind}}</td><td data-label="Result">{{resultWord .Result}}{{with .Error}}: {{plainError .}}{{end}}</td><td data-label="Snapshot">{{with .Snapshot}}<code>{{short .}}</code>{{end}}</td></tr>{{end}}
+</tbody>
+</table>
+{{else}}<p>No backups from this device yet.</p>{{end}}
+</section>
+
+<section aria-labelledby="h-edit">
+<h2 id="h-edit">Change</h2>
+<form id="device-edit-form" method="post" action="/devices/{{.ID}}/edit"{{if $.Error}} aria-describedby="form-error"{{end}}>
+{{template "csrf" $}}
+<p><label for="name">Name (its backup set is renamed too)</label><br>
+<input id="name" name="name" type="text" required maxlength="64" value="{{$.Data.Name}}"></p>
+<p><label for="backup_old_days">Alert when it has not backed up for this many days (0: the box's setting, -1: never)</label><br>
+<input id="backup_old_days" name="backup_old_days" type="number" min="-1" max="365" value="{{$.Data.OldDays}}"></p>
+<p><label for="quota">Space limit on this box (for example 200G; 0: none)</label><br>
+<input id="quota" name="quota" type="text" value="{{$.Data.QuotaTxt}}" autocapitalize="none" spellcheck="false"></p>
+<p><button type="submit">Save</button></p>
+</form>
+</section>
+
+<section aria-labelledby="h-revoke">
+<h2 id="h-revoke">Remove</h2>
+<p>If the device is lost, stolen or replaced, remove it: it can no longer reach this box. Its backups stay here.</p>
+<p><a href="/devices/{{.ID}}/revoke">Remove {{.Name}}</a></p>
+</section>
+{{end}}{{end}}{{end}}

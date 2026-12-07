@@ -33,6 +33,9 @@ type page struct {
 	CSRF     string // the session's token, for the "csrf" partial
 	SignedIn bool
 	Box      string // this box's display name, when known
+	// Device: the server serves a device (contracts §24.13.2): the nav
+	// and the shared pages use the device's wording and links.
+	Device   bool
 	Software string
 	Flash    string
 	Refresh  int // meta refresh seconds; 0: none (set with autoRefresh)
@@ -81,6 +84,11 @@ var pageTemplates = []string{
 	"recovery.html", "recovery_sheet.html", "recovery_confirm.html", "recovery_import.html", "recovery_remote.html",
 	"settings.html", "diagnostics.html", "hold_approve.html",
 	"unpair.html", "unpair_delete.html", "replace.html", "replace_confirm.html", "fetch_job.html",
+	// Devices on a box (contracts §24.13.3).
+	"devices.html", "device_new.html", "device_code.html", "device_enrolment.html", "device.html", "device_revoke.html",
+	// A device's own pages (contracts §24.13.2).
+	"device_enrol.html", "device_folders.html", "device_home.html", "device_backup.html", "device_history.html",
+	"device_snapshots.html", "device_browse.html", "device_restore.html", "device_settings.html",
 }
 
 // parseTemplates parses every page; a parse error fails New.
@@ -165,6 +173,16 @@ func (s *Server) funcs() template.FuncMap {
 		// pendingRemoval: a removal record not yet told to the friend
 		// (contracts §23.2.5).
 		"pendingRemoval": pendingRemoval,
+		// Devices (contracts §24.13).
+		"enrolWord":     enrolWord,
+		"linkWord":      linkWord,
+		"devConnWord":   devConnWord,
+		"devRunWord":    devRunWord,
+		"resultWord":    resultWord,
+		"devicesWarned": devicesWithWarnings,
+		// inconsistent: a device snapshot whose own time is far from its
+		// arrival (contracts §24.10).
+		"inconsistent": func(b *bool) bool { return b != nil && !*b },
 		"ptrTime": func(t *time.Time) time.Time {
 			if t == nil {
 				return time.Time{}
@@ -390,7 +408,7 @@ func (c *nameCache) get() string {
 
 // newPage starts a page for a request.
 func (s *Server) newPage(c *reqCtx, title, nav string) *page {
-	p := &page{Title: title, Nav: nav, Software: s.cfg.Software, Box: s.box.get()}
+	p := &page{Title: title, Nav: nav, Software: s.cfg.Software, Box: s.box.get(), Device: s.device}
 	if c != nil && c.sess != nil {
 		p.CSRF = c.sess.csrf
 		p.SignedIn = c.sess.authenticated
@@ -424,6 +442,22 @@ func (s *Server) autoRefresh(p *page, r *http.Request, secs int) {
 
 // withStatus fills the header and banners from a status answer.
 func (s *Server) withStatus(p *page, st localapi.Status) {
+	if s.device {
+		// A device has no household key, sheet or friends: its header
+		// names the device, and its banners are its own warnings and an
+		// unfinished device wizard (contracts §24.13.2).
+		name := st.Box.DisplayName
+		p.BoxWarnings = deviceBanners(st)
+		if st.Device != nil {
+			if n := st.Device.Link.DeviceName; n != "" {
+				name = n
+			}
+		}
+		s.box.set(name)
+		p.Box = name
+		p.SetupUnfinished = p.SignedIn && !deviceWizardOf(st).complete
+		return
+	}
 	s.box.set(st.Box.DisplayName)
 	p.Box = st.Box.DisplayName
 	// The daemon's warning ends with CLI commands; the UI says it in its

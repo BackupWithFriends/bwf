@@ -4,10 +4,13 @@
 {{range .List.Warnings}}<p class="warning-text"><strong>Warning:</strong> {{.}}</p>{{end}}
 {{if .List.Snapshots}}
 <table>
-<thead><tr><th scope="col">Time</th><th scope="col">ID</th><th scope="col">Folders</th><th scope="col">Name then</th><th scope="col"><span class="vh">Action</span></th></tr></thead>
+<thead><tr><th scope="col">Time</th>{{if eq $.Data.Set.Source "device"}}<th scope="col">Arrived here</th>{{end}}<th scope="col">ID</th><th scope="col">Folders</th><th scope="col">Name then</th><th scope="col"><span class="vh">Action</span></th></tr></thead>
 <tbody>
-{{range .List.Snapshots}}<tr data-snapshot="{{.ID}}">
+{{range .List.Snapshots}}<tr data-snapshot="{{.ID}}"{{if inconsistent .Consistent}} data-consistent="false"{{end}}>
 <td data-label="Time">{{template "time" .Time}}</td>
+{{- if eq $.Data.Set.Source "device"}}
+<td data-label="Arrived here">{{template "time" .ArrivedAt}}{{if inconsistent .Consistent}} <strong>! its own time is far from its arrival: kept, left out of the retention rules</strong>{{end}}</td>
+{{- end}}
 <td data-label="ID"><code>{{short .ID}}</code></td>
 <td data-label="Folders">{{range .Paths}}<code>{{.}}</code> {{end}}</td>
 <td data-label="Name then">{{.TagsLabel}}</td>

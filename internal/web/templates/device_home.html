@@ -1,0 +1,35 @@
+{{define "content"}}{{with .Data}}{{with .Self}}
+{{if $.Data.Revoked}}
+<section aria-labelledby="h-removed">
+<h2 id="h-removed">Removed from {{.Box.Name}}</h2>
+<p id="device-revoked">This device was removed from {{.Box.Name}}: it no longer backs up there. Its earlier backups stay on the box.</p>
+<p>To back up again, ask the box's owner for a new device code, then use "Forget this box" under <a href="/settings">Settings</a> and enter the code.</p>
+</section>
+{{else}}
+<section aria-labelledby="h-box">
+<h2 id="h-box">Backed up to {{.Box.Name}}</h2>
+<p id="box-connection" data-state="{{.Box.Connection}}">{{devConnWord .Box.Connection}}{{with .Box.Endpoint}} at <code>{{.}}</code>{{end}} · last answered {{template "time" .Box.LastSeenAt}}</p>
+{{with .Box.LastError}}<p class="problem-text"><strong>Problem:</strong> {{plainError .}}</p>{{end}}
+</section>
+<section aria-labelledby="h-run">
+<h2 id="h-run">Backups</h2>
+<p id="run-state" data-state="{{.Run.State}}">{{devRunWord .Run}}{{with .Run.Operation}} ({{.}}){{end}}</p>
+<p>Last successful backup: {{template "time" .Run.LastSuccessAt}}.{{if not (isZero .Run.NextRunAt)}} Next: {{template "time" .Run.NextRunAt}}.{{end}}</p>
+{{with .Run.LastError}}<p class="problem-text"><strong>Problem:</strong> {{plainError .}}</p>{{end}}
+{{with .Run.Warning}}<p class="warning-text"><strong>Warning:</strong> {{.}}</p>{{end}}
+<p>Folders: {{range $i, $s := .Sources}}{{if $i}}, {{end}}<code>{{$s}}</code>{{end}}. <a href="/backup">Change</a></p>
+{{if eq .Run.State "running"}}<p>A backup is running; this page shows when it ends.</p>
+{{else}}<form id="backup-now-form" method="post" action="/backup/now">
+{{template "csrf" $}}
+<p><button type="submit">Back up now</button></p>
+</form>{{end}}
+</section>
+{{with .BoxView}}
+<section aria-labelledby="h-view">
+<h2 id="h-view">On the box</h2>
+<p>{{.Snapshots}} snapshot{{if ne .Snapshots 1}}s{{end}}, {{bytes .SizeBytes}}; the newest arrived {{template "time" .LastSnapshotArrivedAt}} (as of {{ago .FetchedAt}}).</p>
+{{range .Copies}}<p>Copied to {{.Friend}} as of {{template "time" .NewestSnapshotMirroredAt}}.</p>{{else}}<p>The box keeps these backups on itself only.</p>{{end}}
+</section>
+{{end}}
+{{end}}
+{{end}}{{end}}{{end}}

@@ -1,0 +1,21 @@
+{{define "content"}}{{with .Data}}
+<p>Folder <code>{{.Path}}</code> in snapshot <code>{{short .Snapshot}}</code>.{{with .Up}} <a href="/snapshots/{{$.Data.Snapshot}}?path={{.}}">Up one folder</a>{{end}} · <a href="/snapshots">All snapshots</a></p>
+{{if .Truncated}}<p class="warning-text"><strong>Warning:</strong> this folder has more entries than this page shows.</p>{{end}}
+<form id="browse-form" method="get" action="/restore">
+<input type="hidden" name="snapshot" value="{{.Snapshot}}">
+{{if .Entries}}
+<table>
+<thead><tr><th scope="col"><span class="vh">Restore</span></th><th scope="col">Name</th><th scope="col">Size</th><th scope="col">Changed</th></tr></thead>
+<tbody>
+{{range $i, $e := .Entries}}<tr>
+<td><input id="inc-{{$i}}" name="include" type="checkbox" value="{{.Path}}"><label class="vh" for="inc-{{$i}}">Restore {{.Name}}</label></td>
+<td data-label="Name">{{if .Dir}}<a href="/snapshots/{{$.Data.Snapshot}}?path={{.Path}}">{{.Name}}/</a>{{else}}{{.Name}}{{end}}</td>
+<td data-label="Size">{{if not .Dir}}{{bytes .Size}}{{end}}</td>
+<td data-label="Changed">{{template "time" .MTime}}</td>
+</tr>{{end}}
+</tbody>
+</table>
+{{else}}<p>This folder is empty.</p>{{end}}
+<p><button type="submit">Restore the ticked items</button> <a href="/restore?snapshot={{.Snapshot}}&amp;include={{.Path}}">Restore this whole folder</a></p>
+</form>
+{{end}}{{end}}

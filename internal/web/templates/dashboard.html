@@ -20,6 +20,12 @@
 <p>No backup sets yet. <a href="/sets/new">Choose folders to back up</a>.</p>
 {{end}}
 </section>
+{{with devicesWarned .Status.Devices}}
+<section aria-labelledby="h-devices">
+<h2 id="h-devices">Devices that need a look</h2>
+{{range .}}<p><a href="/devices/{{.ID}}">{{.Name}}</a>: {{range $i, $w := .Warnings}}{{if $i}} {{end}}{{$w.Message}}{{end}}</p>{{end}}
+</section>
+{{end}}
 
 <section aria-labelledby="h-alerts">
 <h2 id="h-alerts">Alerts</h2>

@@ -197,6 +197,21 @@
 </form>
 </section>
 
+<section id="devices" aria-labelledby="h-devices">
+<h2 id="h-devices">Devices</h2>
+<form id="devices-settings-form" method="post" action="/settings/devices">
+{{template "csrf" $}}
+<p><label for="local_endpoint">Address of this box on your home network, for laptops at home (IP:PORT; empty: found by itself)</label><br>
+<input id="local_endpoint" name="local_endpoint" type="text" value="{{.LocalEndpoint}}" autocapitalize="none" spellcheck="false" aria-describedby="local-help"></p>
+<p id="local-help" class="muted">Set it when bwfd runs in a container, whose own addresses the laptops cannot reach.</p>
+<p><label for="device_cap">Space for all devices' backups together (for example 1T; 0: no limit)</label><br>
+<input id="device_cap" name="device_cap" type="text" value="{{.DeviceCap}}" autocapitalize="none" spellcheck="false"></p>
+<p><label for="device_alert_days">Alert when a device has not backed up for this many days (0: never)</label><br>
+<input id="device_alert_days" name="device_alert_days" type="number" min="0" max="365" value="{{.DeviceAlertDays}}"></p>
+<p><button type="submit">Save</button></p>
+</form>
+</section>
+
 <section aria-labelledby="h-pw">
 <h2 id="h-pw">Admin password</h2>
 <form id="password-form" method="post" action="/settings/password">

@@ -1,0 +1,22 @@
+{{define "content"}}{{with .Data}}
+<form id="device-backup-form" method="post" action="/backup"{{if $.Error}} aria-describedby="form-error"{{end}}>
+{{template "csrf" $}}
+<p><label for="sources">Folders to back up (one full path per line)</label><br>
+<textarea id="sources" name="sources" rows="4" required autocapitalize="none" spellcheck="false">{{.Sources}}</textarea></p>
+<p><label for="excludes">Leave out (restic patterns, one per line; optional)</label><br>
+<textarea id="excludes" name="excludes" rows="4" autocapitalize="none" spellcheck="false">{{.Excludes}}</textarea></p>
+<fieldset>
+<legend>Schedule</legend>
+<p><label for="every">Back up every</label><br>
+<select id="every" name="every">{{$e := .Every}}{{range .Choices}}<option value="{{.}}"{{if eq . $e}} selected{{end}}>{{.}}</option>{{end}}</select></p>
+<p><label for="at">Starting at (HH:MM, this computer's time)</label><br>
+<input id="at" name="at" type="text" inputmode="numeric" pattern="[0-2][0-9]:[0-5][0-9]" value="{{.At}}"></p>
+<p><label for="jitter_min">Random delay, in minutes (0 to 60)</label><br>
+<input id="jitter_min" name="jitter_min" type="number" min="0" max="60" value="{{.JitterMin}}"></p>
+<p><input id="paused" name="paused" type="checkbox" value="1"{{if .Paused}} checked{{end}}>
+<label for="paused">Paused (no scheduled backups; "Back up now" still works)</label></p>
+</fieldset>
+<p class="muted">The box cannot see or change these settings: they stay on this computer.</p>
+<p><button type="submit">Save</button></p>
+</form>
+{{end}}{{end}}

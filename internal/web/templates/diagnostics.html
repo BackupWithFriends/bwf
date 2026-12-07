@@ -22,10 +22,10 @@
 <h2 id="h-rv">Rendezvous</h2>
 <p><code>{{.Rendezvous.Address}}</code>: {{if .Rendezvous.Reachable}}✓ reachable{{else}}! not reachable{{end}}{{with .Rendezvous.Error}}: {{.}}{{end}}</p>
 </section>
-<section aria-labelledby="h-fr">
+{{if not $.Device}}<section aria-labelledby="h-fr">
 <h2 id="h-fr">Friends</h2>
 {{range .Partners}}<p><a href="/friends/{{.ID}}">{{.Name}}</a>: {{template "conn" .Connection}}{{with .Message}}. {{.}}{{end}}</p>{{else}}<p>No friends yet.</p>{{end}}
-</section>
+</section>{{end}}
 {{end}}
 {{if .ResticKnown}}
 <section aria-labelledby="h-restic">

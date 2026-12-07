@@ -707,7 +707,11 @@ func (s *Server) restoreJobPage(w http.ResponseWriter, r *http.Request, c *reqCt
 	defer cancel()
 	job, err := s.api.RestoreStatus(ctx, id)
 	if err != nil {
-		s.apiError(w, r, c, err, "/sets")
+		back := "/sets"
+		if s.device {
+			back = "/snapshots"
+		}
+		s.apiError(w, r, c, err, back)
 		return
 	}
 	p := s.newPage(c, "Restore", "sets")
@@ -716,11 +720,24 @@ func (s *Server) restoreJobPage(w http.ResponseWriter, r *http.Request, c *reqCt
 	}
 	// From is "local" or the friend's name (bwfd's partnerName).
 	d := restoreJobData{RestoreJob: job, FromName: "this box"}
-	if job.From != "local" {
+	switch {
+	case s.device:
+		// A device restores from its box (contracts §24.9.6).
+		p.Nav = "snapshots"
+		d.FromName = "your box"
+		if self, err := s.api.DeviceSelf(ctx); err == nil {
+			d.Sources = self.Sources
+			if self.Box.Name != "" {
+				d.FromName = self.Box.Name
+			}
+		}
+	case job.From != "local":
 		d.FromName = job.From + "'s box"
-	}
-	if set, err := s.api.Set(ctx, job.SetID); err == nil {
-		d.Sources = set.Sources
+		fallthrough
+	default:
+		if set, err := s.api.Set(ctx, job.SetID); err == nil {
+			d.Sources = set.Sources
+		}
 	}
 	p.Data = d
 	s.render(w, http.StatusOK, "restore_job.html", p)

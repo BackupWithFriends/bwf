@@ -35,8 +35,11 @@ type reqCtx struct {
 
 type handlerFunc func(w http.ResponseWriter, r *http.Request, c *reqCtx)
 
-// routes registers every route. Every POST needs the CSRF token; no GET
-// changes anything.
+// routes registers every route of the server's role. Every POST needs the
+// CSRF token; no GET changes anything. Both roles share the sign-in
+// pages, the restore job pages, the network, web and password settings
+// and diagnostics; the rest is the role's own (contracts §24.13.1: a
+// route of the other role is a 404).
 func (s *Server) routes(mux *http.ServeMux) {
 	h := func(pattern string, acc access, fn handlerFunc) {
 		mux.Handle(pattern, s.route(acc, fn))
@@ -49,6 +52,23 @@ func (s *Server) routes(mux *http.ServeMux) {
 	h("POST /login", accessLogin, s.loginPost)
 	h("POST /logout", accessAdmin, s.logoutPost)
 
+	h("GET /restores/{id}", accessAdmin, s.restoreJobPage)
+	h("POST /restores/{id}/cancel", accessAdmin, s.restoreCancelPost)
+	h("GET /settings", accessAdmin, s.settingsPage)
+	h("POST /settings/network", accessAdmin, s.settingsNetworkPost)
+	h("POST /settings/web", accessAdmin, s.settingsWebPost)
+	h("POST /settings/password", accessAdmin, s.settingsPasswordPost)
+	h("GET /diagnostics", accessAdmin, s.diagnosticsPage)
+
+	if s.device {
+		s.deviceRoleRoutes(h)
+		return
+	}
+	s.boxRoutes(h)
+}
+
+// boxRoutes registers the box role's own pages.
+func (s *Server) boxRoutes(h func(string, access, handlerFunc)) {
 	h("GET /welcome", accessAdmin, s.welcomePage)
 	h("GET /welcome/name", accessAdmin, s.welcomeNamePage)
 	h("POST /welcome/name", accessAdmin, s.welcomeNamePost)
@@ -91,8 +111,6 @@ func (s *Server) routes(mux *http.ServeMux) {
 	h("GET /sets/{id}/snapshots", accessAdmin, s.snapshotsPage)
 	h("GET /sets/{id}/restore", accessAdmin, s.restoreFormPage)
 	h("POST /sets/{id}/restore", accessAdmin, s.restorePost)
-	h("GET /restores/{id}", accessAdmin, s.restoreJobPage)
-	h("POST /restores/{id}/cancel", accessAdmin, s.restoreCancelPost)
 
 	h("GET /recovery", accessAdmin, s.recoveryPage)
 	h("POST /recovery/sheet", accessAdmin, s.recoverySheetPost)
@@ -103,20 +121,18 @@ func (s *Server) routes(mux *http.ServeMux) {
 	h("GET /recovery/remote-sets", accessAdmin, s.recoveryRemotePage)
 	h("POST /recovery/adopt", accessAdmin, s.recoveryAdoptPost)
 
-	h("GET /settings", accessAdmin, s.settingsPage)
 	h("POST /settings/box", accessAdmin, s.settingsBoxPost)
-	h("POST /settings/network", accessAdmin, s.settingsNetworkPost)
 	h("POST /settings/forwarder", accessAdmin, s.settingsForwarderPost)
 	h("POST /settings/storing", accessAdmin, s.settingsStoringPost)
 	h("POST /settings/alerts", accessAdmin, s.settingsAlertsPost)
 	h("POST /settings/alerts/test", accessAdmin, s.settingsAlertTestPost)
-	h("POST /settings/web", accessAdmin, s.settingsWebPost)
 	h("POST /settings/web/acme", accessAdmin, s.settingsACMEPost)
-	h("POST /settings/password", accessAdmin, s.settingsPasswordPost)
+	h("POST /settings/devices", accessAdmin, s.settingsDevicesPost)
 
-	h("GET /diagnostics", accessAdmin, s.diagnosticsPage)
 	// The lifecycle (contracts §22.13).
 	s.lifecycleRoutes(h)
+	// Devices (contracts §24.13.3).
+	s.devicesRoutes(h)
 }
 
 // route wraps a handler with the per-route checks, in the order of

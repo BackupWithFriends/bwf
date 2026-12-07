@@ -18,5 +18,5 @@
 <p><button type="submit" class="secondary">Stop the restore</button></p>
 </form>
 {{end}}
-<p><a href="/sets/{{.SetID}}">Back to the set</a></p>
+{{if $.Device}}<p><a href="/snapshots">Back to the snapshots</a></p>{{else}}<p><a href="/sets/{{.SetID}}">Back to the set</a></p>{{end}}
 {{end}}{{end}}

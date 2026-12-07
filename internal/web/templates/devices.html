@@ -1,0 +1,23 @@
+{{define "content"}}{{with .Data}}
+<p>Laptops and other computers that back up to this box from home or away. Each has its own backup set here, which this box copies to your friends. A device reaches only its own set and cannot delete anything in it.</p>
+<p><a class="button" href="/devices/new">Add a device</a></p>
+{{with .List.PendingEnrolments}}
+<section aria-labelledby="h-pending">
+<h2 id="h-pending">Being added</h2>
+<ul>{{range .}}<li data-enrolment="{{.ID}}"><a href="/devices/enrolments/{{.ID}}">{{.Name}}</a>: {{enrolWord .State}}{{if eq .State "waiting"}} (the code is valid until {{template "time" .ExpiresAt}}){{end}}</li>{{end}}</ul>
+</section>
+{{end}}
+<section aria-labelledby="h-devices">
+<h2 id="h-devices">Devices</h2>
+{{range .List.Devices}}
+<article class="card" data-device="{{.ID}}" data-connection="{{.Connection}}">
+<h3><a href="/devices/{{.ID}}">{{.Name}}</a></h3>
+<p>{{devConnWord .Connection}} · last seen {{template "time" .LastSeenAt}}</p>
+<p>Last backup: {{template "time" .LastSnapshotArrivedAt}} · {{bytes .SizeBytes}} on this box{{if .Running}} · ◐ backing up now{{end}}</p>
+{{- template "warnings" .Warnings}}
+</article>
+{{else}}
+<p>No devices yet. Add a laptop with "Add a device", then enter the code on the laptop.</p>
+{{end}}
+</section>
+{{end}}{{end}}

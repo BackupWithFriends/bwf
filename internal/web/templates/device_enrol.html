@@ -1,0 +1,32 @@
+{{define "content"}}{{with .Data}}{{with .Link}}
+{{if eq .State "confirm_needed"}}
+<p>The box <strong>{{.BoxName}}</strong> will back up this device as <strong>{{.DeviceName}}</strong>.</p>
+<p>The box's page shows six words. They must be exactly these:</p>
+<p class="words" id="enrol-words"><strong>{{.Words}}</strong></p>
+<p>If they differ, someone else may have answered with the code: say they do not match, and ask for a new code.</p>
+<form id="enrol-confirm-form" method="post" action="/welcome/enrol/confirm">
+{{template "csrf" $}}
+<input type="hidden" name="box_public_key" value="{{.BoxPublicKey}}">
+<p><button type="submit">They match</button></p>
+</form>
+<form id="enrol-cancel-form" method="post" action="/welcome/enrol/cancel">
+{{template "csrf" $}}
+<p><button type="submit" class="secondary">They do not match</button></p>
+</form>
+{{else if eq .State "waiting_box"}}
+<p id="enrol-waiting">Now confirm on the box: open {{.BoxName}}'s web page, Devices, {{.DeviceName}}, and confirm there (or run <code>bwf device confirm</code> on the box).</p>
+<p>This device connects to its box as soon as the box's owner has confirmed.</p>
+<form id="enrol-cancel-form" method="post" action="/welcome/enrol/cancel">
+{{template "csrf" $}}
+<p><button type="submit" class="secondary">Cancel</button></p>
+</form>
+{{else}}
+<p>This device backs up to a box: a home server running bwf. On the box's web page, open Devices and "Add a device": it shows a device code. Type it here.</p>
+<form id="enrol-form" method="post" action="/welcome/enrol"{{if $.Error}} aria-describedby="form-error"{{end}}>
+{{template "csrf" $}}
+<p><label for="code">Device code</label><br>
+<input id="code" name="code" type="text" required autocomplete="off" autocapitalize="none" spellcheck="false"></p>
+<p><button type="submit">Continue</button></p>
+</form>
+{{end}}
+{{end}}{{end}}{{end}}

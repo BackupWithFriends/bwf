@@ -1,0 +1,63 @@
+{{define "content"}}{{with .Data}}
+<section aria-labelledby="h-box">
+<h2 id="h-box">Box</h2>
+{{with .Self}}{{if or (eq .Link.State "active") (eq .Link.State "revoked")}}
+<p>This device backs up to <strong>{{.Box.Name}}</strong>{{if eq .Link.State "revoked"}}, which removed it{{end}}. Box key: <code>{{.Box.PublicKey}}</code>.</p>
+<form id="forget-form" method="post" action="/settings/forget"{{if $.Error}} aria-describedby="form-error"{{end}}>
+{{template "csrf" $}}
+<p>Forget this box: this device stops backing up to {{.Box.Name}} and can then be connected to a box with a new device code. Its folders, schedule and history stay. The box is not told; its owner removes the device there.</p>
+<p><input id="forget-confirm" name="confirm" type="checkbox" value="yes" required>
+<label for="forget-confirm">Forget {{.Box.Name}}</label></p>
+<p><label for="forget-password">Your admin password</label><br><input id="forget-password" name="password" type="password" autocomplete="current-password" required></p>
+<p><button type="submit" class="danger">Forget this box</button></p>
+</form>
+{{else}}
+<p>This device is not connected to a box yet. <a href="/welcome/enrol">Enter a device code</a></p>
+{{end}}{{end}}
+<h3>Data directory</h3>
+<p><code>{{.DataDir}}</code></p>
+</section>
+
+<section aria-labelledby="h-net">
+<h2 id="h-net">Network</h2>
+<form id="network-form" method="post" action="/settings/network">
+{{template "csrf" $}}
+<p><label for="udp_port">UDP port</label><br>
+<input id="udp_port" name="udp_port" type="number" min="0" max="65535" value="{{.UDPPort}}" aria-describedby="udp-help"></p>
+<p id="udp-help" class="muted">Takes effect when bwfd restarts. 0: any free port.{{if .UDPDiffers}} This run uses port {{.UDPInUse}}.{{end}}</p>
+<p><button type="submit">Save</button></p>
+</form>
+</section>
+
+<section aria-labelledby="h-web">
+<h2 id="h-web">Web UI</h2>
+<p>Certificate fingerprint (SHA-256): <code id="cert-fingerprint">{{.Info.CertSHA256}}</code>. Check that your browser shows the same fingerprint.</p>
+<form id="web-form" method="post" action="/settings/web">
+{{template "csrf" $}}
+{{if .WebListenFixed}}
+<p>Listen address: set by --web / BWF_WEB for this run.{{with .WebListen}} The stored setting is <code>{{.}}</code>.{{end}}</p>
+{{else}}
+<p><label for="listen">Listen address (host:port with an IP address, or off; a device listens on 127.0.0.1:8420, this computer only, by default)</label><br>
+<input id="listen" name="listen" type="text" value="{{.WebListen}}" autocapitalize="none" spellcheck="false" aria-describedby="listen-help"></p>
+<p id="listen-help" class="muted">Takes effect when bwfd restarts.</p>
+{{end}}
+<p><label for="allowed_hosts">Other names this computer answers to (one per line)</label><br>
+<textarea id="allowed_hosts" name="allowed_hosts" rows="2" autocapitalize="none" spellcheck="false">{{.AllowedHosts}}</textarea></p>
+<p><button type="submit">Save</button></p>
+</form>
+</section>
+
+<section aria-labelledby="h-pw">
+<h2 id="h-pw">Admin password</h2>
+<form id="password-form" method="post" action="/settings/password">
+{{template "csrf" $}}
+<p><label for="current">Current password</label><br>
+<input id="current" name="current" type="password" required autocomplete="current-password"></p>
+<p><label for="new-password">New password (at least 12 characters)</label><br>
+<input id="new-password" name="password" type="password" required minlength="12" autocomplete="new-password"></p>
+<p><label for="new-password2">New password again</label><br>
+<input id="new-password2" name="password2" type="password" required minlength="12" autocomplete="new-password"></p>
+<p><button type="submit">Change the password</button></p>
+</form>
+</section>
+{{end}}{{end}}

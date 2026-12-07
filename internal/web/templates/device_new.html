@@ -1,0 +1,27 @@
+{{define "content"}}{{with .Data}}
+<p>This box makes a one-time code. On the laptop, install bwf and enter the code (<code>bwf enrol CODE</code>, or the laptop's own web page). Both screens then show six words: they must be the same before you confirm.</p>
+<form id="device-new-form" method="post" action="/devices/new"{{if $.Error}} aria-describedby="form-error"{{end}}>
+{{template "csrf" $}}
+<p><label for="name">Name of the device (for example "Sam's laptop")</label><br>
+<input id="name" name="name" type="text" required maxlength="64" value="{{.Name}}"></p>
+<fieldset>
+<legend>Copy this device's backups to</legend>
+<p><input id="copy-all" name="copy" type="radio" value="all"{{if eq .Copy "all"}} checked{{end}}>
+<label for="copy-all">Every friend, including friends you add later</label></p>
+{{if .Friends}}<p><input id="copy-chosen" name="copy" type="radio" value="chosen"{{if eq .Copy "chosen"}} checked{{end}}>
+<label for="copy-chosen">Only these friends:</label></p>
+{{range .Friends}}<p><input id="dest-{{.ID}}" name="dest" type="checkbox" value="{{.ID}}"{{if .Checked}} checked{{end}}>
+<label for="dest-{{.ID}}">{{.Name}}</label></p>{{end}}{{end}}
+<p><input id="copy-home" name="copy" type="radio" value="home"{{if eq .Copy "home"}} checked{{end}}>
+<label for="copy-home">This box only (no copy on any friend's box)</label></p>
+</fieldset>
+{{if .Reattach}}
+<p><label for="set">Continue an earlier device's backups (optional)</label><br>
+<select id="set" name="set">
+<option value="">No: start a new backup set</option>
+{{range .Reattach}}<option value="{{.ID}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}
+</select></p>
+{{end}}
+<p><button type="submit">Make a device code</button> <a href="/devices">Cancel</a></p>
+</form>
+{{end}}{{end}}

@@ -1,0 +1,17 @@
+{{define "content"}}{{with .Data}}
+<p>The snapshots of this device on {{with .BoxName}}{{.}}{{else}}its box{{end}}. Open one to see its files and restore some of them.</p>
+{{range .List.Warnings}}<p class="warning-text"><strong>Warning:</strong> {{.}}</p>{{end}}
+{{if .List.Snapshots}}
+<table>
+<thead><tr><th scope="col">Time</th><th scope="col">ID</th><th scope="col">Folders</th><th scope="col"><span class="vh">Action</span></th></tr></thead>
+<tbody>
+{{range .List.Snapshots}}<tr data-snapshot="{{.ID}}">
+<td data-label="Time">{{template "time" .Time}}</td>
+<td data-label="ID"><a href="/snapshots/{{.ID}}{{with .Paths}}?path={{index . 0}}{{end}}"><code>{{short .ID}}</code></a></td>
+<td data-label="Folders">{{range .Paths}}<code>{{.}}</code> {{end}}</td>
+<td><a href="/restore?snapshot={{.ID}}">Restore from this</a></td>
+</tr>{{end}}
+</tbody>
+</table>
+{{else}}<p>No snapshots yet.</p>{{end}}
+{{end}}{{end}}

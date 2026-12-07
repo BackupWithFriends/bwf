@@ -78,6 +78,11 @@ type Config struct {
 	// ACME returns the resolved Let's Encrypt setting (contracts §21.12);
 	// read by New, then changed with SetACME. nil: off.
 	ACME func() ACMEConfig
+	// Role is bwfd's role (contracts §24.2): RoleBox ("" means box) or
+	// RoleDevice. It chooses the route table (§24.13): a device serves
+	// its own pages and none of the box's, and a box none of the device's.
+	// A data directory's role never changes while bwfd runs.
+	Role string
 
 	// Test hooks; zero values mean production.
 
@@ -131,9 +136,17 @@ type Info struct {
 	ACME *localapi.ACMEStatus
 }
 
+// Roles (a copy of state's role names; this package imports no state
+// package).
+const (
+	RoleBox    = "box"
+	RoleDevice = "device"
+)
+
 // Server is the web UI. Make it with New and serve it with Run.
 type Server struct {
 	cfg      Config
+	device   bool // Config.Role is RoleDevice: the device's route table
 	log      *slog.Logger
 	api      *localapi.Client
 	admin    AdminStore
@@ -183,8 +196,12 @@ func New(cfg Config) (*Server, error) {
 	if cfg.CertDir == "" {
 		return nil, errors.New("web: Config.CertDir is required")
 	}
+	if cfg.Role != "" && cfg.Role != RoleBox && cfg.Role != RoleDevice {
+		return nil, fmt.Errorf("web: unknown role %q", cfg.Role)
+	}
 	s := &Server{
 		cfg:      cfg,
+		device:   cfg.Role == RoleDevice,
 		log:      cfg.Logger,
 		api:      cfg.API,
 		admin:    cfg.Admin,

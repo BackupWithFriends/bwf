@@ -1,0 +1,15 @@
+{{define "content"}}{{with .Data}}{{with .D}}
+<p>Removing {{.Name}}:</p>
+<ul>
+<li>{{.Name}} can no longer reach this box, from now on. A backup it is making is cut off.</li>
+<li>Its backups stay on this box, and on your friends' boxes, as a normal backup set: you can restore from them, or delete them later.</li>
+<li>To connect the device again, add it again with a new code; you can continue the same backups.</li>
+</ul>
+<form id="device-revoke-form" method="post" action="/devices/{{.ID}}/revoke"{{if $.Error}} aria-describedby="form-error"{{end}}>
+{{template "csrf" $}}
+<p><label for="confirm_name">Type the device's name to confirm: <strong>{{.Name}}</strong></label><br>
+<input id="confirm_name" name="confirm_name" type="text" required autocomplete="off"></p>
+<p><label for="password">Your admin password</label><br><input id="password" name="password" type="password" autocomplete="current-password" required></p>
+<p><button type="submit" class="danger">Remove the device</button> <a href="/devices/{{.ID}}">Keep it</a></p>
+</form>
+{{end}}{{end}}{{end}}

@@ -83,6 +83,15 @@ type settingsData struct {
 	ACMEChallengeTLS    string
 	ACMEChallengeHTTP01 string
 	WebPort             string // the port the UI listens on, for the port-forward sentences
+
+	// Devices (contracts §24.13.3), box role: the local endpoint published
+	// to the devices, the space for all device sets together and the
+	// device_backup_old alert's period in days.
+	LocalEndpoint   string
+	DeviceCap       string
+	DeviceAlertDays string
+	// Self is a device's own view (device role only, device_settings.html).
+	Self *localapi.DeviceSelf
 }
 
 // overrideFlags names the bwfd flag behind each overridable setting
@@ -246,8 +255,19 @@ func (s *Server) loadSettings(r *http.Request, p *page) (*settingsData, error) {
 		d.ACMEFixed = len(a.Overridden) > 0
 	}
 	d.ACMEStaging = d.ACMEDirectory != "" && d.ACMEDirectory != LetsEncryptDirectory
+	if s.device {
+		d.Self = st.Device
+		return d, nil
+	}
 	if al, err := s.api.Alerts(ctx); err == nil {
 		d.Destinations = al.Destinations
+	}
+	d.LocalEndpoint, d.DeviceCap, d.DeviceAlertDays = deref(set.LocalEndpoint), "0", "7"
+	if set.DeviceStoreCapBytes != nil && *set.DeviceStoreCapBytes > 0 {
+		d.DeviceCap = localapi.FormatQuota(*set.DeviceStoreCapBytes)
+	}
+	if a := set.Alerts; a != nil && a.DeviceBackupOldDays != nil {
+		d.DeviceAlertDays = strconv.Itoa(*a.DeviceBackupOldDays)
 	}
 	return d, nil
 }
@@ -266,6 +286,10 @@ func (s *Server) renderSettings(w http.ResponseWriter, r *http.Request, c *reqCt
 	}
 	p.Error = msg
 	p.Data = d
+	if s.device {
+		s.render(w, status, "device_settings.html", p)
+		return
+	}
 	s.render(w, status, "settings.html", p)
 }
 

@@ -1,0 +1,17 @@
+{{define "content"}}{{with .Data}}
+{{if .Runs}}
+<table>
+<thead><tr><th scope="col">Started</th><th scope="col">Why</th><th scope="col">Result</th><th scope="col">New and changed files</th><th scope="col">Added</th><th scope="col">Snapshot</th></tr></thead>
+<tbody>
+{{range .Runs}}<tr data-run="{{.ID}}" data-result="{{.Result}}">
+<td data-label="Started">{{template "time" .StartedAt}}</td>
+<td data-label="Why">{{.Kind}}</td>
+<td data-label="Result">{{resultWord .Result}}{{with .Error}}: {{plainError .}}{{end}}{{with .Warning}}: {{.}}{{end}}</td>
+<td data-label="Files">{{.FilesNew}} new, {{.FilesChanged}} changed</td>
+<td data-label="Added">{{ubytes .BytesAdded}}</td>
+<td data-label="Snapshot">{{with .Snapshot}}<code>{{short .}}</code>{{end}}</td>
+</tr>{{end}}
+</tbody>
+</table>
+{{else}}<p>No backups yet.</p>{{end}}
+{{end}}{{end}}
