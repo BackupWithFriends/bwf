@@ -16550,6 +16550,10 @@ goes beyond the 2026-12-07 decisions):
    successfully, and when a limit changes (§25.2): the "box full"
    warning goes away when the next backup starts, and comes back at once
    if that backup is refused too.
+10. **Box sets still start with "Every friend" ticked** on the web (the
+    new-set form and the wizard's folders step). The decision of
+    2026-12-07 is applied to device sets (§25.3); whether a box set
+    should also start with no destination is the owner's call.
 
 **Known gaps:**
 
@@ -16558,3 +16562,8 @@ goes beyond the 2026-12-07 decisions):
   unless they pass `--to`, `--all-friends` or `--home-only`.
 - A reconnect from away can take up to about 8.5 minutes at the device
   ceiling (§25.4).
+- The local API hold handler's read of the area (§25.6.1 rule 3) has no
+  test that fails with the old order: its first `Store.Get` already
+  waits for the store lock, so a test holding the lock cannot place the
+  upload between the read and the write. The control handler's order is
+  tested (`TestHoldChangeRacesFirstUpload`).
