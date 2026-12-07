@@ -353,3 +353,53 @@ func TestDeviceRetentionExclusive(t *testing.T) {
 		t.Fatalf("run after the retention = %+v", b.Run)
 	}
 }
+
+// TestRevokedDeviceSetKeepsMaintenance: a device set without a device (its
+// device was revoked) is kept as a normal set, with its retention and
+// checks (contracts §24.8.4). No session ever ends on it again, so the
+// box's runner runs them on the set's schedule, over arrival times.
+func TestRevokedDeviceSetKeepsMaintenance(t *testing.T) {
+	needRestic(t)
+	w := newTestWorld(t)
+	box := w.newBox("Home", nil)
+	set := deviceSetForTest(t, box, 2)
+	y, m, d := time.Now().Date()
+	noon := time.Date(y, m, d, 12, 0, 0, 0, time.Local)
+	var genuine []string
+	for day := -4; day <= -1; day++ {
+		c := noon.AddDate(0, 0, day)
+		genuine = append(genuine, writeSnapshot(t, box, set.ID, c, c.Add(5*time.Minute)))
+	}
+	// The set is 40 days old: its retention and both checks are due, and its
+	// schedule says now.
+	if err := box.d.store.Update(func(s *state.State) error {
+		b, _ := s.BackupSet(set.ID)
+		b.CreatedAt = b.CreatedAt.AddDate(0, 0, -40)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	l := box.d.live(set.ID)
+	box.d.runner.mu.Lock()
+	l.next = time.Time{}
+	box.d.runner.mu.Unlock()
+	box.d.wakeRunner()
+
+	waitFor(t, 2*time.Minute, "the runner's retention and checks of the revoked device's set", func() bool {
+		b, _ := box.d.store.Get().BackupSet(set.ID)
+		return !b.Run.LastPruneAt.IsZero() && !b.Run.LastCheckAt.IsZero() && !b.Run.LastReadCheckAt.IsZero()
+	})
+	left := snapshotNames(box.d.setLocalRepo(set.ID))
+	if len(left) != 2 || !left[genuine[3]] || !left[genuine[2]] {
+		t.Fatalf("snapshots left %v, want the two newest genuine ones", left)
+	}
+	b, _ := box.d.store.Get().BackupSet(set.ID)
+	if b.Run.CheckError != "" || b.Run.ReadCheckError != "" {
+		t.Fatalf("checks failed: %+v", b.Run)
+	}
+	waitFor(t, 10*time.Second, "the set idle with a next slot", func() bool {
+		box.d.runner.mu.Lock()
+		defer box.d.runner.mu.Unlock()
+		return l.state == localapi.RunIdle && l.next.After(time.Now())
+	})
+}

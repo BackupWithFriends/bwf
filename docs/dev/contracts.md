@@ -14290,7 +14290,17 @@ device name typed; CLI `bwf device revoke REF` asks for the name, or
    set NAME (copied to …); delete the set if you no longer need them."
 
 The set is kept, keeps its destinations, retention and mirrors, and can
-be restored from, renamed, deleted, or reattached.
+be restored from, renamed, deleted, or reattached. No session ends on
+it any more, so **the box's runner runs its maintenance** on the set's
+schedule (never a backup): the retention of §24.10, over arrival
+times, once per local day, and the periodic checks of §19.9.1, under
+the set's operation, then the mirror rounds. The same holds for a
+device set adopted in recovery and not reattached (§24.8.6), once its
+copy is home. A set whose device never backed up has no repository and
+is skipped. (As first built, the runner skipped every device set, so a
+revoked device's set was never pruned or checked again; review of
+slice 1.) The retention's event is recorded only when it removed
+snapshots.
 
 #### 24.8.5 Rename and settings per device
 

@@ -54,6 +54,53 @@ func (d *Daemon) afterDeviceBackup(ctx context.Context, setID string) {
 	d.deviceMaintain(ctx, r, l, set, prune)
 }
 
+// maintainDeviceSet is the runner's scheduled maintenance of a device set
+// without a device (revoked, or adopted and not reattached; contracts
+// §24.8.4): its retention once per local day and its periodic checks,
+// as afterDeviceBackup runs them for a set whose device backs it up. The
+// runner has set the live state to waiting.
+func (d *Daemon) maintainDeviceSet(ctx context.Context, id string) {
+	l := d.live(id)
+	defer func() {
+		st := d.store.Get()
+		d.runner.mu.Lock()
+		l.state, l.operation = localapi.RunIdle, ""
+		if b, ok := st.BackupSet(id); ok {
+			l.next = scheduledRun(*b, d.now())
+			l.schedKey = schedKey(*b)
+		}
+		d.runner.mu.Unlock()
+		d.wakeRunner()
+	}()
+	b, ok := d.store.Get().BackupSet(id)
+	if !ok || !b.IsDeviceSet() || b.DeviceID != "" || b.FetchNeeded {
+		return
+	}
+	set := *b
+	// A set whose device never made a first backup has no repository yet.
+	if _, err := os.Stat(filepath.Join(d.setLocalRepo(id), "config")); err != nil {
+		return
+	}
+	now := d.now()
+	prune, checks := pruneDue(set, now), checksDue(set, now)
+	if !prune && !checks {
+		return
+	}
+	r, err := d.resticFor(ctx)
+	if err != nil {
+		return
+	}
+	if !l.op.TryLock() {
+		return // a restore or a fetch holds the set: the next slot
+	}
+	defer l.op.Unlock()
+	d.deviceMaintain(ctx, r, l, set, prune)
+	if prune {
+		d.wakeMirrors(id) // the retention's deletes reach friends under their holds
+	}
+	d.wakeAlertCheck()
+}
+
 // deviceSnap is a device snapshot with its claimed and arrival times.
 type deviceSnap struct {
 	id         string
@@ -210,7 +257,11 @@ func (d *Daemon) deviceRetention(ctx context.Context, r *restic.Restic, set stat
 		return nil
 	})
 	d.log.Info("device set retention applied", "set_id", set.ID, "label", set.Label, "forgotten", len(forget), "snapshots", snapsN)
-	d.event(evDevices, "", set.Label, "The retention of %s removed %d snapshots.", set.Label, len(forget))
+	if len(forget) > 0 {
+		// Only when it removed something: a set without a device runs
+		// its retention every day and mostly forgets nothing.
+		d.event(evDevices, "", set.Label, "The retention of %s removed %d snapshots.", set.Label, len(forget))
+	}
 }
 
 // deviceSetObservations replaces a device set's backup_old (and

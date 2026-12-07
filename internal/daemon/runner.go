@@ -414,7 +414,7 @@ func (d *Daemon) runnerLoop(ctx context.Context) {
 		now := d.now()
 		wait := time.Minute
 		st := d.store.Get()
-		var due []string
+		var due, deviceDue []string
 		r := d.runner
 		r.mu.Lock()
 		keep := map[string]bool{}
@@ -428,13 +428,23 @@ func (d *Daemon) runnerLoop(ctx context.Context) {
 			if k := schedKey(b); l.next.IsZero() || l.schedKey != k {
 				l.next, l.schedKey = firstRun(b, now), k
 			}
-			// A device set is backed up by its device (contracts §24.8.2).
-			if b.IsDeviceSet() || b.Paused || b.FetchNeeded || l.state != localapi.RunIdle {
+			if b.Paused || b.FetchNeeded || l.state != localapi.RunIdle {
+				continue
+			}
+			// A device set is backed up by its device (contracts §24.8.2),
+			// which triggers its retention and checks at the end of a
+			// session. One without a device (revoked, or adopted and not
+			// reattached) keeps them on the set's schedule (§24.8.4).
+			if b.IsDeviceSet() && b.DeviceID != "" {
 				continue
 			}
 			if !now.Before(l.next) {
 				l.state = localapi.RunWaiting
-				due = append(due, b.ID)
+				if b.IsDeviceSet() {
+					deviceDue = append(deviceDue, b.ID)
+				} else {
+					due = append(due, b.ID)
+				}
 				continue
 			}
 			wait = min(wait, l.next.Sub(now))
@@ -447,6 +457,11 @@ func (d *Daemon) runnerLoop(ctx context.Context) {
 		r.mu.Unlock()
 		for _, id := range due {
 			if !d.spawn(func() { d.runSet(ctx, id) }) {
+				return
+			}
+		}
+		for _, id := range deviceDue {
+			if !d.spawn(func() { d.maintainDeviceSet(ctx, id) }) {
 				return
 			}
 		}
@@ -774,6 +789,11 @@ func pruneDue(set state.BackupSet, now time.Time) bool {
 // prune applies the set's retention (restic forget --prune).
 func (d *Daemon) prune(ctx context.Context, r *restic.Restic, l *setLive, set state.BackupSet, repo restic.Repo) {
 	id := set.ID
+	if set.IsDeviceSet() {
+		// Never restic's own policy on a device set: it goes by the times
+		// the device wrote (deviceRetention plans over arrival times).
+		return
+	}
 	d.setLiveState(l, localapi.RunRunning, "forget")
 	// No mirror round may list files while prune deletes them. A round
 	// can last days (a first copy over a home uplink), so this waits a
