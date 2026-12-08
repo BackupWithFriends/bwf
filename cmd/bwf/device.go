@@ -98,9 +98,10 @@ func (c *cli) deviceAdd(g globals, args []string) error {
 		if *all || *home {
 			return usagef("give --to, --all-friends or --home-only, not several")
 		}
+		// Only the list: the box takes exactly one of destinations,
+		// all_friends and home_only.
 		d := slices.Clone([]string(to))
 		req.Destinations = &d
-		req.AllFriends = ptrTo(false)
 	} else if *all {
 		if *home {
 			return usagef("give --all-friends or --home-only, not both")

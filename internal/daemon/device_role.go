@@ -350,7 +350,7 @@ func (d *Daemon) handleEnrolForget(_ http.ResponseWriter, r *http.Request) (any,
 	err := d.store.Update(func(s *state.State) error {
 		l := s.DeviceLink
 		if l == nil || (l.State != state.LinkActive && l.State != state.LinkRevoked) {
-			return conflict("there is no completed enrolment to forget")
+			return conflict("there is no completed enrolment to forget; an enrolment in progress is ended with bwf enrol --cancel")
 		}
 		link = *l
 		s.DeviceLink = nil

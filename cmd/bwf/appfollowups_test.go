@@ -54,6 +54,13 @@ func TestDeviceAddCLIDefaults(t *testing.T) {
 	if code, _, errs := runCLI(t, env, "", "device", "add", "Laptop D", "--quota", "lots", "--no-wait"); code != 2 {
 		t.Fatalf("a bad --quota: %d %q", code, errs)
 	}
+	// --to sends only the friend list: the box judges the friend, and
+	// does not refuse the request for naming two choices (found in the
+	// first real test, where every --to was refused).
+	code, out, errs = runCLI(t, env, "", "device", "add", "Laptop E", "--to", "Nobody", "--no-wait")
+	if code == 0 || strings.Contains(errs, "give one of") || !strings.Contains(errs, "Nobody") {
+		t.Fatalf("device add --to an unknown friend: %d %q %q", code, out, errs)
+	}
 }
 
 // TestPickFriends: the answer to "copy to which friends?".
