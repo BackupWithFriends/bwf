@@ -11,6 +11,16 @@
 <p><label for="forget-password">Your admin password</label><br><input id="forget-password" name="password" type="password" autocomplete="current-password" required></p>
 <p><button type="submit" class="danger">Forget this box</button></p>
 </form>
+{{else if or (eq .Link.State "confirm_needed") (eq .Link.State "waiting_box")}}
+<form id="forget-form" method="post" action="/settings/forget"{{if $.Error}} aria-describedby="form-error"{{end}}>
+{{template "csrf" $}}
+<h3>Cancel connecting to {{.Link.BoxName}}</h3>
+<p>This device is still connecting to <strong>{{.Link.BoxName}}</strong> (since {{when .Link.CreatedAt}}). If the box's owner cancelled it, or you want to use a new code, cancel here and enter a new device code. Its folders, schedule and history stay.</p>
+<p><input id="forget-confirm" name="confirm" type="checkbox" value="yes" required>
+<label for="forget-confirm">Cancel connecting to {{.Link.BoxName}}</label></p>
+<p><label for="forget-password">Your admin password</label><br><input id="forget-password" name="password" type="password" autocomplete="current-password" required></p>
+<p><button type="submit" class="danger">Cancel and start again</button></p>
+</form>
 {{else}}
 <p>This device is not connected to a box yet. <a href="/welcome/enrol">Enter a device code</a></p>
 {{end}}{{end}}

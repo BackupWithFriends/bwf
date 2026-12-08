@@ -231,6 +231,24 @@ func (f *fakeAPI) handler() http.Handler {
 			fn(w, r, body)
 		})
 	}
+	// A device's enrolment (contracts §24.11.3, §28.1.3): the link is
+	// f.status.Device.Link; forget and cancel end it.
+	h("GET /v1/enrol", func(w http.ResponseWriter, r *http.Request, _ string) {
+		if f.status.Device == nil || f.status.Device.Link.State == "" || f.status.Device.Link.State == localapi.LinkNone {
+			w.WriteHeader(404)
+			json.NewEncoder(w).Encode(localapi.ErrorBody{Error: "not_found", Message: "this device is not enrolled with a box"})
+			return
+		}
+		f.reply(w, f.status.Device.Link)
+	})
+	for _, end := range []string{"POST /v1/enrol/cancel", "POST /v1/enrol/forget"} {
+		h(end, func(w http.ResponseWriter, r *http.Request, _ string) {
+			if f.status.Device != nil {
+				f.status.Device.Link = localapi.DeviceEnrolment{State: localapi.LinkNone}
+			}
+			w.WriteHeader(http.StatusNoContent)
+		})
+	}
 	h("GET /v1/status", func(w http.ResponseWriter, r *http.Request, _ string) { f.reply(w, f.status) })
 	h("GET /v1/settings", func(w http.ResponseWriter, r *http.Request, _ string) { f.reply(w, f.settings) })
 	h("PUT /v1/settings", func(w http.ResponseWriter, r *http.Request, body string) {

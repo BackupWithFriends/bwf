@@ -16,9 +16,10 @@
 {{else if eq .State "waiting_box"}}
 <p id="enrol-waiting">Now confirm on the box: open {{.BoxName}}'s web page, Devices, {{.DeviceName}}, and confirm there (or run <code>bwf device confirm</code> on the box).</p>
 <p>This device connects to its box as soon as the box's owner has confirmed.</p>
+<p id="enrol-since">Waiting since {{when .CreatedAt}}. If the box's owner cancelled this device, or the code expired on the box, choose Cancel and start again, then enter a new code.</p>
 <form id="enrol-cancel-form" method="post" action="/welcome/enrol/cancel">
 {{template "csrf" $}}
-<p><button type="submit" class="secondary">Cancel</button></p>
+<p><button type="submit" class="secondary">Cancel and start again</button></p>
 </form>
 {{else}}
 <p>This device backs up to a box: a home server running bwf. On the box's web page, open Devices and "Add a device": it shows a device code. Type it here.</p>

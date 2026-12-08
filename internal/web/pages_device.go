@@ -637,8 +637,15 @@ func (s *Server) deviceForgetPost(w http.ResponseWriter, r *http.Request, c *req
 	}
 	ctx, cancel := apiCtx(r, apiDefault)
 	defer cancel()
+	cur, _ := s.enrolStatus(ctx)
+	pending := cur.State == localapi.LinkConfirmNeeded || cur.State == localapi.LinkWaitingBox
 	if err := s.api.EnrolForget(ctx); err != nil {
 		fail(apiMessage(err))
+		return
+	}
+	if pending {
+		s.flash(c, "The enrolment was cancelled. Ask your box for a new device code and enter it here; this device's folders and schedule are kept.")
+		s.redirect(w, r, "/welcome")
 		return
 	}
 	s.flash(c, "This device forgot its box. Enter a new device code to connect it again; its folders and schedule are kept.")
