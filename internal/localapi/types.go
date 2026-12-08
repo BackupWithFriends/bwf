@@ -6,8 +6,9 @@
 // It contains no daemon logic; internal/daemon serves the API. It imports
 // no other bwf package (contracts §0.2), so that cmd/bwf stays small.
 //
-// The socket's file mode (0600, in a 0700 data directory) is the only
-// authentication: whoever can open the socket is the box's administrator.
+// The socket's file mode is the only authentication: whoever can open the
+// socket is the box's administrator. It is 0600 for bwfd's own account, or
+// 0660 for a group given with --socket-group (contracts §27.4.1).
 package localapi
 
 import "time"

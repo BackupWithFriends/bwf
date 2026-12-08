@@ -87,6 +87,12 @@ type Config struct {
 	DataDir string
 	// SocketPath is the local API socket; "" means <DataDir>/bwfd.sock.
 	SocketPath string
+	// SocketGroup, when set, makes the socket mode 0660 with this group,
+	// so that the group's members may use the local API (bwfd
+	// --socket-group, contracts §27.4.1). nil: mode 0600, bwfd's own
+	// account only. Never stored. cmd/bwfd checks it (the group exists,
+	// the socket is outside the data directory, not Windows).
+	SocketGroup *SocketGroup
 	// UDPPort overrides the state setting for this run; nil means the
 	// state setting. 0 means a random port (tests).
 	UDPPort *uint16
@@ -134,7 +140,8 @@ type Config struct {
 	Software string
 
 	// ResticPath is the restic binary (bwfd --restic); "" means
-	// BWF_RESTIC, then restic on PATH (contracts §19.9).
+	// BWF_RESTIC, then the copy bundled next to bwfd, then restic on
+	// PATH (contracts §19.9, §27.4.4).
 	ResticPath string
 
 	// Timing is the connection schedule; nil means DefaultTiming. Zero
@@ -446,9 +453,12 @@ func New(cfg Config) (*Daemon, error) {
 // checkSocket refuses a socket path that is too long or that another bwfd
 // is listening on, and removes a stale socket file left by a crash.
 func checkSocket(path string) error {
-	if len(path) > localapi.MaxSocketPath {
+	// On Unix the socket is made under a temporary name first
+	// (listenSocket), which must fit too; with the default name it is no
+	// longer than the final path.
+	if n := socketPathLen(path); n > localapi.MaxSocketPath {
 		return fmt.Errorf("the socket path %s is %d bytes long; the limit is %d. Use --socket to choose a shorter path",
-			path, len(path), localapi.MaxSocketPath)
+			path, n, localapi.MaxSocketPath)
 	}
 	fi, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -570,10 +580,11 @@ func (d *Daemon) Run(ctx context.Context) (err error) {
 		defer ctrlSrv.Close()
 	}
 
-	apiLn, err := listenSocket(d.socketPath)
+	apiLn, err := listenSocket(d.socketPath, d.cfg.SocketGroup)
 	if err != nil {
 		return err
 	}
+	d.log.Info("local API socket " + d.socketPath + " (" + socketModeText(d.cfg.SocketGroup) + ")")
 	return d.serve(ctx, runCtx, cancelRun, apiLn, st, rv, rvSource, device)
 }
 
@@ -741,24 +752,6 @@ func (d *Daemon) shutdown(apiSrv *http.Server, stopWeb func(), cancelRun context
 	cancelRun()
 	d.wg.Wait()
 	return err
-}
-
-// listenSocket listens on the unix socket and restricts it to the owner.
-// The data directory is 0700, which also covers the moment between listen
-// and chmod. On Windows chmod does not apply; the directory's ACL protects
-// the socket.
-func listenSocket(path string) (net.Listener, error) {
-	ln, err := net.Listen("unix", path)
-	if err != nil {
-		return nil, fmt.Errorf("cannot listen on the socket %s: %w", path, err)
-	}
-	if runtime.GOOS != "windows" {
-		if err := os.Chmod(path, 0o600); err != nil {
-			ln.Close()
-			return nil, fmt.Errorf("cannot restrict the socket %s to mode 0600: %w", path, err)
-		}
-	}
-	return ln, nil
 }
 
 // hookConn passes a tunnel connection through Config.TunnelConnHook, if

@@ -259,3 +259,22 @@ func TestParseWebAllowRemote(t *testing.T) {
 		t.Fatal("BWF_WEB_ALLOW_REMOTE=yes accepted")
 	}
 }
+
+// TestResticHelp: --restic's help names the bundled copy before PATH,
+// the order restic.Find uses (contracts §27.4.4).
+func TestResticHelp(t *testing.T) {
+	var out strings.Builder
+	_, _, err := parseConfig([]string{"-h"}, env(nil), &out)
+	if err == nil {
+		t.Fatal("-h: no error")
+	}
+	i := strings.Index(out.String(), "-restic")
+	if i < 0 {
+		t.Fatalf("no -restic in the help:\n%s", out.String())
+	}
+	h := out.String()[i:]
+	h = h[:strings.Index(h, "\n  -")]
+	if b, p := strings.Index(h, "bundled"), strings.Index(h, "PATH"); b < 0 || p < 0 || b > p {
+		t.Errorf("--restic help does not name the bundled copy before PATH: %q", h)
+	}
+}

@@ -152,7 +152,7 @@ type ResticStatus struct {
 	Available bool   `json:"available"`
 	Path      string `json:"path,omitempty"`
 	Version   string `json:"version,omitempty"`
-	Source    string `json:"source,omitempty"` // "flag", "env" or "path"
+	Source    string `json:"source,omitempty"` // "flag", "env", "bundled" or "path"
 	Error     string `json:"error,omitempty"`  // why it is not available
 }
 

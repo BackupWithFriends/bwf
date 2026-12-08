@@ -45,6 +45,18 @@ func (e *NotRunningError) Error() string {
 	return "bwfd is not running (no socket at " + e.SocketPath + ")"
 }
 
+// PermissionError means the caller's account may not open the socket
+// (EACCES): on a box installed from a package, it is not in the group
+// bwf (contracts §27.4.3).
+type PermissionError struct{ SocketPath string }
+
+// Error names the literal word USER, never the account's name.
+func (e *PermissionError) Error() string {
+	return "permission denied on " + e.SocketPath + ": your account may not use this bwfd. " +
+		"On a box installed from a package, ask its administrator to add you to the group bwf " +
+		"(sudo usermod -aG bwf USER), then log in again."
+}
+
 // Client talks to bwfd over its unix socket.
 type Client struct {
 	socket string
@@ -85,6 +97,9 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 	if err != nil {
 		if isNotRunning(err) {
 			return &NotRunningError{SocketPath: c.socket}
+		}
+		if errors.Is(err, fs.ErrPermission) {
+			return &PermissionError{SocketPath: c.socket}
 		}
 		// Strip the made-up URL; keep the cause.
 		var ue *url.Error

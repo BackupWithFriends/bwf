@@ -13,13 +13,19 @@
 //	--udp-port    BWF_UDP_PORT    UDP port for WireGuard and probes (default: setting, 41820)
 //	--rendezvous  BWF_RENDEZVOUS  rendezvous: host[:port], https://... or http://...
 //	--socket      BWF_SOCKET      local API socket (default <data>/bwfd.sock)
+//	--socket-group        BWF_SOCKET_GROUP        make the socket mode 0660 with this group (a name
+//	                                              from /etc/group or a numeric id), so that its
+//	                                              members may use bwf; the socket must then be
+//	                                              outside the data directory (default: none, 0600)
 //	--web         BWF_WEB         web UI listen address: host:port or off (default: setting, :8420)
 //	--web-acme    BWF_WEB_ACME    Let's Encrypt for the web UI: a public DNS name (accepts the
 //	                              CA's subscriber agreement) or off (default: the setting)
 //	--web-acme-email      BWF_WEB_ACME_EMAIL      contact address for Let's Encrypt
 //	--web-acme-challenge  BWF_WEB_ACME_CHALLENGE  tls-alpn-01 (public 443 forwarded) or http-01 (public 80)
 //	--log-level   BWF_LOG_LEVEL   debug, info, warn or error (default info)
-//	--restic      BWF_RESTIC      the restic binary for backup sets (default: restic on PATH)
+//	--restic      BWF_RESTIC      the restic binary for backup sets (default: the copy bundled
+//	                              next to bwfd, ../libexec/bwf/restic or ./restic, else restic
+//	                              on PATH)
 //	--forwarder-port      BWF_FORWARDER_PORT      first restic forwarder port for new friends,
 //	                                              1024 to 65535 (default: setting, 8431)
 //	--alert-unreachable   BWF_ALERT_UNREACHABLE   alert when a partner is unreachable this long:
@@ -75,6 +81,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -138,13 +145,14 @@ func parseConfig(args []string, getenv func(string) string, stderr io.Writer) (d
 		udpPort    = fs.String("udp-port", "", "UDP port for WireGuard and probes; 0 = random (env BWF_UDP_PORT; default: the stored setting, 41820)")
 		rendezvous = fs.String("rendezvous", "", "rendezvous address: host[:port], https://... or http://... (env BWF_RENDEZVOUS; default: the stored setting)")
 		socket     = fs.String("socket", "", "local API socket (env BWF_SOCKET; default <data>/bwfd.sock)")
+		sockGroup  = fs.String("socket-group", "", "make the socket mode 0660 with this group, a name from /etc/group or a numeric id, so that its members may use bwf; needs --socket outside the data directory (env BWF_SOCKET_GROUP; default: none, mode 0600)")
 		web        = fs.String("web", "", "web UI listen address: host:port or off (env BWF_WEB; default: the stored setting, :8420 on a box, 127.0.0.1:8420 on a device)")
 		webRemote  = fs.Bool("web-allow-remote", false, "device only: let --web name an address other than 127.0.0.1 or ::1, reachable from the network (HTTPS; env BWF_WEB_ALLOW_REMOTE=1)")
 		webACME    = fs.String("web-acme", "", "Let's Encrypt for the web UI: the box's public DNS name, or off (env BWF_WEB_ACME; default: the stored setting). Giving a name accepts Let's Encrypt's subscriber agreement (https://letsencrypt.org/repository/)")
 		acmeEmail  = fs.String("web-acme-email", "", "contact address given to Let's Encrypt (env BWF_WEB_ACME_EMAIL; default: the stored setting)")
 		acmeChal   = fs.String("web-acme-challenge", "", "tls-alpn-01 (public port 443 forwarded to the web UI's port) or http-01 (public port 80) (env BWF_WEB_ACME_CHALLENGE; default: the stored setting)")
 		logLevel   = fs.String("log-level", "", "debug, info, warn or error (env BWF_LOG_LEVEL; default info)")
-		resticBin  = fs.String("restic", "", "the restic binary for backup sets (env BWF_RESTIC; default: restic on PATH)")
+		resticBin  = fs.String("restic", "", "the restic binary for backup sets (env BWF_RESTIC; default: the copy bundled with bwf next to bwfd, ../libexec/bwf/restic or ./restic, else restic on PATH)")
 		showVer    = fs.Bool("version", false, "print the version and exit")
 		fwdPort    = fs.String("forwarder-port", "", "first restic forwarder port for new friends, 1024 to 65535 (env BWF_FORWARDER_PORT; default: the stored setting, 8431)")
 		unreach    = fs.String("alert-unreachable", "", "alert when a partner is unreachable this long, e.g. 3d or 36h; 0 = off (env BWF_ALERT_UNREACHABLE; default: the stored setting)")
@@ -162,7 +170,7 @@ func parseConfig(args []string, getenv func(string) string, stderr io.Writer) (d
 		return daemon.Config{}, 0, fmt.Errorf("unexpected argument %q", fs.Arg(0))
 	}
 	if *showVer {
-		fmt.Fprintln(os.Stdout, version.Software())
+		fmt.Fprintln(os.Stdout, version.Describe())
 		return daemon.Config{}, 0, flag.ErrHelp
 	}
 	set := map[string]bool{}
@@ -197,6 +205,15 @@ func parseConfig(args []string, getenv func(string) string, stderr io.Writer) (d
 		cfg.Mode = m
 	}
 	cfg.SocketPath, _ = pick("socket", "BWF_SOCKET", *socket)
+	// The socket group (contracts §27.4.1): checked here, before the
+	// daemon locks the data directory; a bad value is a usage error.
+	if g, src := pick("socket-group", "BWF_SOCKET_GROUP", *sockGroup); strings.TrimSpace(g) != "" {
+		sg, err := parseSocketGroup(runtime.GOOS, strings.TrimSpace(g), src, cfg.DataDir, cfg.SocketPath, osGroups{})
+		if err != nil {
+			return cfg, 0, err
+		}
+		cfg.SocketGroup = sg
+	}
 	// bwfd serves the web UI (contracts §20.3); programs that embed the
 	// daemon do not unless they ask.
 	cfg.WebUI = true

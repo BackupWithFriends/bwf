@@ -1,7 +1,12 @@
 package localapi
 
 import (
+	"context"
+	"errors"
+	"net"
+	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -37,5 +42,95 @@ func TestResolveSocket(t *testing.T) {
 	got, err := ResolveSocket("", "", env(nil))
 	if err != nil || got != DefaultSocketPath(def) {
 		t.Errorf("default: ResolveSocket = %q, %v; want %q", got, err, DefaultSocketPath(def))
+	}
+}
+
+// TestResolveSystemSocket: with no flag or variable, the per-user socket
+// wins when a file is there; else the system socket when a file is there
+// (or cannot even be looked at: a non-member of the box's group); else
+// the per-user path, so that errors name it. Without a home directory the
+// system socket is still found (contracts §27.4.2).
+func TestResolveSystemSocket(t *testing.T) {
+	user := t.TempDir()
+	sys := filepath.Join(t.TempDir(), "run", "bwfd.sock")
+	perUser := DefaultSocketPath(user)
+	none := func(string) string { return "" }
+	home := func() (string, error) { return user, nil }
+	noHome := func() (string, error) { return "", errors.New("no home") }
+	touch := func(p string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(name string, dd func() (string, error), system, want string, wantErr bool) {
+		t.Helper()
+		got, err := resolveSocket("", "", none, dd, system)
+		if (err != nil) != wantErr || got != want {
+			t.Errorf("%s: %q, %v; want %q (error %v)", name, got, err, want, wantErr)
+		}
+	}
+	check("neither present", home, sys, perUser, false)
+	check("no home, no system socket", noHome, sys, "", true)
+	touch(sys)
+	check("only the system socket", home, sys, sys, false)
+	check("no home, system socket", noHome, sys, sys, false)
+	check("no system socket on this OS", home, "", perUser, false)
+	// Flags and variables still win over the fallback.
+	if got, _ := resolveSocket("", "/d", none, home, sys); got != DefaultSocketPath("/d") {
+		t.Errorf("--data: %q", got)
+	}
+	touch(perUser)
+	check("per-user wins", home, sys, perUser, false)
+
+	// A system socket in a directory the caller may not enter counts as
+	// present (the caller is then told about the group).
+	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
+		os.Remove(perUser)
+		dir := filepath.Dir(sys)
+		if err := os.Chmod(dir, 0o000); err != nil {
+			t.Fatal(err)
+		}
+		defer os.Chmod(dir, 0o700)
+		check("unreadable system directory", home, sys, sys, false)
+	}
+}
+
+// TestPermissionError: a socket the caller may not open gives the
+// contract's text, naming the group and the literal word USER (contracts
+// §27.4.3).
+func TestPermissionError(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no socket file modes on Windows")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root opens any socket")
+	}
+	dir, err := os.MkdirTemp("", "bwf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "s.sock")
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	if err := os.Chmod(path, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	_, err = NewClient(path).Status(context.Background())
+	var pe *PermissionError
+	if !errors.As(err, &pe) {
+		t.Fatalf("Status = %v (%T), want a PermissionError", err, err)
+	}
+	want := "permission denied on " + path + ": your account may not use this bwfd. On a box installed from a package, " +
+		"ask its administrator to add you to the group bwf (sudo usermod -aG bwf USER), then log in again."
+	if err.Error() != want {
+		t.Errorf("text:\n%s\nwant\n%s", err, want)
 	}
 }
