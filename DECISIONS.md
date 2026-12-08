@@ -159,6 +159,14 @@ Contracts §27.19 has the details. The wire between boxes and the state schema (
 - **Maintainer address and start at login:** unchanged, as confirmed.
 - **Superseded:** M8's "Docker restore target" deviation and the open items "The Docker restore target", "Windows: stop `bwfd` from the installer?" and "The first release tag" (under M8 below) are built as above.
 
+## Owner decisions on device UX (2026-12-08)
+
+A real test on Windows 11 and Linux showed that a laptop user had to use a terminal for everything. Contracts §28 designs the fixes.
+
+- **First run through the tray's link.** On first run, the tray's one-time sign-in link stands in for the setup token: the user only chooses a password. The setup token printed in the `bwfd` log (and shown by `bwf web token`) keeps working. The owner approved this change to plan §15.9: in the first-run state, the web UI's authentication is control of the local API socket (the link) or of the log (the token). The plan file is not edited; this line and contracts §28.2 record the change, and `docs/threat-model.md` is updated with it.
+- **Suggested folders.** The laptop's folder step is pre-filled with suggested folders that the user can edit: Documents, Desktop and Pictures on Windows and macOS (resolved properly: the known folders, existing directories only), and the home folder minus caches on Linux. Nothing is backed up until the user confirms.
+- **"Do it all":** every item of the device UX work is approved: errors that say what to do, first run through the tray link and links to any page, suggested folders, the tray menu for device users, backup progress, notifications, `bwf doctor`, and tests that run on real Windows (contracts §28.1 to §28.8).
+
 ## Public deployment (2026-12-04)
 
 - **Host:** the owner's server at `backupwithfriends.com` (Ubuntu 24.04, 1 vCPU, 1 GB RAM), which already runs nginx and certbot for other sites. The website (apex, `www` redirect) and the rendezvous (`rv`) share it. Files and steps are in `deploy/`.

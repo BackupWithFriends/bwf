@@ -6553,6 +6553,8 @@ delay requests).
 
 > **Superseded in part by §26.2.2:** W2 starts with nothing ticked ("every friend" unticked); both "every friend" and a friend ticked is `400`.
 
+> **Superseded in part by §28.2.4:** in S0 the tray's one-time link (a setup link) can stand in for the token: `GET /signin` answers in S0 and gives a setup grant, with which `POST /setup` takes only the password; every password set voids every link and grant.
+
 **Setup token.**
 
 - Made by `web.New` when the stored password hash is empty: 20 bytes
@@ -13343,6 +13345,8 @@ version 1. Enrolment has its own version list (`[1]`, §24.3.4).
 
 #### 24.2.1 Choosing the role
 
+> **Superseded in part by §28.1.2:** the refusal names what the folder holds and how to start over, and `bwfd` exits with status 3.
+
 - `state.json` gains `role`: `"box"` or `"device"` (§24.14). It is
   written when the state file is first created and **never changes
   afterwards**, with one exception below.
@@ -13692,6 +13696,8 @@ first, as §12.2.
 resumes for `waiting` ones (§12.6 inviter rows).
 
 #### 24.3.6 The device: enrol, confirm, connect
+
+> **Superseded in part by §28.1.3:** forget also ends an enrolment in progress; `POST /v1/enrol` gains `replace_pending` and new `409` texts.
 
 **Enrol** (`POST /v1/enrol {"code"}`; CLI `bwf enrol CODE`; web
 `/welcome/enrol` or Settings). Role `device`; `409` when a device link
@@ -14904,6 +14910,8 @@ set adds `arrived_at` and `consistent` to each entry. `Client` gains
 
 > **Superseded in part by §26.4:** `bwf-tray` uses `GET /v1/status`, `POST /v1/device/run`, `PUT /v1/device` (`paused`), `POST /v1/web/signin-link` and `GET /v1/web`.
 
+> **Superseded in part by §28.9:** `POST /v1/enrol/forget` also ends a pending enrolment; `POST /v1/enrol` `replace_pending`; `DeviceEnrolment.created_at`; `GET /v1/device/suggestions`; `DeviceRunInfo.progress` and `waiting_since`; `GET /v1/doctor`.
+
 | Method and path | Request | Response |
 |---|---|---|
 | `POST /v1/enrol` | `{"code"}` | `DeviceEnrolment` (§24.3.6); `409`; `422` (code invalid, unknown, used or expired: the rendezvous's `404` and `410` become `422` with §24.3.6's texts); `502` |
@@ -14997,6 +15005,8 @@ memory (`box_view`; lost on restart). `Client` gains `Enrol`,
 
 ### 24.12 CLI (`cmd/bwf`)
 
+> **Superseded in part by §28.1.3, §28.3.4 and §28.7:** `bwf enrol` asks about a pending enrolment; `bwf backup edit --suggested`; `bwf doctor`; zero times print as words (§28.1.1).
+
 **Box role:**
 
 | Command | Behaviour |
@@ -15068,6 +15078,8 @@ routes.
 #### 24.13.2 Device role: first run and routes
 
 > **Superseded in part by §26.8:** the one-time sign-in link is the one secret allowed in a URL (`GET /signin?token=`).
+
+> **Superseded in part by §28.1.3, §28.3.3 and §28.7.6:** "Cancel and start again" on the enrol page; D2 is pre-filled with suggested folders; `/diagnostics` starts with the checklist.
 
 First run: S0 `/setup` (setup token and admin password, §20.7), then the
 device wizard, derived from the device's state:
@@ -16700,6 +16712,8 @@ goes beyond the 2026-12-07 decisions):
 
 ## 26. Every set's destinations chosen; laptop app slice 2: bwf-tray
 
+> **Superseded in part by §28.6:** desktop notifications are built ("Out of scope" below).
+
 Owner decisions that bind this section: `DECISIONS.md` "Owner decisions
 after the laptop follow-ups (2026-12-07)": destinations are always
 chosen, never defaulted, for **every** backup set (laptop sets and the
@@ -16962,6 +16976,8 @@ from the last one given (no redraw every few seconds).
 
 #### 26.5.1 Items, in order
 
+> **Superseded by §28.0.1:** the final order of the items, with `ItemDetail`, `ItemHelp`, `ItemConnect`, `ItemFolders`, `ItemRestore` and `ItemNotify`.
+
 ```go
 // The icon state is icons.State (package internal/tray/icons, which
 // imports nothing, so that tray and cmd/bwf-tray both use it without a
@@ -16998,6 +17014,8 @@ login", `ItemBackupNow`'s "Back up now".
 
 #### 26.5.2 Text rules
 
+> **Superseded in part by §28.1.1:** `when` of a zero time is "never".
+
 - **Times** (`when(t, now)`, local time, 24-hour clock): same day "today
   at 15:04"; the day before "yesterday at 15:04"; the day after
   "tomorrow at 15:04"; within 6 days either way "on Monday at 15:04";
@@ -17017,6 +17035,8 @@ login", `ItemBackupNow`'s "Back up now".
   units). Unreachable: "bwf: bwfd is not running".
 
 #### 26.5.3 Device role (`Status.Role == "device"`)
+
+> **Superseded in part by §28.1.4 and §28.5.5:** row 1 becomes rows 1a to 1i; rows 5 and 10 show progress and how long the box has been away; §28.4 adds items.
 
 Let `dv = Status.Device`, `L = dv.Link.State` (`none` when not
 enrolled), `R = dv.Run`, `B = dv.Box`, `W = dv.Warnings`, `BOX` =
@@ -17058,6 +17078,8 @@ Lines (hidden in row 1; in rows 2 and 3 only `ItemHeadline` and
   always enabled.
 
 #### 26.5.4 Box role (`Status.Role` `"box"` or absent)
+
+> **Superseded in part by §28.1.4 and §28.5.5:** row 1 becomes rows 1a to 1i; row 2 shows progress.
 
 Box sets are `Sets[]` with `source` `box` or `""` (an older daemon);
 device sets do not count for the icon, the last or the next backup (the
@@ -17134,6 +17156,8 @@ poll decides the icon.
 
 #### 26.8.1 Local API
 
+> **Superseded in part by §28.2.1:** the request has `next`; the answer has `setup`; a new daemon mints a setup link in S0 instead of `409 web_setup_needed`.
+
 | Method and path | Request | Response |
 |---|---|---|
 | `POST /v1/web/signin-link` | `{}` (unknown keys `400`) | `200` `WebSignInLink`; `409 web_off`, `409 web_setup_needed`, `409 web_not_local`; `409 conflict` "the web UI is not listening now: ERR" while the server is configured but its listener is not up (as built, §26.18) |
@@ -17203,6 +17227,8 @@ and the daemon's handler calls `srv.NewSignInLink()` as it calls
 
 #### 26.8.3 The web route `GET /signin`
 
+> **Superseded in part by §28.2.3:** step 1 is removed (a setup link works in S0) and the destination comes from the link.
+
 | Method | Path | Auth | Calls | Result |
 |---|---|---|---|---|
 | GET | `/signin?token=…` | public (the checks below) | web only | success: a new signed-in session and `signin_done.html` (`200`, a meta refresh to `/welcome` while the wizard is not done, else `/`); refusal: `login.html` with the message below, `403` |
@@ -17271,6 +17297,8 @@ to §20.4 item 5's list of memory-only effects.
 
 #### 26.8.4 `bwf web open`
 
+> **Superseded in part by §28.2.5:** `bwf web open [PAGE]`, and the setup link's message.
+
 `bwf web open` (no arguments, no `--json`): `POST /v1/web/signin-link`,
 then `browser.Open(url)`, then prints "Opened bwf in your browser (the
 sign-in link works once, for 60 seconds)." **The link is never printed.**
@@ -17283,6 +17311,8 @@ your password." (exit 1) with the plain address. The usage text gains
 the line. `bwf web` (status) is unchanged.
 
 #### 26.8.5 What the tray does for "Open bwf"
+
+> **Superseded in part by §28.2.5 and §28.4.2:** the setup notice, and `openPage` with a destination.
 
 1. `POST /v1/web/signin-link`. On `200`: `browser.Open(link.URL)`;
    notice "Opening bwf in your browser." or, if opening fails, "Could not
@@ -18591,6 +18621,8 @@ item 4). The guide offers, in this order:
 
 ### 27.6 The laptop: per-user start, and the tray
 
+> **Superseded in part by §28.1.2:** the launcher reads the reason of a failed start from the log, and stops starting `bwfd` after exit status 3.
+
 Decided per OS (the owner's list names a systemd user service, a
 LaunchAgent and a Windows logon task):
 
@@ -19838,3 +19870,1812 @@ ports of §27.19.4 were stored already).
   <packages@backupwithfriends.com>` (`packaging/deb/control.in`,
   `packaging/rpm/bwf.spec.in`); the MSI's Run value and the macOS
   postinstall still turn on "Start at login" for the installing user.
+
+## 28. Device user experience
+
+A real test on Windows 11 and Linux (a laptop enrolled to a box) showed
+that a device user had to use a terminal for everything, and found five
+bugs: the tray's "bwfd does not answer" gave no reason; "this data
+directory belongs to a box" gave no way out; an enrolment interrupted on
+the box's side left the device stuck (`bwf enrol --forget` refused, and
+only `bwf enrol --cancel` helped); a time that was never set printed as
+"0000-12-31 18:09 LMT"; and two Windows-only bugs (Winsock's "connection
+refused" and `restic.exe` without execute bits, both fixed since) slipped
+through because nothing runs on real Windows.
+
+This section makes the device usable without a terminal. It has eight
+slices, built **in this order** (§28.1 to §28.8). Each slice is
+implementable on its own; a later slice may rely on an earlier one, and
+says so.
+
+**Owner decisions that bind this section:** §28.0 (`DECISIONS.md` "Owner
+decisions on device UX (2026-12-08)").
+
+**What changes in plan §15: §15.9, with the owner's approval.** Before
+this section the first admin password could be set only with the setup
+token from the log (plan §12.1, §20.7). Now the one-time sign-in link
+(§26.8), minted for a caller of the owner-only socket, can also lead to
+a page where the user only chooses the password (§28.2). The web UI still
+requires authentication: in state S0 the proof is control of the local
+API socket (the link) or of the log (the token). The plan file is not
+edited; `DECISIONS.md` and §28.0 record the change. §15.10: nothing new
+is persisted by `bwfd`; secrets stay out of logs (the link's URL, the
+setup grant of §28.2 and the token are never logged). The other items of
+§15 are not touched.
+
+**Wire.** Control API (box ↔ device, version 1), pairing, enrolment
+messages, endpoint blobs and the rendezvous API: **unchanged**. The local
+API grows only additively (§28.9 lists every change). One local API
+behaviour widens: `POST /v1/enrol/forget` also ends an enrolment in
+progress, where it answered `409` before (§28.1.3).
+
+**State: schema v9, unchanged.** `state.json` is decoded with
+`DisallowUnknownFields` (`internal/state/disk.go`), so any new key would
+need v10 and a migration. Nothing here needs one: the backup progress,
+the waiting time and the sign-in links live in `bwfd`'s memory; the
+tray's notification settings and its "already told" memory live in a
+file of the tray's own, outside the data directory (§28.6.4).
+
+**Dependencies: none new.** `github.com/godbus/dbus/v5` (already a
+direct requirement, used by `cmd/bwf-tray/desktop_linux.go`) also sends
+the Linux notifications; `golang.org/x/sys` (already direct) gives
+`windows.KnownFolderPath`, `Shell_NotifyIconW` through
+`windows.NewLazySystemDLL`, `unix.Statfs` and
+`windows.GetDiskFreeSpaceEx`. `bwfd` and `bwf` still link no tray
+library and no godbus (`internal/tray/deps_test.go` unchanged).
+
+**Owner of the work:** the builder, one slice at a time. Packages touched
+across the section: `cmd/bwf`, `cmd/bwfd`, `cmd/bwf-tray`,
+`internal/daemon`, `internal/web` (pages, templates, sign-in link),
+`internal/localapi`, `internal/tray`, `internal/restic`, `internal/state`
+(a read-only summary), and new small packages `internal/folders`
+(§28.3), `internal/bwfdlog` (§28.1) and `internal/diskfree` (§28.7). New
+files: `.github/workflows/ci.yml`, `scripts/ci-restic.sh`,
+`scripts/windows-smoke.ps1` (§28.8).
+
+**Out of scope:** notifications on a box (known gap, §28.11); a folder
+picker in the web UI (paths are still typed, or taken from the
+suggestions); a box-wide pause; a relay (there is none: every connection
+is direct, §28.7.3); signing; running anything on macOS or Windows here
+(§28.8 writes the CI that will, once pushed).
+
+### 28.0 Owner decisions (2026-12-08)
+
+Recorded in `DECISIONS.md` under "Owner decisions on device UX
+(2026-12-08)":
+
+1. **First run through the tray's link.** On first run the tray's
+   one-time sign-in link stands in for the setup token: the user only
+   chooses a password. The setup token printed in the `bwfd` log (and
+   shown by `bwf web token`) keeps working. The owner approved this
+   change to plan §15.9; `docs/threat-model.md` is updated (§28.2).
+2. **Suggested folders.** The device's folder step (D2) is pre-filled
+   with suggested folders the user can edit: Documents, Desktop and
+   Pictures on Windows and macOS (resolved properly: the known folders,
+   existing directories only), the home folder minus caches on Linux.
+   Nothing is backed up until the user confirms (§28.3).
+3. **"Do it all":** every slice of this section is approved: errors that
+   say what to do, first run through the tray link and links to any
+   page, suggested folders, the tray menu for device users, backup
+   progress, notifications, `bwf doctor`, and tests on real Windows.
+
+#### 28.0.1 The tray's items, final order (all slices)
+
+Several slices add menu items. This is the final `tray.ItemID` order; a
+slice adds its items at these positions (the IDs are not persisted, so
+renumbering is free):
+
+| # | ItemID | Kind | Added by | Title |
+|---|---|---|---|---|
+| 0 | `ItemHeadline` | label | §26 | the headline |
+| 1 | `ItemDetail` | label | §28.1 | why bwfd does not answer; the backup's progress (§28.5); "not reachable since …" |
+| 2 | `ItemLast` | label | §26 | "Last backup: …" |
+| 3 | `ItemNext` | label | §26 | "Next backup: …" |
+| 4 | `ItemConn` | label | §26 | the box's connection |
+| 5 | `ItemWarnings` | label | §26 | warnings |
+| 6 | `ItemHelp` | label | §28.1 | where the log is |
+| 7 | `ItemNotice` | label | §26 | the last action's result |
+| — | separator | | | |
+| 8 | `ItemConnect` | action | §28.4 | "Connect to a box…" / "Finish connecting to BOX…" |
+| 9 | `ItemFolders` | action | §28.4 | "Choose folders…" |
+| 10 | `ItemBackupNow` | action | §26 | "Back up now" |
+| 11 | `ItemPause` | action | §26 | "Pause backups" / "Resume backups" |
+| 12 | `ItemRestore` | action | §28.4 | "Restore files…" |
+| 13 | `ItemOpen` | action | §26 | "Open bwf" |
+| 14 | `ItemStartStop` | action | §27.19.2 | "Stop bwf" / "Start bwf" |
+| — | separator | | | |
+| 15 | `ItemNotify` | checkbox | §28.6 | "Notifications" |
+| 16 | `ItemAutostart` | checkbox | §26 | "Start at login" |
+| 17 | `ItemQuit` | action | §26 | "Quit tray" |
+
+- `ItemID.IsLabel()` stays `id <= ItemNotice`.
+- `ItemID.IsCheckbox()`: `ItemNotify` or `ItemAutostart`.
+- New `ItemID.SeparatorBefore() bool`: true for the first action item
+  and the first checkbox. While §28.4 and §28.6 are not built, these are
+  `ItemBackupNow` and `ItemAutostart`, as today. Once they are built,
+  they are `ItemConnect` and `ItemNotify`. `cmd/bwf-tray/systray.go`'s
+  `build` calls it instead of naming two items.
+- The "…" in titles is U+2026. The backend's escaping (§26.5.2) is
+  unchanged.
+- `itemName` (the log's name of a clicked item) gains "connect", "choose
+  folders", "restore", "notifications".
+- Test: `TestItemOrder` checks the table: labels, checkboxes, the two
+  separators, `NumItems == 18` once every slice is built (each slice
+  updates the expected count).
+
+### 28.1 Errors that say what to do [errors]
+
+#### 28.1.1 A time that was never set says "never" (bug 4)
+
+**Cause.** `cmd/bwf`'s `formatTime` formats a zero `time.Time` in local
+time. In a zone whose first entry is local mean time this prints
+"0000-12-31 18:09 LMT". `bwf set show` prints `last run` and `last
+success` without a check (`cmd/bwf/runs.go`, `printRun`), and so do
+other lines.
+
+**Rule, everywhere a time is shown to a person (CLI, web, tray):** a zero
+time is never formatted. It is shown as a word, or its line is hidden.
+The default word is **"never"**. Where a zero time means "nothing is
+planned", the word is **"not planned"**. `--json` output is unchanged:
+zero times are already left out (`omitzero`).
+
+CLI (`cmd/bwf`):
+
+- `formatTime(t)` returns "never" for a zero `t`. New
+  `formatTimeOr(t, word)` returns `word` for a zero `t`. New
+  `formatLayout(t, layout)` is the zero-safe form of
+  `t.Local().Format(layout)`.
+- `timeOrNever` and `lastSeen` become calls of `formatTime` (or are
+  removed with their callers changed).
+- These use "not planned": `next run` (`runs.go`, `printRun`),
+  `next try` (`web.go`, the certificate), `next deletion` and `next
+  purge` (`hold.go`). Every other `formatTime` keeps "never".
+- The raw `Format` calls `hold.go` (`FirstDataAt`, `NextPurgeAt`) and
+  `main.go` (the events' times) use `formatLayout`.
+
+Web (`internal/web/render.go`):
+
+- `when` already says "never".
+- `ago(zero)` returns "never". `until(zero)` returns "not planned".
+  `rfc3339(zero)` returns "".
+- The partial `time` already handles zero. The direct uses of `ago` in
+  templates (`device_home.html`'s "as of {{ago .FetchedAt}}") then
+  become safe.
+
+Tray (`internal/tray/text.go`):
+
+- `when(zero, …)` returns "never". Its callers already hide or replace
+  zero times; this makes them safe.
+
+Tests (definition of done):
+
+- `cmd/bwf` `TestFormatTimeZero`: `formatTime`, `formatTimeOr` and
+  `formatLayout` with a zero time, run with `TZ=America/Chicago` set
+  through `time.Local`.
+- `TestNoZeroTimeInOutput`: `bwf set show`, `bwf status`, `bwf backup`
+  and `bwf device show` against `localapitest` fakes that have a set,
+  and a device, that never ran. The output contains none of "0000",
+  "0001-01-01" or "LMT", and contains "never".
+- `TestNoRawTimeFormat`: reads `cmd/bwf/*.go` (not tests) with `go/ast`.
+  It fails on a call of `.Format(` whose receiver chain contains
+  `.Local()`, outside the three helpers. This keeps new code on the
+  helpers.
+- `internal/web` `TestTimeFuncsZero`: calls every function of the
+  template map that takes a `time.Time` with a zero value, and checks
+  that none returns text containing "0001" or "0000".
+- `internal/tray` `TestWhenZero`.
+
+#### 28.1.2 A data directory of the other role (bug 5)
+
+`checkRole` (`internal/daemon/role.go`) refuses a data directory of the
+other role (§24.2.1). On Windows and macOS this reaches the user through
+the tray's launcher, which ran `bwfd --mode device` again and again and
+showed only "bwfd stopped (status 1)".
+
+**A read-only summary of a state file** (`internal/state`, new
+`summary.go`):
+
+```go
+// Summary is what a data directory holds, for messages (contracts
+// §28.1.2). Peek reads it without the lock, without migrating and
+// without validating: it decodes only the keys it needs and ignores
+// the rest (no DisallowUnknownFields).
+type Summary struct {
+    Role              string // "box" or "device" ("" read as box)
+    Friends           int    // pairings
+    PendingInvites    int
+    BoxSets           int    // sets with source "box" (or none)
+    DeviceSets        int    // sets with source "device"
+    Devices           int    // enrolled devices
+    PendingEnrolments int
+    HouseholdKey      bool
+    BoxName           string // a device's link: the box's name ("" when none)
+    LinkState         string // a device's link state ("" when none)
+}
+func Peek(dataDir string) (Summary, error) // reads DIR/state.json; fs.ErrNotExist when there is none
+func (s Summary) FromState(st *State) Summary // the same from a loaded state (checkRole)
+// Holds is the box's content in words, the non-zero parts only, in
+// this order: "2 friends", "1 pending invite", "3 backup sets", "1
+// laptop's backups", "2 laptops", "1 laptop being added", "the household
+// key". The parts are joined with ", " and a last " and ".
+// It returns "nothing" when every part is zero.
+func (s Summary) Holds() string
+```
+
+Counts only: no friend, set, device or path name appears in the message.
+The box's name appears for a device (it is the user's own box).
+
+**New error** `daemon.RoleMismatchError{Dir string; Summary
+state.Summary; Started string}`. `Started` is the mode `bwfd` was asked
+for, and how: `--mode device` or `BWF_MODE=device`. `Error()` gives the
+whole text below (several lines). `bwfd`'s `main` prints its **first
+line** after "bwfd: ", and each further line indented by two spaces. It
+then exits with **status 3**. 3 is new; `bwfd` uses 0, 1 and 2 today.
+Status 3 means "this data directory belongs to the other role; starting
+again will not help". The texts:
+
+Box directory, started as a device (not empty, so not converted):
+
+```
+bwfd: this data directory belongs to a box, not a laptop: DIR holds HOLDS.
+  bwfd was started as a laptop (STARTED).
+  If this computer is that box, start bwfd without --mode device (on a box installed from a package: sudo systemctl start bwfd).
+  If this computer is a laptop and you do not need that box: stop bwf, rename the folder DIR (for example to DIR-box-old), then start bwf again. bwf makes a new, empty folder for the laptop; the old folder stays until you delete it.
+```
+
+Device directory, started as a box (`--mode box` or `BWF_MODE=box`; with
+no mode a device directory starts as a device, §24.2.1):
+
+```
+bwfd: this data directory belongs to a laptop, not a box: DIR is a laptop backed up to BOX (or: a laptop not connected to a box yet).
+  bwfd was started as a box (STARTED).
+  If this computer is that laptop, start bwfd with --mode device (bwf-tray and the bwfd user service do), or without --mode.
+  If this computer should be a box: stop bwfd, rename the folder DIR (for example to DIR-laptop-old), then start bwfd again.
+```
+
+DIR is the data directory as an absolute path. It is the user's own path
+and appears only in this message and the log. No new flag moves the
+folder: renaming is reversible, and the message says how.
+
+**The launcher learns the reason** (`internal/tray/launcher.go`,
+`internal/bwfdlog`):
+
+- New package `internal/bwfdlog` (standard library only, so `cmd/bwf`
+  can use it without linking `internal/tray`):
+
+  ```go
+  // LastFatal returns bwfd's last start failure written to the log at
+  // path after offset: the last line that begins with "bwfd: " (prefix
+  // removed) and the lines right after it that begin with two spaces
+  // (trimmed). Such a block counts only when nothing but blank lines
+  // follows it: a later line means bwfd ran again after that failure.
+  // It reads at most the last 64 KiB after offset, and returns "" when
+  // there is no such block. Only bwfd's main writes lines that
+  // begin with "bwfd: ", and only for an error that ends the process. The
+  // setup token is logged by slog with the key setup_token, so it is never
+  // in a line that begins with "bwfd: ".
+  func LastFatal(path string, offset int64) (first string, rest []string, err error)
+  // Parse is LastFatal on text already read (journalctl's output).
+  func Parse(text string) (first string, rest []string)
+  ```
+
+- `Launcher.Unreachable` notes the log's size right after
+  `openLauncherLog` (which may rotate the file), before it starts `bwfd`.
+  `Launcher.Exited(now, status)` then calls
+  `bwfdlog.LastFatal(logPath, offset)` and keeps the result as the
+  launcher's `Failure` (the first line). After cleaning, it is at most
+  400 bytes.
+- **Status 3** (the other role): the launcher stops starting `bwfd`, as
+  if held (§27.19.2), until "Start bwf" (`Release`) or the tray restarts.
+  Any other non-zero status keeps the back-off (§27.4.5).
+- New `Launcher.State() LaunchState`:
+
+  ```go
+  type LaunchState struct {
+      Failure string // the last start failure, cleaned ("" none or after bwfd answered)
+      Fatal   bool   // exit status 3: not started again until Start bwf
+      Missing bool   // bwfd is not installed next to bwf-tray
+      LogPath string
+  }
+  ```
+
+  `Failure` and `Fatal` are cleared when `bwfd` answers.
+- The notice of `Exited` stays: "bwfd stopped (status N); see LOG".
+
+**With the Linux user unit** (the tray manages `bwfd` through
+`systemctl --user`, §27.19.2): `tray.Unit` gains `Failure(ctx) (string,
+error)`. It runs `systemctl --user show bwfd.service
+--property=ActiveState,ExecMainStatus` (2 s). When `ActiveState` is
+`failed`, it also runs `journalctl --user -u bwfd.service -n 50 -o cat
+--no-pager` (2 s) and returns `bwfdlog.Parse`'s first line. It runs only
+while `bwfd` does not answer, at most once a minute. `ExecMainStatus=3`
+sets `Fatal` as above.
+
+#### 28.1.3 An enrolment in progress ends with one obvious action
+
+**Local API (device role):**
+
+- `POST /v1/enrol/forget` accepts **every** link state:
+  - `active`, `revoked`: as today (§24.3.6, "Forget").
+  - `confirm_needed`, `waiting_box`: does what `POST /v1/enrol/cancel`
+    does (removes the link and the peer, event "The enrolment with BOX
+    was cancelled.").
+  - No link: `409 conflict` "this device is not connected to a box;
+    there is nothing to forget".
+- `POST /v1/enrol/cancel` is unchanged. Its `409` text for a finished
+  enrolment becomes "the enrolment is finished; to disconnect from BOX,
+  use bwf enrol --forget (or Forget this box in bwf's Settings)".
+- `POST /v1/enrol` gains an optional field. `EnrolRequest{Code string
+  json:"code"; ReplacePending bool json:"replace_pending,omitempty"}`.
+  With `replace_pending` true and a link in `confirm_needed` or
+  `waiting_box`, the daemon first ends that link as cancel does, then
+  enrols with the new code, in one handler call. With an `active` or
+  `revoked` link, `replace_pending` changes nothing (still `409`).
+- The `409` texts of `POST /v1/enrol` with a link:
+  - pending: "this device is still connecting to BOX (since TIME): to
+    use a new code, cancel that first: bwf enrol --cancel, or Cancel and
+    start again in bwf". TIME is the link's `created_at` in RFC 3339
+    UTC. The API has no local time zone; the CLI and the web UI build
+    their own texts.
+  - active: "this device is already connected to BOX; to connect it to
+    another box, run bwf enrol --forget first".
+  - revoked: "BOX removed this device; to connect it again, run bwf
+    enrol --forget, then enter the new code".
+- `DeviceEnrolment` gains `CreatedAt time.Time json:"created_at,omitzero"`
+  (the link's `created_at`), so that clients can say "since …".
+- The device warning `enrol_pending` for `waiting_box` becomes: "Now
+  confirm on the box: Devices, NAME, Confirm. If that is not possible any
+  more, start again: bwf enrol --cancel, or Cancel and start again in
+  bwf."
+
+**CLI:**
+
+- `bwf enrol CODE` with a pending link: prints "This device is still
+  connecting to BOX (since WHEN). Cancel that and use the new code?
+  [y/N]". `y` sends `replace_pending: true`. Anything else changes
+  nothing and exits 1. Without a terminal on standard input, it prints
+  the daemon's `409` text and exits 1. WHEN is `formatTime`.
+- `bwf enrol --forget` with a pending link asks "This device is still
+  connecting to BOX (since WHEN). Cancel it? [y/N]" instead of the
+  forget question, then calls `POST /v1/enrol/forget`. It prints "The
+  enrolment was cancelled. To connect again, ask your box for a new
+  code: bwf enrol CODE".
+- `bwf enrol status` with a pending link adds the line "To start again:
+  bwf enrol --cancel".
+
+**Web (`/welcome/enrol`, `device_enrol.html`):**
+
+- `waiting_box`: the button "Cancel" becomes **"Cancel and start
+  again"**. Above it: "Waiting since WHEN. If the box's owner cancelled
+  this device, or the code expired on the box, choose Cancel and start
+  again, then enter a new code." The `POST /welcome/enrol/cancel` flash
+  is unchanged.
+- `confirm_needed`: unchanged ("They do not match" cancels).
+- The Settings page's "Forget this box" form (`admin+pw`) is also shown
+  for a pending link, titled "Cancel connecting to BOX". It is the same
+  route.
+
+#### 28.1.4 The tray says why bwfd does not answer, and where the log is
+
+**Classification** (`internal/tray`, new `reason.go`):
+
+```go
+type Unreachable int
+const (
+    NotRunning   Unreachable = iota // *localapi.NotRunningError: nothing listens
+    NoPermission                    // *localapi.PermissionError
+    NotAnswering                    // a timeout: the socket accepts, nothing answers in time
+    BadAnswer                       // any other error (EOF, an answer that is not a status, an HTTP error)
+)
+func Classify(err error) Unreachable
+```
+
+A timeout is `errors.Is(err, context.DeadlineExceeded)` or a `net.Error`
+with `Timeout()` true.
+
+**`Input`** gains `Launch tray.LaunchState` (§28.1.2, the zero value
+without a launcher) and `LogHint string`. The App sets `LogHint` once at
+start:
+
+- with a launcher: "Log: " + the log's path;
+- with a Linux unit: "Log: journalctl --user -u bwfd";
+- otherwise: "Details: run bwf doctor in a terminal".
+
+**Row 1 of §26.5.3 and §26.5.4 is replaced** by these rows (first match;
+the role does not matter). `ItemDetail` and `ItemHelp` are labels, and a
+hidden label is not shown. In these rows `ItemLast`, `ItemNext`,
+`ItemConn` and `ItemWarnings` stay hidden, as before.
+
+| # | Condition | Icon | `ItemHeadline` | `ItemDetail` |
+|---|---|---|---|---|
+| 1a | stopped by the user (§27.19.2) | warning | "bwf is stopped: no backups run" | hidden |
+| 1b | `Launch.Missing` | error | "bwf cannot start" | "bwfd is not installed next to bwf-tray: install bwf again" |
+| 1c | `Launch.Fatal` | error | "bwf cannot start" | `clean(Launch.Failure, 120)` |
+| 1d | `NotRunning`, `Launch.Failure != ""` | error | "bwfd stopped" | `clean(Launch.Failure, 120)` |
+| 1e | `NotRunning`, the tray manages `bwfd` | error | "bwfd is not running" | launcher: "Starting it again…"; unit: "Choose Start bwf to start it" |
+| 1f | `NotRunning` | error | "bwfd is not running" | "Start bwfd; this menu updates when it runs" |
+| 1g | `NoPermission` | error | "bwf may not use this bwfd" | "Permission denied on its socket: run bwf doctor in a terminal" |
+| 1h | `NotAnswering` | error | "bwfd runs but does not answer" | manages: "It may be busy or stuck: choose Stop bwf, then Start bwf"; else "It may be busy or stuck: restart bwfd" |
+| 1i | `BadAnswer` | error | "bwfd does not answer" | `clean(err.Error(), 120)` |
+
+- `ItemHelp` shows `LogHint` in rows 1b to 1i, and is hidden otherwise.
+  A path longer than 120 runes is cut at its start, with "…" first.
+- The tooltip stays "bwf: HEADLINE".
+- `err.Error()` of the local API client names the socket path and the
+  cause, never a secret. It is the only error text the tray shows.
+- The launcher's failure text comes from `bwfd`'s own fatal line, so it
+  has no secret either (§28.1.2).
+
+#### 28.1.5 Tests (definition of done)
+
+- `internal/state` `TestPeek`: a box with pairings, sets and a key; a
+  device with a link; no file (`fs.ErrNotExist`); a file with keys Peek
+  does not know. `TestHolds`: words and joins (one part, two parts,
+  every part, nothing).
+- `internal/daemon` `TestRoleMismatchMessage`: both directions; the text
+  names DIR, the counts and both ways out; no friend or set name (the
+  fixture names "Bob" and "Photos" must not appear). A test in
+  `cmd/bwfd` checks exit status 3 and the "bwfd: " and two-space lines.
+- `internal/bwfdlog` `TestLastFatal`: the offset is honoured; the last of
+  two failures wins; a failure followed by other lines is not returned; the indented lines are kept; a log with a
+  `setup_token=` line and a fatal line returns only the fatal text; a
+  log over 64 KiB; a missing file.
+- `internal/tray` `TestLauncherOffsetAfterRotate` (a log at the rotation
+  size: the failure in the new file is found). `TestLauncherFatalStops`: a fake child that writes the
+  role text and exits 3. No second start, even after the back-off,
+  until `Release`. `TestLauncherFailureCleared` on `Answered`.
+  `TestUnitFailure` with a fake command runner.
+- `TestDeriveUnreachable`: one case per row 1a to 1i, with `ItemHelp` for
+  each `LogHint` form and the left cut of a long path.
+- `internal/daemon` `TestForgetEndsPending` (`confirm_needed` and
+  `waiting_box`: `204`, link and peer gone, event), `TestForgetNoLink`
+  (`409`), `TestEnrolReplacePending` (a pending link is replaced; an
+  active one still `409`), and the three `409` texts.
+- `cmd/bwf` `TestEnrolPendingAsks` (`y` sends `replace_pending`, `n`
+  sends nothing, no terminal: exit 1 with the daemon's text),
+  `TestForgetPending`.
+- `internal/web` `TestEnrolWaitingCancelAndStartAgain` (button title,
+  "Waiting since", the route), `TestSettingsCancelPending`.
+
+#### 28.1.6 Documentation
+
+- `docs/laptops.md`: "If something goes wrong": the tray's lines, where
+  the log is per OS, the "belongs to a box" message and the rename,
+  "Cancel and start again".
+- `docs/user-guide.md`: the box/laptop folder message, under
+  Troubleshooting.
+- `docs/dev/contracts.md`: the superseded texts of §28.10.
+
+### 28.2 First run through the tray link, and links to any page [firstrun]
+
+Owner decision 1 (§28.0). Two changes to the sign-in link of §26.8:
+
+- **A setup link.** Before an admin password exists (S0), the link leads
+  to a page where the user only chooses the password. The setup token
+  keeps working.
+- **A destination.** A link can carry a page of the web UI to open after
+  sign-in, so that tray items open a given page (§28.4).
+
+#### 28.2.1 Local API
+
+`POST /v1/web/signin-link` takes a body (until now only `{}`):
+
+```go
+package localapi
+
+// WebSignInLinkRequest is the body of POST /v1/web/signin-link.
+type WebSignInLinkRequest struct {
+    // Next is the page to open after sign-in (or after the first
+    // password is chosen): "" for the default, else a path that
+    // ValidLinkNext accepts.
+    Next string `json:"next,omitempty"`
+}
+
+// ValidLinkNext reports whether p may be a link's destination: "", or
+// a path of at most 128 bytes that starts with "/", has only the
+// characters a-z, 0-9, "/", "-" and "_", and has no "//". No query, no
+// fragment, no dot segment, no upper case, no percent sign.
+func ValidLinkNext(p string) bool
+
+type WebSignInLink struct {
+    URL       string    `json:"url"`
+    ExpiresAt time.Time `json:"expires_at"`
+    // Setup: the link leads to choosing the first admin password
+    // (state S0), not to a signed-in session.
+    Setup bool `json:"setup,omitempty"`
+}
+
+// WebSignInLinkTo calls POST /v1/web/signin-link with next. With an
+// older bwfd, which answers 400 to an unknown key, it retries once with
+// {} when next was not empty (the link then opens the default page).
+func (c *Client) WebSignInLinkTo(ctx context.Context, next string) (WebSignInLink, error)
+// WebSignInLink is WebSignInLinkTo(ctx, "").
+```
+
+- An invalid `next`: `400 bad_request` "next must be a page of this web
+  UI, such as /snapshots". The client checks `ValidLinkNext` too, and
+  does not send an invalid value.
+- **S0:** a new daemon no longer answers `409 web_setup_needed`. It mints
+  a setup link (`setup: true`). `CodeWebSetupNeeded` stays in `localapi`
+  for older daemons; the tray's and `bwf web open`'s handling of it
+  (§26.8.4, §26.8.5) stays as the fallback.
+- `web_off`, `web_not_local` and the `409 conflict` "not listening" are
+  unchanged.
+
+#### 28.2.2 Minting (`internal/web`)
+
+- `NewSignInLinkFor(uid int)` becomes `NewSignInLinkFor(uid int, next
+  string) (url string, expires time.Time, setup bool, err error)`.
+  `NewSignInLink()` is `NewSignInLinkFor(-1, "")`.
+- `signInLink` gains `setup bool` and `next string`. The kind is **fixed
+  at minting**: `setup` is true exactly when `firstRun()` is true at that
+  moment. `next` is checked again with `localapi.ValidLinkNext` (else
+  `ErrBadNext`, which the daemon maps to the `400` above).
+- `ErrSetupNeeded` is removed from `NewSignInLinkFor`'s results, and the
+  daemon's mapping of it is removed.
+- Lifetime (60 s), the bound of 4 unexpired links (setup links and
+  sign-in links together), the hash-only store, the origin and the
+  logging (§26.8.2, §26.8.7) are unchanged. Minting a setup link logs
+  "web UI: a one-time setup link was made" with `expires_at`.
+- **Every password set voids every link and every setup grant**: the
+  first password through `POST /setup` (with the token or with a grant),
+  a change on the web, and `bwf web password` (`POST /v1/web/password`),
+  besides `bwf web logout-all` and a restart, as before. Today the first
+  `POST /setup` voids the setup token only; it now also calls
+  `voidLinks` and clears the grants.
+
+#### 28.2.3 `GET /signin` in order (replaces §26.8.3's list)
+
+1. *(removed: "S0: 303 to /setup without consulting the store".)*
+2. Navigation only: as §26.8.3 step 2.
+3. Shape: as step 3. **Still exactly one parameter, `token`.** The
+   destination is never in the URL, so it cannot be changed by whoever
+   sees the link, and the route cannot be an open redirect.
+4. Origin: as step 4.
+5. Peer: as step 5, on every system as today.
+6. Consume: as step 6.
+7. **A setup link:**
+   - If a password exists now (a race with the token page or with `bwf
+     web password`; the link would normally have been voided), the link
+     is refused as `expired_or_used` (step 6's text).
+   - Otherwise the request's session, if any, is deleted. A new
+     **anonymous** session is made (new cookie, new CSRF token) carrying
+     a **setup grant**: `session.setupGrantUntil = now +
+     SetupGrantLifetime` (`web.SetupGrantLifetime = 10 * time.Minute`)
+     and `session.next = link.next`. It is not signed in.
+   - The answer is `200` `signin_done.html` with `Data.Setup = true`:
+     the text "Choose a password for bwf." and a link "Continue" to
+     `/setup`, a meta refresh to `/setup`, `Cache-Control: no-store`,
+     `Referrer-Policy: no-referrer`.
+   - Log: Info "web UI: a one-time setup link was used" with `from`.
+8. **A sign-in link:** as §26.8.3 step 7 and 8. The refresh and
+   "Continue" go to `link.next` when it is set. Otherwise they go to
+   `afterSignIn()` (`/welcome` while the wizard is not done, else `/`).
+
+The refusals (one text, `403`, the reasons logged) and "a signed-in
+browser gets `303 /`" are unchanged. `/signin` still charges no
+rate-limit bucket.
+
+#### 28.2.4 Choosing the password with a grant
+
+**State S0 of §20.7** now answers `GET /signin` too (with the checks
+above). Every other path still `303`s to `/setup`.
+
+`GET /setup` in S0:
+
+- **Session with an unexpired grant:** `setup.html` with `Data.Granted =
+  true`. There is no token field. The text is: "Choose a password for
+  bwf's pages on this computer. You opened bwf from the tray (or with bwf
+  web open), so no setup token is needed. You need this password to sign
+  in from a browser later, and to confirm restores and other changes." A
+  box (role `box`) says "on this box" instead of "on this computer". The
+  fields are as today: "New admin password (at least 12 characters)",
+  "The same password again". The button is "Set the password".
+- **Session with an expired grant:** the token form as today, with the
+  note: "The link from the tray has expired. Choose Open bwf in the tray
+  again, or enter the setup token." The expired grant is cleared.
+- **No grant:** the token form, unchanged.
+
+`POST /setup` in S0:
+
+- **With an unexpired grant:** the password policy first, as today.
+  **No token, and no rate-limit charge**: no secret is checked, and the
+  grant is bound to this session's cookie and CSRF token. Then the hash,
+  and `UpdateAdmin` with the existing check that no hash exists
+  (`errPasswordExists` → `303 /login`, nothing changed). On success:
+  - void the setup token, every link and every grant (§28.2.2);
+  - event `web` "The web UI admin password was set.";
+  - log Info "web UI admin password set after a one-time setup link"
+    with `from`;
+  - `signIn` (signed in, `authAt` now: the password was just typed);
+  - `303` to the grant's `next` when set, else to `/welcome`.
+- **Grant expired between the page and the post:** the token form (`403`)
+  with the note above. Nothing is charged.
+- **No grant:** today's token path, which now also voids every link and
+  grant on success.
+
+**Invariant (tested):** the only code that stores a first password is
+`UpdateAdmin` with the "no hash yet" check. A grant can therefore set
+the password only while none exists. A link minted after a password
+exists is a sign-in link, and can never make a grant.
+
+#### 28.2.5 Callers
+
+- **Tray "Open bwf"** (§26.8.5): on `200` with `setup: true`, the notice
+  is "Choose a password for bwf in your browser." The `web_setup_needed`
+  fallback stays for older daemons.
+- **`bwf web open [PAGE]`**: the optional argument is a destination (it
+  must pass `ValidLinkNext`, else a usage error "PAGE must be a page of
+  bwf's web UI, such as /snapshots"). After success it prints "Opened bwf
+  in your browser (the sign-in link works once, for 60 seconds)." With
+  `setup: true` it prints "Opened bwf in your browser: choose a password
+  there (the link works once, for 60 seconds)." The link is still never
+  printed. The fallbacks of §26.8.4 open the plain address followed by
+  PAGE.
+- **Plain address with a page** (`localapi.WebPlainAddress` callers,
+  fallback only): the address + `next` without its leading "/" (the
+  address ends in "/"). The sign-in page then leads to `/` after the
+  password, not to `next` (no destination is carried through a password
+  sign-in).
+
+#### 28.2.6 Threat analysis (adds to §26.9)
+
+| Threat | Answer |
+|---|---|
+| A sign-in link minted after setup resets the password | The kind is fixed at minting; only a link minted in S0 makes a grant; a grant is honoured only while no password exists, through the single compare-and-set in `UpdateAdmin` |
+| A setup link minted in S0 is used after the password was set (with the token, or `bwf web password`) | Every password set voids every link and grant; a race that slips past the void still meets `UpdateAdmin`'s check (`303 /login`, nothing changed) |
+| Who can mint a setup link | Only a caller of the local API socket. That caller can already read the setup token (`bwf web token`) and set the password (`bwf web password`): nothing new |
+| Someone on the LAN, while a box is in S0 and its UI listens on every address | The link's origin is loopback and the peer must be loopback (§26.8.3); a LAN client still needs the setup token, whose path and rate limits are unchanged |
+| Another account on the same computer redeems the link first | Linux: refused by the account check (§26.9.2), without spending the link. macOS and Windows: as §26.9.2, relying on hidden process arguments (known gap). **The stake is higher in S0:** the other account would choose the admin password instead of only getting a session. Residual for the owner (§28.11) |
+| The grant is stolen | It lives in an anonymous session: a 256-bit random cookie, `HttpOnly`, `SameSite=Strict`, loopback only. The post needs the session's CSRF token. It lasts 10 minutes and one successful use |
+| The destination becomes an open redirect, or is changed in transit | It comes only from the socket caller, is stored server-side with the link's hash, is checked by `ValidLinkNext` (paths of this UI only), and is not in the URL |
+| Logs | The setup link's URL, its token and the grant are never logged; the log lines name only the event and `from` |
+
+**Plan §15.9** is met with a wider meaning of "authentication" in S0:
+control of the socket or of the log, as stated in §28 and in
+`docs/threat-model.md`.
+
+#### 28.2.7 Tests (definition of done)
+
+- `internal/localapi` `TestValidLinkNext` (accepts `""`, `/`, `/welcome`,
+  `/welcome/folders`, `/snapshots`, `/snapshots/0123abcd`; refuses `x`, `//x`, `/x//y`, `http://x`, `/x?y`,
+  `/x#y`, `/X`, `/x/../y`, `/%2e`, 129 bytes, a backslash);
+  `TestWebSignInLinkToOlderDaemon` (a fake that answers `400` to `next`:
+  one retry with `{}`).
+- `internal/web` `TestSetupLinkKindFixedAtMint`: mint in S0, set the
+  password with the token, redeem the link: refused, and the password
+  hash is unchanged. `TestSignInLinkNeverGrants`: mint after setup,
+  redeem: signed in (`authAt` zero), no grant; `GET /setup` → `/login`
+  or `/`.
+- `TestSetupGrantFlow`: mint in S0 with `next=/welcome/folders`, redeem.
+  The session is anonymous with a grant; `/setup` has no token field;
+  post a password; signed in; `303` to `/welcome/folders`; links and
+  token voided; an event and no secret in the log.
+- `TestSetupGrantExpired` (fake clock, 10 min): the token form with the
+  note; nothing charged.
+- `TestSetupGrantNoCharge`: many grant posts with a too-short password
+  do not touch the rate limits.
+- `TestSetupTokenStillWorks`: the token path unchanged, and it now voids
+  an unspent setup link.
+- `TestSetupGrantRace`: a grant post after `bwf web password` set a
+  password: `303 /login`, the hash is the one `bwf web password` set.
+- `TestSignInLinkNext`: a sign-in link with `next` refreshes to it;
+  without it, to `afterSignIn()`. The URL has exactly one parameter.
+- `TestSignInLinkBadNext`: `ErrBadNext`; the daemon answers `400`.
+- `internal/daemon` `TestSignInLinkS0` (a `200` with `setup: true`, no
+  `409`), `TestSignInLinkNextValidated`.
+- `internal/tray` `TestOpenSetupNotice`. `cmd/bwf` `TestWebOpenPage`
+  (sends `next`, refuses a bad PAGE, never prints the URL),
+  `TestWebOpenSetup`.
+- `test/e2e` `TestTrayFirstRunLink` (extends the tray e2e file): a new
+  device daemon. The tray's link is redeemed by an HTTP client that sends
+  `Sec-Fetch-Mode: navigate`, chooses a password, lands on `/welcome`,
+  and `GET /v1/web` then reports a password set.
+
+#### 28.2.8 Documentation
+
+- `docs/threat-model.md` "Another account on the box" and a new
+  paragraph "First run": the setup link, its higher stake in S0 on macOS
+  and Windows, the token as the other way.
+- `docs/laptops.md` first-run steps: "Open bwf in the tray; choose a
+  password" (the token only when the browser is not on this computer).
+- `docs/user-guide.md` first run of a box: the token as today, and "or
+  choose Open bwf in the tray, or run bwf web open, on the box itself".
+
+### 28.3 Suggested folders [folders]
+
+Owner decision 2 (§28.0).
+
+#### 28.3.1 `internal/folders` (new)
+
+```go
+package folders
+
+// Suggestion is what this computer's user would usually back up.
+type Suggestion struct {
+    Sources  []string // existing directories, absolute; never nil
+    Excludes []string // patterns as restic takes them; never nil
+}
+
+// Suggest computes the suggestion for the account bwfd runs as.
+func Suggest() Suggestion
+
+// suggest is Suggest with the outside replaced (tests).
+func suggest(goos string, env Env) Suggestion
+
+type Env struct {
+    Home   string                                 // os.UserHomeDir
+    Getenv func(string) string
+    Known  func(id string) (string, error)        // Windows known folders: "Documents", "Desktop", "Pictures"
+    Stat   func(string) (fs.FileInfo, error)      // os.Stat (follows links)
+}
+
+// CachePatterns are the cache and trash folders that "Skip caches and
+// the trash" adds to the excludes (moved here from internal/web, same
+// values on Windows and macOS; Linux gains two).
+func CachePatterns(goos string, env Env) []string
+```
+
+Rules:
+
+- **Windows:** `Known` calls `windows.KnownFolderPath(id, 0)` for each of
+  `FOLDERID_Documents`, `FOLDERID_Desktop` and `FOLDERID_Pictures` (in
+  `golang.org/x/sys` v0.50.0). It gives the real folder when the user moved it, OneDrive's
+  "folder backup" included. When the call fails, the fallback is
+  `%USERPROFILE%\Documents` (and `Desktop`, `Pictures`). Order:
+  Documents, Desktop, Pictures. Paths are compared case-insensitively.
+- **macOS:** `~/Documents`, `~/Desktop`, `~/Pictures`, in that order.
+- **Linux and other Unix:** the home directory alone.
+- **Every system:** keep only paths that `Stat` reports as directories.
+  Drop a duplicate, and a path inside another kept path (for example a
+  Desktop inside Documents). No suggestion is ever a parent of the data
+  directory: the device's backup already leaves out its data directory
+  (`dataExcludes`, §24.9.3), so a home folder holding it is fine.
+- **Excludes** are `CachePatterns`:
+  - Windows: `%LOCALAPPDATA%\Temp`, `%LOCALAPPDATA%\Microsoft\Windows\INetCache`
+    (unchanged);
+  - macOS: `~/Library/Caches`, `~/.Trash` (unchanged);
+  - Linux: `~/.cache`, `~/.local/share/Trash` (unchanged), plus
+    `~/.var/app/*/cache` (Flatpak) and `~/snap/*/*/.cache` (Snap).
+  They are expanded to absolute paths, as today.
+- New `BaseCachePatterns(goos, env)`: the patterns of the earlier
+  version (the first two on Linux; all of them elsewhere). A device saved
+  before this slice holds only those.
+- Nothing here writes anything. `internal/web`'s `cachePatterns` and
+  `withCaches` call `folders.CachePatterns`. `skipsCaches` checks
+  `BaseCachePatterns` only, so an existing device still shows "Skip
+  caches and the trash" ticked. Saving with the box ticked adds every
+  pattern that is missing; unticked removes them all. Only
+  `/welcome/folders` uses these helpers (the `/backup` page edits the
+  excludes as text).
+
+#### 28.3.2 Local API (device role)
+
+| Method and path | Request | Response |
+|---|---|---|
+| `GET /v1/device/suggestions` | none | `200 FolderSuggestion`; box: `409 wrong_role` |
+
+```go
+type FolderSuggestion struct {
+    Sources  []string `json:"sources"`  // never null
+    Excludes []string `json:"excludes"` // never null
+}
+func (c *Client) DeviceSuggestions(ctx context.Context) (FolderSuggestion, error)
+```
+
+It is computed on each call, by `bwfd`, which runs as the user whose
+files it backs up. **Suggestions are never stored**: a stored source
+starts a backup when the box connects (§24.3.6), so only the user's own
+save writes sources.
+
+#### 28.3.3 Web: D2 pre-filled
+
+`GET /welcome/folders` (`deviceFoldersPage`) calls `DeviceSuggestions`
+when the device has no sources:
+
+- The textarea holds the suggested sources, one per line. "Skip caches
+  and the trash" is ticked. Its list shows the suggested excludes.
+- The text above the form, before today's schedule sentence: "We
+  suggest these folders for this computer. Change the list if you like:
+  nothing is backed up until you choose Save and back up now."
+- With no suggestion (nothing exists), the textarea is empty and the
+  text is "Type the folders to back up, one full path per line."
+- With sources already saved, the page is as today: no suggestions.
+- A failed `DeviceSuggestions` (an older `bwfd`'s `404`) shows the page
+  as today.
+- The post is unchanged: it saves what the form holds and starts the
+  first backup.
+
+#### 28.3.4 CLI
+
+- `bwf backup` (show) and `bwf status`, on a device whose link is
+  `active` and which has no sources, print after the device's lines:
+
+  ```
+  No folders are backed up yet. Suggested for this computer:
+    FOLDER
+    FOLDER
+  leaving out caches and the trash (EXCLUDE, EXCLUDE).
+  To back these up, run: bwf backup edit --suggested
+  To choose others: bwf backup edit --source FOLDER [--source FOLDER]...
+  ```
+
+  With no suggestion: only "No folders are backed up yet. Choose them
+  with: bwf backup edit --source FOLDER". With the link not `active`:
+  "Connect this device to a box first: bwf enrol CODE (ask your box for a
+  device code)". `--json` is unchanged; the suggestions are not part of
+  `DeviceSelf`.
+- `bwf backup edit --suggested` (new flag):
+  - It calls `DeviceSuggestions`.
+  - The sources become the suggestion. The excludes become the current
+    excludes plus the suggested ones (each once, in that order).
+  - It is refused with `--source` ("use either --suggested or --source")
+    and with `--no-excludes` ("use either --suggested or
+    --no-excludes").
+  - With no suggestion it exits 1: "There is no folder to suggest on
+    this computer; choose them with --source FOLDER".
+  - It prints "Backing up: FOLDER, FOLDER (leaving out caches and the
+    trash)." If the device had no sources before, it then calls `POST
+    /v1/device/run` and prints that answer's line, as `bwf backup now`
+    does. Running the command is the user's confirmation, as the web's
+    "Save and back up now" is.
+- The device warning `no_sources` becomes "Choose the folders to back
+  up: open bwf, or run bwf backup to see the suggested folders."
+
+#### 28.3.5 Tests (definition of done)
+
+- `internal/folders` `TestSuggestWindows` (fake `Known` with a OneDrive
+  path for Documents, a failing call that falls back to `USERPROFILE`, a
+  missing Pictures dropped, case-insensitive duplicates),
+  `TestSuggestDarwin`, `TestSuggestLinux` (home only; excludes with the
+  Flatpak and Snap patterns), `TestSuggestNested` (Desktop inside
+  Documents dropped), `TestSuggestNothing`, `TestBaseCachePatterns`
+  (with `internal/web` `TestSkipCachesOldDevice`: only the two old Linux
+  patterns stored: ticked; saved ticked: all four). `TestKnownFolderReal` runs
+  only on Windows: the three IDs resolve to existing directories (the CI
+  of §28.8 runs it).
+- `internal/daemon` `TestDeviceSuggestions` (role device: `200`, nothing
+  stored; box: `409 wrong_role`).
+- `internal/web` `TestFoldersPrefilled` (no sources: the suggestions and
+  the text; with sources: no call), `TestFoldersOlderDaemon`.
+- `cmd/bwf` `TestBackupShowSuggests`, `TestBackupEditSuggested` (merge
+  of excludes, refusals, the run started only when there were no sources
+  before), `TestStatusSuggests`.
+
+#### 28.3.6 Documentation
+
+`docs/laptops.md` (the folder step, the suggestions per OS, `bwf backup
+edit --suggested`; on macOS, the first backup of Desktop, Documents and
+Pictures makes the system ask for permission for bwf: allow it, else
+those folders are skipped with a warning), `docs/user-guide.md` (the
+laptop section's short form).
+
+### 28.4 Tray menu for device users [tray]
+
+This slice relies on §28.2 (the link's destination). It adds
+`ItemConnect`, `ItemFolders` and `ItemRestore` at the positions of
+§28.0.1. `SeparatorBefore` then moves to `ItemConnect`.
+
+#### 28.4.1 Which items show (device role)
+
+`L` is the link state (`none` when not enrolled), `S` is
+`len(dv.Sources) > 0`, `BOX` as §26.5.3. "Reachable" is the last poll's
+success. A visible item is enabled only when reachable, and Derive
+otherwise follows §26.5.
+
+| State | `ItemConnect` | `ItemFolders` | `ItemRestore` |
+|---|---|---|---|
+| unreachable, role device known | hidden | hidden | visible, disabled (it does not jump in and out, like "Back up now") |
+| `L == "none"` | "Connect to a box…" → `/welcome` | hidden | hidden |
+| `L` is `confirm_needed` or `waiting_box` | "Finish connecting to BOX…" → `/welcome/enrol` | hidden | hidden |
+| `L == "active"`, not `S` | hidden | "Choose folders…" → `/welcome/folders` | "Restore files…" → `/snapshots` |
+| `L == "active"`, `S` | hidden | hidden | "Restore files…" → `/snapshots` |
+| `L == "revoked"` | hidden | hidden | hidden ("Open bwf" shows what to do, §24.13.2) |
+| box role, or no role yet | hidden | hidden | hidden |
+
+- With `L == "none"`, `ItemConnect` is the first action of the menu.
+- `/welcome` redirects an unenrolled device to `/welcome/enrol`
+  (`deviceWizardOf`). In S0 the link is a setup link (§28.2): the user
+  chooses a password, then lands on the destination.
+- "Restore files…" opens the snapshot list. The page explains when the
+  box is not connected (`409` from `GET /v1/device/snapshots`, as
+  today).
+- "Open bwf" is unchanged (no destination).
+
+#### 28.4.2 Actions
+
+- `App.openPage(ctx, next string) string` generalises `openBWF`: `POST
+  /v1/web/signin-link` with `next` (`WebSignInLinkTo`, with its older
+  daemon retry). `openBWF(ctx)` is `openPage(ctx, "")`.
+- The notices are §26.8.5's and §28.2.5's. The fallbacks open the plain
+  address followed by the page (§28.2.5).
+- Clicks: `ItemConnect` → `openPage(ctx, "/welcome")` or
+  `"/welcome/enrol"` as the table says, read from the model last applied;
+  `ItemFolders` → `"/welcome/folders"`; `ItemRestore` → `"/snapshots"`.
+  A click on a hidden or disabled item is ignored (§26.6, unchanged).
+- The link's URL is held only for the call, as §26.8.5.
+
+#### 28.4.3 Tests (definition of done)
+
+- `internal/tray` `TestDeriveDeviceItems`: one case per table row, with
+  titles, visibility, enabled state and the box's name cleaned.
+- `TestItemOrder` (§28.0.1) with `ItemConnect` first after the
+  separator.
+- `TestOpenPageNext` (a `localapitest` fake records the body: `next` is
+  the row's page), `TestOpenPageOlderDaemon` (`400`, then `{}`),
+  `TestOpenPageFallback` (`web_not_local`: the plain address + the
+  page), `TestHiddenItemIgnored`.
+- `cmd/bwf-tray` `TestBuildSeparators` (the fake systray layer: two
+  separators, before `ItemConnect` and before the first checkbox).
+- `test/e2e` tray file: a device daemon not enrolled. The model shows
+  "Connect to a box…"; a click gives a link whose redemption ends on
+  `/welcome/enrol`.
+
+#### 28.4.4 Documentation
+
+`docs/laptops.md`: the tray's menu, item by item, per state.
+
+### 28.5 Backup progress [progress]
+
+#### 28.5.1 What restic reports (measured)
+
+`restic backup --json` writes `status` lines on standard output while it
+runs. Measured here with restic 0.18.0, backing up 1.6 GB in 40 files
+(2.6 s): 109 status lines, about 40 a second. Every line had
+`percent_done`, `total_files`, `total_bytes` and `bytes_done`; most had
+`files_done`, `seconds_remaining` and `current_files`; `seconds_elapsed`
+appeared from the first second on. A field that is zero is left out:
+`files_done` before the first file, `seconds_elapsed` in the first
+second. `error_count` never appeared (no errors). It is read when
+present, but its form was not seen. The totals grow while restic is
+still scanning.
+
+`RESTIC_PROGRESS_FPS=1` brought the same backup down to one status line,
+and the first line comes only after a second. **bwf sets
+`RESTIC_PROGRESS_FPS=1` for a backup that has a progress callback**, so
+that restic writes about one line a second instead of forty. The daemon
+also keeps at most one update per 2 s (§28.5.4). A backup that ends
+within the first second reports no progress, which is fine.
+
+#### 28.5.2 `internal/restic`
+
+```go
+// BackupProgress is one status line of restic backup --json.
+type BackupProgress struct {
+    FilesDone, FilesTotal  uint64
+    BytesDone, BytesTotal  uint64
+    SecondsElapsed         int64
+    SecondsRemaining       int64 // 0: unknown
+    Errors                 int64
+}
+type BackupOptions struct {
+    // ... as today
+    // Progress, when not nil, is called for each status line, on the
+    // goroutine that reads restic's output; it must not block. It also
+    // adds RESTIC_PROGRESS_FPS=1 to restic's environment.
+    Progress func(BackupProgress)
+}
+```
+
+`current_files` is never read: no path of the user's files enters the
+API or the logs through progress.
+
+#### 28.5.3 Local API (additive)
+
+```go
+// RunProgress is a running backup's progress (contracts §28.5). The
+// totals grow while restic still scans.
+type RunProgress struct {
+    FilesDone   uint64    `json:"files_done"`
+    FilesTotal  uint64    `json:"files_total"`
+    BytesDone   uint64    `json:"bytes_done"`
+    BytesTotal  uint64    `json:"bytes_total"`
+    SecondsLeft int64     `json:"seconds_left,omitempty"` // restic's estimate; 0 unknown
+    UpdatedAt   time.Time `json:"updated_at"`
+}
+type DeviceRunInfo struct {
+    // ... as today
+    Progress     *RunProgress `json:"progress,omitempty"`      // while state is "running" and restic has reported
+    WaitingSince time.Time    `json:"waiting_since,omitzero"`  // while state is "waiting": since when
+}
+type SetRun struct {
+    // ... as today
+    Progress *RunProgress `json:"progress,omitempty"` // a box set's backup while running
+}
+// FormatCount prints n with "," between groups of three digits ("1,234").
+func FormatCount(n uint64) string
+// ProgressText is the shared one-line form: "2.1 GB of 8.4 GB (25%),
+// 1,234 of 5,678 files, about 12 minutes left". The percentage is
+// bytes_done / bytes_total, rounded down and at most 99 while running;
+// it is left out when bytes_total is 0 ("2.1 GB so far, 1,234 files").
+// "about N minutes left" only when SecondsLeft > 0: under 90 s "about a
+// minute left", under 90 minutes "about N minutes left", else "about N
+// hours left" (N rounded).
+func ProgressText(p RunProgress) string
+```
+
+Bytes use `FormatQuota` (decimal units, as everywhere).
+
+#### 28.5.4 Daemon
+
+- **Device** (`runDeviceBackup`, `deviceBackupOnce`): the `Progress`
+  callback stores the values in `d.dev.run.Progress` under `d.dev.mu`.
+  The first line is stored at once. After that, a line is stored only
+  when `progressEvery = 2 * time.Second` has passed since the last
+  stored one, by the daemon's clock; the lines in between are dropped
+  (restic sends several a second). `Progress` is set to nil when the run ends, with the state
+  `idle`. `deviceSelf` copies it.
+- **Waiting:** when the run state becomes `waiting`, `d.dev.waitingSince
+  = now`; it is cleared when the state leaves `waiting`. It is memory
+  only; after a restart it starts again.
+- **Box sets** (`runner.go`'s backup): the same callback and rate stores
+  the progress in the set's in-memory run view, the one `SetRun` is
+  built from. It is cleared at the end. Only the backup operation
+  reports progress: forget, prune, check and restore do not.
+- No progress is logged and no event is made.
+
+#### 28.5.5 What each client shows
+
+`BOX` as §26.5.3. WHEN is the tray's `when` (tray), `formatTime` (CLI)
+or the `time` partial (web), with "never" for zero (§28.1.1).
+
+**Tray, device** (§26.5.3, rows 5 and 10):
+
+- Row 5, running: the headline is "Backing up: 2.1 GB of 8.4 GB" (bytes
+  done of total). It is "Backing up: 2.1 GB so far" while
+  `bytes_total` is 0, and "Backing up now" before the first progress.
+  `ItemDetail` is "1,234 of 5,678 files" plus ", about 12 minutes left"
+  when known (hidden before the first progress).
+- Row 10, waiting: the headline "Waiting for BOX" is unchanged.
+  `ItemDetail` is "BOX not reachable since WHEN" using `Box.LastSeenAt`,
+  or "BOX has not been reachable yet" when it is zero.
+- The headline changes at each poll while a backup runs, so the model is
+  redrawn every 5 s then. This is accepted: it happens only while
+  running.
+
+**Tray, box** (§26.5.4 row 2): "Backing up LABEL: 2.1 GB of 8.4 GB"
+(the same forms), for the first running set by label.
+
+**Web, device home** (`device_home.html`):
+
+- While running with progress: `<p id="run-progress">` with
+  `ProgressText`, and `<progress value="BYTES_DONE"
+  max="BYTES_TOTAL">PCT%</progress>` when the total is known.
+- While waiting: `<p id="run-waiting">` "Waiting for BOX: not reachable
+  since WHEN. The backup starts as soon as it is."
+- The page already reloads every 5 s while a backup runs; it also does
+  so while waiting.
+- **Web, box set page:** the same `run-progress` line on `/sets/{id}`
+  while the set backs up.
+
+**CLI:**
+
+- `bwf backup` and `bwf status` on a device: `progress` with
+  `ProgressText` while running. While waiting: `waiting` "for BOX since
+  WHEN (BOX not reachable since WHEN)".
+- `bwf backup now --wait`: while it follows the run, a line with
+  `ProgressText` at most every 10 s, only when standard output is a
+  terminal.
+- `bwf set show` and `bwf status` on a box: the `progress` line of a
+  running backup set.
+- `--json` carries the new fields as they are.
+
+#### 28.5.6 Tests (definition of done)
+
+- `internal/restic` `TestBackupProgressLines`: `restictest` emits status
+  lines (one without `files_done`, one with `seconds_remaining`, one
+  with `current_files`), then a summary. The callback gets each line's
+  values; no field holds a path; `RESTIC_PROGRESS_FPS=1` is in the
+  command's environment only when `Progress` is set.
+  `TestBackupProgressReal` (skips without `BWF_RESTIC`): a backup of
+  random data that takes more than 1.5 s gets at least one callback,
+  with `BytesTotal` equal to the data's size once the scan is done. A
+  shorter backup only checks that the summary is still read.
+- `internal/daemon` `TestDeviceProgressRate` (fake clock: 50 lines in
+  1 s give one stored update, the next after 2 s), `TestDeviceProgressCleared`,
+  `TestWaitingSince`, `TestBoxSetProgress`.
+- `internal/localapi` `TestProgressText` (each form, the 99% cap, the
+  rounding of minutes and hours, `FormatCount`).
+- `internal/tray` `TestDeriveProgress` (rows 5 and 10, device and box).
+- `internal/web` `TestDeviceHomeProgress`, `TestDeviceHomeWaiting`.
+- `cmd/bwf` `TestBackupShowProgress`, `TestStatusWaiting`.
+
+#### 28.5.7 Documentation
+
+`docs/laptops.md` (what the tray and the page show during a backup and
+while the box is away); `docs/user-guide.md` (the box's set page and
+`bwf status` show a running backup's progress).
+
+### 28.6 Notifications [notify]
+
+The tray tells the user about the few changes that matter, on a device.
+This slice adds `ItemNotify` (§28.0.1). `SeparatorBefore` then moves to
+`ItemNotify`.
+
+#### 28.6.1 When (a pure function in `internal/tray`, new `notify.go`)
+
+```go
+type NotifyKind string
+const (
+    NotifyFirstBackup  NotifyKind = "first_backup"
+    NotifyFailed       NotifyKind = "backup_failed"
+    NotifyOld          NotifyKind = "backup_old"
+    NotifyRevoked      NotifyKind = "revoked"
+)
+type Notification struct {
+    Kind        NotifyKind
+    Title, Body string
+}
+type NotifySettings struct {
+    On        bool // default true
+    AfterDays int  // 1..365, default 3
+}
+// NotifyMemory is what the tray has already told, kept across restarts
+// (§28.6.4).
+type NotifyMemory struct {
+    FirstBackupDone    bool      `json:"first_backup_done"`
+    InFailure          bool      `json:"in_failure"`
+    ActiveSince        time.Time `json:"active_since,omitzero"`
+    OldNotifiedFor     time.Time `json:"old_notified_for,omitzero"`
+    RevokedNotifiedKey string    `json:"revoked_notified_key,omitempty"`
+}
+// Decide returns the notifications to show for this status and the
+// new memory. It is pure. baseline is true for the first device status
+// seen while the settings file has no "memory" object (no file, or a
+// file that only the flags of §28.6.4 wrote): the memory is then set
+// from the status and nothing is returned.
+func Decide(st *localapi.Status, now time.Time, loc *time.Location,
+    set NotifySettings, mem NotifyMemory, baseline bool) ([]Notification, NotifyMemory)
+```
+
+It runs only for a device's status (`Role == "device"`, `Device` not
+nil), after each successful poll. `dv`, `L`, `R`, `S` and BOX are as in
+§26.5.3 and §28.4.1. BOX here is `clean(name, 40)`. Rules, evaluated in
+this order:
+
+1. **First backup.** If `!mem.FirstBackupDone` and `R.LastSuccessAt` is
+   not zero: set `FirstBackupDone`, and notify "First backup done" /
+   "Your files are now backed up to BOX."
+2. **Failure streak.** A failure is `R.LastError != ""` or `R.State ==
+   "unavailable"`.
+   - On a failure with `!mem.InFailure`: set `InFailure`, and notify
+     "Backup failed" / "The backup to BOX failed: MSG. Open bwf to see
+     why." For `unavailable` the body is "bwf cannot back up: MSG. Open
+     bwf to see why." MSG is `clean(R.LastError, 120)`.
+   - When there is no failure: clear `InFailure`. The next failure
+     starts a new streak.
+3. **Nothing backed up for a while.** This rule applies only when `L ==
+   "active"`, `S`, and not `dv.Paused`.
+   - `mem.ActiveSince` is set to `now` the first time this holds, and
+     cleared when it does not.
+   - The base is `R.LastSuccessAt`, or `mem.ActiveSince` when that is
+     zero.
+   - If `now - base >= AfterDays × 24 h` and `mem.OldNotifiedFor !=
+     base`: set `OldNotifiedFor = base`, and notify "No backup for N
+     days" (N = whole days since base) / "Nothing was backed up to BOX
+     since WHEN. Open bwf to check." With a zero `LastSuccessAt` the
+     body is "Nothing has been backed up to BOX yet. Open bwf to check."
+   - It notifies once per base: the next notification needs a new
+     backup first.
+4. **Removed from the box.** If `L == "revoked"` and
+   `mem.RevokedNotifiedKey != dv.Box.PublicKey`: set it, and notify
+   "Removed from BOX" / "This computer no longer backs up to BOX. Open
+   bwf to see what to do." When `L` is not `revoked`, clear the key.
+
+- **Off** (`!set.On`): the memory is updated exactly as above, and
+  nothing is returned. Turning notifications on later therefore does
+  not replay old news.
+- Titles are cut to 60 runes and bodies to 200 runes, with "…". Every
+  text from the daemon passes `clean`. Titles and bodies always start
+  with a letter (the fixed text comes first), never with "-".
+- WHEN is `when` (§26.5.2).
+
+#### 28.6.2 The notifier
+
+```go
+// Notifier shows one desktop notification. It must return within 5 s.
+type Notifier interface {
+    Notify(title, body string) error
+}
+```
+
+- `Config.Notifier` (nil: no notifications, and `ItemNotify` hidden).
+- The App sends notifications from a goroutine of its own (`notifyLoop`)
+  through a channel of capacity 4. A notification that finds the channel
+  full is dropped, with a Warn log line naming its kind. The loop never
+  waits on a notifier.
+- A failed `Notify` is logged at Warn, at most once per 10 minutes, with
+  the error (never the body).
+
+**Per OS (`cmd/bwf-tray`, one file each):**
+
+- **Linux** (`notify_linux.go`): the session bus through godbus (already
+  linked, §26.13). Call
+  `org.freedesktop.Notifications.Notify` on `/org/freedesktop/Notifications`
+  with app name "bwf", replaces id 0, icon "", the title, the body,
+  no actions, no hints, timeout -1, under a 5 s context.
+  - The body is escaped for servers that read markup: `&` → `&amp;`,
+    `<` → `&lt;`, `>` → `&gt;`.
+  - No `notify-send` fallback: godbus does the same without starting a
+    program.
+  - With no notification server the call fails, and the error is
+    logged.
+- **macOS** (`notify_darwin.go`): run `/usr/bin/osascript -e 'on run
+  argv' -e 'display notification (item 2 of argv) with title (item 1 of
+  argv)' -e 'end run' TITLE BODY`, with a 5 s timeout.
+  - The title and the body are **arguments**, never part of the script,
+    so no quote or backslash in them can change the script.
+  - macOS shows such notifications as coming from Script Editor (known
+    gap: a signed app could post its own; §28.11).
+- **Windows** (`notify_windows.go`): a balloon (shown as a toast on
+  Windows 10 and 11) on the tray's own icon, through `Shell_NotifyIconW`
+  (`shell32.dll` via `windows.NewLazySystemDLL`).
+  - `fyne.io/systray` v1.12.2 exports no notification call. Its window
+    has the class `SystrayClass`, and its icon is id 100
+    (`systray_windows.go`).
+  - The notifier finds the top-level window of that class whose
+    `GetWindowThreadProcessId` is this process (`FindWindowExW` in a
+    loop, from `user32.dll`).
+  - It sends `NIM_MODIFY` (1) with a `NOTIFYICONDATAW` of `cbSize`, the
+    window, `uID` 100, `uFlags` `NIF_INFO` (0x10), `szInfo` (the body,
+    at most 255 UTF-16 units), `szInfoTitle` (at most 63) and
+    `dwInfoFlags` `NIIF_INFO | NIIF_RESPECT_QUIET_TIME` (0x1 | 0x80).
+  - The struct has the full layout: 976 bytes on 64-bit Windows, with
+    `guidItem` and `hBalloonIcon`.
+  - No window found → error "the tray icon's window was not found".
+  - This relies on the library's internals. A test in `cmd/bwf-tray`
+    (every OS) reads `go.mod` and fails unless `fyne.io/systray` is
+    v1.12.2, with the message "check notify_windows.go: it relies on
+    the library's window class and icon id". **Not run on Windows here**
+    (§28.8 compiles it; known gap).
+
+#### 28.6.3 The menu item
+
+- `ItemNotify`, the checkbox "Notifications", is checked when
+  `NotifySettings.On`. It is visible when a notifier exists and the role
+  of the last status ever received is `device`, and always enabled then.
+- A click toggles `On` and saves the file. The notice is "Notifications
+  on." or "Notifications off.". A failed save is "Could not change it:
+  MSG", and the setting is not changed.
+
+#### 28.6.4 The tray's settings file
+
+- **Path:** `tray.SettingsPath(configDir, socket)` =
+  `<os.UserConfigDir()>/bwf/tray-<the same 16 hex as LockPath>.json`.
+  The directory is made with mode 0700 and the file with 0600. It is
+  outside the data directory and is not `bwfd`'s state.
+- **Content:**
+
+  ```json
+  {"version": 1, "notifications": true, "notify_after_days": 3,
+   "memory": {"first_backup_done": true, "in_failure": false,
+              "active_since": "...", "old_notified_for": "...",
+              "revoked_notified_key": "..."}}
+  ```
+
+  Nothing in it is secret.
+- **Reading:** unknown keys are ignored. A value out of range means its
+  default.
+  - A missing file means the defaults. A missing `memory` object (no
+    file, or a file the flags wrote) means `baseline` for the first
+    device status. The flags never write `memory`; they keep one that
+    exists.
+  - A file that does not parse, or has another `version`: the defaults
+    in memory, nothing written to it, and one Warn line. A newer tray's
+    file is not overwritten.
+- **Writing:** atomically (a temporary file in the same directory, then
+  a rename), only when the content changed. A failed write is logged at
+  Warn and retried at the next change.
+- **Reloading:** at each poll the tray compares the file's size and
+  modification time with the last read or write, and reads it again if
+  they changed. This picks up the flags below while a tray runs.
+- **Flags** (no tray, no lock; the socket is resolved as usual from
+  `--data`, `--socket` and their variables):
+  - `bwf-tray --notifications on|off`
+  - `bwf-tray --notify-after-days N` (1 to 365)
+
+  Each writes the file and exits 0. A bad value prints the usage and
+  exits 2. Either flag together with `--start-bwfd` or `--stop-bwfd`
+  exits 2.
+
+#### 28.6.5 Tests (definition of done)
+
+- `internal/tray` `TestDecide`, a table with one case per rule and
+  transition: the first backup once; a failure streak once, then cleared
+  and notified again; `unavailable`; old after 3 days, once per base,
+  again after a new backup that also gets old; never backed up (base
+  `ActiveSince`); paused (none); revoked once, then a new box's
+  revocation; off (memory updated, nothing returned); baseline (memory
+  from status, nothing returned).
+- `TestNotifyMemoryAcrossRestart`: two Apps on one settings file; the
+  second does not repeat what the first told. `TestNotifyFlagsKeepBaseline`:
+  `--notify-after-days` on a new file, then a tray on a device with old
+  backups: nothing is notified.
+- `TestSettingsFile`: modes 0700/0600, atomic write, unknown keys, bad
+  JSON, another version not overwritten, out of range values, reload on
+  change.
+- `TestNotifyQueueFull` (a blocking fake notifier: the loop goes on, the
+  fifth is dropped), `TestNotifyItem` (visible only with a notifier and
+  a device; toggles and saves).
+- `cmd/bwf-tray` `TestNotifyFlags`, `TestOsascriptArgs` (darwin build of
+  the argument list: a body with `"`, `\` and `' end run` is one
+  argument), `TestDBusBodyEscape`, `TestSystrayVersionPinned`.
+  `TestNotifyIconDataSize` (Windows only: 976 on amd64 and arm64).
+
+#### 28.6.6 Documentation
+
+`docs/laptops.md`: what is notified and when, the menu checkbox, the two
+flags, and per OS where notifications appear: macOS "Script Editor";
+Linux needs a notification service, which desktops have.
+
+### 28.7 bwf doctor [doctor]
+
+#### 28.7.1 The checklist
+
+`bwf doctor [--json]` works in both roles. It prints an ordered list.
+Each line has a status and a message, and a fix when something is to be
+done.
+
+| Status | Word | Meaning | Exit |
+|---|---|---|---|
+| `ok` | OK | works | 0 |
+| `todo` | TODO | not set up yet (a new laptop, no folders): the fix says the next step | 0 |
+| `warn` | WARN | works, but needs attention | 0 |
+| `fail` | FAIL | broken: the fix says what to do | **1** |
+| `skip` | SKIP | not checked (bwfd is not running) | 0 |
+
+`bwf doctor` exits 1 when any check is `fail`, else 0. A usage error
+exits 2. A new, unenrolled device therefore exits 0 (its items are
+`todo`), which the Windows CI of §28.8 relies on.
+
+**Checks, device role, in order:**
+
+| ID | Where | ok | not ok |
+|---|---|---|---|
+| `bwfd` | client | "bwfd is running (data folder DATA)" | §28.7.4 |
+| `restic` | daemon (`Status.Restic`) | "restic VERSION (SOURCE: bundled, BWF_RESTIC, --restic or PATH) at PATH" | fail: "restic is not available: ERR"; fix "Install bwf again (restic comes with it), or set BWF_RESTIC to restic 0.18 or newer" |
+| `link` | daemon | "Connected to BOX" | none: todo "Not connected to a box yet", fix "Ask your box for a device code, then run: bwf enrol CODE (or choose Connect to a box… in the tray)"; pending: todo "Connecting to BOX: STATE in words", fix "Finish in bwf, or start again: bwf enrol --cancel"; revoked: fail "BOX removed this device", fix "Ask for a new code, then: bwf enrol --forget and bwf enrol CODE" |
+| `box` | daemon | "BOX is reachable over HOW at ENDPOINT" (§28.7.3) | not connected: warn, or fail when not seen for more than 24 h (or never since enrolment): "BOX is not reachable: EXPLANATION" (`Box.LastError`, §13.4), `at` = `Box.LastSeenAt`; fix "Check that BOX is switched on and online. bwf diagnose shows this computer's network." Skipped (`skip`) unless the link is active |
+| `rendezvous` | daemon | "The rendezvous ADDR is reachable" | warn "The rendezvous ADDR is not usable: ERR" (from the last discovery; no new probe); fix "Check this computer's internet connection; bwf diagnose checks again". A device takes its rendezvous from its link: with no link, `skip` "Not checked: not connected to a box yet" |
+| `folders` | daemon | "N folders, all present" | none: todo "No folders chosen", fix "Run bwf backup to see the suggested folders, then: bwf backup edit --suggested"; missing: warn "Missing: PATH, PATH" (at most 3, then "and N more"), fix "Create them, or change the list: bwf backup edit --source …" |
+| `last_backup` | daemon | "Last backup" with `at` | link not `active` or no folders: `skip` "Not checked: nothing to back up yet"; `R.LastError`: fail "The last backup failed: MSG", fix "bwf backup now --wait tries again; bwf backup history shows earlier runs"; never: todo "No backup yet", fix "bwf backup now"; older than the device's alert days (the box's setting, else 7): warn "No backup for more than N days", fix as `box` |
+| `web` | daemon, then client | "bwf's pages answer at URL" | off: skip "The web pages are off"; daemon error: fail "The web pages are not listening: ERR", fix "Choose another address: bwf settings --web-listen 127.0.0.1:PORT, then restart bwf"; the client's probe fails: fail "bwfd listens at URL, but nothing answers there: ERR" |
+| `disk` | daemon | "FREE free on the disk of DATA" | warn when free < 5 GB or < 5 % of the disk; fail when free < 1 GB: "Only FREE free on the disk of DATA", fix "Free some space: restic's cache and bwf's state live there" |
+
+**Box role:** `bwfd`, `restic`, then `friends` (each active partner:
+ok when connected; else warn with `PartnerDiagnosis.Message` and the
+same HOW for connected ones; none: todo "No friends yet", fix "bwf
+invite"), `rendezvous`, `folders` (the sources of the box's own sets;
+no set: todo "No backup sets", fix "bwf set create"), `last_backup` (per
+box set, the worst; `fail` on `run.last_error`), `web`, `disk` (the
+data directory and the storage root, when the storage service uses a
+directory outside it).
+
+#### 28.7.2 Local API
+
+| Method and path | Request | Response |
+|---|---|---|
+| `GET /v1/doctor` | none | `200 Doctor` (both roles) |
+
+```go
+type DoctorCheck struct {
+    ID      string    `json:"id"`
+    Status  string    `json:"status"`            // ok | todo | warn | fail | skip
+    Message string    `json:"message"`           // one or two sentences, no time in it
+    Fix     string    `json:"fix,omitempty"`
+    At      time.Time `json:"at,omitzero"`       // a time the clients show after the message
+}
+type Doctor struct {
+    Role    string        `json:"role"`
+    DataDir string        `json:"data_dir"`
+    Checks  []DoctorCheck `json:"checks"`        // never null; in the order of §28.7.1, without bwfd
+}
+// DoctorReport is bwf doctor --json.
+type DoctorReport struct {
+    Role    string        `json:"role"`          // "" when bwfd does not answer and the state cannot be read
+    DataDir string        `json:"data_dir"`
+    Socket  string        `json:"socket"`
+    Checks  []DoctorCheck `json:"checks"`
+    Failed  int           `json:"failed"`
+}
+func (c *Client) Doctor(ctx context.Context) (Doctor, error)
+```
+
+- The daemon answers within 3 s. It makes no network probe, and reads
+  what it knows: the connection state, the last discovery and the web
+  server's `Info`.
+- Folder checks (`os.Stat`) and disk checks run under a 2 s deadline.
+  An unfinished one is warn "Could not check in time".
+- Messages carry no time: the clients add " (WHEN)" from `at`, with
+  "never" for zero (§28.1.1).
+- New package `internal/diskfree`: `Free(path string) (free, total
+  uint64, err error)`. On Unix it uses `unix.Statfs` (`Bavail *
+  Bsize`); on Windows, `windows.GetDiskFreeSpaceEx`.
+
+#### 28.7.3 "How" a peer is reached
+
+bwf has **no relay**: every tunnel is direct, through hole punching when
+needed (§13). From the connected endpoint's address:
+
+- loopback, RFC 1918, link-local, or IPv6 ULA (`fc00::/7`) or link-local
+  → "your local network";
+- any other address → "the internet (direct connection)".
+
+Carrier-grade NAT addresses (`100.64.0.0/10`) count as the internet.
+The doctor's help text says "bwf connects directly; there is no relay
+server in between".
+
+#### 28.7.4 `bwf doctor` when bwfd does not answer
+
+The client resolves the socket and the data directory as every command
+does (`localapi.ResolveSocket`, `DefaultDataDir`), and then:
+
+- **Not running:** fail "bwfd is not running". The fix is, in order:
+  1. the fatal lines of its last start, when found:
+     - Windows and macOS: `bwfdlog.LastFatal(DATA/bwfd.log, 0)`. A
+       failure followed by later lines (bwfd ran again since) does not
+       count (§28.1.2);
+     - Linux, only when `systemctl --user show bwfd.service
+       --property=ActiveState --value` says `failed`: `journalctl --user
+       -u bwfd.service -n 50 -o cat --no-pager`, then `bwfdlog.Parse`.
+
+     The message then is "bwfd is not running: its last start failed:
+     FIRST", and the fix is the indented lines;
+  2. else by system, with the role from `state.Peek(DATA)`:
+     - Windows: "Start bwf from the Start menu (it starts bwfd)";
+     - macOS: "Open bwf from Applications (it starts bwfd)";
+     - Linux, the user unit loaded: "Start it: systemctl --user start
+       bwfd";
+     - Linux, a box state: "Start it: sudo systemctl start bwfd";
+     - otherwise: "Start it: bwfd --mode device (a laptop) or bwfd (a
+       box)".
+- **Permission:** fail with `PermissionError`'s text (it names the group
+  `bwf`).
+- **Timeout** (5 s): fail "bwfd runs but does not answer within 5
+  seconds"; fix "Stop and start bwf (tray: Stop bwf, then Start bwf;
+  Linux: systemctl --user restart bwfd)".
+- Then, client-side only:
+  - `restic`: `restic.Locate("", os.Getenv)` from `bwf`'s own folder,
+    which holds the bundled copy as `bwfd`'s does, then `restic version`
+    with a 5 s timeout;
+  - `disk`: `diskfree.Free(DATA)`.
+
+  Every other check is `skip` "Not checked: bwfd is not running".
+
+#### 28.7.5 Output
+
+```
+bwf doctor: this laptop (data folder DATA)
+  OK    bwfd is running
+  OK    restic 0.18.1 (bundled)
+  TODO  Not connected to a box yet
+        Next: ask your box for a device code, then run: bwf enrol CODE
+  FAIL  The web pages are not listening: listen tcp 127.0.0.1:8420: address already in use
+        Fix: choose another address: bwf settings --web-listen 127.0.0.1:PORT, then restart bwf
+1 problem found.
+```
+
+- The fix line starts with "Next: " for `todo` and "Fix: " otherwise.
+- The last line: "No problem found." (no fail and no warn), "N
+  problem(s) found." (fail), or "No problem found; N thing(s) to look
+  at." (warn only).
+- `--json` prints `DoctorReport`.
+- The web probe: `GET` on `WebPlainAddress` + "login", 3 s. Any answer
+  below 500 is ok. For `https` on a loopback literal the certificate is
+  not verified (the self-signed one), and nothing is sent but the
+  request line; for any other host it is verified.
+
+#### 28.7.6 The web's `/diagnostics`
+
+At the top, before today's content, a section "Checklist" (`<section
+id="checklist">`). It shows the checks of `GET /v1/doctor` without
+`bwfd` and `web` (the page is served by them), as a list: `<li
+data-status="STATUS">` with the word, the message, " (WHEN)" and the fix.
+A failed call shows "The checklist is not available: MSG". Both roles.
+
+#### 28.7.7 Tests (definition of done)
+
+- `internal/daemon` `TestDoctorDevice`: a new device (todo for `link`
+  and `folders`; skip for `box`, `rendezvous` and `last_backup`; ok for
+  `restic` with the test restic; exit status 0 through the CLI). Enrolled with folders and a backup: all ok. Missing
+  folder: warn. Old backup: warn. Failed backup: fail. Web not listening
+  (port taken): fail.
+- `TestDoctorBox`, `TestDoctorDeadline` (a slow stat: warn within 3 s),
+  `TestHowReached` (each class of address).
+- `internal/diskfree` `TestFree` (the temporary directory: free ≤ total,
+  both > 0).
+- `cmd/bwf` `TestDoctorOutput` (words, fix and next lines, the summary
+  line, exit 0 with todo, exit 1 with fail), `TestDoctorNotRunning`
+  (fatal lines read from a fake `bwfd.log`; the per-OS fix through an
+  injected GOOS; restic and disk still checked; the rest skip),
+  `TestDoctorJSON`, `TestDoctorWebProbe` (an `httptest` server; a
+  closed port: fail).
+- `internal/web` `TestDiagnosticsChecklist` (both roles; a failing
+  call).
+
+#### 28.7.8 Documentation
+
+`docs/laptops.md` and `docs/user-guide.md` ("If something goes wrong:
+run bwf doctor"), the CLI reference in the user guide, and
+`docs/dev/testing.md` (§28.8 uses it).
+
+### 28.8 Tests that run on real Windows [windows]
+
+Nothing has run on Windows so far (§27.18 known gaps). Two Windows-only
+bugs reached a user: Winsock's `WSAECONNREFUSED` was not read as "bwfd
+is not running", and `restic.exe` was refused because it had no execute
+bits. This slice adds a CI workflow for GitHub Actions, and a smoke
+script that a person runs after installing the MSI. **No push happens in
+this work, so the workflow has not run** (§28.11).
+
+#### 28.8.1 `.github/workflows/ci.yml`
+
+- **Triggers:** `push` and `pull_request`, plus `workflow_dispatch`.
+- **Permissions:** `contents: read` only.
+- **Concurrency:** one run per ref (`cancel-in-progress: true`).
+- **Secrets:** none used.
+- **Actions:** `actions/checkout@v4`, `actions/setup-go@v5` with
+  `go-version-file: go.mod` and the module cache, and
+  `actions/upload-artifact@v4` for logs on failure. The builder pins
+  each action to its commit SHA, with the tag in a comment.
+
+**Job `test`**, a matrix of `ubuntu-latest`, `windows-latest` and
+`macos-latest` (`fail-fast: false`):
+
+1. Checkout; set up Go.
+2. restic for the tests: `bash scripts/ci-restic.sh OS ARCH
+   "$RUNNER_TEMP/restic"`, then `BWF_RESTIC` set to the file it prints
+   (`restic` or `restic.exe`).
+3. ubuntu only: `gofmt -l .` must print nothing; `go mod tidy -diff`.
+4. `go vet` on the packages below.
+5. `go test -count=1`:
+   - **ubuntu:** `-race ./internal/... ./cmd/... ./test/e2e` (as
+     `scripts/test.sh quick` with `RACE=1`, `-parallel 4`).
+   - **macOS:** `-race` on the OS list below.
+   - **Windows:** without `-race`, on the OS list below.
+6. **Windows, one more step:** `go test -count=1 ./internal/daemon/...`
+   with `continue-on-error: true`, named "internal/daemon on Windows
+   (informational until it has passed once)". When it has passed on a
+   pushed run, the owner removes `continue-on-error` (§28.11).
+
+**The OS list** (the packages with OS-specific code):
+`./internal/localapi/... ./internal/restic/... ./internal/tray/...
+./internal/state/... ./internal/browser/... ./internal/folders/...
+./internal/diskfree/... ./internal/bwfdlog/... ./internal/web/...
+./cmd/bwf/... ./cmd/bwfd/... ./cmd/bwf-tray/...`. On macOS,
+`cmd/bwf-tray` builds with cgo: the runner has Xcode's tools.
+
+**Job `windows-smoke`** (`windows-latest`, PowerShell steps, after
+`test` on Windows passes):
+
+1. Build with `CGO_ENABLED=0` into `out\`: `bwfd.exe`, `bwf.exe`, and
+   `bwf-tray.exe` (`-ldflags -H=windowsgui`), as §27.13 does.
+2. `bash scripts/ci-restic.sh windows amd64 out`: `restic.exe` next to
+   them, as the MSI installs it, without any change to its file
+   attributes.
+3. Start `out\bwfd.exe --mode device --data $env:RUNNER_TEMP\bwfdata`
+   with `Start-Process -PassThru -NoNewWindow`, standard output and
+   error redirected to files in `$env:RUNNER_TEMP`.
+4. Wait up to 30 s for `out\bwf.exe --data … status` to exit 0, once a
+   second. Then run it once more and keep its output.
+5. `out\bwf.exe --data … doctor --json`. It must exit 0. The JSON
+   (`ConvertFrom-Json`) must have `role` `device`, the check `restic`
+   `ok` with a message that names `restic.exe` and `bundled`, `link`
+   `todo`, `box`, `rendezvous` and `last_backup` `skip`, and no check
+   `fail`.
+6. `out\bwf.exe --data … web` exits 0 and names a `127.0.0.1` address.
+7. Stop: `Start-Process out\bwf-tray.exe -ArgumentList
+   '--stop-bwfd','--data',… -Wait -PassThru`. Its exit code must be 0,
+   and the `bwfd` process must have exited within 40 s.
+8. On failure: upload `bwfd`'s output files and the data directory's
+   `bwfd.log`, if any, as an artifact of the run. The log holds a setup
+   token (no password was set), which is worthless once the job's
+   machine is gone.
+
+**`scripts/ci-restic.sh OS ARCH DIR`** (bash, shellcheck-clean):
+
+- It downloads
+  `https://github.com/restic/restic/releases/download/v0.18.1/restic_0.18.1_OS_ARCH.bz2`
+  (`.zip` for Windows) with `curl -fsSL`.
+- It checks the SHA-256 against `packaging/restic/restic-0.18.1.sha256`
+  (`sha256sum`, else `shasum -a 256`), and exits 1 on a mismatch.
+- It unpacks the file to `DIR/restic` (`bunzip2`), or for Windows to
+  `DIR/restic.exe` (`unzip`). It runs `chmod +x` only on Linux and
+  macOS, and prints the file's path.
+- The runners' architectures: ubuntu amd64, Windows amd64, macOS arm64.
+  `scripts/test.sh full`'s shellcheck step covers the script.
+
+#### 28.8.2 Tests that cannot pass on Windows
+
+The builder searches the OS list's tests for:
+
+- `os.Getuid`, `syscall.Kill`, sending `SIGTERM` or `SIGKILL`, and
+  `unix.` calls;
+- assertions on file modes (`0600`, `0700`, `Mode().Perm()`), and
+  `os.Chmod` expected to take effect;
+- `/proc`, `/tmp` and `/dev/null` literals;
+- `exec.Command("sh"`, `"true"` and `"false"`;
+- `os.Symlink` (it needs a privilege on Windows);
+- the length limit of unix socket paths;
+- expected paths built with "/" instead of `filepath.Join`.
+
+Each such test, or each such case, gets `if runtime.GOOS == "windows" {
+t.Skip("REASON") }` with a specific reason (for example "Windows has no
+file modes; the socket is protected by the profile's ACL"). A
+`//go:build !windows` line is used only for a file that does not compile
+on Windows. **A test that should pass on Windows is fixed, not skipped.**
+
+The local check (this host): `GOOS=windows CGO_ENABLED=0 go test -c -o
+/dev/null PKG` for each package of the OS list and for
+`./internal/daemon`. This compiles the tests, but does not run them.
+`go vet` with `GOOS=windows` is in `scripts/test.sh full` already.
+
+#### 28.8.3 `scripts/windows-smoke.ps1` (after installing the MSI)
+
+A person runs it in PowerShell: `powershell -ExecutionPolicy Bypass
+-File scripts\windows-smoke.ps1` (from a copy of the repository; the
+guide links it). It makes no change. It prints
+one line per check, "OK", "FAIL" or "INFO", and the fix after a failure.
+It exits 1 if any check failed. Output is ASCII only.
+
+1. The install folder `$env:LOCALAPPDATA\Programs\bwf` holds `bwf.exe`,
+   `bwfd.exe`, `bwf-tray.exe` and `restic.exe`.
+2. `restic.exe version` prints "restic 0.18.1".
+3. `bwf` is on `PATH` (`Get-Command bwf`). Fix: "Open a new PowerShell
+   window (the installer changed PATH)".
+4. The `Run` value `bwf-tray` exists under
+   `HKCU:\Software\Microsoft\Windows\CurrentVersion\Run` (INFO when it
+   is missing: "Start at login is off").
+5. A `bwf-tray` process runs. Fix: "Start bwf from the
+   Start menu, then run this script again".
+6. `bwf status` exits 0 within 30 s (retried each second).
+7. `bwf doctor` exits 0. Its output is printed as it is.
+8. `$env:LOCALAPPDATA\bwf\bwfd.log` exists. Its last 20 lines are
+   printed **without any line that contains `setup_token`** (that line
+   holds a secret, §20.7).
+9. INFO: "To remove bwf: Settings, Apps, Installed apps, bwf, Uninstall.
+   bwf's settings and state stay in %LOCALAPPDATA%\bwf; delete that
+   folder to remove them too."
+
+#### 28.8.4 Tests (definition of done)
+
+- `test/packaging` `TestCIWorkflow`. It reads `ci.yml` as text: the
+  three runners; `permissions` with `contents: read`; no `secrets.`;
+  `ci-restic.sh` used; `-race` absent on the Windows test step; the
+  smoke job's steps, in order (build, restic, start, status, doctor,
+  web, stop).
+- `TestCIResticScript`: the script reads the pin file and names no other
+  version.
+- `TestWindowsSmokeScript`: the nine checks are present; `setup_token`
+  is filtered; there are no write commands (`Set-`, `Remove-`, `New-`
+  except `New-Object`).
+- `shellcheck` (in `full`) on `ci-restic.sh`.
+- The compile check of §28.8.2 passes for every package of the OS list.
+
+#### 28.8.5 Documentation
+
+- `docs/dev/testing.md`: a section "CI (GitHub Actions)". It covers what
+  each job runs; that the workflow has not run until the repository is
+  pushed; how to read a failed Windows step; the skip rule of §28.8.2;
+  and the local compile check. A section "After installing the MSI"
+  covers `windows-smoke.ps1`.
+
+### 28.9 Interface changes in one place
+
+**Local API (all additive):**
+
+| Change | Slice |
+|---|---|
+| `POST /v1/enrol/forget` also ends a pending enrolment; no link is `409` | §28.1.3 |
+| `POST /v1/enrol` field `replace_pending`; new `409` texts | §28.1.3 |
+| `DeviceEnrolment.created_at` | §28.1.3 |
+| `POST /v1/web/signin-link` body `{"next"}`; answer `setup`; no `web_setup_needed` from a new daemon; `400` for a bad `next` | §28.2.1 |
+| `GET /v1/device/suggestions` → `FolderSuggestion` (device; box `409 wrong_role`) | §28.3.2 |
+| `DeviceRunInfo.progress`, `DeviceRunInfo.waiting_since`, `SetRun.progress`, type `RunProgress` | §28.5.3 |
+| `GET /v1/doctor` → `Doctor` (both roles) | §28.7.2 |
+
+New `Client` methods: `WebSignInLinkTo`, `DeviceSuggestions`, `Doctor`.
+New helpers: `ValidLinkNext`, `FormatCount`, `ProgressText`. The
+`Client.Enrol` call gains a form with `replace_pending` (`EnrolWith(ctx,
+EnrolRequest)`; `Enrol(ctx, code)` stays).
+
+**CLI:** `bwf doctor [--json]`; `bwf web open [PAGE]`; `bwf backup edit
+--suggested`; `bwf enrol CODE` and `bwf enrol --forget` ask about a
+pending enrolment; zero times are words; progress and waiting lines.
+
+**`bwfd`:** exit status 3 for a data directory of the other role, with
+the message of §28.1.2.
+
+**`bwf-tray`:** items of §28.0.1; `--notifications on|off`,
+`--notify-after-days N`; the settings file of §28.6.4.
+
+**Web:** `GET /signin` in S0 (setup link), `/setup` with a grant;
+`/welcome/folders` pre-filled; "Cancel and start again"; progress and
+waiting on home; the checklist on `/diagnostics`.
+
+### 28.10 Superseded text
+
+A one-line note "> **Superseded in part by §28.N:** …" stands under
+the heading of each text below (added with this section). The builder of
+a slice corrects a note if the slice is built differently:
+
+| Where | What changes | By |
+|---|---|---|
+| §20.7 (state table, `POST /setup`) | S0 also answers `GET /signin`; a setup grant replaces the token; every password set voids links and grants | §28.2.4 |
+| §24.2.1 (role refused) | the message of §28.1.2 and exit status 3 | §28.1.2 |
+| §24.3.6 ("Forget", the `409` of enrol) | forget ends a pending enrolment; `replace_pending`; the texts | §28.1.3 |
+| §24.11.3 (`POST /v1/enrol/forget`, `POST /v1/enrol`, `DeviceEnrolment`, `DeviceRunInfo`) | as §28.9 | §28.1.3, §28.5.3 |
+| §24.12 (device CLI) | `bwf enrol` questions, `--suggested`, `bwf doctor` | §28.1.3, §28.3.4, §28.7 |
+| §24.13.2 (D2, `/diagnostics`, the enrol page) | pre-filled D2; the checklist; "Cancel and start again" | §28.3.3, §28.7.6, §28.1.3 |
+| §26 intro ("Out of scope: desktop notifications") | notifications are built | §28.6 |
+| §26.5.1 (items) | the order of §28.0.1 | §28.0.1 |
+| §26.5.2 ("A zero time is …") | `when(zero)` is "never" | §28.1.1 |
+| §26.5.3 and §26.5.4 (row 1; rows 2, 5 and 10) | rows 1a–1i; progress; waiting | §28.1.4, §28.5.5 |
+| §26.8.1 (request `{}`, `web_setup_needed`) | `next`; `setup`; no `web_setup_needed` | §28.2.1 |
+| §26.8.3 (step 1, step 8's destination) | §28.2.3 | §28.2.3 |
+| §26.8.4, §26.8.5 | `bwf web open [PAGE]`; the setup notice | §28.2.5 |
+| §27.6 (the launcher's notice only) | the reason from the log; status 3 holds | §28.1.2 |
+
+### 28.11 For the owner, DECISIONS lines, known gaps
+
+**DECISIONS lines** (the builder of each slice adds its own, as built):
+
+- Under "Owner decisions on device UX (2026-12-08)": the three decisions
+  of §28.0 (added with this section).
+- Milestone record "Device user experience (contracts §28)": per slice,
+  what was built and any departure.
+- **CI:** ".github/workflows/ci.yml is written for windows-latest,
+  ubuntu-latest and macos-latest, and is **unverified until the
+  repository is pushed**: no job has run. `internal/daemon` runs on
+  Windows as informational (`continue-on-error`) until it has passed
+  once."
+- **Dependencies:** no new module. `github.com/godbus/dbus/v5` (already
+  direct, in `bwf-tray` only) now also sends Linux notifications.
+  `golang.org/x/sys` (already direct) gives the known folders, the
+  Windows balloon, `Statfs` and `GetDiskFreeSpaceEx`. The CI uses
+  GitHub's `actions/checkout`, `actions/setup-go` and
+  `actions/upload-artifact`, pinned by commit (build tooling; not
+  linked).
+- **Reliance:** the Windows notifier depends on `fyne.io/systray`
+  v1.12.2's window class and icon id (a test pins the version).
+
+**For the owner:**
+
+1. **The setup link's stake on macOS and Windows** (§28.2.6). On those
+   systems another account that reads the tray's link from a process's
+   arguments could choose the first admin password. On Linux the
+   account check stops it. This is as unverified as §26.9.2, and the
+   setup token path remains. Options: accept (proposed: the tray starts
+   the browser at once, and the window is 60 s); or refuse setup links
+   off Linux until the account checks exist there.
+2. **Exit status 3** stops the tray's launcher until "Start bwf"
+   (§28.1.2). This is proposed because repeating a start that cannot
+   succeed only fills the log.
+3. **No automatic rename** of a data directory of the other role. The
+   message tells the user how (§28.1.2). A `--start-over` flag could do
+   it, at the cost of a command that moves a box's state away.
+4. **Doctor thresholds:** disk warn below 5 GB or 5 %, fail below 1 GB;
+   the box reported failing after 24 h unreachable. Change if
+   preferred.
+5. **Notifications on a box** are not built (known gap). The device
+   rules could be reused for box sets and alerts.
+6. **macOS notifications show as Script Editor's** until the app is
+   signed and posts its own.
+7. **After the first pushed CI run:** remove `continue-on-error` from
+   the Windows `internal/daemon` step once it passes, or keep it with a
+   list of skipped tests.
+
+**Known gaps:**
+
+- Nothing in this section is run on Windows or macOS here. This covers
+  the known-folder lookup, the balloon, `osascript`, the smoke script
+  and the CI itself. The CI will run them once pushed.
+- Progress totals grow while restic scans, so "of 8.4 GB" can rise
+  during the first seconds or minutes.
+- restic's `error_count` field was not seen in a measurement (§28.5.1).
+- A device's "waiting since" is memory only: it starts again when `bwfd`
+  restarts.
+- The suggestions on Linux are the whole home folder minus four cache
+  patterns. Large media or virtual machine folders are included until
+  the user edits the list.
+- The WireGuard netstack shutdown race stays (owner: not patched).
