@@ -10,8 +10,8 @@ import (
 
 // runKey is the per-user Run key; runName the value's name.
 const (
-	runKey  = `Software\Microsoft\Windows\CurrentVersion\Run`
-	runName = "bwf-tray"
+	runKey  = RunKey
+	runName = RunValueName
 )
 
 // registryAutostart is the Run value (contracts §26.10, decided over a

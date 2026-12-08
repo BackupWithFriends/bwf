@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/bwf/bwf/internal/localapi"
 	"github.com/bwf/bwf/internal/localapi/localapitest"
 	"github.com/bwf/bwf/internal/tray"
+	"github.com/bwf/bwf/internal/version"
 )
 
 func TestEscapeTitle(t *testing.T) {
@@ -185,5 +187,66 @@ func TestRunNoBackendNoLock(t *testing.T) {
 	}
 	if !lockFree {
 		t.Error("the lock was held while the backend was made")
+	}
+}
+
+// TestVersionCommit: --version prints "bwf-tray VERSION" and, when
+// stamped, the commit's first 12 characters (contracts §27.4.6). Serial:
+// it sets the version package's variables.
+func TestVersionCommit(t *testing.T) {
+	oldV, oldC := version.Version, version.Commit
+	t.Cleanup(func() { version.Version, version.Commit = oldV, oldC })
+	for _, c := range []struct{ commit, want string }{
+		{"", "bwf-tray 9.8.7\n"},
+		{"fedcba9876543210fedcba9876543210fedcba98", "bwf-tray 9.8.7 (commit fedcba987654)\n"},
+	} {
+		version.Version, version.Commit = "9.8.7", c.commit
+		sys, out, _ := testSystem(t, nil, nil)
+		if code := run([]string{"--version"}, sys); code != 0 || out.String() != c.want {
+			t.Errorf("commit %q: %d %q", c.commit, code, out)
+		}
+	}
+}
+
+// TestStartBwfd: --start-bwfd and BWF_TRAY_START_BWFD (contracts
+// §27.4.5): refused with another socket (exit 2, before anything else);
+// accepted with none given or one that resolves to the default; the
+// variable's values; the start-at-login entry gets --start-bwfd. Serial:
+// it sets XDG_DATA_HOME for the default data directory.
+func TestStartBwfd(t *testing.T) {
+	xdg := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", xdg)
+	def := filepath.Join(xdg, "bwf")
+	const refusal = "--start-bwfd starts the per-user bwfd and needs the default socket: do not combine it with --socket, --data, BWF_SOCKET or BWF_DATA"
+	for _, c := range []struct {
+		args []string
+		env  map[string]string
+		code int
+		err  string
+	}{
+		{[]string{"--start-bwfd", "--socket", "/tmp/other.sock"}, nil, 2, refusal},
+		{[]string{"--start-bwfd", "--data", "/tmp/other"}, nil, 2, refusal},
+		{nil, map[string]string{"BWF_TRAY_START_BWFD": "1", "BWF_SOCKET": "/tmp/other.sock"}, 2, refusal},
+		{nil, map[string]string{"BWF_TRAY_START_BWFD": "1", "BWF_DATA": "/tmp/other"}, 2, refusal},
+		{nil, map[string]string{"BWF_TRAY_START_BWFD": "yes"}, 2, `BWF_TRAY_START_BWFD="yes": give 1 or 0`},
+		// Accepted: they reach the backend (none in this test: exit 1).
+		{[]string{"--start-bwfd"}, nil, 1, "no backend in this test"},
+		{[]string{"--start-bwfd", "--data", def}, nil, 1, "no backend in this test"},
+		{nil, map[string]string{"BWF_TRAY_START_BWFD": "1", "BWF_SOCKET": filepath.Join(def, "bwfd.sock")}, 1, "no backend in this test"},
+		// The flag wins over the variable.
+		{[]string{"--start-bwfd=false", "--socket", "/tmp/other.sock"}, map[string]string{"BWF_TRAY_START_BWFD": "1"}, 1, "no backend in this test"},
+		{nil, map[string]string{"BWF_TRAY_START_BWFD": "0", "BWF_SOCKET": "/tmp/other.sock"}, 1, "no backend in this test"},
+	} {
+		sys, _, errb := testSystem(t, c.env, nil)
+		if code := run(c.args, sys); code != c.code || !strings.Contains(errb.String(), c.err) {
+			t.Errorf("%v %v: %d %q", c.args, c.env, code, errb)
+		}
+	}
+	// With the default socket, the entry holds --start-bwfd only.
+	if got := autostartArgs(filepath.Join(def, "bwfd.sock"), "", true); !slices.Equal(got, []string{"--start-bwfd"}) {
+		t.Errorf("entry args %q", got)
+	}
+	if got := autostartArgs(filepath.Join(def, "bwfd.sock"), "", false); len(got) != 0 {
+		t.Errorf("entry args without --start-bwfd %q", got)
 	}
 }

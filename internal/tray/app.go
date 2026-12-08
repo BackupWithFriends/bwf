@@ -64,6 +64,9 @@ type Config struct {
 	Clock     Clock                  // nil: the real clock
 	Location  *time.Location         // nil: time.Local
 	Logger    *slog.Logger           // nil: discard
+	// Launcher starts bwfd when none answers (bwf-tray --start-bwfd,
+	// contracts §27.4.5); nil: the tray only watches.
+	Launcher *Launcher
 }
 
 // Intervals (contracts §26.6, §26.7) and call timeouts (§26.4).
@@ -86,13 +89,14 @@ var backoff = []time.Duration{1 * time.Second, 2 * time.Second, 4 * time.Second,
 // App is the tray's logic. Its state belongs to the goroutine running
 // Loop; nothing else reads or writes it.
 type App struct {
-	api   *localapi.Client
-	be    Backend
-	auto  Autostart
-	open  func(string) error
-	clock Clock
-	loc   *time.Location
-	log   *slog.Logger
+	api    *localapi.Client
+	be     Backend
+	auto   Autostart
+	open   func(string) error
+	clock  Clock
+	loc    *time.Location
+	log    *slog.Logger
+	launch *Launcher // nil: none
 
 	status   *localapi.Status    // nil after a failed poll
 	alerts   *localapi.AlertList // a box's; nil when unknown
@@ -111,7 +115,7 @@ type App struct {
 // NewApp makes an App; Loop runs it.
 func NewApp(cfg Config) *App {
 	a := &App{api: cfg.API, be: cfg.Backend, auto: cfg.Autostart, open: cfg.Open,
-		clock: cfg.Clock, loc: cfg.Location, log: cfg.Logger}
+		clock: cfg.Clock, loc: cfg.Location, log: cfg.Logger, launch: cfg.Launcher}
 	if a.auto == nil {
 		a.auto = unsupportedAutostart{}
 	}
@@ -144,10 +148,17 @@ func (a *App) Loop(ctx context.Context) error {
 	timer := a.clock.NewTimer(0) // the first poll at once
 	defer timer.Stop()
 	clicks := a.be.Clicks()
+	var exits <-chan int // nil without a launcher: never ready
+	if a.launch != nil {
+		exits = a.launch.Exits()
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
+		case status := <-exits:
+			a.setNotice(a.launch.Exited(a.clock.Now(), status))
+			a.apply()
 		case <-timer.C():
 			next := a.poll(ctx)
 			a.apply()
@@ -210,6 +221,12 @@ func (a *App) poll(ctx context.Context) time.Duration {
 		a.status, a.alerts, a.err = nil, nil, err
 		a.failures++
 		a.noteReachable(false, err)
+		// Nothing listens on the socket (not an HTTP error answer):
+		// the launcher may start bwfd.
+		var nr *localapi.NotRunningError
+		if a.launch != nil && errors.As(err, &nr) {
+			a.setNotice(a.launch.Unreachable(a.clock.Now()))
+		}
 		return backoff[min(a.failures, len(backoff))-1]
 	}
 	a.status, a.err, a.failures = &st, nil, 0
@@ -218,6 +235,9 @@ func (a *App) poll(ctx context.Context) time.Duration {
 		a.role = "box" // an older daemon: a box
 	}
 	a.noteReachable(true, nil)
+	if a.launch != nil {
+		a.launch.Answered(a.clock.Now())
+	}
 	if a.role == roleDevice {
 		a.alerts = nil
 		return devicePoll
@@ -263,6 +283,13 @@ func (a *App) act(ctx context.Context, id ItemID) {
 	}
 	a.log.Info("tray: action", "item", itemName(id), "result", notice)
 	a.notice, a.noticeAt = notice, a.clock.Now()
+}
+
+// setNotice shows a launcher notice; "" leaves the current one.
+func (a *App) setNotice(n string) {
+	if n != "" {
+		a.notice, a.noticeAt = n, a.clock.Now()
+	}
 }
 
 func itemName(id ItemID) string {

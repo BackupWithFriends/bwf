@@ -215,6 +215,14 @@ func windowsQuote(s string) string {
 	return b.String()
 }
 
+// RunKey and RunValueName are the Windows start-at-login entry: a value
+// in the user's Run key (HKCU). The MSI writes the same value
+// (packaging/windows/bwf.wxs; test/packaging checks that they agree).
+const (
+	RunKey       = `Software\Microsoft\Windows\CurrentVersion\Run`
+	RunValueName = "bwf-tray"
+)
+
 // RunValue is the data of the Run registry value that starts exe with
 // args.
 func RunValue(exe string, args []string) (string, error) {

@@ -44,7 +44,8 @@ type system struct {
 	cacheDir   func() (string, error)
 	executable func() (string, error)
 	newBackend func(*slog.Logger) (tray.Backend, error)
-	signals    bool // SIGINT and SIGTERM end the tray
+	startBwfd  tray.StartFunc // nil: tray.StartDetached
+	signals    bool           // SIGINT and SIGTERM end the tray
 }
 
 // executable is the absolute path of the running program, links
@@ -57,7 +58,7 @@ func executable() (string, error) {
 	return filepath.EvalSymlinks(exe)
 }
 
-const usage = `usage: bwf-tray [--data DIR] [--socket PATH] [--log-file PATH] [--version]
+const usage = `usage: bwf-tray [--data DIR] [--socket PATH] [--log-file PATH] [--start-bwfd] [--version]
 
 bwf-tray shows bwfd's backup status in the system tray. Quitting it does
 not stop bwfd.
@@ -66,6 +67,10 @@ not stop bwfd.
                     system's); the socket is DIR/bwfd.sock
   --socket PATH     bwfd's local API socket (default BWF_SOCKET)
   --log-file PATH   append the log to this file (default standard error)
+  --start-bwfd      start this user's bwfd (the bwfd next to bwf-tray, with
+                    --mode device) when none answers; its output goes to
+                    bwfd.log in the default data directory (default
+                    BWF_TRAY_START_BWFD=1). Needs the default socket.
   --version         print the version and exit
 `
 
@@ -73,6 +78,8 @@ not stop bwfd.
 type options struct {
 	data, socket, logFile string
 	version               bool
+	startBwfd             bool
+	startBwfdSet          bool // --start-bwfd was given (it wins over the variable)
 }
 
 // parseFlags reads the flags; no argument is accepted.
@@ -84,7 +91,9 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	fs.StringVar(&o.socket, "socket", "", "")
 	fs.StringVar(&o.logFile, "log-file", "", "")
 	fs.BoolVar(&o.version, "version", false, "")
+	fs.BoolVar(&o.startBwfd, "start-bwfd", false, "")
 	err := fs.Parse(args)
+	fs.Visit(func(f *flag.Flag) { o.startBwfdSet = o.startBwfdSet || f.Name == "start-bwfd" })
 	if err == nil && fs.NArg() > 0 {
 		err = fmt.Errorf("unexpected argument %q", fs.Arg(0))
 	}
@@ -108,7 +117,7 @@ func run(args []string, sys system) int {
 		return 2
 	}
 	if o.version {
-		fmt.Fprintln(sys.stdout, "bwf-tray", version.Version)
+		fmt.Fprintln(sys.stdout, "bwf-tray "+version.Version+version.CommitSuffix())
 		return 0
 	}
 
@@ -130,9 +139,26 @@ func run(args []string, sys system) int {
 	log.SetFlags(0)
 	log.SetOutput(libraryLog{logger})
 
-	socket, err := localapi.ResolveSocket(o.socket, o.data, sys.getenv)
-	if err == nil {
-		socket, err = filepath.Abs(socket)
+	start, err := startBwfd(o, sys.getenv)
+	if err != nil {
+		fmt.Fprintln(sys.stderr, "bwf-tray:", err)
+		return 2
+	}
+	var socket string
+	var dataDir string // the default data directory, with --start-bwfd
+	if start {
+		// The per-user bwfd's socket, with no system-socket fallback
+		// (contracts §27.4.5).
+		dataDir, socket, err = startSocket(o, sys.getenv)
+		if errors.Is(err, errNotDefault) {
+			fmt.Fprintln(sys.stderr, "bwf-tray:", err)
+			return 2
+		}
+	} else {
+		socket, err = localapi.ResolveSocket(o.socket, o.data, sys.getenv)
+		if err == nil {
+			socket, err = filepath.Abs(socket)
+		}
 	}
 	if err != nil {
 		logger.Error("bwf-tray: cannot find bwfd's socket", "err", err)
@@ -169,11 +195,21 @@ func run(args []string, sys system) int {
 	}
 	defer release()
 
+	var launcher *tray.Launcher
+	if start {
+		exe, err := sys.executable()
+		if err != nil {
+			logger.Warn("bwf-tray: cannot find its own program file", "err", err)
+			exe = ""
+		}
+		launcher = tray.NewLauncher(tray.LauncherConfig{Executable: exe, DataDir: dataDir, Start: sys.startBwfd, Logger: logger})
+	}
 	app := tray.NewApp(tray.Config{
 		API:       localapi.NewClient(socket),
 		Backend:   be,
-		Autostart: autostart(sys, socket, o.logFile, logger),
+		Autostart: autostart(sys, socket, o.logFile, start, logger),
 		Logger:    logger,
+		Launcher:  launcher,
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -198,21 +234,24 @@ func run(args []string, sys system) int {
 // autostart is the "Start at login" entry for this program. A login
 // session has none of the shell's BWF_* variables or flags, so the
 // entry names what this tray resolved (contracts §26.10).
-func autostart(sys system, socket, logFile string, logger *slog.Logger) tray.Autostart {
+func autostart(sys system, socket, logFile string, start bool, logger *slog.Logger) tray.Autostart {
 	exe, err := sys.executable()
 	if err != nil {
 		logger.Warn("bwf-tray: cannot find its own program file", "err", err)
 		exe = ""
 	}
-	return tray.NewAutostart(exe, autostartArgs(socket, logFile))
+	return tray.NewAutostart(exe, autostartArgs(socket, logFile, start))
 }
 
 // autostartArgs are the entry's arguments: --socket with the absolute
 // socket this tray uses, unless it is the default one (whether it came
-// from --socket, BWF_SOCKET, --data or BWF_DATA), and --log-file made
-// absolute when given.
-func autostartArgs(socket, logFile string) []string {
+// from --socket, BWF_SOCKET, --data or BWF_DATA), --log-file made
+// absolute when given, and --start-bwfd when on (contracts §27.4.5).
+func autostartArgs(socket, logFile string, start bool) []string {
 	var args []string
+	if start {
+		args = append(args, "--start-bwfd")
+	}
 	if def, err := localapi.DefaultDataDir(); err != nil || socket != localapi.DefaultSocketPath(def) {
 		args = append(args, "--socket", socket)
 	}
@@ -224,6 +263,53 @@ func autostartArgs(socket, logFile string) []string {
 		args = append(args, "--log-file", v)
 	}
 	return args
+}
+
+// errNotDefault refuses --start-bwfd with another socket.
+var errNotDefault = errors.New("--start-bwfd starts the per-user bwfd and needs the default socket: " +
+	"do not combine it with --socket, --data, BWF_SOCKET or BWF_DATA")
+
+// startBwfd is whether the launcher is on: --start-bwfd when given, else
+// BWF_TRAY_START_BWFD ("1" on; "0" or empty off; anything else an error).
+func startBwfd(o options, getenv func(string) string) (bool, error) {
+	if o.startBwfdSet {
+		return o.startBwfd, nil
+	}
+	switch v := getenv("BWF_TRAY_START_BWFD"); v {
+	case "", "0":
+		return false, nil
+	case "1":
+		return true, nil
+	default:
+		return false, fmt.Errorf("BWF_TRAY_START_BWFD=%q: give 1 or 0", v)
+	}
+}
+
+// startSocket is the per-user default data directory and its socket, for
+// --start-bwfd: given flags or variables must resolve to that same
+// socket (errNotDefault otherwise); none given, it is the default socket
+// even when only the system socket exists (§27.4.2 step 4 without the
+// fallback).
+func startSocket(o options, getenv func(string) string) (dataDir, socket string, err error) {
+	def, err := localapi.DefaultDataDir()
+	if err != nil {
+		return "", "", err
+	}
+	want := localapi.DefaultSocketPath(def)
+	if o.socket == "" && o.data == "" && getenv("BWF_SOCKET") == "" && getenv("BWF_DATA") == "" {
+		return def, want, nil
+	}
+	got, err := localapi.ResolveSocket(o.socket, o.data, getenv)
+	if err == nil {
+		got, err = filepath.Abs(got)
+	}
+	if err != nil {
+		return "", "", err
+	}
+	if got != want {
+		return "", "", errNotDefault
+	}
+	return def, want, nil
 }
 
 // libraryLog writes the tray library's log lines to the tray's log.
