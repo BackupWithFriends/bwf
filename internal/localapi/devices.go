@@ -187,6 +187,10 @@ type ConfirmEnrolmentRequest struct {
 // EnrolRequest is the body of POST /v1/enrol. The code is a secret.
 type EnrolRequest struct {
 	Code string `json:"code"`
+	// ReplacePending first ends an enrolment in progress (confirm_needed
+	// or waiting_box), as cancel does, then enrols with the new code
+	// (contracts §28.1.3). It changes nothing for an active link.
+	ReplacePending bool `json:"replace_pending,omitempty"`
 }
 
 // EnrolConfirmRequest is the body of POST /v1/enrol/confirm.
@@ -204,6 +208,9 @@ type DeviceEnrolment struct {
 	Words        string    `json:"words,omitempty"` // confirm_needed only
 	ExpiresAt    time.Time `json:"expires_at,omitzero"`
 	Rendezvous   string    `json:"rendezvous,omitempty"`
+	// CreatedAt is when the link was made: the enrolment's start (contracts
+	// §28.1.3).
+	CreatedAt time.Time `json:"created_at,omitzero"`
 }
 
 // DeviceSelf is the device's own view (GET /v1/device).
@@ -372,8 +379,13 @@ func (c *Client) RevokeDevice(ctx context.Context, ref, confirmName string) (Rev
 
 // Enrol calls POST /v1/enrol. code is a secret.
 func (c *Client) Enrol(ctx context.Context, code string) (DeviceEnrolment, error) {
+	return c.EnrolWith(ctx, EnrolRequest{Code: code})
+}
+
+// EnrolWith calls POST /v1/enrol with a whole request.
+func (c *Client) EnrolWith(ctx context.Context, req EnrolRequest) (DeviceEnrolment, error) {
 	var out DeviceEnrolment
-	err := c.do(ctx, http.MethodPost, "/v1/enrol", EnrolRequest{Code: code}, &out)
+	err := c.do(ctx, http.MethodPost, "/v1/enrol", req, &out)
 	return out, err
 }
 

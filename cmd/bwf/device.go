@@ -619,6 +619,16 @@ func (c *cli) enrol(g globals, args []string) error {
 		if len(pos) != 0 {
 			return usagef("usage: bwf enrol --forget")
 		}
+		if cur, ok := c.pendingLink(cx); ok {
+			if !c.askYes(bufio.NewReader(c.stdin), "This device is still connecting to "+boxWord(cur)+" (since "+formatTime(cur.CreatedAt)+"). Cancel it?") {
+				return errNotConfirmed
+			}
+			if err := c.api.EnrolForget(cx); err != nil {
+				return err
+			}
+			fmt.Fprintln(c.out, "The enrolment was cancelled. To connect again, ask your box for a new code: bwf enrol CODE")
+			return nil
+		}
 		if !c.askYes(bufio.NewReader(c.stdin), "Forget the box? This device stops backing up until it is enrolled again.") {
 			return errNotConfirmed
 		}
@@ -645,11 +655,23 @@ func (c *cli) enrol(g globals, args []string) error {
 		if !s.ExpiresAt.IsZero() {
 			fmt.Fprintf(c.out, "  expires %s\n", formatTime(s.ExpiresAt))
 		}
+		if s.State == "confirm_needed" || s.State == "waiting_box" {
+			fmt.Fprintln(c.out, "To start again: bwf enrol --cancel")
+		}
 		return nil
 	case len(pos) != 1:
 		return usagef("usage: bwf enrol CODE | bwf enrol status | bwf enrol --cancel | bwf enrol --forget")
 	}
-	s, err := c.api.Enrol(cx, pos[0])
+	req := localapi.EnrolRequest{Code: pos[0]}
+	if cur, ok := c.pendingLink(cx); ok && stdinIsTerminal(c.stdin) {
+		// A new code while an enrolment is in progress (contracts §28.1.3).
+		if !c.askYes(bufio.NewReader(c.stdin), "This device is still connecting to "+boxWord(cur)+" (since "+formatTime(cur.CreatedAt)+"). Cancel that and use the new code?") {
+			return errNotConfirmed
+		}
+		req.ReplacePending = true
+	}
+	// Without a terminal the daemon's 409 says what to do.
+	s, err := c.api.EnrolWith(cx, req)
 	if err != nil {
 		return err
 	}
@@ -683,6 +705,23 @@ func (c *cli) enrol(g globals, args []string) error {
 			return errors.New("the box removed this device")
 		}
 	}
+}
+
+// pendingLink is the device's link when an enrolment is in progress.
+func (c *cli) pendingLink(cx context.Context) (localapi.DeviceEnrolment, bool) {
+	cur, err := c.api.EnrolStatus(cx)
+	if err != nil {
+		return cur, false
+	}
+	return cur, cur.State == "confirm_needed" || cur.State == "waiting_box"
+}
+
+// boxWord is the box's name, or "its box".
+func boxWord(e localapi.DeviceEnrolment) string {
+	if e.BoxName != "" {
+		return e.BoxName
+	}
+	return "its box"
 }
 
 func (c *cli) backup(g globals, args []string) error {

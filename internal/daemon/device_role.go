@@ -96,7 +96,7 @@ func (d *Daemon) linkView(l *state.DeviceLink) localapi.DeviceEnrolment {
 		return localapi.DeviceEnrolment{State: localapi.LinkNone}
 	}
 	e := localapi.DeviceEnrolment{State: l.State, BoxName: l.BoxName, DeviceName: l.DeviceName,
-		BoxPublicKey: l.BoxPublicKey.String(), Rendezvous: l.Rendezvous}
+		BoxPublicKey: l.BoxPublicKey.String(), Rendezvous: l.Rendezvous, CreatedAt: l.CreatedAt}
 	switch l.State {
 	case state.LinkConfirmNeeded:
 		e.ExpiresAt = l.ExpiresAt
@@ -124,14 +124,20 @@ func (d *Daemon) handleEnrol(_ http.ResponseWriter, r *http.Request) (any, error
 		return nil, err
 	}
 	ctx := r.Context()
-	if l := d.store.Get().DeviceLink; l != nil && l.State != state.LinkRevoked {
-		name := l.BoxName
-		return nil, conflict("this device is already enrolled with " + name + "; run bwf enrol --forget first")
-	}
 	// 1.
 	code, host, port, err := pairing.ParseEnrolCode(req.Code)
 	if err != nil {
 		return nil, pairingFailed(err.Error())
+	}
+	if l := d.store.Get().DeviceLink; l != nil && l.State != state.LinkRevoked {
+		if !req.ReplacePending || !pendingLink(l) {
+			return nil, enrolConflict(l)
+		}
+		// One call ends the pending enrolment and starts the new one
+		// (contracts §28.1.3).
+		if _, err := d.endPending(); err != nil && !errors.Is(err, errNoChange) {
+			return nil, err
+		}
 	}
 	// 2. The rendezvous from the code.
 	rvText := pairing.EnrolCodeHostPort(host, port)
@@ -200,7 +206,7 @@ func (d *Daemon) handleEnrol(_ http.ResponseWriter, r *http.Request) (any, error
 	}
 	if err := d.store.Update(func(s *state.State) error {
 		if s.DeviceLink != nil && s.DeviceLink.State != state.LinkRevoked {
-			return conflict("this device is already enrolled; run bwf enrol --forget first")
+			return enrolConflict(s.DeviceLink)
 		}
 		s.DeviceLink = link
 		if s.Device == nil {
@@ -312,45 +318,90 @@ func (d *Daemon) handleEnrolConfirm(_ http.ResponseWriter, r *http.Request) (any
 	return d.linkView(st.DeviceLink), nil
 }
 
-// handleEnrolCancel is POST /v1/enrol/cancel.
-func (d *Daemon) handleEnrolCancel(_ http.ResponseWriter, r *http.Request) (any, error) {
-	var req struct{}
-	if err := decodeStrict(r, &req); err != nil {
-		return nil, err
+// pendingLink reports an enrolment in progress (not finished on both
+// sides).
+func pendingLink(l *state.DeviceLink) bool {
+	return l != nil && (l.State == state.LinkConfirmNeeded || l.State == state.LinkWaitingBox)
+}
+
+// enrolConflict is the 409 of POST /v1/enrol with a link (contracts
+// §28.1.3). A revoked link does not conflict: enrolling replaces it.
+func enrolConflict(l *state.DeviceLink) error {
+	box := l.BoxName
+	if box == "" {
+		box = "its box"
 	}
+	if pendingLink(l) {
+		return conflict("this device is still connecting to " + box + " (since " + l.CreatedAt.UTC().Format(time.RFC3339) +
+			"): to use a new code, cancel that first: bwf enrol --cancel, or Cancel and start again in bwf")
+	}
+	return conflict("this device is already connected to " + box + "; to connect it to another box, run bwf enrol --forget first")
+}
+
+// endPending removes an enrolment in progress, as cancel does, and
+// returns the link it removed. It returns errNoChange when there is none.
+func (d *Daemon) endPending() (state.DeviceLink, error) {
 	var link state.DeviceLink
 	err := d.store.Update(func(s *state.State) error {
 		l := s.DeviceLink
-		if l == nil {
-			return notFound("there is no enrolment")
-		}
-		if l.State == state.LinkActive || l.State == state.LinkRevoked {
-			return conflict("the enrolment is complete; use bwf enrol --forget")
+		if !pendingLink(l) {
+			return errNoChange
 		}
 		link = *l
 		s.DeviceLink = nil
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return link, err
 	}
 	d.stopBoxLink()
 	_ = d.tun.RemovePeer(link.BoxPublicKey)
 	d.event(evDevice, "", link.BoxName, "The enrolment with %s was cancelled.", link.BoxName)
+	return link, nil
+}
+
+// handleEnrolCancel is POST /v1/enrol/cancel.
+func (d *Daemon) handleEnrolCancel(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var req struct{}
+	if err := decodeStrict(r, &req); err != nil {
+		return nil, err
+	}
+	l := d.store.Get().DeviceLink
+	if l == nil {
+		return nil, notFound("there is no enrolment")
+	}
+	if !pendingLink(l) {
+		return nil, conflict("the enrolment is finished; to disconnect from " + l.BoxName + ", use bwf enrol --forget (or Forget this box in bwf's Settings)")
+	}
+	if _, err := d.endPending(); err != nil && !errors.Is(err, errNoChange) {
+		return nil, err
+	}
 	return nil, nil
 }
 
-// handleEnrolForget is POST /v1/enrol/forget.
+// handleEnrolForget is POST /v1/enrol/forget: it ends a finished link
+// (its folders and schedule stay) and also an enrolment in progress
+// (contracts §28.1.3).
 func (d *Daemon) handleEnrolForget(_ http.ResponseWriter, r *http.Request) (any, error) {
 	var req struct{}
 	if err := decodeStrict(r, &req); err != nil {
 		return nil, err
 	}
+	l := d.store.Get().DeviceLink
+	if l == nil {
+		return nil, conflict("this device is not connected to a box; there is nothing to forget")
+	}
+	if pendingLink(l) {
+		if _, err := d.endPending(); err != nil && !errors.Is(err, errNoChange) {
+			return nil, err
+		}
+		return nil, nil
+	}
 	var link state.DeviceLink
 	err := d.store.Update(func(s *state.State) error {
 		l := s.DeviceLink
-		if l == nil || (l.State != state.LinkActive && l.State != state.LinkRevoked) {
-			return conflict("there is no completed enrolment to forget; an enrolment in progress is ended with bwf enrol --cancel")
+		if l == nil {
+			return conflict("this device is not connected to a box; there is nothing to forget")
 		}
 		link = *l
 		s.DeviceLink = nil
@@ -995,7 +1046,7 @@ func (d *Daemon) deviceSelf() localapi.DeviceSelf {
 	case state.LinkConfirmNeeded:
 		warn("enrol_pending", "Compare the six words with the box and confirm on this device: bwf enrol status.")
 	case state.LinkWaitingBox:
-		warn("enrol_pending", "Now confirm on the box: Devices, "+l.DeviceName+", Confirm.")
+		warn("enrol_pending", "Now confirm on the box: Devices, "+l.DeviceName+", Confirm. If that is not possible any more, start again: bwf enrol --cancel, or Cancel and start again in bwf.")
 	case state.LinkRevoked:
 		warn("revoked", revokedMessage(l.BoxName))
 	case state.LinkActive:
