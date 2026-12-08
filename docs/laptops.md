@@ -285,6 +285,65 @@ needs cgo and must be built on a Mac with the Xcode command line tools
 (`xcode-select --install`, then `CGO_ENABLED=1 go build ./cmd/bwf-tray`);
 a copy built elsewhere for macOS only prints how to build it.
 
+## If something goes wrong
+
+**The tray says what is wrong, not only that something is.** Under the
+red headline it gives a reason and where to look:
+
+- "**bwfd is not running**": nothing listens on `bwfd`'s socket. Where the
+  tray manages `bwfd` (Windows, macOS, and the Linux user service) it
+  starts it again by itself, or choose **Start bwf**. Otherwise start
+  `bwfd`.
+- "**bwfd stopped**": the tray started `bwfd` and it ended. The line under
+  the headline is the reason `bwfd` gave, for example that a port is in
+  use. The tray tries again after a while.
+- "**bwf cannot start**": `bwfd` cannot run here and starting it again
+  will not help (see "belongs to a box" below), or `bwfd` is not
+  installed next to `bwf-tray`: install bwf again. After you fix the
+  cause, choose **Start bwf**.
+- "**bwfd runs but does not answer**": it may be busy or stuck. Choose
+  **Stop bwf**, then **Start bwf**.
+- "**bwf may not use this bwfd**": this account may not open its socket.
+
+The last line of the menu says where the log is:
+
+| Where | The log |
+|---|---|
+| Linux (user service) | `journalctl --user -u bwfd` |
+| Windows | `%LocalAppData%\bwf\bwfd.log` |
+| macOS | `~/Library/Application Support/bwf/bwfd.log` |
+
+**"This data directory belongs to a box, not a laptop".** `bwfd` was
+started as a laptop (`--mode device`), but its folder holds a box. The
+message says what the folder holds, for example "2 friends and 3 backup
+sets". Nothing was changed. Choose one:
+
+- If this computer *is* that box, start `bwfd` without `--mode device`
+  (on a box installed from a package: `sudo systemctl start bwfd`).
+- If this computer is a laptop and you do not need that box, stop bwf,
+  rename the folder the message names (for example add `-box-old` to its
+  name), then start bwf again. bwf makes a new, empty folder for the
+  laptop. The old folder stays until you delete it.
+
+The other way round ("belongs to a laptop, not a box") means a box
+service was pointed at a laptop's folder: start `bwfd` with `--mode
+device` (the tray and the user service do), or rename the folder.
+`bwfd` exits with status 3 for both, and the tray then stops starting it
+until you choose **Start bwf**.
+
+**Connecting is stuck.** If the box's owner cancelled the laptop, or the
+code ran out on the box, the laptop stays at "Waiting for the box to
+confirm". There is one way out. On the laptop's web page, at "Connect
+this device to your box", choose **Cancel and start again**, then enter a
+new code from the box (also under Settings, "Cancel connecting to BOX").
+At a terminal: `bwf enrol --forget` asks "This device is still
+connecting to BOX. Cancel it?" and ends the attempt (`bwf enrol
+--cancel` does the same). Typing a new code with `bwf enrol CODE` while
+an attempt is in progress offers to cancel the old one first.
+
+**A time that never happened** is shown as "never" (for example "last run:
+never" for a set that has not run), not as a date.
+
 ## Choosing folders and the schedule
 
 On Laptop A:

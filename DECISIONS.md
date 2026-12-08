@@ -1273,3 +1273,17 @@ Also in this round:
 #### Known gaps
 
 Contracts §27.18 "Known gaps", unchanged: nothing is built, signed or run on macOS or Windows here (the macOS scripts, including the new stop of the old `bwfd` in `postinstall` and `uninstall.sh`, are written and shellchecked, not run; the MSI is built and inspected with `msiinfo` and `msiextract`, not installed, so its upgrade and removal behaviour is checked in its tables only); packages are tested on Debian 13 and Fedora 45 only; the MSI is not reproducible (wixl stamps the build time). The MSI's PATH entry is written by wixl as `=PATH` with `[~];[INSTALLDIR]` (no `-` flag); whether an uninstall takes the folder out of the user's `PATH` again is not verified (no Windows here). The host-value scan does not search for a short host name under 8 characters. The SELinux mount options of the release script are untested. The WireGuard netstack shutdown race (owner: not patched).
+
+### Device user experience (contracts §28), slice 1: errors that say what to do
+
+Built as contracts §28.1. Departures and notes:
+
+- **Exit status 3** of `bwfd` (a data directory of the other role): the constant is `bwfdlog.ExitRoleMismatch`, so that the tray can read it without linking the daemon; `daemon.ExitStatusRoleMismatch` is the same value. The user systemd unit gets `RestartPreventExitStatus=3`, so that systemd does not restart a `bwfd` that cannot succeed. The box unit is unchanged.
+- **`tray.Unit.Failure`** returns a `UnitFailure{Text, Fatal}`, not `(string, error)` as the contract wrote it: the contract also needs the "status 3" flag from the same call, and a second call would have asked systemd twice.
+- **A revoked link still lets `POST /v1/enrol` replace it** (as before; the box-removed device enters a new code at once). The contract listed a `409` text for a revoked link; it is not used, because it would make the web wizard's "Removed from BOX, enter a new code" step fail. `bwf enrol --forget` for a revoked link works as before.
+- **`POST /v1/enrol` checks the code's form before it ends a pending enrolment** (`replace_pending`), so a mistyped code cancels nothing. The new code is not otherwise validated first: a code that is well formed but expired still ends the old attempt, as the contract's "first ends that link, then enrols" says.
+- **`bwf enrol CODE` asks first** by reading `GET /v1/enrol`, not by trying the call and reading the `409`: "n" then sends nothing at all. Without a terminal it sends the call and prints the daemon's `409` text.
+- **`bwf enrol --cancel`** is unchanged (it still answers only for an enrolment in progress); its `409` text for a finished enrolment names `--forget`.
+- **Times:** `formatLayout(t, layout, zero ...string)` takes an optional word (the contract's signature has none); the default is "never". `bwf set show` and `bwf backup show` now always print `next run` (as "not planned" when nothing is planned) instead of hiding the line.
+- **`bwf doctor`** is not built yet (§28.7); the tray's lines that say "run bwf doctor in a terminal" (rows 1g and the `LogHint` of a tray that manages nothing) are as the contract wrote them and name a command that arrives with that slice.
+- No new dependency.

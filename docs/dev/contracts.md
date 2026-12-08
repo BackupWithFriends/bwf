@@ -20346,6 +20346,17 @@ hidden label is not shown. In these rows `ItemLast`, `ItemNext`,
   Troubleshooting.
 - `docs/dev/contracts.md`: the superseded texts of §28.10.
 
+#### 28.1.7 As built
+
+- `bwfdlog.ExitRoleMismatch` (3) is defined in `internal/bwfdlog` (the tray may not import the daemon); `daemon.RoleMismatchError`, `daemon.ExitStatusRoleMismatch` and `daemon.Config.ModeSource` ("flag" or "env", for the "(--mode device)" or "(BWF_MODE=device)" text) are in `internal/daemon`. `cmd/bwfd`'s `printFatal` writes the lines.
+- `tray.Unit` has `Failure(ctx) (UnitFailure, error)` with `UnitFailure{Text string; Fatal bool}` instead of `(string, error)`, so that one systemd call gives the text and the status 3 flag. `packaging/linux/bwfd.user.service` has `RestartPreventExitStatus=3`.
+- `Control` has a new field `ByUnit` (row 1e's two details). `Input.Launch` and `Input.LogHint` are as written; the App fills them from the launcher, or from the unit's last answer (asked at most once a minute while nothing listens). Detail and help lines are cut at 120 runes (`maxDetail`); the launcher's failure at 400 bytes.
+- `tray.ItemID` has `ItemDetail` and `ItemHelp` at their final places and `SeparatorBefore()`; `NumItems` is 14 until §28.4 and §28.6 are built (`TestItemOrder`).
+- A revoked link can still be replaced by `POST /v1/enrol` (as before): the contract's "revoked" `409` text is not used (see `DECISIONS.md`). `POST /v1/enrol` parses the code before it ends a pending enrolment.
+- `bwf enrol CODE` and `bwf enrol --forget` read `GET /v1/enrol` first to ask the question. `formatLayout` takes an optional word for a zero time.
+- The web fake of `internal/web`'s tests has `GET /v1/enrol` and the cancel and forget routes (`harness_test.go`), so the device's enrol and settings pages are tested without a daemon.
+- Settings shows "Cancel connecting to BOX" for a pending link, and its form is the same `POST /settings/forget`; the flash after it says the enrolment was cancelled.
+
 ### 28.2 First run through the tray link, and links to any page [firstrun]
 
 Owner decision 1 (§28.0). Two changes to the sign-in link of §26.8:

@@ -454,8 +454,11 @@ again; `bwfd` also starts again at your next login.
 
 If `bwfd` does not start, `journalctl --user -u bwfd` says why; the usual
 reason is that the data directory already belongs to a box ("this data
-directory belongs to a box"). A laptop never turns a box's data into a
-device: use the box service there, or another data directory.
+directory belongs to a box, not a laptop"). A laptop never turns a box's
+data into a device. The message says what the folder holds and what to do:
+start `bwfd` without `--mode device` if this computer is that box, or stop
+bwf, rename the folder (add `-box-old`) and start again for a new, empty
+laptop folder (see Troubleshooting).
 
 ### 4.2 Windows
 
@@ -801,6 +804,22 @@ recent connection events. In Docker: `docker exec bwf bwf diagnose`.
   (Linux laptop), or open the tray (Windows, macOS). In Docker the
   commands must be `docker exec bwf bwf ...`. If you run `bwfd` with
   `--data` or `--socket`, give `bwf` the same ones.
+- **"This data directory belongs to a box, not a laptop" (or the other
+  way round).** `bwfd` found a folder of the other kind and changed
+  nothing; it exits with status 3. The message names the folder, says what
+  it holds ("2 friends and 3 backup sets") and gives both ways out: if
+  this computer is that box, start `bwfd` without `--mode device` (on a
+  package box: `sudo systemctl start bwfd`); if it is a laptop and you do
+  not need that box, stop bwf, rename the folder (for example add
+  `-box-old`) and start bwf again. The old folder stays until you delete
+  it. A laptop's folder started as a box is the mirror case: start with
+  `--mode device`, or rename it.
+- **A laptop is stuck at "waiting for the box".** `bwf enrol --forget`
+  cancels an enrolment in progress (it asks first); on the laptop's web
+  page choose "Cancel and start again". Then enter a new device code.
+  `bwf enrol --cancel` does the same.
+- **A time shows "never" or "not planned".** Nothing is wrong: the thing
+  has not happened yet (a set that has not run), or nothing is scheduled.
 - **"restic not found" or "restic is too old".** `bwf status` shows which
   restic is used and where it came from. The packages and the image
   bring 0.18.1. With a plain archive, install restic 0.18.0 or newer and
