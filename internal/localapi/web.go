@@ -2,11 +2,13 @@ package localapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
+	"strings"
 	"time"
 )
 
@@ -184,7 +186,7 @@ func (c *Client) WebLogoutAll(ctx context.Context) (int, error) {
 // older /v1/web/* routes keep code "conflict".
 const (
 	CodeWebOff         = "web_off"          // the web UI is not served
-	CodeWebSetupNeeded = "web_setup_needed" // no admin password yet (first run, S0)
+	CodeWebSetupNeeded = "web_setup_needed" // no admin password yet (S0); only an older bwfd (contracts §28.2.1)
 	CodeWebNotLocal    = "web_not_local"    // the UI does not listen on a loopback address
 )
 
@@ -199,6 +201,49 @@ const signInLinkHidden = "(sign-in link)"
 type WebSignInLink struct {
 	URL       string    `json:"url"`
 	ExpiresAt time.Time `json:"expires_at"`
+	// Setup: the link leads to choosing the first admin password (state
+	// S0), not to a signed-in session (contracts §28.2.1).
+	Setup bool `json:"setup,omitempty"`
+}
+
+// WebSignInLinkRequest is the body of POST /v1/web/signin-link
+// (contracts §28.2.1).
+type WebSignInLinkRequest struct {
+	// Next is the page to open after sign-in (or after the first
+	// password is chosen): "" for the default, else a path that
+	// ValidLinkNext accepts.
+	Next string `json:"next,omitempty"`
+}
+
+// MaxLinkNext is the longest destination a sign-in link can carry.
+const MaxLinkNext = 128
+
+// BadLinkNextText is the daemon's answer to a destination that
+// ValidLinkNext refuses.
+const BadLinkNextText = "next must be a page of this web UI, such as /snapshots"
+
+// ValidLinkNext reports whether p may be a link's destination: "", or a
+// path of at most 128 bytes that starts with "/", has only the
+// characters a-z, 0-9, "/", "-" and "_", and has no "//". So there is no
+// query, no fragment, no dot segment, no upper case and no percent sign:
+// the destination is always a page of the web UI itself, never another
+// site.
+func ValidLinkNext(p string) bool {
+	if p == "" {
+		return true
+	}
+	if len(p) > MaxLinkNext || p[0] != '/' || strings.Contains(p, "//") {
+		return false
+	}
+	for i := 0; i < len(p); i++ {
+		c := p[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= '0' && c <= '9', c == '/', c == '-', c == '_':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // String hides the URL.
@@ -210,11 +255,32 @@ func (WebSignInLink) Format(f fmt.State, _ rune) { fmt.Fprint(f, signInLinkHidde
 // LogValue hides the URL in slog output.
 func (WebSignInLink) LogValue() slog.Value { return slog.StringValue(signInLinkHidden) }
 
-// WebSignInLink calls POST /v1/web/signin-link. The answer's URL is a
-// secret: open it, never print or log it.
+// WebSignInLink calls POST /v1/web/signin-link for the default page. The
+// answer's URL is a secret: open it, never print or log it.
 func (c *Client) WebSignInLink(ctx context.Context) (WebSignInLink, error) {
+	return c.WebSignInLinkTo(ctx, "")
+}
+
+// ErrBadLinkNext is WebSignInLinkTo's error for a destination that
+// ValidLinkNext refuses; nothing is sent.
+var ErrBadLinkNext = errors.New(BadLinkNextText)
+
+// WebSignInLinkTo calls POST /v1/web/signin-link with next, the page to
+// open after sign-in (contracts §28.2.1). An invalid next is not sent
+// (ErrBadLinkNext). An older bwfd answers 400 to the unknown key: then it
+// retries once with {}, and the link opens the default page. The
+// answer's URL is a secret: open it, never print or log it.
+func (c *Client) WebSignInLinkTo(ctx context.Context, next string) (WebSignInLink, error) {
+	if !ValidLinkNext(next) {
+		return WebSignInLink{}, ErrBadLinkNext
+	}
 	var out WebSignInLink
-	err := c.do(ctx, http.MethodPost, "/v1/web/signin-link", struct{}{}, &out)
+	err := c.do(ctx, http.MethodPost, "/v1/web/signin-link", WebSignInLinkRequest{Next: next}, &out)
+	var ae *APIError
+	if next != "" && errors.As(err, &ae) && ae.Status == http.StatusBadRequest {
+		out = WebSignInLink{}
+		err = c.do(ctx, http.MethodPost, "/v1/web/signin-link", struct{}{}, &out)
+	}
 	return out, err
 }
 
