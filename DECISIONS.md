@@ -122,6 +122,7 @@ Builder's notes: the §23.8.3 fixture recipe used `--udp-port 0`, which cannot c
   - The Debian maintainer address stays `packages@backupwithfriends.com`.
   - The Windows and macOS installers turn on start at login for the installing user.
 - **Signing waits** until the owner has the accounts.
+- **The owner accepted the same-network trade-offs (2026-12-08).** A partner that falsely claims the same public address learns up to two private IPv4 LAN addresses. Any shared NAT counts as the same network: carrier-grade NAT, campus and apartment networks. Builds from before this change cannot read a newer box's pairing blob.
 
 ### Same-network partners, as built (2026-12-08)
 
