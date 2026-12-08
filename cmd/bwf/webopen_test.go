@@ -86,3 +86,62 @@ func TestWebOpen(t *testing.T) {
 		t.Errorf("no browser: %d %q %q", code, out, errs)
 	}
 }
+
+// TestWebOpenPage: bwf web open PAGE sends next, refuses a bad PAGE
+// without calling bwfd, never prints the URL, and the fallback opens the
+// plain address with the page (contracts §28.2.5).
+func TestWebOpenPage(t *testing.T) {
+	const link = "http://127.0.0.1:8420/signin?token=SECRETSECRETSECRETSECRETSECRETSECRETSECRET"
+	var opened []string
+	withOpener(t, func(u string) error { opened = append(opened, u); return nil })
+	f, env := webFake(t)
+	f.Set("POST /v1/web/signin-link", 200, localapi.WebSignInLink{URL: link, ExpiresAt: time.Now().Add(time.Minute)})
+	code, out, errs := runCLI(t, env, "", "web", "open", "/snapshots")
+	if code != 0 || len(opened) != 1 || opened[0] != link || strings.Contains(out+errs, "SECRET") {
+		t.Fatalf("web open /snapshots: %d %q %q", code, out, errs)
+	}
+	var sent string
+	for _, c := range f.Calls() {
+		if c.Path == "/v1/web/signin-link" {
+			sent = strings.TrimSpace(c.Body)
+		}
+	}
+	if sent != `{"next":"/snapshots"}` {
+		t.Errorf("sent %q", sent)
+	}
+	before := len(f.Calls())
+	for _, bad := range []string{"snapshots", "//evil.example", "https://evil.example", "/x?y", "/X", ""} {
+		code, _, errs := runCLI(t, env, "", "web", "open", bad)
+		if code != 2 || !strings.Contains(errs, "PAGE must be a page of bwf's web UI, such as /snapshots") {
+			t.Errorf("bad PAGE %q: %d %q", bad, code, errs)
+		}
+	}
+	if code, _, _ := runCLI(t, env, "", "web", "open", "/a", "/b"); code != 2 {
+		t.Errorf("two pages: %d", code)
+	}
+	if len(f.Calls()) != before {
+		t.Errorf("a bad PAGE reached bwfd")
+	}
+	// The fallback: the plain address with the page.
+	opened = nil
+	f.SetError("POST /v1/web/signin-link", 409, localapi.CodeWebNotLocal, "x")
+	if code, _, errs := runCLI(t, env, "", "web", "open", "/snapshots"); code != 0 || len(opened) != 1 || opened[0] != "http://127.0.0.1:8420/snapshots" {
+		t.Errorf("fallback: %d %q %v", code, errs, opened)
+	}
+}
+
+// TestWebOpenSetup: a setup link (no password yet) is opened, and the
+// message says to choose a password there; the link is never printed.
+func TestWebOpenSetup(t *testing.T) {
+	const link = "http://127.0.0.1:8420/signin?token=SECRETSECRETSECRETSECRETSECRETSECRETSECRET"
+	var opened []string
+	withOpener(t, func(u string) error { opened = append(opened, u); return nil })
+	f, env := webFake(t)
+	f.Set("POST /v1/web/signin-link", 200, localapi.WebSignInLink{URL: link, ExpiresAt: time.Now().Add(time.Minute), Setup: true})
+	code, out, errs := runCLI(t, env, "", "web", "open")
+	if code != 0 || len(opened) != 1 || opened[0] != link ||
+		!strings.Contains(out, "Opened bwf in your browser: choose a password there (the link works once, for 60 seconds).") ||
+		strings.Contains(out+errs, "SECRET") || strings.Contains(out+errs, "token") {
+		t.Fatalf("web open in S0: %d %q %q", code, out, errs)
+	}
+}

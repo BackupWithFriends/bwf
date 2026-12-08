@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -606,5 +607,50 @@ func TestCancel(t *testing.T) {
 	<-h.done
 	if h.be.quits != 1 {
 		t.Errorf("%d quits", h.be.quits)
+	}
+}
+
+// TestOpenSetupNotice: before an admin password, bwfd answers with a
+// setup link: the tray opens it and says to choose a password (contracts
+// §28.2.5). A page is sent as next; without a link, the plain address
+// gets the page.
+func TestOpenSetupNotice(t *testing.T) {
+	const link = "http://127.0.0.1:8420/signin?token=SECRETSECRETSECRETSECRETSECRETSECRETSECRET"
+	api := deviceAPI(t)
+	api.Set("GET /v1/web", 200, localapi.WebStatus{Enabled: true, Scheme: "http", Addresses: []string{"127.0.0.1:8420"}, URLs: []string{"http://127.0.0.1:8420/"}})
+	api.Set("POST /v1/web/signin-link", 200, localapi.WebSignInLink{URL: link, ExpiresAt: now.Add(time.Minute), Setup: true})
+	h := start(t, api)
+	h.click(ItemOpen)
+	if len(h.opened) != 1 || h.opened[0] != link || h.notice() != "Choose a password for bwf in your browser." {
+		t.Fatalf("setup link: %v %q", len(h.opened), h.notice())
+	}
+	for _, c := range api.Calls() {
+		if c.Path == "/v1/web/signin-link" && strings.TrimSpace(c.Body) != "{}" {
+			t.Errorf("Open bwf sent %q, want {}", c.Body)
+		}
+	}
+	if strings.Contains(h.logs.String(), "SECRET") {
+		t.Error("the link leaked into the log")
+	}
+
+	// openPage (an App without its loop): next is sent; the fallback
+	// opens the address plus the page.
+	var opened []string
+	app := NewApp(Config{API: api.Client(), Backend: newFakeBackend(), Autostart: &fakeAutostart{}, Clock: newFakeClock(), Location: zone,
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Open:   func(u string) error { opened = append(opened, u); return nil }})
+	api.Set("POST /v1/web/signin-link", 200, localapi.WebSignInLink{URL: link, ExpiresAt: now.Add(time.Minute)})
+	if n := app.openPage(context.Background(), "/snapshots"); n != "Opening bwf in your browser." || len(opened) != 1 {
+		t.Fatalf("openPage: %q %v", n, len(opened))
+	}
+	calls := api.Calls()
+	if last := calls[len(calls)-1]; strings.TrimSpace(last.Body) != `{"next":"/snapshots"}` {
+		t.Errorf("openPage sent %q", last.Body)
+	}
+	opened = nil
+	api.SetError("POST /v1/web/signin-link", 409, localapi.CodeWebNotLocal, "x")
+	app.openPage(context.Background(), "/snapshots")
+	if len(opened) != 1 || opened[0] != "http://127.0.0.1:8420/snapshots" {
+		t.Errorf("fallback with a page: %v", opened)
 	}
 }

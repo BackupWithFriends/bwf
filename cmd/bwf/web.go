@@ -40,10 +40,17 @@ func (c *cli) web(g globals, args []string) error {
 	case "acme":
 		return c.webACME(g, fs, acme, pos, *asJSON)
 	case "open":
-		if len(pos) > 0 || *asJSON {
-			return usagef("usage: bwf web open (no arguments)")
+		if len(pos) > 1 || *asJSON {
+			return usagef("usage: bwf web open [PAGE]")
 		}
-		return c.webOpen(g)
+		page := ""
+		if len(pos) == 1 {
+			page = pos[0]
+			if page == "" || !localapi.ValidLinkNext(page) {
+				return usagef("PAGE must be a page of bwf's web UI, such as /snapshots")
+			}
+		}
+		return c.webOpen(g, page)
 	default:
 		return usagef("unknown web command %q; use status, open, token, password, logout-all or acme", sub)
 	}
@@ -276,22 +283,28 @@ func (c *cli) printACME(a *localapi.ACMEStatus) {
 	}
 }
 
-// webOpen is "bwf web open" (contracts §26.8.4): a one-time sign-in link
-// from the daemon, opened in the browser. The link is never printed.
-// Without a link (no password yet, a UI that is not on loopback, an
-// older bwfd) it opens the plain address and says why.
-func (c *cli) webOpen(g globals) error {
+// webOpen is "bwf web open [PAGE]" (contracts §26.8.4, §28.2.5): a
+// one-time link from the daemon, opened in the browser, that leads to
+// PAGE ("" for the default page). Before an admin password exists it is a
+// setup link: the page asks only for a new password. The link is never
+// printed. Without a link (a UI that is not on loopback, an older bwfd)
+// it opens the plain address and says why.
+func (c *cli) webOpen(g globals, page string) error {
 	if err := c.connect(g); err != nil {
 		return err
 	}
 	cx, cancel := ctx()
 	defer cancel()
-	link, err := c.api.WebSignInLink(cx)
+	link, err := c.api.WebSignInLinkTo(cx, page)
 	if err == nil {
 		if oerr := openBrowser(link.URL); oerr != nil {
 			return c.couldNotOpen(oerr)
 		}
-		fmt.Fprintln(c.out, "Opened bwf in your browser (the sign-in link works once, for 60 seconds).")
+		if link.Setup {
+			fmt.Fprintln(c.out, "Opened bwf in your browser: choose a password there (the link works once, for 60 seconds).")
+		} else {
+			fmt.Fprintln(c.out, "Opened bwf in your browser (the sign-in link works once, for 60 seconds).")
+		}
 		return nil
 	}
 	var why string
@@ -316,6 +329,7 @@ func (c *cli) webOpen(g globals) error {
 	if addr == "" {
 		return errors.New("the web UI is not listening now")
 	}
+	addr += strings.TrimPrefix(page, "/")
 	if oerr := openBrowser(addr); oerr != nil {
 		if ae.Code == localapi.CodeWebSetupNeeded {
 			return fmt.Errorf("Could not open a browser (%v). Open %s and enter the setup token (bwf web token).", oerr, addr)

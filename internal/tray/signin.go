@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/bwf/bwf/internal/localapi"
 )
@@ -13,13 +14,22 @@ import (
 // and a notice that says what the page asks. The link is held in this
 // function only: it is never logged, put in a notice, the tooltip or an
 // error.
-func (a *App) openBWF(ctx context.Context) string {
+func (a *App) openBWF(ctx context.Context) string { return a.openPage(ctx, "") }
+
+// openPage is openBWF for a page of the web UI (contracts §28.2.5): next
+// is "" for the default page, else a path that localapi.ValidLinkNext
+// accepts. Before an admin password exists the link is a setup link: the
+// browser asks only for a new password.
+func (a *App) openPage(ctx context.Context, next string) string {
 	cx, cancel := context.WithTimeout(ctx, webTimeout)
-	link, err := a.api.WebSignInLink(cx)
+	link, err := a.api.WebSignInLinkTo(cx, next)
 	cancel()
 	if err == nil {
 		if oerr := a.open(link.URL); oerr != nil {
 			return "Could not open a browser: " + oerr.Error()
+		}
+		if link.Setup {
+			return "Choose a password for bwf in your browser."
 		}
 		return "Opening bwf in your browser."
 	}
@@ -50,7 +60,7 @@ func (a *App) openBWF(ctx context.Context) string {
 	if addr == "" {
 		return "Could not open bwf: the web UI is not listening now"
 	}
-	if oerr := a.open(addr); oerr != nil {
+	if oerr := a.open(addr + strings.TrimPrefix(next, "/")); oerr != nil {
 		return "Could not open a browser: " + oerr.Error()
 	}
 	return notice

@@ -141,8 +141,10 @@ Commands:
   web password                       set a new admin password (read from
                                      standard input); signs every session out
   web logout-all                     sign every web session out
-  web open                           open the web UI in your browser, signed
-                                     in (a one-time link, never printed)
+  web open [PAGE]                    open the web UI in your browser, signed
+                                     in (a one-time link, never printed), at
+                                     PAGE such as /snapshots; before a
+                                     password exists, it asks for one
   web acme NAME [--email A] [--challenge tls-alpn-01|http-01]
            [--directory URL] --accept-terms
                                      get a browser-trusted certificate from
