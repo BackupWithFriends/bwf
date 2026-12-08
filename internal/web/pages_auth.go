@@ -81,18 +81,59 @@ func (s *Server) signIn(w http.ResponseWriter, c *reqCtx) *reqCtx {
 	return &reqCtx{sess: sess}
 }
 
-func (s *Server) setupPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
-	c = s.ensureAnon(w, c)
-	p := s.newPage(c, "Set up this box", "")
-	s.render(w, http.StatusOK, "setup.html", p)
+// setupData is setup.html's Data. Granted: the session has a live setup
+// grant (contracts §28.2.4), so the form has no token field. Note: a
+// notice above the form (the grant has expired).
+type setupData struct {
+	Granted bool
+	Note    string
 }
 
-func (s *Server) setupPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
-	fail := func(status int, msg string) {
-		p := s.newPage(c, "Set up this box", "")
-		p.Error = msg
-		s.render(w, status, "setup.html", p)
+// grantExpiredText is the note when a setup grant has expired.
+const grantExpiredText = "The link from the tray has expired. Choose Open bwf in the tray again, or enter the setup token."
+
+// renderSetup renders setup.html: with a grant, only the two password
+// fields; else the token form.
+func (s *Server) renderSetup(w http.ResponseWriter, status int, c *reqCtx, granted bool, note, errMsg string) {
+	title := "Set up this box"
+	if granted {
+		title = "Choose a password"
 	}
+	p := s.newPage(c, title, "")
+	p.Error = errMsg
+	p.Data = setupData{Granted: granted, Note: note}
+	s.render(w, status, "setup.html", p)
+}
+
+// setupPage is GET /setup in S0: the password form for a session with a
+// live setup grant (contracts §28.2.4), else the token form.
+func (s *Server) setupPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
+	c = s.ensureAnon(w, c)
+	switch _, st := s.sessions.grantOf(c.sess); st {
+	case grantLive:
+		s.renderSetup(w, http.StatusOK, c, true, "", "")
+	case grantExpired:
+		s.sessions.dropGrant(c.sess)
+		s.renderSetup(w, http.StatusOK, c, false, grantExpiredText, "")
+	default:
+		s.renderSetup(w, http.StatusOK, c, false, "", "")
+	}
+}
+
+// setupPost is POST /setup in S0: with a live setup grant, the password
+// alone; a grant that expired since the page, the token form again
+// (nothing charged); else the setup token and the password.
+func (s *Server) setupPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
+	switch g, st := s.sessions.grantOf(c.sess); st {
+	case grantLive:
+		s.setupWithGrant(w, r, c, g)
+		return
+	case grantExpired:
+		s.sessions.dropGrant(c.sess)
+		s.renderSetup(w, http.StatusForbidden, c, false, grantExpiredText, "")
+		return
+	}
+	fail := func(status int, msg string) { s.renderSetup(w, status, c, false, "", msg) }
 	// The password policy first: it checks no secret, so a too-short or
 	// mismatched password costs no attempt (only the token check is
 	// charged, §20.5).
@@ -132,11 +173,58 @@ func (s *Server) setupPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 		return
 	}
 	s.voidSetupToken()
+	s.sessions.voidLinks() // and every setup grant (contracts §28.2.2)
 	s.limits.succeeded(src)
 	s.event("The web UI admin password was set.")
 	s.log.Info("web UI sign-in", "from", src)
 	s.signIn(w, c)
 	s.redirect(w, r, "/welcome")
+}
+
+// setupWithGrant chooses the first admin password for a session with a
+// live setup grant (contracts §28.2.4). No secret is checked, so nothing
+// is charged to the rate limits: the grant is bound to this session's
+// cookie, and the form to its CSRF token. The password is stored only
+// through UpdateAdmin's "no password yet" check, so a grant can never
+// replace a password.
+func (s *Server) setupWithGrant(w http.ResponseWriter, r *http.Request, c *reqCtx, g setupGrant) {
+	pw := r.PostFormValue("password")
+	if err := checkPolicy(pw, r.PostFormValue("password2")); err != nil {
+		s.renderSetup(w, http.StatusBadRequest, c, true, "", err.Error()+".")
+		return
+	}
+	h, err := s.hash(r.Context(), pw)
+	if err != nil {
+		s.renderError(w, r, c.sess, http.StatusServiceUnavailable, "The box is busy; try again in a moment.")
+		return
+	}
+	now := s.now()
+	err = s.admin.UpdateAdmin(func(a *AdminRecord) error {
+		if a.PasswordHash != "" {
+			return errPasswordExists
+		}
+		a.PasswordHash, a.PasswordSetAt = h, now
+		return nil
+	})
+	if errors.Is(err, errPasswordExists) {
+		s.redirect(w, r, "/login")
+		return
+	}
+	if err != nil {
+		s.renderSetup(w, http.StatusInternalServerError, c, true, "", "The password could not be stored: "+err.Error())
+		return
+	}
+	s.voidSetupToken()
+	s.sessions.voidLinks() // and every setup grant, this one too
+	src := sourceKey(r.RemoteAddr)
+	s.event("The web UI admin password was set.")
+	s.log.Info("web UI admin password set after a one-time setup link", "from", src)
+	s.signIn(w, c)
+	next := g.next
+	if next == "" {
+		next = "/welcome"
+	}
+	s.redirect(w, r, next)
 }
 
 var errPasswordExists = errors.New("an admin password is already set")

@@ -39,8 +39,9 @@ type page struct {
 	Software string
 	Flash    string
 	Refresh  int // meta refresh seconds; 0: none (set with autoRefresh)
-	// RefreshTo: go to this page at once ("/" or "/welcome"; the sign-in
-	// link's answer, contracts §26.8.3).
+	// RefreshTo: go to this page at once (the sign-in link's answer,
+	// contracts §26.8.3, §28.2.3). Only a path that
+	// localapi.ValidLinkNext accepts is rendered.
 	RefreshTo string
 	// RefreshOff: the page would reload by itself but the user turned it
 	// off (?refresh=0); Path is the page's path, to turn it on again.
@@ -508,6 +509,9 @@ func (s *Server) render(w http.ResponseWriter, status int, name string, p *page)
 	if !ok {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
+	}
+	if p.RefreshTo != "" && !localapi.ValidLinkNext(p.RefreshTo) {
+		p.RefreshTo = "" // never another site (contracts §28.2.6)
 	}
 	var buf bytes.Buffer
 	if err := t.ExecuteTemplate(&buf, "layout", p); err != nil {

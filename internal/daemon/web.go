@@ -322,14 +322,19 @@ func (d *Daemon) handleWebLogoutAll(_ http.ResponseWriter, r *http.Request) (any
 // id (-1 when unknown), set by the API server's ConnContext.
 type peerUIDKey struct{}
 
-// handleWebSignInLink is POST /v1/web/signin-link (contracts §26.8.1): a
-// one-time link that signs a browser on this computer in to the web UI.
-// The socket is the trust boundary: its caller can already replace the
-// admin password. The answer's URL is never logged.
+// handleWebSignInLink is POST /v1/web/signin-link (contracts §26.8.1,
+// §28.2.1): a one-time link that signs a browser on this computer in to
+// the web UI, or, while no admin password exists, leads it to choosing
+// one (a setup link). The body may name the page to open afterwards. The
+// socket is the trust boundary: its caller can already read the setup
+// token and replace the admin password. The answer's URL is never logged.
 func (d *Daemon) handleWebSignInLink(_ http.ResponseWriter, r *http.Request) (any, error) {
-	var req struct{}
+	var req localapi.WebSignInLinkRequest
 	if err := decodeStrict(r, &req); err != nil {
 		return nil, err
+	}
+	if !localapi.ValidLinkNext(req.Next) {
+		return nil, badRequest(localapi.BadLinkNextText)
 	}
 	srv := d.webServer()
 	if srv == nil {
@@ -341,11 +346,10 @@ func (d *Daemon) handleWebSignInLink(_ http.ResponseWriter, r *http.Request) (an
 	if !ok {
 		uid = -1
 	}
-	url, expires, err := srv.NewSignInLinkFor(uid)
+	url, expires, setup, err := srv.NewSignInLinkFor(uid, req.Next)
 	switch {
-	case errors.Is(err, web.ErrSetupNeeded):
-		return nil, &apiError{http.StatusConflict, localapi.CodeWebSetupNeeded,
-			"the web UI has no admin password yet: open it and enter the setup token (bwf web token), or set one with bwf web password"}
+	case errors.Is(err, web.ErrBadNext):
+		return nil, badRequest(localapi.BadLinkNextText)
 	case errors.Is(err, web.ErrNotLocal):
 		listen := strings.Join(srv.Info().Addresses, ", ")
 		return nil, &apiError{http.StatusConflict, localapi.CodeWebNotLocal,
@@ -359,7 +363,7 @@ func (d *Daemon) handleWebSignInLink(_ http.ResponseWriter, r *http.Request) (an
 	case err != nil:
 		return nil, err
 	}
-	return localapi.WebSignInLink{URL: url, ExpiresAt: expires}, nil
+	return localapi.WebSignInLink{URL: url, ExpiresAt: expires, Setup: setup}, nil
 }
 
 // checkWebSettings validates and normalises the web part of PUT

@@ -1,4 +1,7 @@
-{{define "content"}}{{with .Data}}
+{{define "content"}}{{with .Data}}{{if .Setup}}
+<p id="signin-setup">Choose a password for bwf.</p>
+<p><a id="signin-continue" href="{{.Next}}">Continue</a></p>
+{{else}}
 <p id="signin-done">You are signed in.</p>
 <p><a id="signin-continue" href="{{.Next}}">Continue to bwf</a></p>
-{{end}}{{end}}
+{{end}}{{end}}{{end}}

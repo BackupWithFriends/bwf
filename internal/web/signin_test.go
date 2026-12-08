@@ -30,9 +30,12 @@ func mint(t *testing.T, e *env) string {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	u, exp, err := e.srv.NewSignInLink()
+	u, exp, setup, err := e.srv.NewSignInLink()
 	if err != nil {
 		t.Fatalf("NewSignInLink: %v", err)
+	}
+	if setup != e.srv.firstRun() {
+		t.Errorf("setup %v in first run %v", setup, e.srv.firstRun())
 	}
 	if want := e.clock.Now().Add(SignInLinkLifetime); !exp.Equal(want) {
 		t.Errorf("expires %s, want %s", exp, want)
@@ -279,16 +282,15 @@ func TestSignInLinkVoided(t *testing.T) {
 	}
 }
 
-// TestSignInLinkSetupNeeded: no link before a password; /signin then goes
-// to /setup.
-func TestSignInLinkSetupNeeded(t *testing.T) {
+// TestSignInLinkS0Refused: in S0 an unknown link is refused with the
+// setup page (the token form and the refusal text), not the sign-in page
+// (contracts §28.2.3).
+func TestSignInLinkS0Refused(t *testing.T) {
 	e := newEnv(t, envOpts{noAdmin: true, empty: true})
-	if _, _, err := e.srv.NewSignInLink(); !errors.Is(err, ErrSetupNeeded) {
-		t.Fatalf("NewSignInLink in S0: %v", err)
-	}
-	resp, _ := open(t, e.browser(), e.base+"/signin?token="+strings.Repeat("A", 43), nil)
-	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/setup" {
-		t.Fatalf("/signin in S0: %d %s", resp.StatusCode, resp.Header.Get("Location"))
+	mint(t, e) // waits for the listener
+	resp, body := open(t, e.browser(), e.base+"/signin?token="+strings.Repeat("A", 43), nil)
+	if resp.StatusCode != http.StatusForbidden || !strings.Contains(body, `name="token"`) || !strings.Contains(body, "enter the setup token") {
+		t.Fatalf("/signin in S0: %d\n%s", resp.StatusCode, body)
 	}
 }
 
@@ -570,7 +572,7 @@ func TestSignInLinkDefaultPort(t *testing.T) {
 			e.srv.listenMu.Lock()
 			e.srv.addresses = []string{tc.listen}
 			e.srv.listenMu.Unlock()
-			link, _, err := e.srv.NewSignInLink()
+			link, _, _, err := e.srv.NewSignInLink()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -606,7 +608,7 @@ func TestSignInLinkBoundToRequester(t *testing.T) {
 		}
 	}})
 	mint(t, e) // waits for the listener
-	link, _, err := e.srv.NewSignInLinkFor(4242)
+	link, _, _, err := e.srv.NewSignInLinkFor(4242, "")
 	if err != nil {
 		t.Fatal(err)
 	}

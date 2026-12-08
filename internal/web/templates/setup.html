@@ -1,14 +1,17 @@
-{{define "content"}}
+{{define "content"}}{{with .Data}}{{if .Note}}<p id="setup-note" class="warning-text">{{.Note}}</p>
+{{end}}{{end}}{{if .Data.Granted}}
+<p id="setup-granted">Choose a password for bwf's pages on this {{if .Device}}computer{{else}}box{{end}}. You opened bwf from the tray (or with <code>bwf web open</code>), so no setup token is needed. You need this password to sign in from a browser later, and to confirm restores and other changes.</p>
+{{else}}
 <p>Welcome. This box has no admin password yet. To prove that you are its owner, enter the one-time setup token that bwfd printed in its log when it started (or run <code>bwf web token</code> on the box), then choose the password for this page.</p>
-<form id="setup-form" method="post" action="/setup"{{if .Error}} aria-describedby="form-error"{{end}}>
+{{end}}<form id="setup-form" method="post" action="/setup"{{if .Error}} aria-describedby="form-error"{{end}}>
 {{template "csrf" .}}
-<p><label for="token">Setup token</label><br>
+{{if not .Data.Granted}}<p><label for="token">Setup token</label><br>
 <input id="token" name="token" type="text" required autocomplete="off" autocapitalize="none" spellcheck="false"></p>
-<p><label for="password">New admin password (at least 12 characters)</label><br>
+{{end}}<p><label for="password">New admin password (at least 12 characters)</label><br>
 <input id="password" name="password" type="password" required minlength="12" autocomplete="new-password"></p>
 <p><label for="password2">The same password again</label><br>
 <input id="password2" name="password2" type="password" required minlength="12" autocomplete="new-password"></p>
 <p><button type="submit">Set the password</button></p>
 </form>
-<p class="muted">Forgot it later? Set a new one on the box with <code>bwf web password</code>.</p>
+<p class="muted">Forgot it later? Set a new one on the {{if .Device}}computer{{else}}box{{end}} with <code>bwf web password</code>.</p>
 {{end}}

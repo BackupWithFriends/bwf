@@ -7,11 +7,9 @@
 {{- if .Refresh}}
 <meta http-equiv="refresh" content="{{.Refresh}}">
 {{- end}}
-{{- /* The sign-in link's answer: only these two literal targets. */}}
-{{- if eq .RefreshTo "/welcome"}}
-<meta http-equiv="refresh" content="0; url=/welcome">
-{{- else if eq .RefreshTo "/"}}
-<meta http-equiv="refresh" content="0; url=/">
+{{- /* The sign-in link's answer: a page of this UI that localapi.ValidLinkNext accepted (a-z, 0-9, "/", "-", "_"; contracts §28.2.3). */}}
+{{- with .RefreshTo}}
+<meta http-equiv="refresh" content="0; url={{.}}">
 {{- end}}
 <title>{{.Title}}{{if .Box}} · {{.Box}}{{end}} · bwf</title>
 <link rel="stylesheet" href="/static/style.css">

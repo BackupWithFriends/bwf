@@ -2,10 +2,12 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"testing"
@@ -55,8 +57,8 @@ func TestWebSignInLinkDevice(t *testing.T) {
 		c.Logger = slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	})
 	ws := waitListening(t, dev)
-	if _, err := dev.api.WebSignInLink(ctx); apiStatus(err) != 409 || errCode(err) != localapi.CodeWebSetupNeeded {
-		t.Fatalf("before a password: %v (%s)", err, errCode(err))
+	if l, err := dev.api.WebSignInLink(ctx); err != nil || !l.Setup {
+		t.Fatalf("before a password: %v, setup %v", err, l.Setup)
 	}
 	if _, err := dev.api.WebSetPassword(ctx, "a good password here"); err != nil {
 		t.Fatal(err)
@@ -66,8 +68,8 @@ func TestWebSignInLinkDevice(t *testing.T) {
 		t.Errorf("unknown key: %d %s", code, out)
 	}
 	link, err := dev.api.WebSignInLink(ctx)
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || link.Setup {
+		t.Fatalf("after a password: %v, setup %v", err, link.Setup)
 	}
 	base := strings.TrimSuffix(ws.URLs[0], "/")
 	if !regexp.MustCompile(`^` + regexp.QuoteMeta(base) + `/signin\?token=[A-Za-z0-9_-]{43}$`).MatchString(link.URL) {
@@ -159,5 +161,77 @@ func TestWebSignInLinkNotLocal(t *testing.T) {
 	_, err := b.api.WebSignInLink(ctx)
 	if apiStatus(err) != 409 || errCode(err) != localapi.CodeWebNotLocal || !strings.Contains(err.Error(), "sign in with the password") {
 		t.Fatalf("non-loopback UI: %v (%s)", err, errCode(err))
+	}
+}
+
+// TestSignInLinkS0: before an admin password, the daemon answers 200 with
+// a setup link (no 409 web_setup_needed); the link leads to choosing the
+// password without the setup token, then to the requested page, and GET
+// /v1/web then reports a password (contracts §28.2.1).
+func TestSignInLinkS0(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	logs := &syncBuffer{}
+	w := newEchoWorld(t)
+	dev := w.newBox("laptop-s0", func(c *Config) {
+		deviceConfig(c)
+		c.WebUI = true
+		c.WebAddr = "127.0.0.1:0"
+		c.WebKDF = &webTestKDF
+		c.Logger = slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	})
+	ws := waitListening(t, dev)
+	link, err := dev.api.WebSignInLinkTo(ctx, "/settings")
+	if err != nil || !link.Setup {
+		t.Fatalf("S0: %v (%s), setup %v", err, errCode(err), link.Setup)
+	}
+	base := strings.TrimSuffix(ws.URLs[0], "/")
+	br := webtest.NewBrowser(t, base, "")
+	p := br.Get(link.URL)
+	if p.Status != http.StatusOK || p.Attr("signin-continue", "href") != "/setup" {
+		t.Fatalf("the setup link: %d", p.Status)
+	}
+	p = br.Get("/setup")
+	if _, ok := p.Forms()["setup-form"].Fields["token"]; ok || strings.Contains(p.Body, `name="token"`) {
+		t.Fatal("the granted setup form asks for the token")
+	}
+	const pw = "a good password here"
+	p = br.Submit(p, "setup-form", url.Values{"password": {pw}, "password2": {pw}})
+	if p.Status != http.StatusOK || !strings.HasSuffix(p.URL, "/settings") {
+		t.Fatalf("after the password: %d at %s", p.Status, p.URL)
+	}
+	st, err := dev.api.Web(ctx)
+	if err != nil || !st.PasswordSet {
+		t.Fatalf("GET /v1/web after the setup link: %v, password set %v", err, st.PasswordSet)
+	}
+	tok := link.URL[strings.Index(link.URL, "token=")+len("token="):]
+	if strings.Contains(logs.String(), tok) || strings.Contains(logs.String(), pw) {
+		t.Error("the daemon's log holds the link's token or the password")
+	}
+}
+
+// TestSignInLinkNextValidated: a destination that is not a page of the
+// web UI is a 400 with the contract's text; a good one is accepted.
+func TestSignInLinkNextValidated(t *testing.T) {
+	t.Parallel()
+	w := newEchoWorld(t)
+	dev := w.newBox("laptop-next", func(c *Config) {
+		deviceConfig(c)
+		c.WebUI = true
+		c.WebAddr = "127.0.0.1:0"
+		c.WebKDF = &webTestKDF
+	})
+	waitListening(t, dev)
+	for _, next := range []string{"//evil.example", "https://evil.example/", "/x?y", "/X", "/x/../y"} {
+		body, _ := json.Marshal(localapi.WebSignInLinkRequest{Next: next})
+		code, out := dev.rawCall("POST", "/v1/web/signin-link", string(body))
+		if code != 400 || !strings.Contains(out, localapi.BadLinkNextText) {
+			t.Errorf("next %q: %d %s", next, code, out)
+		}
+	}
+	code, out := dev.rawCall("POST", "/v1/web/signin-link", `{"next":"/welcome/folders"}`)
+	var l localapi.WebSignInLink
+	if err := json.Unmarshal([]byte(out), &l); code != 200 || err != nil || !l.Setup {
+		t.Errorf("a good next: %d %v setup %v", code, err, l.Setup)
 	}
 }

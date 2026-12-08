@@ -74,6 +74,9 @@ type sessionStore struct {
 	// links are the unexpired one-time sign-in links, oldest first
 	// (contracts §26.8.2; signin.go). Only their SHA-256 is kept.
 	links []signInLink
+	// grants are the setup grants made by setup links, keyed by the
+	// anonymous session's key (contracts §28.2.3; signin.go).
+	grants map[[32]byte]setupGrant
 }
 
 func newSessionStore(now func() time.Time) *sessionStore {

@@ -9,6 +9,8 @@ import (
 	"net/netip"
 	"strings"
 	"time"
+
+	"github.com/bwf/bwf/internal/localapi"
 )
 
 // The one-time sign-in link (contracts §26.8): the daemon mints a link for
@@ -34,11 +36,11 @@ const maxSignInLinks = 4
 const tokenLen = 43
 
 // Errors of NewSignInLink; the daemon maps them to the local API codes
-// web_setup_needed, web_not_local and conflict (contracts §26.8.1).
+// web_not_local, conflict and bad_request (contracts §26.8.1, §28.2.1).
 var (
-	// ErrSetupNeeded: no admin password is set yet (first run); the setup
-	// page needs the setup token instead.
-	ErrSetupNeeded = errors.New("the web UI has no admin password yet")
+	// ErrBadNext: the link's destination is not a page of this web UI
+	// (localapi.ValidLinkNext).
+	ErrBadNext = errors.New(localapi.BadLinkNextText)
 	// ErrNotLocal: the UI does not listen on a loopback or wildcard
 	// address, so no browser on this computer can open a loopback link.
 	ErrNotLocal = errors.New("the web UI does not listen on this computer's loopback address")
@@ -51,13 +53,38 @@ var (
 var errOtherAccount = errors.New("the browser runs as another account")
 
 // signInLink is one unexpired link: the token's hash, the origin it is
-// bound to ("http://127.0.0.1:8420"), the account that asked for it and
-// its expiry.
+// bound to ("http://127.0.0.1:8420"), the account that asked for it, its
+// expiry, its kind and its destination.
 type signInLink struct {
 	hash    [32]byte
 	origin  string
 	uid     int // the requesting account's user id; -1: bwfd's own
 	expires time.Time
+	// setup: minted while no admin password existed (state S0); it leads
+	// to choosing the first password, never to a signed-in session
+	// (contracts §28.2.2). Fixed at minting.
+	setup bool
+	// next: the page to open afterwards ("" for the default), checked
+	// with localapi.ValidLinkNext. It is never in the URL.
+	next string
+}
+
+// SetupGrantLifetime is how long a setup grant (made by a setup link)
+// lets its browser choose the first password without the setup token
+// (contracts §28.2.3).
+const SetupGrantLifetime = 10 * time.Minute
+
+// maxSetupGrants bounds the stored grants; making another drops the one
+// that ends first.
+const maxSetupGrants = 4
+
+// setupGrant lets one anonymous session choose the first admin password
+// without the setup token. Anonymous sessions are stateless (session.go),
+// so grants are kept in the session store, keyed by the hash of the
+// anonymous cookie.
+type setupGrant struct {
+	until time.Time
+	next  string
 }
 
 // Refusal reasons of GET /signin, logged (never shown: the page has one
@@ -70,17 +97,20 @@ const (
 	refusedNotLocal   = "not_loopback"
 	refusedOtherAcct  = "other_account"
 	signInRefusalText = "This sign-in link has expired or was already used. Sign in with your password, or choose Open bwf in the tray again."
+	// setupRefusalText is the refusal while no password exists (S0): the
+	// page then is the setup page, with the token field.
+	setupRefusalText = "This link has expired or was already used. Choose Open bwf in the tray again, or enter the setup token."
 )
 
 // signInLogEvery throttles the refusal log line (per reason) and the
 // other-account event.
 const signInLogEvery = 10 * time.Minute
 
-// NewSignInLink makes a one-time sign-in link (contracts §26.8.2) for a
-// browser of bwfd's own account. The returned URL is a secret: the caller
-// hands it to a browser and keeps it nowhere else.
-func (s *Server) NewSignInLink() (url string, expires time.Time, err error) {
-	return s.NewSignInLinkFor(-1)
+// NewSignInLink makes a one-time link (contracts §26.8.2, §28.2.2) for a
+// browser of bwfd's own account, to the default page. The returned URL is
+// a secret: the caller hands it to a browser and keeps it nowhere else.
+func (s *Server) NewSignInLink() (url string, expires time.Time, setup bool, err error) {
+	return s.NewSignInLinkFor(-1, "")
 }
 
 // NewSignInLinkFor is NewSignInLink for a link that only a browser of the
@@ -88,19 +118,30 @@ func (s *Server) NewSignInLink() (url string, expires time.Time, err error) {
 // (its socket peer). bwfd may run as a service account of its own, while
 // the person and the browser run as theirs. A negative uid means bwfd's
 // own account. Only Linux checks the browser's account (peer_linux.go).
-func (s *Server) NewSignInLinkFor(uid int) (url string, expires time.Time, err error) {
-	if s.firstRun() {
-		return "", time.Time{}, ErrSetupNeeded
+//
+// next is the page to open afterwards ("" for the default); it must pass
+// localapi.ValidLinkNext, else ErrBadNext. While no admin password exists
+// (S0) the link is a setup link (setup true): it leads to choosing the
+// first password. The kind is fixed now: a link made after a password
+// exists can never choose one (contracts §28.2.6).
+func (s *Server) NewSignInLinkFor(uid int, next string) (url string, expires time.Time, setup bool, err error) {
+	if !localapi.ValidLinkNext(next) {
+		return "", time.Time{}, false, ErrBadNext
 	}
 	origin, err := s.linkOrigin()
 	if err != nil {
-		return "", time.Time{}, err
+		return "", time.Time{}, false, err
 	}
+	setup = s.firstRun()
 	tok := randomToken()
 	expires = s.now().Add(SignInLinkLifetime)
-	s.sessions.addLink(signInLink{hash: sha256.Sum256([]byte(tok)), origin: origin, uid: uid, expires: expires})
-	s.log.Info("web UI: a one-time sign-in link was made", "expires_at", expires.UTC().Format(time.RFC3339))
-	return origin + "/signin?token=" + tok, expires, nil
+	s.sessions.addLink(signInLink{hash: sha256.Sum256([]byte(tok)), origin: origin, uid: uid, expires: expires, setup: setup, next: next})
+	if setup {
+		s.log.Info("web UI: a one-time setup link was made", "expires_at", expires.UTC().Format(time.RFC3339))
+	} else {
+		s.log.Info("web UI: a one-time sign-in link was made", "expires_at", expires.UTC().Format(time.RFC3339))
+	}
+	return origin + "/signin?token=" + tok, expires, setup, nil
 }
 
 // linkOrigin is the origin a link is bound to: the server's scheme and the
@@ -203,28 +244,95 @@ func (st *sessionStore) linkOrigin(h [32]byte) (string, int, bool) {
 	return "", 0, false
 }
 
-// takeLink uses up the unexpired link with this hash; false when there is
-// none (expired, used, voided or never made). Of two requests with the
-// same token, one wins.
-func (st *sessionStore) takeLink(h [32]byte) bool {
+// takeLink uses up the unexpired link with this hash and returns it;
+// false when there is none (expired, used, voided or never made). Of two
+// requests with the same token, one wins.
+func (st *sessionStore) takeLink(h [32]byte) (signInLink, bool) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	st.dropExpiredLinks(st.now())
 	for i, l := range st.links {
 		if l.hash == h {
 			st.links = append(st.links[:i:i], st.links[i+1:]...)
-			return true
+			return l, true
 		}
 	}
-	return false
+	return signInLink{}, false
 }
 
-// voidLinks forgets every link (a password change, logout-all, the
-// server stopping).
+// voidLinks forgets every link and every setup grant (any password set,
+// logout-all, the server stopping; contracts §28.2.2).
 func (st *sessionStore) voidLinks() {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	st.links = nil
+	st.grants = nil
+}
+
+// addGrant gives the anonymous session with this key a setup grant
+// until the given time. Beyond the bound the grant that ends first is
+// dropped; a grant whose cookie can no longer be valid (older than an
+// anonymous session lives) is dropped too. An expired grant is otherwise
+// kept, so that /setup can say the link has expired.
+func (st *sessionStore) addGrant(key [32]byte, g setupGrant) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.grants == nil {
+		st.grants = map[[32]byte]setupGrant{}
+	}
+	now := st.now()
+	for k, old := range st.grants {
+		if now.Sub(old.until) >= anonAbsolute {
+			delete(st.grants, k)
+		}
+	}
+	for len(st.grants) >= maxSetupGrants {
+		var first [32]byte
+		var firstUntil time.Time
+		for k, old := range st.grants {
+			if firstUntil.IsZero() || old.until.Before(firstUntil) {
+				first, firstUntil = k, old.until
+			}
+		}
+		delete(st.grants, first)
+	}
+	st.grants[key] = g
+}
+
+// grantState is a session's setup grant: live (ok), expired, or none.
+type grantState int
+
+const (
+	grantNone grantState = iota
+	grantLive
+	grantExpired
+)
+
+// grantOf returns the session's setup grant and its state.
+func (st *sessionStore) grantOf(sess *session) (setupGrant, grantState) {
+	if sess == nil {
+		return setupGrant{}, grantNone
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	g, ok := st.grants[sess.key]
+	switch {
+	case !ok:
+		return setupGrant{}, grantNone
+	case st.now().Before(g.until):
+		return g, grantLive
+	}
+	return g, grantExpired
+}
+
+// dropGrant forgets the session's setup grant.
+func (st *sessionStore) dropGrant(sess *session) {
+	if sess == nil {
+		return
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	delete(st.grants, sess.key)
 }
 
 // dropExpiredLinks removes the links whose expiry has passed. The caller
@@ -240,8 +348,12 @@ func (st *sessionStore) dropExpiredLinks(now time.Time) {
 	st.links = kept
 }
 
-// signInDoneData is signin_done.html's Data.
-type signInDoneData struct{ Next string }
+// signInDoneData is signin_done.html's Data. Setup: a setup link was
+// used, and Next is /setup.
+type signInDoneData struct {
+	Next  string
+	Setup bool
+}
 
 // signinPage is GET /signin?token=... (contracts §26.8.3). It is a public
 // route: the checks below are its authentication. It charges no
@@ -249,12 +361,7 @@ type signInDoneData struct{ Next string }
 // let any page that makes the browser load the URL delay the owner's
 // password sign-in.
 func (s *Server) signinPage(w http.ResponseWriter, r *http.Request, _ *reqCtx) {
-	// 1. First run: no link exists; the setup page asks for the setup
-	// token.
-	if s.firstRun() {
-		s.redirect(w, r, "/setup")
-		return
-	}
+	// 1. (Removed by contracts §28.2.3: in first run a setup link exists.)
 	from := sourceKey(r.RemoteAddr)
 	refuse := func(reason string) { s.refuseSignIn(w, r, reason, from) }
 
@@ -302,8 +409,13 @@ func (s *Server) signinPage(w http.ResponseWriter, r *http.Request, _ *reqCtx) {
 		return
 	}
 	// 6. Use the link up; of two concurrent requests one wins.
-	if !s.sessions.takeLink(h) {
+	link, ok := s.sessions.takeLink(h)
+	if !ok {
 		refuse(refusedExpired)
+		return
+	}
+	if link.setup {
+		s.useSetupLink(w, r, link, from)
 		return
 	}
 	// 7. A new signed-in session (new cookie and CSRF token), with no
@@ -317,10 +429,38 @@ func (s *Server) signinPage(w http.ResponseWriter, r *http.Request, _ *reqCtx) {
 	// navigation the page starts, so the new SameSite=Strict cookie is
 	// sent with it in every browser. No Referer leaves this page, whose
 	// URL holds the spent token.
-	next := s.afterSignIn()
+	next := link.next
+	if next == "" {
+		next = s.afterSignIn()
+	}
 	p := s.newPage(&reqCtx{sess: sess}, "Signed in", "")
 	p.RefreshTo = next
 	p.Data = signInDoneData{Next: next}
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	s.render(w, http.StatusOK, "signin_done.html", p)
+}
+
+// useSetupLink is step 7 of contracts §28.2.3: a setup link, minted while
+// no password existed. If one exists now (a race with the setup token or
+// bwf web password, which also void the links), the link is refused.
+// Otherwise a new anonymous session (new cookie and CSRF token) gets a
+// setup grant: it may choose the first password on /setup without the
+// token. It is not signed in.
+func (s *Server) useSetupLink(w http.ResponseWriter, r *http.Request, link signInLink, from string) {
+	if !s.firstRun() {
+		s.refuseSignIn(w, r, refusedExpired, from)
+		return
+	}
+	old := s.sessionOf(r)
+	s.sessions.delete(old)
+	s.sessions.dropGrant(old)
+	sess, cookie := s.sessions.newAnon()
+	s.sessions.addGrant(sess.key, setupGrant{until: s.now().Add(SetupGrantLifetime), next: link.next})
+	s.setCookie(w, cookie)
+	s.log.Info("web UI: a one-time setup link was used", "from", from)
+	p := s.newPage(&reqCtx{sess: sess}, "Choose a password", "")
+	p.RefreshTo = "/setup"
+	p.Data = signInDoneData{Next: "/setup", Setup: true}
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	s.render(w, http.StatusOK, "signin_done.html", p)
 }
@@ -374,6 +514,11 @@ func (s *Server) refuseSignIn(w http.ResponseWriter, r *http.Request, reason, fr
 		return
 	}
 	c := s.ensureAnon(w, &reqCtx{sess: sess})
+	if s.firstRun() {
+		// No password yet: the setup page with the token field.
+		s.renderSetup(w, http.StatusForbidden, c, false, "", setupRefusalText)
+		return
+	}
 	p := s.newPage(c, "Sign in", "")
 	p.Error = signInRefusalText
 	s.render(w, http.StatusForbidden, "login.html", p)
