@@ -334,23 +334,9 @@ func (c *cli) newFlagSet(name string, g *globals) *flag.FlagSet {
 // connect resolves the socket path (contracts §11.4: --socket, BWF_SOCKET,
 // then <data>/bwfd.sock with --data, BWF_DATA or the default directory).
 func (c *cli) connect(g globals) error {
-	socket := g.socket
-	if socket == "" {
-		socket = c.getenv("BWF_SOCKET")
-	}
-	if socket == "" {
-		data := g.data
-		if data == "" {
-			data = c.getenv("BWF_DATA")
-		}
-		if data == "" {
-			d, err := localapi.DefaultDataDir()
-			if err != nil {
-				return err
-			}
-			data = d
-		}
-		socket = localapi.DefaultSocketPath(data)
+	socket, err := localapi.ResolveSocket(g.socket, g.data, c.getenv)
+	if err != nil {
+		return err
 	}
 	c.socket = socket
 	c.api = localapi.NewClient(socket)

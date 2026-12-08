@@ -51,3 +51,29 @@ func DefaultDataDir() (string, error) {
 func DefaultSocketPath(dataDir string) string {
 	return filepath.Join(dataDir, SocketName)
 }
+
+// ResolveSocket finds the local API socket the way every client does
+// (contracts §11.4, §26.4): socketFlag, else BWF_SOCKET, else
+// <dir>/bwfd.sock where dir is dataFlag, else BWF_DATA, else
+// DefaultDataDir(). getenv reads the environment (os.Getenv, or a test's
+// map). The path is returned as found: a relative one stays relative.
+func ResolveSocket(socketFlag, dataFlag string, getenv func(string) string) (string, error) {
+	if socketFlag != "" {
+		return socketFlag, nil
+	}
+	if s := getenv("BWF_SOCKET"); s != "" {
+		return s, nil
+	}
+	data := dataFlag
+	if data == "" {
+		data = getenv("BWF_DATA")
+	}
+	if data == "" {
+		d, err := DefaultDataDir()
+		if err != nil {
+			return "", err
+		}
+		data = d
+	}
+	return DefaultSocketPath(data), nil
+}
