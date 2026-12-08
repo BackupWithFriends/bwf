@@ -79,7 +79,20 @@ installer's version (Windows compares only three numbers, at most
 255.255.65535) is `MAJOR.MINOR.PATCH` of the base, except for a build
 with no tag in its history, which gets `0.0.N` (`N` commits); an
 installer of the same version replaces the installed one, so development
-builds of one base upgrade each other, in any order. The commit (full 40 hex
+builds of one base upgrade each other, in any order.
+
+**The first release tag is `v0.1.0`** (owner decision). Development
+installers made before it are `0.0.N`, with `N` in the hundreds already,
+so a release `0.0.X` would count as older than them and Windows would
+refuse it ("A newer version of bwf is already installed"). `v0.1.0` is
+newer than every `0.0.N`. The script refuses a `v0.0.X` tag for that
+reason. Development builds after the tag are `0.1.0+dev.N.gH`, and their
+installers have the version `0.1.0`, the same as the release, so they
+replace each other in any order. Tagging is the owner's step:
+`git tag -a v0.1.0 -m "bwf 0.1.0"` on the commit to release, then
+`scripts/release.sh --arch all` on a clean tree.
+
+The commit (full 40 hex
 digits) is stamped into every program and shown in `--version` (first 12
 digits). `SOURCE_DATE_EPOCH` is HEAD's commit time.
 

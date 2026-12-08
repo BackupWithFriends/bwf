@@ -139,7 +139,16 @@ export SOURCE_DATE_EPOCH
 DIRTY=0
 NOTAG=0
 if [ -n "$(git status --porcelain --untracked-files=no)" ]; then DIRTY=1; fi
+# The first release tag is v0.1.0 (owner decision, DECISIONS.md "Owner
+# decisions after M8"): development MSIs made before any tag have the
+# ProductVersion 0.0.N (N commits, below), so a release 0.0.X would be
+# older than the development installers already out there, and Windows
+# would refuse it as a downgrade. A v0.0.X tag is refused for that reason.
 if TAG=$(git describe --tags --exact-match --match 'v[0-9]*.[0-9]*.[0-9]*' HEAD 2>/dev/null) && [ $DIRTY -eq 0 ]; then
+	if [[ $TAG == v0.0.* ]]; then
+		echo "release.sh: tag $TAG: the first release tag is v0.1.0 (development MSIs are 0.0.N, and a 0.0.X release would not replace them)" >&2
+		exit 2
+	fi
 	VERSION=${TAG#v}
 else
 	BASE_TAG=$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' HEAD 2>/dev/null || true)
