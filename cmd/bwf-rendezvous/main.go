@@ -57,6 +57,7 @@ type options struct {
 	maxMemory          string
 	rate               float64
 	burst              int
+	showVersion        bool // --version: print the version and exit
 }
 
 // envNames maps each flag to its environment variable (contracts §7.4).
@@ -91,9 +92,14 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 	fs.StringVar(&o.maxMemory, "max-memory", "256MiB", "memory cap for stored data and waiting requests (for example 256MiB or 1G)")
 	fs.Float64Var(&o.rate, "rate", 5, "HTTP requests per second per client (IPv4 address or IPv6 /64); negative disables")
 	fs.IntVar(&o.burst, "burst", 60, "HTTP burst per client")
+	fs.BoolVar(&o.showVersion, "version", false, "print the version and exit")
 	fs.Usage = func() {
 		fmt.Fprintf(stderr, "Usage: bwf-rendezvous [flags]\n\nEvery flag can also be set with the environment variable shown.\n\n")
 		fs.VisitAll(func(f *flag.Flag) {
+			if envNames[f.Name] == "" { // --version has no variable
+				fmt.Fprintf(stderr, "  --%s\n    \t%s\n", f.Name, f.Usage)
+				return
+			}
 			fmt.Fprintf(stderr, "  --%s (%s, default %q)\n    \t%s\n", f.Name, envNames[f.Name], f.DefValue, f.Usage)
 		})
 	}
@@ -102,6 +108,9 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 	}
 	if fs.NArg() > 0 {
 		return o, fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	}
+	if o.showVersion {
+		return o, nil // nothing else is checked
 	}
 	given := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
@@ -215,6 +224,10 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	o, err := parseOptions(args, getenv, stderr)
 	if err != nil {
 		return err
+	}
+	if o.showVersion {
+		fmt.Fprintln(stdout, version.Describe())
+		return nil
 	}
 	logger := slog.New(slog.NewTextHandler(stderr, nil))
 	cfg, err := buildConfig(o, logger)

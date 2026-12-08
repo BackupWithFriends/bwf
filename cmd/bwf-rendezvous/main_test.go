@@ -2,6 +2,8 @@ package main
 
 import (
 	"bufio"
+	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -12,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/bwf/bwf/internal/version"
 )
 
 func TestParseSize(t *testing.T) {
@@ -162,5 +166,24 @@ func TestSmoke(t *testing.T) {
 	}
 	if strings.Contains(log, "/v1/") {
 		t.Fatalf("a request path was logged: %s", log)
+	}
+}
+
+// TestVersionFlag: --version prints the software string, with the commit
+// when it is stamped, and needs no other flag (contracts §27.4.6). Serial:
+// it sets the version package's variables.
+func TestVersionFlag(t *testing.T) {
+	oldV, oldC := version.Version, version.Commit
+	t.Cleanup(func() { version.Version, version.Commit = oldV, oldC })
+	for _, c := range []struct{ commit, want string }{
+		{"", "bwf/9.8.7\n"},
+		{"fedcba9876543210fedcba9876543210fedcba98", "bwf/9.8.7 (commit fedcba987654)\n"},
+	} {
+		version.Version, version.Commit = "9.8.7", c.commit
+		var out, errs bytes.Buffer
+		err := run(context.Background(), []string{"--version"}, func(string) string { return "" }, &out, &errs)
+		if err != nil || out.String() != c.want {
+			t.Errorf("--version (commit %q): %v, %q, stderr %q", c.commit, err, out.String(), errs.String())
+		}
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/bwf/bwf/internal/localapi"
+	"github.com/bwf/bwf/internal/version"
 )
 
 func TestParseArgsInterspersed(t *testing.T) {
@@ -198,5 +199,21 @@ func TestCLIUsageAndErrors(t *testing.T) {
 	}
 	if code, out, _ := runCLI(t, nil, "", "version"); code != 0 || !strings.HasPrefix(out, "bwf/") {
 		t.Errorf("version: %d %q", code, out)
+	}
+}
+
+// TestVersionCommit: "bwf version" prints the software string and, when
+// stamped, the commit's first 12 characters (contracts §27.4.6). Serial:
+// it sets the version package's variables.
+func TestVersionCommit(t *testing.T) {
+	oldV, oldC := version.Version, version.Commit
+	t.Cleanup(func() { version.Version, version.Commit = oldV, oldC })
+	version.Version, version.Commit = "9.8.7", ""
+	if code, out, _ := runCLI(t, nil, "", "version"); code != 0 || out != "bwf/9.8.7\n" {
+		t.Errorf("without commit: %d %q", code, out)
+	}
+	version.Commit = "fedcba9876543210fedcba9876543210fedcba98"
+	if code, out, _ := runCLI(t, nil, "", "version"); code != 0 || out != "bwf/9.8.7 (commit fedcba987654)\n" {
+		t.Errorf("with commit: %d %q", code, out)
 	}
 }

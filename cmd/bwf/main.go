@@ -412,7 +412,7 @@ func (c *cli) dispatch(args []string) error {
 	case "ls":
 		return c.ls(g, rest)
 	case "version":
-		fmt.Fprintln(c.out, version.Software())
+		fmt.Fprintln(c.out, version.Describe())
 		return nil
 	case "help":
 		return flag.ErrHelp
