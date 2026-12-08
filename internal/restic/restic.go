@@ -29,6 +29,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path"
@@ -161,10 +162,23 @@ func locate(explicit string, getenv func(string) string, executable func() (stri
 	switch {
 	case err != nil:
 		return path, source, fmt.Errorf("restic was not found at %s (from %s): %v", path, sourceName(source), errors.Unwrap(err))
-	case fi.IsDir() || fi.Mode()&0o111 == 0:
+	case !isProgram(fi, path, runtime.GOOS):
 		return path, source, fmt.Errorf("%s (from %s) is not an executable program", path, sourceName(source))
 	}
 	return path, source, nil
+}
+
+// isProgram reports whether fi (the file at path) can be run. Windows
+// files have no execute bits (Go reports 0666 or 0444 for every file):
+// there a program is a regular file named .exe.
+func isProgram(fi fs.FileInfo, path, goos string) bool {
+	if !fi.Mode().IsRegular() {
+		return false
+	}
+	if goos == "windows" {
+		return strings.EqualFold(filepath.Ext(path), ".exe")
+	}
+	return fi.Mode()&0o111 != 0
 }
 
 // bundled is the first bundled restic that exists as a regular file
