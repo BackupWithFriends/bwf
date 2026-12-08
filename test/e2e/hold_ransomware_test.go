@@ -80,10 +80,15 @@ func TestHoldRansomware(t *testing.T) {
 		t.Errorf("their_data used_bytes fell from %d to %d: held files must still count", usedBefore, used)
 	}
 
-	// The burst alert: once per repository, on both boxes.
+	// The burst alert: once per repository and once for the area (""),
+	// on both boxes (contracts §23.3). Both of a box's alerts start in
+	// one evaluation but are delivered one after the other, so the wait
+	// covers both before the stability check takes its baseline.
 	waitFor(t, 90*time.Second, "the burst alerts", func() string {
 		if hookB.countRepo("hold_burst_their_data", "started", "default") < 1 ||
-			hookA.countRepo("hold_burst_my_data", "started", "default") < 1 {
+			hookA.countRepo("hold_burst_my_data", "started", "default") < 1 ||
+			hookB.countRepo("hold_burst_their_data", "started", "") < 1 ||
+			hookA.countRepo("hold_burst_my_data", "started", "") < 1 {
 			return "A: " + hookA.dump() + " B: " + hookB.dump()
 		}
 		return ""
