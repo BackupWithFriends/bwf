@@ -62,6 +62,7 @@ func (b *testBox) rawCall(method, path, body string) (int, string) {
 }
 
 func TestSetCRUD(t *testing.T) {
+	t.Parallel()
 	w := newTestWorld(t)
 	a := w.newBox("Alice", nil)
 	b := w.newBox("Bob", nil)
@@ -316,6 +317,7 @@ func hasCode(err error, code int) bool {
 
 // TestFindSet: refs by id, prefix and label; an ambiguous one is 409.
 func TestFindSet(t *testing.T) {
+	t.Parallel()
 	s := &state.State{Sets: []state.BackupSet{
 		{ID: "abcd" + strings.Repeat("0", 28), Label: "One"},
 		{ID: "abcd" + strings.Repeat("1", 28), Label: "abcd"},
@@ -343,6 +345,7 @@ func TestFindSet(t *testing.T) {
 // destination, the sets it already holds (its last report, deleted ones
 // included) count too; an all_friends set is not checked (advisory).
 func TestPerFriendCap(t *testing.T) {
+	t.Parallel()
 	w := newTestWorld(t)
 	a := w.newBox("Alice", nil)
 	b := w.newBox("Bob", nil)
@@ -443,6 +446,7 @@ func mustPairing(t *testing.T, x *testBox, id string) *state.Pairing {
 // and the warning. The key, created here by recovery init, appears in no
 // log line, and a failed confirmation's event names no word or position.
 func TestRecoveryFlow(t *testing.T) {
+	t.Parallel()
 	w := newTestWorld(t)
 	var mu sync.Mutex
 	now := time.Now()
@@ -664,6 +668,7 @@ func readings(obs []alert.Observation) map[alert.Key]alert.Observation {
 
 // TestSetObservations: alerts over every repository (contracts §19.7).
 func TestSetObservations(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
 	bobID := strings.Repeat("b", 32)
 	old := testSet(1, "Photos", now.Add(-8*24*time.Hour), bobID)
@@ -762,6 +767,7 @@ func TestSetObservations(t *testing.T) {
 // and forgets its initialized_seen entries, in one evaluation; the same
 // for a partner's set no longer on this box.
 func TestGoneSetAlertsClear(t *testing.T) {
+	t.Parallel()
 	w := newTestWorld(t)
 	a := w.newBox("Alice", nil)
 	b := w.newBox("Bob", nil)
@@ -837,10 +843,10 @@ func TestGoneSetAlertsClear(t *testing.T) {
 // quota_mismatch); their data lists the partner's sets by id only; the
 // control status carries total and max_sets.
 func TestSetStatusAggregation(t *testing.T) {
+	t.Parallel()
 	w := newEchoWorld(t)
 	a := w.newBox("Alice", m5Config(nil))
 	b := w.newBox("Bob", m5Config(nil))
-	a.setBind("127.77.19.1")
 	inv, err := a.api.CreateInvite(context.Background(), 1_000_000)
 	if err != nil {
 		t.Fatal(err)
@@ -874,7 +880,7 @@ func TestSetStatusAggregation(t *testing.T) {
 	}
 	mine := byID(pa.MyData)
 	if len(mine) != 3 || !mine[s1.ID].Missing || mine[s1.ID].Label != "Photos" || !mine[s2.ID].Missing || mine[s2.ID].Label != "Docs" ||
-		mine[s1.ID].RepoURL != "rest:http://127.77.19.1:8431/sets/"+s1.ID+"/" || pa.MyData.MaxSets != 64 {
+		mine[s1.ID].RepoURL != "rest:http://"+a.bind+":8431/sets/"+s1.ID+"/" || pa.MyData.MaxSets != 64 {
 		t.Fatalf("my data before the sets exist there: %+v", pa.MyData)
 	}
 	// A set not in the report yet still carries its copy state (M6 review).
@@ -956,6 +962,7 @@ func TestSetStatusAggregation(t *testing.T) {
 // any tunnel connection, on B's disk, in B's logs or in B's local API
 // answers (contracts §19.8; the end-to-end test repeats this with restic).
 func TestSetLabelPrivacy(t *testing.T) {
+	t.Parallel()
 	marker := "bwf-canary-0123456789abcdef"
 	var mu sync.Mutex
 	var sent []byte
@@ -964,7 +971,6 @@ func TestSetLabelPrivacy(t *testing.T) {
 	w := newEchoWorld(t)
 	a := w.newBox("Alice", func(c *Config) { m5Config(nil)(c); c.TunnelConnHook = hook })
 	b := w.newBox("Bob", m5Config(&logsB))
-	a.setBind("127.77.19.2")
 	inv, err := a.api.CreateInvite(context.Background(), 1_000_000)
 	if err != nil {
 		t.Fatal(err)
@@ -1064,6 +1070,7 @@ func privacyForms(label string) []string {
 // "default", is the most repositories a control client accepts, and the
 // M7 limits agree in the same way.
 func TestSetCapsAgree(t *testing.T) {
+	t.Parallel()
 	if storage.MaxSetsCeiling+1 != control.MaxRepositoriesCeiling {
 		t.Errorf("storage.MaxSetsCeiling (%d) + default != control.MaxRepositoriesCeiling (%d)", storage.MaxSetsCeiling, control.MaxRepositoriesCeiling)
 	}
@@ -1082,6 +1089,7 @@ func TestSetCapsAgree(t *testing.T) {
 // gone (contracts §23.5.4): all_friends sets are bounded by state.MaxSets
 // only, also on a box with no partner yet.
 func TestAllFriendsNotCapped(t *testing.T) {
+	t.Parallel()
 	w := newTestWorld(t)
 	a := w.newBox("Alice", nil)
 	ctx := context.Background()
@@ -1099,6 +1107,7 @@ func TestAllFriendsNotCapped(t *testing.T) {
 // TestMaxSetsPerBox: the local API refuses a set beyond state.MaxSets
 // with 409 and creates nothing (contracts §19.4.1).
 func TestMaxSetsPerBox(t *testing.T) {
+	t.Parallel()
 	w := newTestWorld(t)
 	a := w.newBox("Alice", nil)
 	ctx := context.Background()

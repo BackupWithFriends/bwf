@@ -98,6 +98,7 @@ func writeSnapshotTags(t *testing.T, box *testBox, setID string, claimed, arrive
 }
 
 func TestDeviceRetentionIgnoresForgedTimes(t *testing.T) {
+	t.Parallel()
 	needRestic(t)
 	ctx := context.Background()
 	w := newTestWorld(t)
@@ -178,6 +179,7 @@ func TestDeviceRetentionIgnoresForgedTimes(t *testing.T) {
 // TestBackdateFetchedDeviceSnapshots: snapshots a fetch wrote get their
 // claimed time as arrival; only those named for a merge.
 func TestBackdateFetchedDeviceSnapshots(t *testing.T) {
+	t.Parallel()
 	needRestic(t)
 	ctx := context.Background()
 	w := newTestWorld(t)
@@ -203,6 +205,7 @@ func TestBackdateFetchedDeviceSnapshots(t *testing.T) {
 // snapshot files still gets the arrival pass: the box goes by its own
 // disk, not by the device's report (§24.10).
 func TestUnreportedSnapshotsGetTheArrivalPass(t *testing.T) {
+	t.Parallel()
 	needRestic(t)
 	w := newTestWorld(t)
 	box := w.newBox("Home", nil)
@@ -233,6 +236,7 @@ func TestUnreportedSnapshotsGetTheArrivalPass(t *testing.T) {
 // policy. Every time is explicit, so the test does not depend on the
 // time of day it runs at.
 func TestDeviceRetentionBucketsByArrival(t *testing.T) {
+	t.Parallel()
 	needRestic(t)
 	ctx := context.Background()
 	w := newTestWorld(t)
@@ -288,6 +292,10 @@ func TestDeviceRetentionBucketsByArrival(t *testing.T) {
 // with "busy" (tidying); while a session is open, the retention waits
 // deviceExclusiveWait and is then postponed, forgetting nothing; once the
 // session ends, it runs.
+//
+// Not parallel: it shortens the package variable deviceExclusiveWait,
+// which every daemon reads. Serial tests run before the parallel ones
+// start.
 func TestDeviceRetentionExclusive(t *testing.T) {
 	needRestic(t)
 	ctx := context.Background()
@@ -359,6 +367,7 @@ func TestDeviceRetentionExclusive(t *testing.T) {
 // checks (contracts §24.8.4). No session ever ends on it again, so the
 // box's runner runs them on the set's schedule, over arrival times.
 func TestRevokedDeviceSetKeepsMaintenance(t *testing.T) {
+	t.Parallel()
 	needRestic(t)
 	w := newTestWorld(t)
 	box := w.newBox("Home", nil)

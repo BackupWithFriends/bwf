@@ -43,6 +43,7 @@ func waitListening(t *testing.T, b *testBox) localapi.WebStatus {
 // browser, follow Continue, Home answers; a second use is refused; the
 // daemon's log holds no token.
 func TestWebSignInLinkDevice(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	logs := &syncBuffer{}
 	w := newEchoWorld(t)
@@ -106,6 +107,7 @@ func TestWebSignInLinkDevice(t *testing.T) {
 // TestWebSignInLinkBox: a box on 127.0.0.1 gets an https link; the UI off
 // is web_off.
 func TestWebSignInLinkBox(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	w := newTestWorld(t)
 	b := w.newBox("Kitchen", withWeb("127.0.0.1:0"))
@@ -135,6 +137,7 @@ func TestWebSignInLinkBox(t *testing.T) {
 // TestWebSignInLinkNotLocal: a UI that listens only on a non-loopback
 // address answers web_not_local (skipped without such an address).
 func TestWebSignInLinkNotLocal(t *testing.T) {
+	t.Parallel()
 	var ip net.IP
 	addrs, _ := net.InterfaceAddrs()
 	for _, a := range addrs {

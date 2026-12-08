@@ -24,6 +24,7 @@ import (
 //     restores byte for byte; approval is refused while frozen;
 //   - the alerts clear once the window has passed.
 func TestHoldRansomware(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startHoldBox("alice-nas", 2, nil)

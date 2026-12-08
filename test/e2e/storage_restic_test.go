@@ -16,13 +16,14 @@ import (
 // restored files are compared byte for byte (and by mode) with the
 // originals.
 func TestStorageResticRoundTrip(t *testing.T) {
+	t.Parallel()
 	findRestic(t) // skip early
 	w := newWorld(t)
 	a := w.startStorageBox("Alice's NAS", 2)
 	b := w.startStorageBox("Bob's Pi", 3)
 	pAB, pBA := w.pair(a, b, 500_000_000, 500_000_000) // pAB: A's view of B
 
-	wantURL := regexp.MustCompile(`^rest:http://(` + regexp.QuoteMeta(loopbackAddr(2)) + `|` + regexp.QuoteMeta(loopbackAddr(3)) + `):84\d\d/$`)
+	wantURL := regexp.MustCompile(`^rest:http://(` + regexp.QuoteMeta(w.loopbackAddr(2)) + `|` + regexp.QuoteMeta(w.loopbackAddr(3)) + `):84\d\d/$`)
 	if !wantURL.MatchString(pAB.RepoURL) || !wantURL.MatchString(pBA.RepoURL) {
 		t.Fatalf("repository URLs %q, %q", pAB.RepoURL, pBA.RepoURL)
 	}

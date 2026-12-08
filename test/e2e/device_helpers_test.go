@@ -77,7 +77,7 @@ func devTiming(t *testing.T, mod func(*daemon.Timing)) *daemon.Timing {
 }
 
 // startHome starts the box of a laptop test: restic, fast timers, a
-// forwarder on loopbackAddr(n) and a manual endpoint on loopback (so that
+// forwarder on w.loopbackAddr(n) and a manual endpoint on loopback (so that
 // devices on this host reach it). mod may change the timing.
 func (w *world) startHome(name string, n int, mod func(*daemon.Timing)) *box {
 	w.t.Helper()
@@ -86,7 +86,7 @@ func (w *world) startHome(name string, n int, mod func(*daemon.Timing)) *box {
 		c.Timing = devTiming(w.t, mod)
 		c.ResticPath = bin
 	})
-	b.putSettings(map[string]any{"forwarder_bind": loopbackAddr(n)})
+	b.putSettings(map[string]any{"forwarder_bind": w.loopbackAddr(n)})
 	b.setManualEndpoint()
 	return b
 }

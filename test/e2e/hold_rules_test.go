@@ -35,6 +35,7 @@ func near(t *testing.T, what string, got, want, slack time.Duration) {
 //     the effective hold stays the longer 60 days;
 //   - B shortens to 14 days: B keeps applying 60 days, for 60 more days.
 func TestHoldRules(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startHoldBox("alice-nas", 2, nil)
@@ -219,6 +220,7 @@ func TestHoldRules(t *testing.T) {
 // nothing on A's side can approve; B's approval releases what is held at
 // that moment and nothing deleted later.
 func TestHoldUntilApproved(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startHoldBox("alice-nas", 2, nil)

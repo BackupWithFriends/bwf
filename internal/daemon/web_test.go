@@ -57,6 +57,7 @@ func (b *testBox) waitWeb() localapi.WebStatus {
 // TestWebAPI: the /v1/web calls of bwf web, and the UI itself served by a
 // real daemon over its own socket.
 func TestWebAPI(t *testing.T) {
+	t.Parallel()
 	w := newTestWorld(t)
 	b := w.newBox("Kitchen", withWeb("127.0.0.1:0"))
 	ctx := context.Background()
@@ -133,6 +134,7 @@ func TestWebAPI(t *testing.T) {
 }
 
 func TestWebOff(t *testing.T) {
+	t.Parallel()
 	w := newTestWorld(t)
 	ctx := context.Background()
 	// A daemon built without the UI (tests, embedders).
@@ -163,6 +165,7 @@ func TestWebOff(t *testing.T) {
 }
 
 func TestWebBindFailure(t *testing.T) {
+	t.Parallel()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -191,6 +194,7 @@ func TestWebBindFailure(t *testing.T) {
 }
 
 func TestWebListenPrecedence(t *testing.T) {
+	t.Parallel()
 	d := &Daemon{}
 	st := &state.State{}
 	if a, s := d.webListen(st); a != ":8420" || s != "default" {
@@ -220,6 +224,7 @@ func TestWebListenPrecedence(t *testing.T) {
 }
 
 func TestWebSettingsPut(t *testing.T) {
+	t.Parallel()
 	w := newTestWorld(t)
 	b := w.newBox("A", nil)
 	ctx := context.Background()

@@ -54,7 +54,7 @@ func tuneHoldTiming(t *testing.T, tm *daemon.Timing) {
 }
 
 // startHoldBox starts a box with restic, the M5 and S2 fast timers and
-// the S3 timers, a forwarder on loopbackAddr(n) and a manual endpoint.
+// the S3 timers, a forwarder on w.loopbackAddr(n) and a manual endpoint.
 // mod may change the config last.
 func (w *world) startHoldBox(name string, n int, mod func(*daemon.Config)) *box {
 	w.t.Helper()
@@ -70,7 +70,7 @@ func (w *world) startHoldBox(name string, n int, mod func(*daemon.Config)) *box 
 			mod(c)
 		}
 	})
-	b.putSettings(map[string]any{"forwarder_bind": loopbackAddr(n)})
+	b.putSettings(map[string]any{"forwarder_bind": w.loopbackAddr(n)})
 	b.setManualEndpoint()
 	// Fail at once, not by timeouts, when S3 is not there.
 	if code, _ := b.rawAPI(http.MethodGet, "/v1/hold", nil); code == http.StatusNotFound || code == http.StatusMethodNotAllowed {

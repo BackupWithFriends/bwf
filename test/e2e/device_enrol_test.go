@@ -43,6 +43,7 @@ func canonicalCode(display string) string {
 // confirmation with another key or without "words match" is refused; and
 // neither the code nor any secret ends up in a log or state file.
 func TestDeviceEnrolWithWords(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startHome("box-a", 2, nil)
@@ -191,6 +192,7 @@ func TestDeviceEnrolWithWords(t *testing.T) {
 // answers n. The enrolment ends on the laptop, the box can decline the
 // candidate, nothing is enrolled, and the code cannot be used again.
 func TestDeviceEnrolDeviceDeclines(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startHome("box-a", 2, nil)
@@ -231,6 +233,7 @@ func TestDeviceEnrolDeviceDeclines(t *testing.T) {
 // does not. The device never connects, the box never adds a peer, and
 // nothing reaches the box from the device.
 func TestDeviceEnrolBoxDeclines(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startHome("box-a", 2, nil)
@@ -266,6 +269,7 @@ func TestDeviceEnrolBoxDeclines(t *testing.T) {
 // changed all fail with 422 and a message that does not echo the input;
 // a failed guess does not use up the real enrolment.
 func TestDeviceEnrolBadCodes(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startHome("box-a", 2, nil)
@@ -341,6 +345,7 @@ func TestDeviceEnrolBadCodes(t *testing.T) {
 // "already used" (a second warning). A code used by a finished
 // enrolment is refused too.
 func TestDeviceEnrolReusedCode(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startHome("box-a", 2, nil)
@@ -393,6 +398,7 @@ func TestDeviceEnrolReusedCode(t *testing.T) {
 // the rendezvous mailbox is gone, the device's enrol says so, and the box
 // records the enrolment as expired.
 func TestDeviceEnrolExpired(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startHome("box-a", 2, func(tm *daemon.Timing) {
@@ -417,6 +423,7 @@ func TestDeviceEnrolExpired(t *testing.T) {
 // are unique case-insensitively, empty and over-long names are refused,
 // and each role refuses the other's routes with 409 wrong_role.
 func TestDeviceEnrolCaps(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startHome("box-a", 2, nil)
@@ -476,6 +483,7 @@ func TestDeviceEnrolCaps(t *testing.T) {
 // or replays an enrolment message. Both ends refuse it with an error that
 // does not enrol anything.
 func TestDeviceEnrolTampered(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 
 	// flip changes one byte of every body PUT to a mailbox slot.

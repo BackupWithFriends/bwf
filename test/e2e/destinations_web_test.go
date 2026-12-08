@@ -14,6 +14,7 @@ import (
 // still home only and Home lists it; ticking "every friend" on the set's
 // page sends it to the friend.
 func TestDestinationsChosenWeb(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startWebBox("alice", 2, true)

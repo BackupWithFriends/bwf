@@ -32,6 +32,7 @@ import (
 // from the device fail or change nothing; every object the box had is
 // still there, byte for byte.
 func TestDeviceAppendOnly(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startHome("box-a", 2, nil)
@@ -226,6 +227,7 @@ func TestDeviceAppendOnly(t *testing.T) {
 // crafted path; nothing is read and nothing is changed. A session belongs
 // to its device. A read session cannot write. Session limits answer 409.
 func TestDeviceIsolation(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startHome("box-a", 2, nil)
@@ -396,6 +398,7 @@ func TestDeviceIsolation(t *testing.T) {
 // has not backed up still fires, and stays; only a genuine new snapshot
 // clears it (§24.10, §24.15).
 func TestDeviceForgedTimes(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	wh := newWebhook(t)

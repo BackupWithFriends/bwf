@@ -16,6 +16,7 @@ import (
 // state would refuse more names); the same pass again is not a change
 // (contracts §23.5.5).
 func TestScrubNamesBoundPerPairing(t *testing.T) {
+	t.Parallel()
 	d := bareFriend(t, nil)
 	d.scrub.recs = map[string]map[string]state.ScrubRecord{}
 	p, _ := d.store.Get().Pairing(aliceID)

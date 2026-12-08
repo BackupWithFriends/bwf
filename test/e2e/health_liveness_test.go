@@ -22,6 +22,7 @@ const livenessBound = 60 * time.Second
 // and the forwarder must answer 503 at once afterwards, not after its 10 s
 // dial timeout.
 func TestHealthLiveness(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	a := w.startHealthBox("Alice's NAS", 2)
 	b := w.startHealthBox("Bob's Pi", 3)

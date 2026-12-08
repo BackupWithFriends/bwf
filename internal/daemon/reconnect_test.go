@@ -25,6 +25,7 @@ import (
 // past or future) neither ages a fresh handshake nor keeps an old one
 // young.
 func TestHandshakeClock(t *testing.T) {
+	t.Parallel()
 	start := time.Now()
 	c := newHandshakeClock(start)
 	wall := func(t time.Time) time.Time { return t.Round(0) } // drop the monotonic reading, like wireguard-go's value
@@ -85,6 +86,7 @@ func TestHandshakeClock(t *testing.T) {
 }
 
 func TestRendezvousBackoff(t *testing.T) {
+	t.Parallel()
 	if got := rendezvousBackoff(&rendezvous.StatusError{Status: 429, RetryAfter: 7 * time.Second}); got != 7*time.Second {
 		t.Errorf("429 with Retry-After 7s: %v", got)
 	}
@@ -170,6 +172,7 @@ func ownBlob(t *testing.T, w *testWorld, p state.Pairing) pairing.EndpointBlob {
 // mappings open and the handshakes going; without it an idle tunnel goes
 // down every 180 s, which no status poll would notice.
 func TestKeepaliveOnAfterConnect(t *testing.T) {
+	t.Parallel()
 	w := newEchoWorld(t)
 	a := w.newBox("Alice", fastConfig)
 	b := w.newBox("Bob", fastConfig)
@@ -194,6 +197,7 @@ func TestKeepaliveOnAfterConnect(t *testing.T) {
 // a test listener at a new address, so that only the survivor's own fetch
 // can find it (a restarted partner would reach the survivor by itself).
 func TestReconnectFetchesWhileDown(t *testing.T) {
+	t.Parallel()
 	w := newEchoWorld(t)
 	a := w.newBox("Alice", func(c *Config) {
 		fastConfig(c)
@@ -230,6 +234,7 @@ func TestReconnectFetchesWhileDown(t *testing.T) {
 // address discovery to the new rendezvous at once; the old one is not
 // used any more, even when it disappears.
 func TestDiscoveryFollowsRendezvousSetting(t *testing.T) {
+	t.Parallel()
 	old := newEchoWorld(t)
 	next := newEchoWorld(t)
 	x := old.newBox("Alice", fastConfig)
@@ -287,6 +292,7 @@ func settingsRV(s string) localapi.Settings {
 // blob, instead of a blob without them that would make the partner forget
 // where it is.
 func TestRestartKeepsObservedAddresses(t *testing.T) {
+	t.Parallel()
 	w := newEchoWorld(t)
 	a := w.newBox("Alice", fastConfig)
 	b := w.newBox("Bob", fastConfig)
@@ -336,6 +342,7 @@ func pairingOf2(t *testing.T, b *testBox) state.Pairing {
 // once for the first publish and again for the first network check's
 // republish request.
 func TestRestartPublishesOnce(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	puts := map[string]int{} // by slot
 	w := newEchoWorldHook(t, func(r *http.Request) {
@@ -369,6 +376,7 @@ func TestRestartPublishesOnce(t *testing.T) {
 // not open is logged and recorded once per run, not on every fetch, so
 // that it cannot push the real events out of the event ring.
 func TestBlobRejectionLoggedOnce(t *testing.T) {
+	t.Parallel()
 	w := newEchoWorld(t)
 	a := w.newBox("Alice", func(c *Config) {
 		fastConfig(c)

@@ -70,6 +70,7 @@ func objectCounts(h *household) map[string]int {
 // public key, a missing or false "the six words match", a decline and the
 // candidate's expiry all leave B exactly as it was.
 func TestReplaceNeedsApproval(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	h := newHousehold(t, w, func(c *daemon.Config) {
 		setLifeTiming(t, c.Timing, "ReplaceConfirm", 25*time.Second)
@@ -168,6 +169,7 @@ func TestReplaceNeedsApproval(t *testing.T) {
 // once, naming the proof, keeps everything, and its invite is used up; a
 // later box with the right sheet still gets through to a candidate.
 func TestReplaceWrongSheet(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	h := newHousehold(t, w, nil)
 	b := h.b
@@ -218,6 +220,7 @@ func TestReplaceWrongSheet(t *testing.T) {
 // one that forges slot b by hand gets nowhere at B. Either way B's
 // pairing is unchanged; B cannot be made to skip the proof.
 func TestReplaceInviteOnly(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	h := newHousehold(t, w, nil)
 	b := h.b
@@ -284,6 +287,7 @@ func TestReplaceInviteOnly(t *testing.T) {
 // its identity, and a replace at B works only as "without proof", with B's
 // confirmation (§22.3.2, §22.3.7, §22.4.2, §22.5.2; e2e 8).
 func TestReplaceOlderPartner(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startLifeBox("alice-nas", 2, nil)
@@ -359,6 +363,7 @@ func TestReplaceOlderPartner(t *testing.T) {
 // (§22.5.9, e2e 9). Its data stays; the box cannot connect or read;
 // unblock lets it back.
 func TestReplaceBlock(t *testing.T) {
+	t.Parallel()
 	p := newPairLife(t, true)
 	a, b := p.a, p.b
 	before := len(objectNames(p.remote()))
@@ -400,6 +405,7 @@ func TestReplaceBlock(t *testing.T) {
 // deleted anything: B's pairing is active again with the data intact
 // (§22.3.4, §22.5.5; e2e 6).
 func TestReplaceAfterUnpair(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	h := newHousehold(t, w, nil)
 	a, b := h.a, h.b

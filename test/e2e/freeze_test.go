@@ -32,6 +32,7 @@ func stillHeld(t *testing.T, area, repo string, want map[string]string, d time.D
 // freezes again, its box deletes a second time, and A puts the files back
 // through the control call (where "there"); restic sees them again.
 func TestFreezeRules(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startHoldBox("alice-nas", 2, nil)

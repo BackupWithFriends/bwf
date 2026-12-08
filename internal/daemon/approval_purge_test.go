@@ -19,6 +19,7 @@ import (
 // removes what it released and records it, so the friend is told
 // (contracts §23.2.2).
 func TestApprovalOutlivesRequest(t *testing.T) {
+	t.Parallel()
 	a, b, fwd := followPair(t, nil, nil)
 	ctx := context.Background()
 	alice := b.onlyPartner().ID
@@ -55,6 +56,7 @@ func TestApprovalOutlivesRequest(t *testing.T) {
 // approved" goes past nothing, a 30-day hold goes past the hold. A later
 // pass that removes nothing records nothing (contracts §23.2.2).
 func TestHoldPassReportsApprovedFiles(t *testing.T) {
+	t.Parallel()
 	for _, untilApproved := range []bool{true, false} {
 		t.Run(map[bool]string{true: "until_approved", false: "days"}[untilApproved], func(t *testing.T) {
 			a, b, fwd := followPair(t, nil, nil)

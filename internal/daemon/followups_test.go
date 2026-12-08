@@ -41,8 +41,6 @@ func followPair(t *testing.T, modA, modB func(*Config)) (a, b *testBox, fwd stri
 	}
 	a = w.newBox("Alice", cfg(modA))
 	b = w.newBox("Bob", cfg(modB))
-	a.setBind("127.77.1.1")
-	b.setBind("127.77.1.2")
 	inv, err := a.api.CreateInvite(context.Background(), 1_000_000)
 	if err != nil {
 		t.Fatal(err)
@@ -120,6 +118,7 @@ func noticesOf(x *testBox) int {
 // alerts once (also across a restart), shows removed_by_partner, and
 // dismisses it; a second push of the same id changes nothing.
 func TestRemovalHeldOverFreeze(t *testing.T) {
+	t.Parallel()
 	a, b, fwd := followPair(t, nil, nil)
 	ctx := context.Background()
 	bob, alice := a.onlyPartner().ID, b.onlyPartner().ID
@@ -213,6 +212,7 @@ func TestRemovalHeldOverFreeze(t *testing.T) {
 // pending on the storer; the owner learns it from the status report
 // (removals), once.
 func TestRemovalNoticeFromReport(t *testing.T) {
+	t.Parallel()
 	a, b, fwd := followPair(t, func(c *Config) { c.hooks.refuseRemovalPush = true }, nil)
 	ctx := context.Background()
 	bob, alice := a.onlyPartner().ID, b.onlyPartner().ID
@@ -233,6 +233,7 @@ func TestRemovalNoticeFromReport(t *testing.T) {
 // removals are marked "unsupported" and nothing reaches Alice's box; her
 // view of an ended pairing is M7's.
 func TestRemovalOlderFriend(t *testing.T) {
+	t.Parallel()
 	a, b, fwd := followPair(t, func(c *Config) { c.M7Wire = true }, nil)
 	ctx := context.Background()
 	bob, alice := a.onlyPartner().ID, b.onlyPartner().ID
@@ -266,6 +267,7 @@ func TestRemovalOlderFriend(t *testing.T) {
 // pairing and deletes Alice's data at once: the area is gone, undo is
 // refused, Alice's box learns the unpair and the removal.
 func TestRemovalEndActive(t *testing.T) {
+	t.Parallel()
 	a, b, fwd := followPair(t, nil, nil)
 	ctx := context.Background()
 	bob, alice := a.onlyPartner().ID, b.onlyPartner().ID
@@ -311,6 +313,7 @@ func TestRemovalEndActive(t *testing.T) {
 // the area (override_freeze persisted; grace() checks it before the
 // freeze).
 func TestRemovalDeleteNowCrash(t *testing.T) {
+	t.Parallel()
 	_, b, fwd := followPair(t, nil, nil)
 	ctx := context.Background()
 	alice := b.onlyPartner().ID
@@ -356,6 +359,7 @@ func TestRemovalDeleteNowCrash(t *testing.T) {
 // 0, the key rule off only when all four are 0, the week rule bytes only
 // and only with a known window, the snapshot count per repository only.
 func TestBurstCriteria(t *testing.T) {
+	t.Parallel()
 	const mib = 1 << 20
 	def := state.AlertSettings{HoldBurstPercent: 50, HoldBurstBytes: 10 << 30, HoldBurstSnapshots: 100, HoldBurstWeekPercent: 20}
 	off := state.AlertSettings{}
@@ -400,6 +404,7 @@ func TestBurstCriteria(t *testing.T) {
 // an older caller; the reason only after the caller was seen; M7Wire keeps
 // M7's 15.
 func TestSetLimitCallers(t *testing.T) {
+	t.Parallel()
 	d := &Daemon{limits: newSetLimits()}
 	st := &state.State{}
 	st.Settings.MaxSetsPerFriend = 64
@@ -451,6 +456,7 @@ func freePort(t *testing.T) uint16 {
 // the overridden paths; a forwarder port allocated under the flag stays
 // after the flag is removed.
 func TestOverrides(t *testing.T) {
+	t.Parallel()
 	w := newEchoWorld(t)
 	port := freePort(t)
 	lead, unreach := 3, 2*time.Hour
@@ -505,6 +511,7 @@ func TestOverrides(t *testing.T) {
 // shortening waits (C3). A box playing M7 (M7Wire) makes it pending as M7
 // did. The partner is stopped so that its own push cannot come first.
 func TestFirstHoldValue(t *testing.T) {
+	t.Parallel()
 	for _, m7 := range []bool{false, true} {
 		t.Run(map[bool]string{false: "first-data", true: "m7"}[m7], func(t *testing.T) {
 			a, b, _ := followPair(t, nil, nil)
@@ -573,6 +580,7 @@ func TestFirstHoldValue(t *testing.T) {
 // or before through (the view the owner saw), sets approved_through, and
 // completes a shortening that waited for an approval (contracts §23.2.2).
 func TestRemovalHeldThrough(t *testing.T) {
+	t.Parallel()
 	a, b, fwd := followPair(t, nil, nil)
 	ctx := context.Background()
 	bob, alice := a.onlyPartner().ID, b.onlyPartner().ID
@@ -609,6 +617,7 @@ func TestRemovalHeldThrough(t *testing.T) {
 // connected and stores nothing removes the pairing at once (204), with no
 // record (contracts §23.2.4).
 func TestDeleteNowNeverConnected(t *testing.T) {
+	t.Parallel()
 	w := newEchoWorld(t)
 	a := w.newBox("Alice", fastConfig)
 	b := w.newBox("Bob", fastConfig)
@@ -641,6 +650,7 @@ func TestDeleteNowNeverConnected(t *testing.T) {
 // a report that carries week_window_s; an M7 storer's report (none) is
 // not evaluated for it, even with week bytes present (contracts §23.3.4).
 func TestMyBurstWeekNeedsWindow(t *testing.T) {
+	t.Parallel()
 	cfg := state.AlertSettings{HoldBurstWeekPercent: 20}
 	p := state.Pairing{ID: strings.Repeat("c", 32), PartnerDisplayName: "Bob"}
 	report := func(window int64) *control.StatusResponse {
@@ -670,6 +680,7 @@ func TestMyBurstWeekNeedsWindow(t *testing.T) {
 // pairing per HoldDay (ErrTooMany, answered 429); an id already learned
 // costs nothing (contracts §23.2.5).
 func TestRemovalNoticeRate(t *testing.T) {
+	t.Parallel()
 	a, _, _ := followPair(t, nil, nil)
 	bob := a.onlyPartner().ID
 	at := time.Now().UTC()

@@ -62,7 +62,7 @@ func setLifeTiming(t *testing.T, tm *daemon.Timing, field string, d time.Duratio
 }
 
 // startLifeBox starts a box for the M7 tests: the S3 box (restic, fast
-// timers, a forwarder on loopbackAddr(n)) with the M7 timers shortened
+// timers, a forwarder on w.loopbackAddr(n)) with the M7 timers shortened
 // (§22.14): a candidate waits candidateWait for its confirmation and the
 // unpair, cancel and identity pushes retry after one second.
 func (w *world) startLifeBox(name string, n int, mod func(*daemon.Config)) *box {

@@ -292,10 +292,13 @@ var (
 )
 
 // TestMain lowers the hold purge floor for the package before any box
-// starts (hold_floor_test.go), and removes the bwf binary that bwfBinary
-// built, if any, once every test has run.
+// starts (hold_floor_test.go), sets the process-wide defaults that let the
+// tests run in parallel (parallel_test.go), and removes the bwf binary
+// that bwfBinary built, if any, once every test has run.
 func TestMain(m *testing.M) {
 	lowerPurgeFloorForPackage()
+	setParallelDefault()
+	setResticEnv()
 	code := m.Run()
 	if bwfPath != "" {
 		os.RemoveAll(filepath.Dir(bwfPath))

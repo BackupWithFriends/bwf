@@ -26,6 +26,7 @@ const (
 // a hello; the invite cannot be used again; a restarted daemon reconnects;
 // no secret reaches a log or is stored in the clear.
 func TestPairing(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	a := w.startBox("Alice's NAS", nil)
 	b := w.startBox("Bob's Pi", nil)
@@ -97,7 +98,11 @@ func TestPairing(t *testing.T) {
 		pA.TunnelAddress != sb.Box.TunnelAddress || pB.TunnelAddress != sa.Box.TunnelAddress {
 		t.Fatal("partner keys or tunnel addresses do not match the other box")
 	}
-	if pA.PartnerSoftware == "" || pA.ProtoVersion != 1 || pA.RepoURL != "rest:http://127.0.0.1:8431/" {
+	// The first forwarder port (8431) on A's forwarder bind, which
+	// startBox sets to an address of A's own instead of the default
+	// 127.0.0.1 (the default and the URL's form are unit-tested in
+	// internal/state and internal/daemon's TestRepoURL).
+	if pA.PartnerSoftware == "" || pA.ProtoVersion != 1 || pA.RepoURL != "rest:http://"+a.bind+":8431/" {
 		t.Fatalf("A's partner = %+v", pA)
 	}
 	if len(sa.PendingInvites) != 0 || sa.Box.RendezvousSource != "config" {
@@ -227,6 +232,7 @@ func checkLogs(t *testing.T, w *world, secrets []string) {
 // TestInviteExpired: an invite whose 24 hours have passed is removed, its
 // mailbox is deleted, and accepting it fails (plan §15.7).
 func TestInviteExpired(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	clock := &fakeClock{}
 	a := w.startBox("Alice's NAS", func(c *daemon.Config) { c.Now = clock.Now })
@@ -257,6 +263,7 @@ func TestInviteExpired(t *testing.T) {
 // both fail with the message naming both lists, and store nothing (plan
 // §13 versioning, §16).
 func TestVersionMismatch(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	a := w.startBox("Alice's NAS", nil)
 	b := w.startBox("Bob's Pi", func(c *daemon.Config) { c.ProtoVersions = []int{2} })
@@ -284,6 +291,7 @@ func TestVersionMismatch(t *testing.T) {
 
 // TestCancelInvite: a cancelled invite cannot be accepted.
 func TestCancelInvite(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	a := w.startBox("Alice's NAS", nil)
 	b := w.startBox("Bob's Pi", nil)
@@ -309,6 +317,7 @@ func TestCancelInvite(t *testing.T) {
 
 // TestTamperedReply: junk in slot b fails the invite with a clear message.
 func TestTamperedReply(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	a := w.startBox("Alice's NAS", nil)
 	inv, err := a.api.CreateInvite(ctx(t), quotaA)
@@ -333,6 +342,7 @@ func TestTamperedReply(t *testing.T) {
 // TestBadInvites: errors for invites that are damaged, not invites, or
 // from a newer format never echo the secret.
 func TestBadInvites(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	b := w.startBox("Bob's Pi", nil)
 	secret := "aaaqeayeaudaocajbifqydiob5" // non-canonical last character
@@ -355,6 +365,7 @@ func TestBadInvites(t *testing.T) {
 // TestSocket: the socket is mode 0600 and a second daemon on the same data
 // directory refuses to start.
 func TestSocket(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	a := w.startBox("Alice's NAS", nil)
 	if fi, err := os.Stat(a.socket); err != nil || fi.Mode().Perm() != 0o600 {
@@ -377,6 +388,7 @@ func TestSocket(t *testing.T) {
 // setup (one port forward). Each box can connect: the one with the
 // address learns the other's address from its handshake.
 func TestOneSidedEndpoint(t *testing.T) {
+	t.Parallel()
 	for _, inviterHasAddress := range []bool{true, false} {
 		name := "acceptor has the address"
 		if inviterHasAddress {

@@ -38,6 +38,7 @@ import (
 //     learns "replaced" from the retired blob, shows replaced_elsewhere,
 //     never completes a handshake and reads nothing.
 func TestReplaceDevice(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	h := newHousehold(t, w, nil)
 	a, b := h.a, h.b

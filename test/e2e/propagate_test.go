@@ -25,6 +25,7 @@ import (
 //   - after the hold (90 days of 500 ms = 45 s) they are purged, the quota
 //     drops, and the copy is still valid and restores the newest snapshot.
 func TestPropagateDeletesToFriend(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	clockA := &fakeClock{}

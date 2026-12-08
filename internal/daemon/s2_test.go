@@ -65,6 +65,8 @@ func waitRun(t *testing.T, b *testBox, id string, prev time.Time) localapi.Set {
 	return s
 }
 
+// Not parallel: t.Setenv changes the environment of the whole process.
+// Serial tests run before the parallel ones start.
 func TestRunnerFakeRestic(t *testing.T) {
 	logDir := t.TempDir()
 	bin := fakeRestic(t, logDir)
@@ -176,6 +178,7 @@ func eventsText(t *testing.T, b *testBox) string {
 // TestRunnerResticUnavailable: without restic a set says why, POST run is
 // 409, the status warns and an event of kind restic is recorded.
 func TestRunnerResticUnavailable(t *testing.T) {
+	t.Parallel()
 	old := restictest.Fake(t, `echo "restic 0.15.2 compiled with go1.20.1 on linux/amd64"`)
 	for _, tc := range []struct{ name, bin, want string }{
 		{"missing", filepath.Join(t.TempDir(), "no-restic"), "not found"},
@@ -210,6 +213,7 @@ func TestRunnerResticUnavailable(t *testing.T) {
 // TestNoNewKeyOverRepositories: with no household key but a repository
 // under <data>/sets, neither a new set nor recovery init makes a key.
 func TestNoNewKeyOverRepositories(t *testing.T) {
+	t.Parallel()
 	w := newTestWorld(t)
 	a := w.newBox("Alice", func(c *Config) { c.ResticPath = filepath.Join(t.TempDir(), "none") })
 	repo := filepath.Join(a.cfg.DataDir, "sets", "0123456789abcdef0123456789abcdef", "repo")
@@ -229,6 +233,7 @@ func TestNoNewKeyOverRepositories(t *testing.T) {
 
 // TestSetAlerts: backup_old and local_corrupt per set, no partner.
 func TestSetAlerts(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
 	cfg := state.DefaultAlertSettings()
 	cfg.SnapshotMaxAge = time.Hour
@@ -253,6 +258,7 @@ func TestSetAlerts(t *testing.T) {
 }
 
 func TestNextSlot(t *testing.T) {
+	t.Parallel()
 	loc := time.Local
 	created := time.Date(2026, 12, 1, 9, 0, 0, 0, loc)
 	at := func(d, h, m int) time.Time { return time.Date(2026, 12, d, h, m, 0, 0, loc) }
@@ -280,6 +286,7 @@ func TestNextSlot(t *testing.T) {
 // its local repository, is mirrored to the friend (a valid repository the
 // derived password opens), lists its snapshots and restores from both.
 func TestS2RealResticMirrorRestore(t *testing.T) {
+	t.Parallel()
 	bin := restictest.Find(t)
 	cfg := func(c *Config) {
 		m5Config(nil)(c)
@@ -291,7 +298,6 @@ func TestS2RealResticMirrorRestore(t *testing.T) {
 	w := newEchoWorld(t)
 	a := w.newBox("Alice", cfg)
 	b := w.newBox("Bob", cfg)
-	a.setBind("127.77.20.2")
 	inv, err := a.api.CreateInvite(context.Background(), 200_000_000)
 	if err != nil {
 		t.Fatal(err)
@@ -402,6 +408,7 @@ func TestS2RealResticMirrorRestore(t *testing.T) {
 // until every destination has finished a round (after a restart) the
 // count may rise but not fall.
 func TestSetCorruptTwoFriends(t *testing.T) {
+	t.Parallel()
 	old := &mirrorLive{corrupt: 0, corruptKnown: true}
 	added := &mirrorLive{}
 	mirrors := map[string]*mirrorLive{"old": old, "added": added}
@@ -429,6 +436,7 @@ func TestSetCorruptTwoFriends(t *testing.T) {
 // next run does not move across a restart), stays within the jitter, and
 // a slot whose jittered time is still ahead is not skipped.
 func TestScheduledRun(t *testing.T) {
+	t.Parallel()
 	loc := time.Local
 	b := state.BackupSet{ID: "0123456789abcdef0123456789abcdef", CreatedAt: time.Date(2026, 12, 1, 9, 0, 0, 0, loc),
 		Schedule: state.Schedule{Interval: 24 * time.Hour, At: "02:00", Jitter: 30 * time.Minute}}
@@ -480,6 +488,9 @@ func resticCalls(t *testing.T, dir string) (calls [][]string, stdin []string) {
 // own retention (not the default: zero counts left out), then check and
 // the read check when due; with a mirror round holding the set, retention
 // is postponed (and recorded) but the checks still run.
+//
+// Not parallel: it shortens the package variable pruneLockWait, which
+// every daemon reads. Serial tests run before the parallel ones start.
 func TestRunnerRetentionAndChecks(t *testing.T) {
 	for _, busy := range []bool{false, true} {
 		t.Run(map[bool]string{false: "free", true: "mirror running"}[busy], func(t *testing.T) {

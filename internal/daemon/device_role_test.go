@@ -31,6 +31,7 @@ func newRoleDaemon(t *testing.T, cfg Config) (*Daemon, error) {
 }
 
 func TestRoleAtStart(t *testing.T) {
+	t.Parallel()
 	// A new data directory takes the mode; none means box.
 	dir := t.TempDir()
 	d, err := newRoleDaemon(t, roleConfig(t, dir, ""))
@@ -74,6 +75,7 @@ func TestRoleAtStart(t *testing.T) {
 
 // TestNonEmptyBoxRefusesDevice: a box with a set is never converted.
 func TestNonEmptyBoxRefusesDevice(t *testing.T) {
+	t.Parallel()
 	w := newTestWorld(t)
 	box := w.newBox("Home", nil)
 	if _, err := box.api.CreateSet(context.Background(), localapi.SetRequest{Label: ptr("docs"), Sources: &[]string{t.TempDir()}}); err != nil {
@@ -91,6 +93,7 @@ func TestNonEmptyBoxRefusesDevice(t *testing.T) {
 // the laptop cannot choose the admin password without the token from the
 // log or the socket.
 func TestDeviceServesItsOwnWebUI(t *testing.T) {
+	t.Parallel()
 	w := newTestWorld(t)
 	dev := w.newBox("laptop-a", func(c *Config) {
 		withWeb("127.0.0.1:0")(c)

@@ -127,6 +127,7 @@ func deviceBackup(t *testing.T, dev *testBox, before int) localapi.DeviceRun {
 }
 
 func TestDeviceEnrolBackupRevoke(t *testing.T) {
+	t.Parallel()
 	needRestic(t)
 	ctx := context.Background()
 	w := newEchoWorld(t)
@@ -354,6 +355,7 @@ func tryDeviceHTTP(t *testing.T, dev, box *testBox, snapshot string) {
 // TestDeviceWrongCode: a code the box never made, and a correct code with
 // one character changed, find nothing; no link is stored.
 func TestDeviceWrongCode(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	w := newEchoWorld(t)
 	box := w.newBox("Home", deviceBoxConfig)
@@ -406,6 +408,7 @@ func TestDeviceWrongCode(t *testing.T) {
 // other's session, nor reach the other's set; partner routes refuse
 // devices.
 func TestDeviceSessionsIsolated(t *testing.T) {
+	t.Parallel()
 	needRestic(t)
 	ctx := context.Background()
 	w := newEchoWorld(t)
@@ -472,6 +475,7 @@ func TestDeviceSessionsIsolated(t *testing.T) {
 // TestDeviceRevokeCutsLiveSession: a revoke ends a session in use and
 // closes the device's open storage connection at once.
 func TestDeviceRevokeCutsLiveSession(t *testing.T) {
+	t.Parallel()
 	needRestic(t)
 	ctx := context.Background()
 	w := newEchoWorld(t)
@@ -523,6 +527,7 @@ func TestDeviceRevokeCutsLiveSession(t *testing.T) {
 // TestDeviceRoleRoutes: every route a device answers works without the
 // box's storage and loops; box-only settings are refused.
 func TestDeviceRoleRoutes(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	w := newEchoWorld(t)
 	dev := w.newBox("laptop-a", deviceConfig)
@@ -567,6 +572,7 @@ func TestDeviceRoleRoutes(t *testing.T) {
 
 // TestBoxDeviceSettings: the box's device settings are checked.
 func TestBoxDeviceSettings(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	w := newTestWorld(t)
 	box := w.newBox("Home", nil)
@@ -596,6 +602,7 @@ func TestBoxDeviceSettings(t *testing.T) {
 // stays confirm_needed and the box's peer is not added. The real confirm
 // then succeeds.
 func TestDeviceConfirmNeedsWords(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	w := newEchoWorld(t)
 	box := w.newBox("Home", deviceBoxConfig)

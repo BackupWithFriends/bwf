@@ -16,6 +16,7 @@ import (
 // connected, and both sides say why in plain words, naming both lists: in
 // the partner's last_error, in bwf diagnose and as an event.
 func TestHealthVersionMismatch(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	fast := func(c *daemon.Config) {
 		tm := fastHealthTiming(t)

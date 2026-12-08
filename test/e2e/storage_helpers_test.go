@@ -207,37 +207,22 @@ func (r *restic) restoreAndCompare(src string) {
 	compareTrees(r.t, src, filepath.Join(target, src))
 }
 
-// loopbackNet is this test process's own /24 inside 127.0.0.0/8:
-// 127.<a>.<b>.0, chosen at random once per process (a in 100..254, so it
-// never meets 127.0.0.x, the default forwarder bind, or 127.77.x, which
-// the daemon's unit tests use).
-//
-// Every box of a test allocates its forwarder ports from 8431 (state
-// FirstForwarderPort), and a box's port is fixed in its state before the
-// forwarder binds it. With fixed addresses, two e2e runs on one host
-// (two sessions, or "go test -count=2" next to another run) bound the
-// same 127.0.0.<n>:8431: the second run's forwarder failed to listen,
-// and its restic reached the first run's forwarder and so another run's
-// partner ("config file already exists", 503, set directories that the
-// test never created). A per-process /24 keeps the runs apart; Linux
-// routes all of 127.0.0.0/8 to the loopback interface.
-var loopbackNet = [2]int{100 + rand.Intn(155), rand.Intn(256)}
-
-// loopbackAddr returns address n (2..254) of this process's loopback /24.
-func loopbackAddr(n int) string {
-	return fmt.Sprintf("127.%d.%d.%d", loopbackNet[0], loopbackNet[1], n)
-}
-
 // startStorageBox starts a box whose forwarder binds its own loopback
-// address loopbackAddr(n), because every box of a test runs on one host
+// address w.loopbackAddr(n), because every box of a test runs on one host
 // and each allocates forwarder ports from 8431.
+//
+// (Before the addresses were per test, they were a random /24 per test
+// process: two e2e runs on one host had bound the same 127.0.0.<n>:8431,
+// the second run's forwarder failed to listen, and its restic reached the
+// first run's forwarder and so another run's partner ("config file
+// already exists", 503, set directories that the test never created).)
 func (w *world) startStorageBox(name string, n int) *box {
 	w.t.Helper()
 	b := w.startBox(name, func(c *daemon.Config) {
 		tm := daemon.FastTiming()
 		c.Timing = &tm
 	})
-	bind := loopbackAddr(n)
+	bind := w.loopbackAddr(n)
 	if _, err := b.api.UpdateSettings(ctx(w.t), localapi.Settings{ForwarderBind: &bind}); err != nil {
 		w.t.Fatal(err)
 	}

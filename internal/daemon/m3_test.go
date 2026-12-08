@@ -20,6 +20,7 @@ import (
 )
 
 func TestFetchIntervalSchedule(t *testing.T) {
+	t.Parallel()
 	d := DefaultTiming()
 	cases := []struct {
 		checking bool
@@ -49,6 +50,7 @@ func TestFetchIntervalSchedule(t *testing.T) {
 }
 
 func TestTiming(t *testing.T) {
+	t.Parallel()
 	d := DefaultTiming()
 	// The plan's numbers (§6.3, §7.3) and the contract's (§11.2, §12.5).
 	if d.ConnectCheck != 90*time.Second || d.Publish != 10*time.Minute || d.ProbeDown != 25*time.Second ||
@@ -72,6 +74,7 @@ func TestTiming(t *testing.T) {
 }
 
 func TestEventLogRing(t *testing.T) {
+	t.Parallel()
 	var l eventLog
 	if got := l.list(0); len(got) != 0 {
 		t.Fatalf("empty list = %v", got)
@@ -93,6 +96,7 @@ func TestEventLogRing(t *testing.T) {
 // does not withdraw the published addresses; a changed answer replaces
 // them and records events.
 func TestSetReportKeepsAddressesOnSilence(t *testing.T) {
+	t.Parallel()
 	d := &Daemon{
 		log:      slog.New(slog.DiscardHandler),
 		now:      time.Now,
@@ -195,6 +199,7 @@ func pairBoxes(t *testing.T, a, b *testBox) {
 // boxes find each other through the addresses the rendezvous echo saw
 // (plan §7.2, §7.3), and diagnose reports the network and the events.
 func TestConnectThroughObservedAddresses(t *testing.T) {
+	t.Parallel()
 	w := newEchoWorld(t)
 	a := w.newBox("Alice", fastConfig)
 	b := w.newBox("Bob", fastConfig)
@@ -248,6 +253,7 @@ func TestConnectThroughObservedAddresses(t *testing.T) {
 // TestNotConnectedExplanation: when the partner never answers, the
 // partner's last error and diagnose explain it in plan §7.4 style.
 func TestNotConnectedExplanation(t *testing.T) {
+	t.Parallel()
 	w := newEchoWorld(t)
 	a := w.newBox("Alice", fastConfig)
 	b := w.newBox("Bob", fastConfig)
@@ -283,6 +289,7 @@ func TestNotConnectedExplanation(t *testing.T) {
 // TestLocalCandidates: the manual endpoint first, then the observed
 // addresses as published by discovery, at most pairing.MaxCandidates.
 func TestLocalCandidates(t *testing.T) {
+	t.Parallel()
 	w := newTestWorld(t)
 	b := w.newBox("Bob", nil)
 	ep := "home.example.org:41820"

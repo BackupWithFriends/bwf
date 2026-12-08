@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -23,6 +24,7 @@ import (
 	"github.com/bwf/bwf/internal/localapi"
 	"github.com/bwf/bwf/internal/pairing"
 	"github.com/bwf/bwf/internal/rendezvous"
+	"github.com/bwf/bwf/internal/testnet"
 )
 
 // syncBuffer is a bytes.Buffer safe for concurrent writers.
@@ -52,6 +54,35 @@ type world struct {
 
 	hookMu sync.Mutex
 	hook   func(r *http.Request) // if set, runs before the rendezvous serves each request
+
+	addrMu sync.Mutex
+	addrs  map[int]string // loopbackAddr's addresses, by index
+
+	// allowListenErrors turns off the check, at the end of the test, that
+	// no daemon failed to listen because an address was in use. A test
+	// that occupies a port on purpose sets it.
+	allowListenErrors bool
+}
+
+// loopbackAddr returns this world's loopback address number n: an address
+// of the test's own (testnet.Addr), the same for the same n during the
+// test. Every box of a test allocates its forwarder ports from 8431, so
+// each box's forwarder binds an address of its own; and because the
+// addresses are unique per test and per process, parallel tests and
+// concurrent test runs never meet (testnet explains how).
+func (w *world) loopbackAddr(n int) string {
+	w.t.Helper()
+	w.addrMu.Lock()
+	defer w.addrMu.Unlock()
+	if a, ok := w.addrs[n]; ok {
+		return a
+	}
+	if w.addrs == nil {
+		w.addrs = make(map[int]string)
+	}
+	a := testnet.Addr(w.t)
+	w.addrs[n] = a
+	return a
 }
 
 // setHook installs fn to run before the rendezvous serves each request (nil
@@ -100,6 +131,20 @@ func newWorld(t *testing.T) *world {
 	if os.Getenv("BWF_E2E_LOGS") != "" {
 		t.Cleanup(func() { t.Log("daemon logs:\n" + w.logs.String()) })
 	}
+	// A listener that found its address taken (a forwarder or the web UI;
+	// both retry quietly) means that tests or test runs share an address:
+	// the test would then talk to another test's daemon. Runs after every
+	// box of the test has stopped (cleanups run last-in, first-out).
+	t.Cleanup(func() {
+		if w.allowListenErrors {
+			return
+		}
+		for _, l := range strings.Split(w.logs.String(), "\n") {
+			if strings.Contains(l, "address already in use") {
+				t.Errorf("a daemon could not listen because the address is in use (a collision with another test?):\n%s", l)
+			}
+		}
+	})
 	return w
 }
 
@@ -109,6 +154,7 @@ type box struct {
 	name    string
 	dataDir string
 	socket  string
+	bind    string // the forwarder bind startBox set (a later change does not update it)
 	cfg     daemon.Config
 	api     *localapi.Client
 	cancel  context.CancelFunc
@@ -116,7 +162,9 @@ type box struct {
 }
 
 // startBox starts a daemon with its own data directory and a random UDP
-// port, then sets its display name. mod may change the config.
+// port, then sets its display name and a forwarder bind address of its own
+// (testnet.Addr: the default 127.0.0.1:8431 would collide with every
+// other box that pairs). mod may change the config.
 func (w *world) startBox(name string, mod func(*daemon.Config)) *box {
 	w.t.Helper()
 	// Unix socket paths must stay short (about 100 bytes), and t.TempDir
@@ -148,7 +196,12 @@ func (w *world) startBox(name string, mod func(*daemon.Config)) *box {
 		mod(&b.cfg)
 	}
 	b.start()
-	if _, err := b.api.UpdateSettings(ctx(w.t), localapi.Settings{DisplayName: &name}); err != nil {
+	set := localapi.Settings{DisplayName: &name}
+	if b.cfg.Mode != "device" { // a device has no forwarder (409 wrong_role)
+		b.bind = testnet.Addr(w.t)
+		set.ForwarderBind = &b.bind
+	}
+	if _, err := b.api.UpdateSettings(ctx(w.t), set); err != nil {
 		w.t.Fatal(err)
 	}
 	return b

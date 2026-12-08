@@ -19,6 +19,7 @@ import (
 // (corrupt_files 0, the alerts clear once on both boxes), the round counts
 // a repair, and B's copy passes restic check --read-data and restores.
 func TestRepairDamagedObject(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startHoldBox("alice-nas", 2, nil)
@@ -115,6 +116,7 @@ func TestRepairDamagedObject(t *testing.T) {
 // its held files are gone), A's purge record ends, a new set is accepted
 // and A's own repository is untouched.
 func TestSetDeletePurgesFriends(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startHoldBox("alice-nas", 2, nil)

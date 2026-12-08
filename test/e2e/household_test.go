@@ -23,6 +23,7 @@ import (
 // so that the other tests, which use it as an oracle, are anchored to the
 // contract.
 func TestHouseholdVectors(t *testing.T) {
+	t.Parallel()
 	keyA := make([]byte, 32)
 	keyB := make([]byte, 32)
 	for i := range keyA {
@@ -66,6 +67,7 @@ func TestHouseholdVectors(t *testing.T) {
 // TestHouseholdRecoveryFlow: the recovery sheet from creation to
 // confirmation, through the CLI and the local API (§19.2.4, §19.4.2).
 func TestHouseholdRecoveryFlow(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	a := w.startBox("Alice's NAS", nil)
 
@@ -288,6 +290,7 @@ func TestHouseholdRecoveryFlow(t *testing.T) {
 // TestHouseholdInitCLI: `bwf recovery init` creates the key without a
 // set and prints the sheet; with no set there is no warning.
 func TestHouseholdInitCLI(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	a := w.startBox("Alice's NAS", nil)
 	out := a.mustCLI("", "recovery", "init")
@@ -311,6 +314,7 @@ func TestHouseholdInitCLI(t *testing.T) {
 // password survive a restart: a repository created before it opens after
 // it with the password derived from the persisted key (§19.2).
 func TestHouseholdKeyAcrossRestart(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startHealthBox("Alice's NAS", 2)
@@ -356,6 +360,7 @@ func TestHouseholdKeyAcrossRestart(t *testing.T) {
 // status, settings, diagnose, alert or set answer, nor on the partner's
 // disk; they appear only in state.json and on the sheet as words (§19.2.1).
 func TestHouseholdKeyNeverLeaks(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startHealthBox("alice-nas", 2)

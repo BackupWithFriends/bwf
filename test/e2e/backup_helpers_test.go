@@ -35,18 +35,18 @@ import (
 // ---------------------------------------------------------------------
 // Starting boxes that run restic.
 
-// s2Restic finds restic (skipping the test when there is none) and makes
-// it reachable for an in-process daemon however the daemon looks for it
-// (§19.9: --restic, BWF_RESTIC, PATH): BWF_RESTIC is set and its
-// directory is put first on PATH.
+// s2Restic finds restic (skipping the test when there is none) and
+// returns its absolute path, which the helpers pass to every daemon they
+// start as daemon.Config.ResticPath (bwfd's --restic). A daemon started
+// without it finds the same restic through BWF_RESTIC, which TestMain
+// sets for the whole process (setResticEnv): t.Setenv would rule out
+// t.Parallel.
 func s2Restic(t *testing.T) string {
 	t.Helper()
 	bin, err := filepath.Abs(findRestic(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("BWF_RESTIC", bin)
-	t.Setenv("PATH", filepath.Dir(bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return bin
 }
 
@@ -85,7 +85,7 @@ func (w *world) startS2BoxWith(name string, n int, rec *recorder, resticPath str
 			hookTunnel(w.t, c, rec)
 		}
 	})
-	b.putSettings(map[string]any{"forwarder_bind": loopbackAddr(n)})
+	b.putSettings(map[string]any{"forwarder_bind": w.loopbackAddr(n)})
 	b.setManualEndpoint()
 	return b
 }

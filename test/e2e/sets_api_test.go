@@ -19,6 +19,7 @@ import (
 // TestSetsAPI: create defaults, refs, edit semantics, and every
 // validation error of §19.4.1.
 func TestSetsAPI(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	a := w.startStorageBox("Alice's NAS", 2)
 	b := w.startStorageBox("Bob's Pi", 3)
@@ -270,6 +271,7 @@ func TestSetsAPI(t *testing.T) {
 // TestSetsAllFriendsCoversFutureFriends: all_friends covers a friend
 // paired after the set was created (§19.4.1).
 func TestSetsAllFriendsCoversFutureFriends(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	a := w.startStorageBox("Alice's NAS", 2)
 	b := w.startStorageBox("Bob's Pi", 3)
@@ -325,6 +327,7 @@ func TestSetsAllFriendsCoversFutureFriends(t *testing.T) {
 // friends and home-only sets are not affected; an all_friends set is
 // advisory per friend and not refused.
 func TestSetsPerFriendCap(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	a := w.startStorageBox("Alice's NAS", 2)
 	b := w.startStorageBox("Bob's Pi", 3)
@@ -368,6 +371,7 @@ func TestSetsPerFriendCap(t *testing.T) {
 // TestSetsCLI drives bwf set create/list/show/edit/delete (§19.4.2) with
 // --json and plain output.
 func TestSetsCLI(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	a := w.startStorageBox("Alice's NAS", 2)
 	b := w.startStorageBox("Bob's Pi", 3)
@@ -476,6 +480,7 @@ func TestSetsCLI(t *testing.T) {
 // a friend's box: the repository stays on B and still opens with the
 // derived password (§19.4.1).
 func TestSetDeleteKeepsData(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startHealthBox("Alice's NAS", 2)

@@ -18,6 +18,7 @@ import (
 // §21.6.2). A report from before the request (the set may have reached
 // the friend after it) keeps the record; a listed set always keeps it.
 func TestPurgeRecordDone(t *testing.T) {
+	t.Parallel()
 	req := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
 	for _, c := range []struct {
 		name   string
@@ -53,6 +54,7 @@ func randomSetID(t *testing.T) string {
 // existing record is kept (no duplicate, not counted again), another
 // friend is not affected.
 func TestAddPurgesCap(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
 	s := &state.State{}
 	var first string
@@ -97,13 +99,11 @@ func TestAddPurgesCap(t *testing.T) {
 // stopped first, so that no newer report of his can end a record (§21.6.2)
 // during the test.
 func TestSetPurgeCapThroughAPI(t *testing.T) {
+	t.Parallel()
 	w := newEchoWorld(t)
 	a := w.newBox("Alice", fastConfig)
 	b := w.newBox("Bob", fastConfig)
 	c := w.newBox("Carol", fastConfig)
-	a.setBind("127.77.1.11")
-	b.setBind("127.77.1.12")
-	c.setBind("127.77.1.13")
 	ctx := context.Background()
 	for _, friend := range []*testBox{b, c} {
 		inv, err := a.api.CreateInvite(ctx, 1_000_000)

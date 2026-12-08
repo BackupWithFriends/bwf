@@ -99,6 +99,7 @@ func removalPair(t *testing.T, modA, modB func(*daemon.Config)) (w *world, a, b 
 // webhook gets the notice once; what is left on Bob's box still passes
 // restic check (no deleted held file was ever served).
 func TestFollowupsHeldOverFreeze(t *testing.T) {
+	t.Parallel()
 	_, a, b, hookA, hookB := removalPair(t, nil, nil)
 	area := areaOf(b, a.name)
 	src := filepath.Join(t.TempDir(), "src")
@@ -168,6 +169,7 @@ func TestFollowupsHeldOverFreeze(t *testing.T) {
 // override. The area is gone; Alice gets the notice and sees her data
 // there deleted.
 func TestFollowupsDeleteNowOverFreeze(t *testing.T) {
+	t.Parallel()
 	_, a, b, hookA, _ := removalPair(t, nil, nil)
 	bobID, aliceID := a.partnerID(b.name), b.partnerID(a.name)
 	r := a.byoRestic(t, b.name, "pw-followups-2")
@@ -211,6 +213,7 @@ func TestFollowupsDeleteNowOverFreeze(t *testing.T) {
 // no undo. Alice: the pairing ended by Bob, her sets drop Bob, her data
 // there deleted, the notice.
 func TestFollowupsEndAndDelete(t *testing.T) {
+	t.Parallel()
 	_, a, b, hookA, _ := removalPair(t, nil, nil)
 	bobID, aliceID := a.partnerID(b.name), b.partnerID(a.name)
 	src := srcDir(t, 31)
@@ -258,6 +261,7 @@ func TestFollowupsEndAndDelete(t *testing.T) {
 // Alice's box playing M7. Nothing breaks; Bob's records say "cannot be
 // told"; Alice's box raises no notice and shows M7's views.
 func TestFollowupsOlderFriend(t *testing.T) {
+	t.Parallel()
 	_, a, b, hookA, _ := removalPair(t, m7Wire, nil)
 	bobID, aliceID := a.partnerID(b.name), b.partnerID(a.name)
 	r := a.byoRestic(t, b.name, "pw-followups-4")

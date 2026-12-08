@@ -11,6 +11,7 @@ import (
 // device is still at one of the addresses it publishes (§24.5.1); a laptop
 // that moved publishes addresses without the old endpoint.
 func TestCandidatesHold(t *testing.T) {
+	t.Parallel()
 	cands := []pairing.Candidate{
 		{Addr: "192.0.2.10:41820", Source: pairing.CandidateSource("observed")},
 		{Addr: "[2001:db8::10]:41820", Source: pairing.CandidateSource("observed")},
@@ -35,6 +36,7 @@ func TestCandidatesHold(t *testing.T) {
 
 // TestInstallDeviceBlob is the box's decision table for a device's blob.
 func TestInstallDeviceBlob(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name                          string
 		newer, start, up, fresh, held bool

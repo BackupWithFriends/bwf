@@ -147,6 +147,7 @@ func csrfMatrix(t *testing.T, br *wbrowser, page *wpage, other string, routes []
 //   - delete now needs the friend's name typed, the password and the
 //     hold view's as_of, and deletes the area.
 func TestLifecycleWebUnpair(t *testing.T) {
+	t.Parallel()
 	p := newPairLifeMod(t, true, webMod)
 	a, b := p.a, p.b
 	br, _ := p.w.uiSetup(b)
@@ -297,6 +298,7 @@ func TestLifecycleWebUnpair(t *testing.T) {
 // page with the six words, and the confirmation that needs the password
 // and the ticked "the words match". A decline first, then a confirmation.
 func TestLifecycleWebReplace(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	h := newHousehold(t, w, webMod)
 	b := h.b

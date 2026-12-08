@@ -61,6 +61,7 @@ func formAt(t *testing.T, p *wpage, suffix, where string) string {
 //     releases nothing) releases them;
 //   - A's own freeze shows on B's page.
 func TestHoldWebUI(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startHoldBox("alice", 2, nil)

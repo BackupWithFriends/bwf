@@ -35,7 +35,7 @@ func (w *world) startHomeWeb(name string, n int) *box {
 		c.WebUI = true
 		c.WebAddr = "127.0.0.1:0"
 	})
-	b.putSettings(map[string]any{"forwarder_bind": loopbackAddr(n)})
+	b.putSettings(map[string]any{"forwarder_bind": w.loopbackAddr(n)})
 	b.setManualEndpoint()
 	return b
 }
@@ -106,6 +106,7 @@ func settle(br *wbrowser, p *wpage, what string, cond func(*wpage) bool) *wpage 
 // history, snapshots, browse, restore, settings), and on the box the
 // device page, rename and revoke. Each role's pages are 404 on the other.
 func TestDeviceWebFlows(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startHomeWeb("box-a", 2)

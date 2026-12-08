@@ -16,6 +16,7 @@ import (
 // longer than RemovalKeepDays); a delivered one is. The storer's warning
 // says when the friend cannot be told: while blocked (contracts §23.2.5).
 func TestUndeliveredRemovalKept(t *testing.T) {
+	t.Parallel()
 	d := bareFriend(t, nil)
 	now := d.now()
 	if err := d.store.Update(func(s *state.State) error {

@@ -15,6 +15,7 @@ import (
 // private HOME; the restore equals the data. The password file is 0600; a
 // second paste of env and init stops at restic init and keeps the file.
 func TestWebUIBringYourOwnCommands(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startWebBox("alice", 2, true)

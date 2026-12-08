@@ -29,8 +29,6 @@ func holdPair(t *testing.T) (a, b *testBox, fwd string) {
 	}
 	a = w.newBox("Alice", cfg)
 	b = w.newBox("Bob", cfg)
-	a.setBind("127.77.1.1")
-	b.setBind("127.77.1.2")
 	inv, err := a.api.CreateInvite(context.Background(), 1_000_000)
 	if err != nil {
 		t.Fatal(err)
@@ -52,6 +50,7 @@ func holdPair(t *testing.T) (a, b *testBox, fwd string) {
 // approval; each side clears only its own freeze; an approval deletes
 // at once (contracts §21.2, §21.5, §21.6).
 func TestHoldApproveFreezeAndPush(t *testing.T) {
+	t.Parallel()
 	a, b, fwd := holdPair(t)
 	ctx := context.Background()
 	bob, alice := a.onlyPartner().ID, b.onlyPartner().ID
@@ -143,6 +142,7 @@ func TestHoldApproveFreezeAndPush(t *testing.T) {
 // connection (contracts §21.3.2); the same setting changes nothing (rule
 // C1: no pending change restarted, no event).
 func TestControlHoldResendIsNoOp(t *testing.T) {
+	t.Parallel()
 	_, b, _ := holdPair(t)
 	alice := b.onlyPartner().ID
 	seven := control.HoldValue{Days: 7}
@@ -195,6 +195,7 @@ func TestControlHoldResendIsNoOp(t *testing.T) {
 // starts the burst alerts once on both boxes (contracts §21.7); later
 // checks keep them, they do not start again.
 func TestHoldBurstAlertOnce(t *testing.T) {
+	t.Parallel()
 	a, b, fwd := holdPair(t)
 	ctx := context.Background()
 	var names []string
@@ -257,6 +258,7 @@ func TestHoldBurstAlertOnce(t *testing.T) {
 // record is dropped; adopting the set meanwhile is refused (contracts
 // §21.6).
 func TestSetPurgeRealRestic(t *testing.T) {
+	t.Parallel()
 	bin := restictest.Find(t)
 	cfg := func(c *Config) {
 		m5Config(nil)(c)
@@ -269,8 +271,6 @@ func TestSetPurgeRealRestic(t *testing.T) {
 	w := newEchoWorld(t)
 	a := w.newBox("Alice", cfg)
 	b := w.newBox("Bob", cfg)
-	a.setBind("127.77.1.5")
-	b.setBind("127.77.1.6")
 	ctx := context.Background()
 	inv, err := a.api.CreateInvite(ctx, 200_000_000)
 	if err != nil {
@@ -365,6 +365,7 @@ func TestSetPurgeRealRestic(t *testing.T) {
 // owner sees "cannot delete yet", the set notes that copies there only
 // grow, and a set purge waits as unsupported (contracts §21.3.3, §21.7).
 func TestOlderFriendWithoutHold(t *testing.T) {
+	t.Parallel()
 	w := newEchoWorld(t)
 	cfg := func(c *Config) {
 		fastConfig(c)
@@ -372,8 +373,6 @@ func TestOlderFriendWithoutHold(t *testing.T) {
 	}
 	a := w.newBox("Alice", cfg)
 	b := w.newBox("Bob", func(c *Config) { cfg(c); c.HoldUnsupported = true })
-	a.setBind("127.77.1.7")
-	b.setBind("127.77.1.8")
 	ctx := context.Background()
 	inv, err := a.api.CreateInvite(ctx, 1_000_000)
 	if err != nil {

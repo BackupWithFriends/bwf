@@ -20,6 +20,7 @@ import (
 // kind restic is recorded. A restic older than 0.18.0 is the same,
 // with the version in the message. Mirroring and storage need no restic.
 func TestBackupResticMissing(t *testing.T) {
+	t.Parallel()
 	empty := t.TempDir()
 	fakeDir := t.TempDir()
 	fake := filepath.Join(fakeDir, "restic")
@@ -33,9 +34,11 @@ func TestBackupResticMissing(t *testing.T) {
 		{"too old", fake, `(?i)0\.15\.2.*too old.*0\.18\.0`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			// BWF_RESTIC and PATH point at the bad binary only.
-			t.Setenv("BWF_RESTIC", tc.bin)
-			t.Setenv("PATH", empty)
+			// The daemon is pointed at the bad binary through
+			// daemon.Config.ResticPath (bwfd's --restic), which
+			// restic.Locate takes before BWF_RESTIC and PATH, so the
+			// environment (which t.Parallel forbids changing) plays no
+			// part.
 			w := newWorld(t)
 			a := w.startS2BoxWith("alice-nas", 2, nil, tc.bin)
 			src := srcDir(t, 3)
@@ -87,6 +90,7 @@ func TestBackupResticMissing(t *testing.T) {
 // promptly. After a restart the set can run again and the repository
 // still opens.
 func TestBackupRunnerSerialAndCancel(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startS2Box("alice-nas", 2, nil)
@@ -161,6 +165,7 @@ func sliceHas(l []string, s string) bool {
 // success is older raises `backup_old` once (no partner, repository = the
 // set id), says the label, and clears after the next success.
 func TestBackupOldAlert(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startS2Box("alice-nas", 2, nil)

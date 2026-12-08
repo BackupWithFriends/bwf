@@ -54,7 +54,7 @@ func (w *world) startHealthBox(name string, n int) *box {
 		tm := fastHealthTiming(w.t)
 		c.Timing = &tm
 	})
-	bind := loopbackAddr(n)
+	bind := w.loopbackAddr(n)
 	b.putSettings(map[string]any{"forwarder_bind": bind})
 	b.setManualEndpoint()
 	return b

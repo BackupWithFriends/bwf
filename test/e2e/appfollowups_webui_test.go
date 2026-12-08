@@ -21,6 +21,7 @@ import (
 // check, a cross-origin form post is refused, and the stored listen
 // address cannot leave loopback. A box's UI stays HTTPS.
 func TestAppFollowupsDeviceWebPlain(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startHomeWeb("box-a", 2)
@@ -88,6 +89,7 @@ func TestAppFollowupsDeviceWebPlain(t *testing.T) {
 // limit to the enrolment (contracts §25.2, §25.3). The device's backup
 // page sets a window that runs past midnight (§25.5).
 func TestAppFollowupsAddDeviceForm(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startHomeWeb("box-a", 2)

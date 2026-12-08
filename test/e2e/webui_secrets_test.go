@@ -131,6 +131,7 @@ func sheetWordLeak(res []*regexp.Regexp, texts ...string) int {
 // TestSheetWordLeakPatterns: the leak check sees rows joined by spaces,
 // dashes or commas and words in attributes, and not unrelated text.
 func TestSheetWordLeakPatterns(t *testing.T) {
+	t.Parallel()
 	words := map[int]string{}
 	for pos := 1; pos <= 32; pos++ {
 		words[pos] = fmt.Sprintf("w%cx", 'a'+rune(pos))

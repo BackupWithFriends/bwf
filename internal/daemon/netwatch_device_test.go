@@ -59,6 +59,7 @@ func (f *fakeInterfaces) set(p string) {
 }
 
 func TestIsWake(t *testing.T) {
+	t.Parallel()
 	tm := DefaultTiming() // NetWatch 1 s (test) or more, WakeGap 10 s
 	tick := tm.NetWatch
 	for _, c := range []struct {
@@ -87,6 +88,7 @@ func TestIsWake(t *testing.T) {
 // into the fetch loop's channel and one into the hello loop's; a quiet
 // tick puts none.
 func TestNetWatchEvents(t *testing.T) {
+	t.Parallel()
 	clk := &fakeDevClock{wall: time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)}
 	ifs := &fakeInterfaces{}
 	ifs.set("192.168.1.20/24")
@@ -200,6 +202,7 @@ func (c *deadPathConn) Close() error {
 // fetch loop (review of slice 1: both loops read one shared channel, and
 // the fetch loop could take both tokens).
 func TestNetEventWhileHelloStalls(t *testing.T) {
+	t.Parallel()
 	w := newEchoWorld(t)
 	box := w.newBox("Home", deviceBoxConfig)
 	var (

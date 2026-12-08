@@ -21,6 +21,7 @@ import (
 // become its sources and restic's claimed-time retention would forget
 // the genuine history in favour of the future-dated forgeries.
 func TestRecoveryKeepsDeviceSetAfterForgery(t *testing.T) {
+	t.Parallel()
 	needRestic(t)
 	cfg := func(c *Config) {
 		m5Config(nil)(c)
@@ -32,8 +33,6 @@ func TestRecoveryKeepsDeviceSetAfterForgery(t *testing.T) {
 	w := newEchoWorld(t)
 	a := w.newBox("Alice", cfg)
 	b := w.newBox("Bob", cfg)
-	a.setBind("127.77.31.1")
-	b.setBind("127.77.31.2")
 	inv, err := a.api.CreateInvite(ctx, 200_000_000)
 	if err != nil {
 		t.Fatal(err)

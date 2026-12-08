@@ -17,14 +17,15 @@ const forwarderFailBound = 30 * time.Second
 // bounded time and restic reports a clear, visible error instead of
 // hanging silently.
 func TestStorageForwarder(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startStorageBox("Alice's NAS", 2)
 	b := w.startStorageBox("Bob's Pi", 3)
 	pAB, _ := w.pair(a, b, 500_000_000, 500_000_000) // A's view of B first
 	url := pAB.RepoURL
-	if !strings.HasPrefix(url, "rest:http://"+loopbackAddr(2)+":") {
-		t.Fatalf("A's repository URL %q does not use the forwarder bind %s", url, loopbackAddr(2))
+	if !strings.HasPrefix(url, "rest:http://"+w.loopbackAddr(2)+":") {
+		t.Fatalf("A's repository URL %q does not use the forwarder bind %s", url, w.loopbackAddr(2))
 	}
 	// A second partner, so that A has two forwarder ports: a restart must
 	// keep each pairing's own port, not just hand out 8431 again.

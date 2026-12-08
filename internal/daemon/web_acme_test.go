@@ -17,6 +17,7 @@ import (
 // clears it. The CA is an unreachable loopback address, so nothing leaves
 // the host.
 func TestWebACMESettings(t *testing.T) {
+	t.Parallel()
 	w := newTestWorld(t)
 	b := w.newBox("Kitchen", withWeb("127.0.0.1:0"))
 	ctx := context.Background()
@@ -120,6 +121,7 @@ func TestWebACMESettings(t *testing.T) {
 // TestWebACMEOverride: bwfd flags override fields for this run, GET shows
 // them as in force, and they never reach state.json.
 func TestWebACMEOverride(t *testing.T) {
+	t.Parallel()
 	o := WebACMEOverride{Domain: ptrTo(" Box.Example.org. "), Challenge: ptrTo("")}
 	if err := o.Normalize(); err != nil || *o.Domain != "box.example.org" || *o.Challenge != state.ACMEChallengeTLSALPN {
 		t.Fatalf("normalize: %v %+v", err, o)

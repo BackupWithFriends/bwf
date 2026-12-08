@@ -43,6 +43,7 @@ func fwdCreate(t *testing.T, fwd, setID string) int {
 // keeps the 4. With Alice's box playing M7, Bob's limit for her is
 // min(setting, 15).
 func TestFollowupsSetLimit(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	a := w.startStorageBox("alice-nas", 2)
 	b := w.startStorageBox("bob-pi", 3)
@@ -120,7 +121,7 @@ func (w *world) startStorageBoxMod(name string, n int, mod func(*daemon.Config))
 		c.Timing = &tm
 		mod(c)
 	})
-	b.putSettings(map[string]any{"forwarder_bind": loopbackAddr(n)})
+	b.putSettings(map[string]any{"forwarder_bind": w.loopbackAddr(n)})
 	b.setManualEndpoint()
 	return b
 }
@@ -130,6 +131,7 @@ func (w *world) startStorageBoxMod(name string, n int, mod func(*daemon.Config))
 // burst alert on both boxes, once, and clears it once; then the same for
 // the 7-day percentage (here a 60 s window).
 func TestFollowupsBurstAdditions(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	week := func(c *daemon.Config) { setTiming(t, c.Timing, "HoldBurstWeekWindow", 60*time.Second) }
 	a := w.startHoldBox("alice-nas", 2, week)
@@ -206,6 +208,7 @@ func TestFollowupsBurstAdditions(t *testing.T) {
 // days that reaches a box which could not take a push before, without
 // and with the partner's data there (contracts §25.6.2).
 func TestFollowupsFirstHoldValue(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	a := w.startHoldBox("alice-nas", 2, nil)
 	b := w.startHoldBox("bob-pi", 3, nil)

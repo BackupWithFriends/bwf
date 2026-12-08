@@ -98,6 +98,12 @@ func (s *procSampler) finish() *procSampler {
 // whole life of the boxes) status polls with a sampler on the restic
 // children, then searches every surface for the household key, the set
 // password and the label.
+//
+// It does not call t.Parallel: the sampler looks at every restic child of
+// the test process, and the restic that other tests run themselves (the
+// restic helper) carries RESTIC_PASSWORD in its environment by design.
+// Serial tests run before any parallel one starts, so here every restic
+// child is one of this test's daemons'.
 func TestBackupSecrets(t *testing.T) {
 	findRestic(t)
 	w := newWorld(t)

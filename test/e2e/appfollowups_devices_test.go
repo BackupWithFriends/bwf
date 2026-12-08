@@ -16,6 +16,7 @@ import (
 // TestAppFollowupsDeviceHomeOnlyAndLimit drives it through the API (and
 // the CLI for the wording of `bwf device list`).
 func TestAppFollowupsDeviceHomeOnlyAndLimit(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startHome("box-a", 2, nil)

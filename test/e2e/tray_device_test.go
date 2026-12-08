@@ -134,6 +134,7 @@ func title(m tray.Model, id tray.ItemID) string {
 // in with a one-time link, and follows the daemon going away and coming
 // back.
 func TestTrayDevice(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	home := w.startHome("box-a", 2, nil)

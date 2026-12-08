@@ -81,6 +81,7 @@ func areaThere(d *Daemon, id string) bool {
 // as they are, and nothing is half done. Then it happens, in the order
 // "record, then remove".
 func TestDeletionWaitsForReplacement(t *testing.T) {
+	t.Parallel()
 	d := bareFriend(t, nil)
 	if err := d.store.Update(func(s *state.State) error {
 		p, _ := s.Pairing(aliceID)
@@ -130,6 +131,7 @@ func TestDeletionWaitsForReplacement(t *testing.T) {
 // deleted is never resumed (an undo answered late, a partner that never
 // learned the unpair).
 func TestResumeRefusedAfterDeletion(t *testing.T) {
+	t.Parallel()
 	for _, field := range []string{"deleted", "approved"} {
 		d := bareFriend(t, func(s *state.State, p *state.Pairing) {
 			p.ReplaceCandidate = nil
@@ -156,6 +158,7 @@ func d0() time.Time { return time.Now().Add(-time.Hour) }
 // a waiting replacement, and so its replace_waiting alert (no "cleared"
 // notice while it still waits); a local unpair drops both.
 func TestPartnerUnpairKeepsReplaceWaiting(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2027, 3, 1, 12, 0, 0, 0, time.UTC)
 	d := lcDaemon()
 	for _, local := range []bool{false, true} {
@@ -179,6 +182,7 @@ func TestPartnerUnpairKeepsReplaceWaiting(t *testing.T) {
 // behind (before the pairing was made, or before it last heard from the
 // partner) counts from then, not from the wrong time.
 func TestUnpairClockFloor(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2027, 3, 1, 12, 0, 0, 0, time.UTC)
 	d := lcDaemon()
 	s, _ := swapState(t, now)
@@ -197,6 +201,7 @@ func TestUnpairClockFloor(t *testing.T) {
 // before the hold loop dropped it) and a candidate without a proof once
 // the pairing has a registered recovery identity; nothing changes.
 func TestConfirmReplaceChecks(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		mod  func(d *Daemon, c *state.ReplaceCandidate)
@@ -242,6 +247,7 @@ func TestConfirmReplaceChecks(t *testing.T) {
 // TestIdentityDropsProoflessCandidate: a candidate that came without a
 // proof is dropped when the partner's box registers its identity.
 func TestIdentityDropsProoflessCandidate(t *testing.T) {
+	t.Parallel()
 	d := bareFriend(t, func(_ *state.State, p *state.Pairing) {
 		p.PartnerIdentity = nil
 		p.ReplaceCandidate.Proof = state.ProofNone
@@ -275,6 +281,7 @@ func TestIdentityDropsProoflessCandidate(t *testing.T) {
 // cached report was dropped (a resume) is not stored, and an unpair from
 // a report that was dropped is not recorded.
 func TestStaleReportDiscarded(t *testing.T) {
+	t.Parallel()
 	d := bareFriend(t, nil)
 	m := &manager{d: d, id: aliceID}
 	stale := &control.StatusResponse{Unpair: &control.UnpairReport{By: control.UnpairByStorer}}
@@ -297,6 +304,7 @@ func TestStaleReportDiscarded(t *testing.T) {
 // TestSetPurgeNotToEndedPairing: no set purge goes to a friend whose
 // pairing ended (its whole area is deleted anyway; contracts §22.3.4).
 func TestSetPurgeNotToEndedPairing(t *testing.T) {
+	t.Parallel()
 	d := bareFriend(t, nil)
 	if err := d.store.Update(func(s *state.State) error {
 		p, _ := s.Pairing(aliceID)
@@ -322,6 +330,7 @@ func TestSetPurgeNotToEndedPairing(t *testing.T) {
 // in flight is cancelled"), so nothing more is sent to an area that is
 // read-only from now on.
 func TestUnpairCancelsMirrorRound(t *testing.T) {
+	t.Parallel()
 	d := bareFriend(t, func(_ *state.State, p *state.Pairing) { p.ReplaceCandidate = nil })
 	round, cancel := context.WithCancel(context.Background())
 	defer cancel()

@@ -97,6 +97,7 @@ func hasWarning(s localapi.Set, code string) bool {
 // after a backup without them. A review found the warning said "0 files"
 // and lived in memory only, and a missing source left no trace at all.
 func TestBackupWarningsPersist(t *testing.T) {
+	t.Parallel()
 	ctl := t.TempDir()
 	bin := controlledRestic(t, ctl)
 	w := newTestWorld(t)
@@ -166,6 +167,7 @@ func TestBackupWarningsPersist(t *testing.T) {
 // alert, and cleared by the next clean checks. A review found it was only
 // logged.
 func TestCheckFailureRecorded(t *testing.T) {
+	t.Parallel()
 	ctl := t.TempDir()
 	bin := controlledRestic(t, ctl)
 	w := newTestWorld(t)
@@ -212,6 +214,7 @@ func TestCheckFailureRecorded(t *testing.T) {
 // still run. A review found the held set's backup took the box's backup
 // slot first and then waited, stopping every backup of the box.
 func TestBackupNotBlockedByLocalRestore(t *testing.T) {
+	t.Parallel()
 	bin := controlledRestic(t, t.TempDir())
 	w := newTestWorld(t)
 	a := w.newBox("Alice", func(c *Config) { c.ResticPath = bin })
@@ -259,6 +262,7 @@ func TestBackupNotBlockedByLocalRestore(t *testing.T) {
 // and one replaced by a link later fails the backup loudly. A review found
 // such a set reported successful backups without the files.
 func TestSymlinkSources(t *testing.T) {
+	t.Parallel()
 	bin := controlledRestic(t, t.TempDir())
 	w := newTestWorld(t)
 	a := w.newBox("Alice", func(c *Config) { c.ResticPath = bin })
@@ -292,6 +296,7 @@ func TestSymlinkSources(t *testing.T) {
 
 // TestRestoreCancel: a running restore can be cancelled; the job says so.
 func TestRestoreCancel(t *testing.T) {
+	t.Parallel()
 	ctl := t.TempDir()
 	bin := controlledRestic(t, ctl)
 	w := newTestWorld(t)
@@ -333,6 +338,7 @@ func TestRestoreCancel(t *testing.T) {
 // TestRetentionPostponedWarning: a retention postponed for more than a day
 // shows as a warning on the set.
 func TestRetentionPostponedWarning(t *testing.T) {
+	t.Parallel()
 	w := newTestWorld(t)
 	a := w.newBox("Alice", nil)
 	ctx := context.Background()
@@ -358,6 +364,9 @@ func TestRetentionPostponedWarning(t *testing.T) {
 
 // TestNewMakesDataDirAbsolute: a relative data directory becomes absolute
 // (a relative restic exclude would match any directory of that name).
+//
+// Not parallel: t.Chdir changes the working directory of the whole
+// process. Serial tests run before the parallel ones start.
 func TestNewMakesDataDirAbsolute(t *testing.T) {
 	t.Chdir(t.TempDir())
 	d, err := New(Config{DataDir: "data", SocketPath: filepath.Join(t.TempDir(), "s.sock")})
@@ -375,6 +384,7 @@ func TestNewMakesDataDirAbsolute(t *testing.T) {
 // the data directory (state.json: the household key) into a snapshot. A
 // review found the exclude matched only the configured spelling.
 func TestDataDirNeverBackedUp(t *testing.T) {
+	t.Parallel()
 	bin := restictest.Find(t)
 	for _, tc := range []struct {
 		name string
@@ -460,6 +470,7 @@ func TestDataDirNeverBackedUp(t *testing.T) {
 // warning, alert; a friend restore then fails instead of being answered
 // from the local cache), and recovery import with word 42 miscopied.
 func TestS2RealResticReview(t *testing.T) {
+	t.Parallel()
 	bin := restictest.Find(t)
 	cfg := func(c *Config) {
 		m5Config(nil)(c)
@@ -472,7 +483,6 @@ func TestS2RealResticReview(t *testing.T) {
 	w := newEchoWorld(t)
 	a := w.newBox("Alice", cfg)
 	b := w.newBox("Bob", cfg)
-	a.setBind("127.77.20.3")
 	inv, err := a.api.CreateInvite(context.Background(), 200_000_000)
 	if err != nil {
 		t.Fatal(err)
@@ -780,6 +790,7 @@ func sheetWordsOf(k household.Key) []string {
 // first) is scrubbed first, so one large area cannot keep the others
 // behind it pass after pass.
 func TestScrubOrder(t *testing.T) {
+	t.Parallel()
 	d := &Daemon{}
 	now := time.Now()
 	d.scrub.recs = map[string]map[string]state.ScrubRecord{
@@ -840,6 +851,7 @@ func (c *stallConn) CloseWrite() error {
 // hold the set's shared lock (which retention needs). A review found
 // nothing bounded a round.
 func TestMirrorRoundStopsWhenTunnelDrops(t *testing.T) {
+	t.Parallel()
 	bin := restictest.Find(t)
 	var stall atomic.Bool
 	t.Cleanup(func() { stall.Store(false) })
@@ -860,7 +872,6 @@ func TestMirrorRoundStopsWhenTunnelDrops(t *testing.T) {
 		}
 	})
 	b := w.newBox("Bob", cfg)
-	a.setBind("127.77.20.4")
 	ctx := context.Background()
 	inv, err := a.api.CreateInvite(ctx, 200_000_000)
 	if err != nil {
@@ -903,6 +914,7 @@ func TestMirrorRoundStopsWhenTunnelDrops(t *testing.T) {
 // from the damage count, so it stays while a round runs (state
 // "copying"); a run under -race showed it flicker off.
 func TestMirrorDamagedWarningWhileCopying(t *testing.T) {
+	t.Parallel()
 	d := &Daemon{now: time.Now}
 	b := state.BackupSet{ID: "0123456789abcdef0123456789abcdef"}
 	for _, tc := range []struct {

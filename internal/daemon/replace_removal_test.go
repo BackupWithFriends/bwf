@@ -17,6 +17,7 @@ import (
 // largest one, which a compromised old box could send to mute every
 // later notice).
 func TestReplaceForgetsPartnerRemoval(t *testing.T) {
+	t.Parallel()
 	for _, oldID := range []int64{2, control.MaxRemovalID} {
 		d := bareFriend(t, func(s *state.State, p *state.Pairing) {
 			s.Settings.Alerts.WebhookURL = state.SecretString("http://127.0.0.1:9/hook")

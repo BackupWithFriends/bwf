@@ -32,6 +32,7 @@ func holdIs(s localapi.HoldSetting, days int) bool {
 // old period, while Bob's data on her box (none yet) still changes at
 // once.
 func TestHoldFirstDataWindow(t *testing.T) {
+	t.Parallel()
 	a, b, fwd := followPair(t, nil, nil)
 	ctx := context.Background()
 	bob, alice := a.onlyPartner().ID, b.onlyPartner().ID
@@ -154,6 +155,7 @@ func TestHoldFirstDataWindow(t *testing.T) {
 // waits for the lock, so its later read sees the data either way; its
 // outcome is checked all the same.
 func TestHoldChangeRacesFirstUpload(t *testing.T) {
+	t.Parallel()
 	a, b, fwd := followPair(t, nil, nil)
 	ctx := context.Background()
 	bob, alice := a.onlyPartner().ID, b.onlyPartner().ID
@@ -250,6 +252,7 @@ func TestHoldChangeRacesFirstUpload(t *testing.T) {
 // unset, as after the v8 to v9 migration) is found by the start scan
 // (contracts §25.6.4).
 func TestHoldFirstDataFromDisk(t *testing.T) {
+	t.Parallel()
 	a, b, fwd := followPair(t, nil, nil)
 	alice := b.onlyPartner().ID
 	data, name := blob("before", 3000)
@@ -289,6 +292,7 @@ func TestHoldFirstDataFromDisk(t *testing.T) {
 // TestReplaceKeepsFirstData: a replace (the partner's new box) keeps the
 // area and the flag (contracts §25.6.1).
 func TestReplaceKeepsFirstData(t *testing.T) {
+	t.Parallel()
 	first := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	d := bareFriend(t, func(_ *state.State, p *state.Pairing) { p.Hold.FirstDataAt = first })
 	if err := d.store.Update(func(s *state.State) error {
@@ -310,6 +314,7 @@ func TestReplaceKeepsFirstData(t *testing.T) {
 // partner's push is refused until the area is served, and a served area
 // has been scanned.)
 func TestHoldUnknownAreaFailsClosed(t *testing.T) {
+	t.Parallel()
 	d := bareFriend(t, func(_ *state.State, p *state.Pairing) {
 		now := time.Now().UTC()
 		p.Hold.FirstDataAt = time.Time{}
@@ -352,6 +357,7 @@ func TestHoldUnknownAreaFailsClosed(t *testing.T) {
 // started on it, whose area for A holds data on disk, records it from
 // the start scan, and the report then no longer says "at once".
 func TestV8FriendFirstDataFromScan(t *testing.T) {
+	t.Parallel()
 	fixture, err := os.ReadFile(filepath.Join("..", "state", "testdata", "state-v8-laptop-friend.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -399,6 +405,7 @@ func TestV8FriendFirstDataFromScan(t *testing.T) {
 // TestHoldM7WireKeepsDelay: a box run with M7Wire keeps M7's rule (every
 // change through C1..C3), also before any data (contracts §25.6.2).
 func TestHoldM7WireKeepsDelay(t *testing.T) {
+	t.Parallel()
 	_, b, _ := followPair(t, nil, func(c *Config) { c.M7Wire = true })
 	ctx := context.Background()
 	alice := b.onlyPartner().ID

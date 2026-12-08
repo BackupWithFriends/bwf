@@ -36,6 +36,7 @@ func unpairedActive(d *Daemon, id string) bool {
 // started,cleared,started,cleared — e2e TestUnpairGraceReachable under
 // load). The pairing is evaluated again next round.
 func TestAlertRoundStaleSnapshot(t *testing.T) {
+	t.Parallel()
 	w := newTestWorld(t)
 	a := w.newBox("Alice", nil)
 	b := w.newBox("Bob", nil)
@@ -112,6 +113,7 @@ func TestAlertRoundStaleSnapshot(t *testing.T) {
 // is not undone by the stale observations (before: the alert started
 // again, and the next round cleared it once more).
 func TestAlertRoundStaleSnapshotSet(t *testing.T) {
+	t.Parallel()
 	w := newTestWorld(t)
 	box := w.newBox("Home", nil)
 	ctx := context.Background()

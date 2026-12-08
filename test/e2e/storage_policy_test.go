@@ -18,6 +18,7 @@ import (
 // partner fails the way restic expects for a full repository while what
 // was stored stays intact.
 func TestStoragePolicy(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startStorageBox("Alice's NAS", 2)

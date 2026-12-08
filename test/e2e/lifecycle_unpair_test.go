@@ -78,6 +78,7 @@ func destinationDropped(set map[string]any, pairingID, name string) bool {
 //     alerts start and clear; both records are removed; the quota is free
 //     and a new pairing works.
 func TestUnpairGraceReachable(t *testing.T) {
+	t.Parallel()
 	p := newPairLife(t, true)
 	a, b := p.a, p.b
 	hookA, hookB := newS2Webhook(t), newS2Webhook(t)
@@ -306,6 +307,7 @@ func TestUnpairGraceReachable(t *testing.T) {
 // learns from A, records the unpair with its own clock, and counts its
 // deletion from there.
 func TestUnpairPartnerDown(t *testing.T) {
+	t.Parallel()
 	p := newPairLife(t, true)
 	a, b := p.a, p.b
 	port := b.status().Box.UDPPort
@@ -362,6 +364,7 @@ func TestUnpairPartnerDown(t *testing.T) {
 // owner's freeze keeps the area until it is lifted; "until approved"
 // waits for "delete now", which a freeze by the storer refuses.
 func TestUnpairHoldRules(t *testing.T) {
+	t.Parallel()
 	t.Run("hold_longer_than_grace", func(t *testing.T) {
 		p := newPairLife(t, true)
 		p.b.setGrace(7) // 3.5 s, shorter than the hold's 30 days (15 s)
@@ -525,6 +528,7 @@ func TestUnpairHoldRules(t *testing.T) {
 
 // TestUnpairUndo: undo (§22.3.7, e2e 4).
 func TestUnpairUndo(t *testing.T) {
+	t.Parallel()
 	t.Run("after_the_partner_learned", func(t *testing.T) {
 		p := newPairLife(t, true)
 		a, b := p.a, p.b

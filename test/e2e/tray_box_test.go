@@ -13,6 +13,7 @@ import (
 // ignored (that it sends nothing is internal/tray's TestPollBox). The box has no web UI, so "Open bwf" opens nothing and
 // says how to turn the pages on.
 func TestTrayBox(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	a := w.startStorageBox("alice", 2)
 	b := w.startStorageBox("bob", 3)

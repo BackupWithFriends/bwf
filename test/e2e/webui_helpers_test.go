@@ -34,7 +34,7 @@ var (
 )
 
 // startWebBox starts a box that serves the web UI on a free loopback
-// port. withRestic gives it restic (and a forwarder on loopbackAddr(n)),
+// port. withRestic gives it restic (and a forwarder on w.loopbackAddr(n)),
 // as startS2Box does.
 func (w *world) startWebBox(name string, n int, withRestic bool) *box {
 	w.t.Helper()
@@ -53,7 +53,7 @@ func (w *world) startWebBox(name string, n int, withRestic bool) *box {
 		c.WebAddr = "127.0.0.1:0"
 	})
 	if withRestic {
-		b.putSettings(map[string]any{"forwarder_bind": loopbackAddr(n)})
+		b.putSettings(map[string]any{"forwarder_bind": w.loopbackAddr(n)})
 	}
 	b.setManualEndpoint()
 	return b

@@ -102,6 +102,7 @@ func hexByte(i int) string {
 // restic repository keep working through the unchanged forwarder URL; and
 // new sets can then be created and stored next to it.
 func TestM5StateUpgrade(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a, aOld := w.m5Box("Alice's NAS", "a", 2)

@@ -23,6 +23,7 @@ import (
 // rule; M7's rule would make it wait 30 days).
 // TestFirstHoldValueAfterUpgradeWithData is the case §23.4 differed on.
 func TestFirstHoldValueAfterUpgrade(t *testing.T) {
+	t.Parallel()
 	a, b, _ := followPair(t, nil, func(c *Config) { c.HoldUnsupported = true })
 	ctx := context.Background()
 	bob, alice := a.onlyPartner().ID, b.onlyPartner().ID
@@ -50,6 +51,7 @@ func TestFirstHoldValueAfterUpgrade(t *testing.T) {
 // wait for the old 30 (contracts §25.6.2: after the first data even the
 // first value learned follows C1..C3; §23.4 applied it at once).
 func TestFirstHoldValueAfterUpgradeWithData(t *testing.T) {
+	t.Parallel()
 	a, b, fwd := followPair(t, nil, func(c *Config) { c.HoldUnsupported = true })
 	ctx := context.Background()
 	bob, alice := a.onlyPartner().ID, b.onlyPartner().ID
@@ -81,6 +83,7 @@ func TestFirstHoldValueAfterUpgradeWithData(t *testing.T) {
 // (contracts §23.6): the alert is off just outside the lead in force and
 // on just inside it.
 func TestGraceLeadMovesAlert(t *testing.T) {
+	t.Parallel()
 	d := lcDaemon()
 	a := time.Date(2027, 1, 1, 10, 0, 0, 0, time.UTC)
 	p := unpairedPairing(a, 30) // deleted at a + 30 days
@@ -113,6 +116,7 @@ func TestGraceLeadMovesAlert(t *testing.T) {
 // a stopped partner raises it within seconds; without the override the
 // stored 3 days apply and it clears.
 func TestUnreachableOverride(t *testing.T) {
+	t.Parallel()
 	two := 2 * time.Second
 	w := newEchoWorld(t)
 	a := w.newBox("Alice", func(c *Config) {
@@ -150,6 +154,7 @@ func TestUnreachableOverride(t *testing.T) {
 // port from its own stored forwarder_first_port (no flag), as the
 // inviting box does (contracts §23.6.2).
 func TestAcceptForwarderPort(t *testing.T) {
+	t.Parallel()
 	w := newEchoWorld(t)
 	a := w.newBox("Alice", fastConfig)
 	b := w.newBox("Bob", fastConfig)
@@ -167,6 +172,7 @@ func TestAcceptForwarderPort(t *testing.T) {
 // push fails, the friend learns the area removal from the status report
 // of the deleted area (contracts §23.2.5 "Fallback").
 func TestAreaRemovalFromReport(t *testing.T) {
+	t.Parallel()
 	a, b, fwd := followPair(t, func(c *Config) { c.hooks.refuseRemovalPush = true }, nil)
 	ctx := context.Background()
 	bob, alice := a.onlyPartner().ID, b.onlyPartner().ID
@@ -190,6 +196,7 @@ func TestAreaRemovalFromReport(t *testing.T) {
 // amount, then the week window) is no new alert: one started and one
 // cleared edge per key, the first message kept (contracts §23.3.2).
 func TestBurstStartsAndClearsOnce(t *testing.T) {
+	t.Parallel()
 	const mib = 1 << 20
 	d := lcDaemon()
 	d.timing.HoldBurstWindow, d.timing.HoldBurstWeekWindow = 24*time.Hour, 7*24*time.Hour

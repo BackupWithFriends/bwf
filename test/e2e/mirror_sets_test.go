@@ -24,6 +24,7 @@ func dirExists(p string) bool {
 // backup), a home-only set never leaves A, and every mirror passes
 // `restic check`.
 func TestMirrorSetDestinations(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	rec := &recorder{}
@@ -119,6 +120,7 @@ func TestMirrorSetDestinations(t *testing.T) {
 // S2 "mirrors grow" note, which is gone for a friend with the hold.
 // Propagation after the runner's own prune is TestPropagateDeletesToFriend.
 func TestMirrorAddOnly(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startS2Box("alice-nas", 2, nil)
@@ -206,6 +208,7 @@ func namesOf(l []string) map[string]string {
 // the local backup is unaffected, B's disk stays within its offer and the
 // my_data quota alert reports it.
 func TestMirrorQuota(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startS2Box("alice-nas", 2, nil)
@@ -284,6 +287,7 @@ func TestMirrorQuota(t *testing.T) {
 // name first), is counted, raises one local_corrupt alert for the set and
 // an event, and does not stop the rest of the round.
 func TestMirrorLocalCorruption(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startS2Box("alice-nas", 2, nil)
@@ -365,6 +369,7 @@ func TestMirrorLocalCorruption(t *testing.T) {
 // been copied to B (B's report then shows a newer snapshot). Without a
 // working mirror it would never clear.
 func TestMirrorLagAlert(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startS2Box("alice-nas", 2, nil)

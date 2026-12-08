@@ -26,6 +26,7 @@ import (
 // wait for the store, so the ping keeps being answered and the working
 // tunnel is not declared down.
 func TestLivenessSurvivesBusyStore(t *testing.T) {
+	t.Parallel()
 	w := newEchoWorld(t)
 	a := w.newBox("Alice", m5Config(nil))
 	b := w.newBox("Bob", m5Config(nil))
@@ -73,6 +74,7 @@ func TestLivenessSurvivesBusyStore(t *testing.T) {
 // hello still reaches the state (written after the answer), and an
 // unchanged one writes nothing.
 func TestOnHelloRecordsSoftware(t *testing.T) {
+	t.Parallel()
 	w := newEchoWorld(t)
 	a := w.newBox("Alice", fastConfig)
 	b := w.newBox("Bob", fastConfig)
@@ -91,6 +93,7 @@ func TestOnHelloRecordsSoftware(t *testing.T) {
 // installed over it (contracts §13.3). A handshake older than the mark
 // does not: then the addresses are installed, as the down-path needs.
 func TestApplyKeepsWorkingPathAfterLivenessDown(t *testing.T) {
+	t.Parallel()
 	w := newEchoWorld(t)
 	slow := func(c *Config) {
 		m5Config(nil)(c)
@@ -173,6 +176,7 @@ func TestApplyKeepsWorkingPathAfterLivenessDown(t *testing.T) {
 // in line, which may be in flight, and never a "cleared" whose "started"
 // is no longer pending); only then are the oldest dropped.
 func TestTrimOutbox(t *testing.T) {
+	t.Parallel()
 	both := []string{state.DestWebhook, state.DestEmail}
 	notice := func(id int, partner, cond, st string, pending ...string) state.AlertNotice {
 		return state.AlertNotice{ID: testID(id), PartnerID: partner, Condition: cond, State: st, Pending: pending}
@@ -230,6 +234,7 @@ func TestTrimOutbox(t *testing.T) {
 // partner has been away for unreachable_after, not as soon as it is not
 // connected; it is unknown while the first check of a run is going on.
 func TestUnreachableThreshold(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
 	cfg := state.DefaultAlertSettings() // 3 days
 	for _, c := range []struct {
@@ -265,6 +270,7 @@ func TestUnreachableThreshold(t *testing.T) {
 // repository hovering at the threshold does not start and clear it around
 // every backup.
 func TestQuotaHysteresis(t *testing.T) {
+	t.Parallel()
 	const f = "%s %d%% %s %s"
 	obs := func(used uint64, active bool) alert.Reading {
 		return quotaObservation(alert.QuotaTheirData, "default", used, 1000, 90, active, f, "Bob").Reading
@@ -292,6 +298,7 @@ func TestQuotaHysteresis(t *testing.T) {
 // report's totals against the smaller of the reported and the agreed
 // quota; and a last snapshot time in the future is not believed.
 func TestMyDataObservations(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
 	cfg := state.DefaultAlertSettings()
 	p := state.Pairing{PartnerDisplayName: "Bob", QuotaReceivedBytes: 1000, FirstConnectedAt: now.Add(-time.Hour)}
@@ -346,6 +353,7 @@ func TestMyDataObservations(t *testing.T) {
 // TestFutureSnapshotWarning: the dashboard warns about a reported last
 // snapshot in the future.
 func TestFutureSnapshotWarning(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
 	future := now.Add(48 * time.Hour)
 	v := localapi.DataView{Repositories: []localapi.RepoStatus{{ID: "default", Initialized: true, QuotaBytes: 10, LastSnapshotAt: &future}}}
@@ -359,6 +367,7 @@ func TestFutureSnapshotWarning(t *testing.T) {
 // function's result, and the production wiring uses the real ±10 %
 // jitter, so that many partners' pings do not run in step.
 func TestLivenessJitter(t *testing.T) {
+	t.Parallel()
 	var waits []time.Duration
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -414,10 +423,10 @@ func TestLivenessJitter(t *testing.T) {
 // the storing box (not_initialized_their_data, from its own disk); the
 // file coming back clears both, once each. Nothing else is sent.
 func TestNotInitializedAlert(t *testing.T) {
+	t.Parallel()
 	w := newEchoWorld(t)
 	a := w.newBox("Alice", m5Config(nil))
 	b := w.newBox("Bob", m5Config(nil))
-	a.setBind("127.77.5.4")
 	inv, err := a.api.CreateInvite(context.Background(), 1_000_000)
 	if err != nil {
 		t.Fatal(err)

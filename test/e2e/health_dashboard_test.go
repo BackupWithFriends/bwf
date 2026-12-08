@@ -29,6 +29,7 @@ func newestMtime(t *testing.T, dir string) time.Time {
 // box" (from its local storage), and the two agree with each other and with
 // the disk. Then the same in the other direction.
 func TestHealthDashboard(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startHealthBox("Alice's NAS", 2)

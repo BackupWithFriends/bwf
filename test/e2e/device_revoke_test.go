@@ -23,6 +23,7 @@ import (
 // friend's copy, the laptop learns it was removed, and a reinstalled
 // laptop can continue the same set.
 func TestDeviceRevoke(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startHome("box-a", 2, nil)
@@ -197,6 +198,7 @@ func bufioDiscard(r interface{ Read([]byte) (int, error) }) (int64, error) {
 // box through the box's candidates it persisted, and backs up (§24.5.4,
 // §24.19.2 item 6).
 func TestDeviceReconnectWithoutRendezvous(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startHome("box-a", 2, nil)
@@ -264,6 +266,7 @@ func TestDeviceReconnectWithoutRendezvous(t *testing.T) {
 // backup, clears with a backup, follows the per-device setting, and
 // clears when the device is revoked.
 func TestDeviceBackupOldAlert(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	wh := newWebhook(t)

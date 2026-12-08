@@ -163,6 +163,7 @@ func (b *box) waitPartnerCounter(want uint64, budget time.Duration) {
 //   - keeps its own counter increasing across a clock step backwards,
 //     because it stores it before publishing.
 func TestScriptedAcceptor(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	clock := &fakeClock{}
 	a := w.startBox("Alice's NAS", func(c *daemon.Config) { c.Now = clock.Now })
@@ -314,6 +315,7 @@ func newKey(t *testing.T) tunnel.PublicKey {
 // TestInviterWrongKind: a reply whose kind differs from the invite's fails
 // the invite.
 func TestInviterWrongKind(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	a := w.startBox("Alice's NAS", nil)
 	inv, err := a.api.CreateInvite(ctx(t), quotaA)
@@ -330,6 +332,7 @@ func TestInviterWrongKind(t *testing.T) {
 // TestLateReply: a reply that the inviter reads only after its invite's
 // 24 hours have passed does not pair (plan §15.7).
 func TestLateReply(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	clock := &fakeClock{}
 	a := w.startBox("Alice's NAS", func(c *daemon.Config) { c.Now = clock.Now })
@@ -350,6 +353,7 @@ func TestLateReply(t *testing.T) {
 // nothing and says why (plan §15.7): 409 when another box answered first,
 // 410 when the inviter deleted the mailbox between our read and our write.
 func TestAcceptorConflict(t *testing.T) {
+	t.Parallel()
 	for _, gone := range []bool{false, true} {
 		name := "409 another box answered"
 		if gone {
@@ -414,6 +418,7 @@ func holdWaits(t *testing.T, w *world) (release func()) {
 // must end up with the same single pairing, which connects (contracts
 // §12.7): the one from the invite of the box with the smaller public key.
 func TestCrossedInvites(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	a := w.startBox("Alice's NAS", nil)
 	b := w.startBox("Bob's Pi", nil)
@@ -478,6 +483,7 @@ func pubOf(t *testing.T, b *box) tunnel.PublicKey {
 // posted does not strand the acceptor: the inviter completes the pairing
 // and says so (contracts §12.2).
 func TestCancelAfterReply(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	a := w.startBox("Alice's NAS", nil)
 	b := w.startBox("Bob's Pi", nil)
@@ -507,6 +513,7 @@ func TestCancelAfterReply(t *testing.T) {
 // its box reads the reply, the acceptor is told the pairing is not
 // confirmed and removes it after 48 hours (contracts §12.3).
 func TestUnconfirmedAcceptorRemoved(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	clockA, clockB := &fakeClock{}, &fakeClock{}
 	a := w.startBox("Alice's NAS", func(c *daemon.Config) { c.Now = clockA.Now })
@@ -563,6 +570,7 @@ func TestUnconfirmedAcceptorRemoved(t *testing.T) {
 // TestExpiryDoesNotWaitForRendezvous: a status request that notices an
 // expired invite answers at once, even if the rendezvous hangs.
 func TestExpiryDoesNotWaitForRendezvous(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	clock := &fakeClock{}
 	a := w.startBox("Alice's NAS", func(c *daemon.Config) { c.Now = clock.Now })
@@ -593,6 +601,7 @@ func TestExpiryDoesNotWaitForRendezvous(t *testing.T) {
 // TestSecondDaemonSameDataDir: a second daemon on the same data directory
 // is refused even with a different socket.
 func TestSecondDaemonSameDataDir(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	a := w.startBox("Alice's NAS", nil)
 	cfg := a.cfg

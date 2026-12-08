@@ -30,6 +30,7 @@ func restoreTarget(t *testing.T) string {
 // that is not empty or lies in the data directory is refused; restoring
 // from a friend does not change the friend's copy.
 func TestRestoreLocalAndFriend(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startS2Box("alice-nas", 2, nil)
@@ -167,6 +168,7 @@ func TestRestoreLocalAndFriend(t *testing.T) {
 // <data>/sets holds a repository; and the offline `bwf recovery
 // password` plus plain restic open a copy of B's mirror directory.
 func TestRestoreHouseholdRecovery(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startS2Box("alice-nas", 2, nil)

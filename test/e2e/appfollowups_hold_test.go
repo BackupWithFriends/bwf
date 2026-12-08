@@ -17,6 +17,7 @@ import (
 // shortening of her hold for her data there waits for the old period,
 // and the owner sees when her first data arrived; `bwf hold` says so.
 func TestAppFollowupsHoldFirstData(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startHoldBox("box-a", 2, nil)

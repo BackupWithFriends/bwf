@@ -83,6 +83,7 @@ func biggestPack(t *testing.T, repo string) string {
 // is repaired by A's next mirror round (contracts §21.8.4: deleted into
 // the hold and uploaded again), which clears the set's alerts once.
 func TestScrubCorruption(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startS2Box("alice-nas", 2, nil)

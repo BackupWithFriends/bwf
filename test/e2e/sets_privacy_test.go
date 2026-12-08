@@ -23,7 +23,7 @@ func (w *world) startHookedBox(name string, n int, rec *recorder) *box {
 		c.Timing = &tm
 		hookTunnel(w.t, c, rec)
 	})
-	b.putSettings(map[string]any{"forwarder_bind": loopbackAddr(n)})
+	b.putSettings(map[string]any{"forwarder_bind": w.loopbackAddr(n)})
 	b.setManualEndpoint()
 	return b
 }
@@ -38,6 +38,7 @@ func (w *world) startHookedBox(name string, n int, rec *recorder) *box {
 // diagnose, settings). A's own local answers do carry it, which proves
 // the search can find it.
 func TestSetLabelPrivacy(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	recA, recB := &recorder{}, &recorder{}

@@ -28,6 +28,7 @@ func stable(t *testing.T, d time.Duration, what string, counts func() string) {
 // twice). A restart of A does not send it again, and when B is back it
 // clears exactly once.
 func TestAlertUnreachable(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	a := w.startHealthBox("Alice's NAS", 2)
 	b := w.startHealthBox("Bob's Pi", 3)
@@ -114,6 +115,7 @@ func fillRepo(t *testing.T, repoURL string, n int) {
 // nothing new, and when the data is gone from B's disk and B restarts (the
 // ledger is rebuilt by a walk), both clear exactly once.
 func TestAlertQuota(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	a := w.startHealthBox("Alice's NAS", 2)
 	b := w.startHealthBox("Bob's Pi", 3)
@@ -186,6 +188,7 @@ func TestAlertQuota(t *testing.T) {
 // server (insecure mode, which exists for localhost tests only), and the
 // password is never shown by the settings API.
 func TestAlertSMTP(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	a := w.startHealthBox("Alice's NAS", 2)
 	b := w.startHealthBox("Bob's Pi", 3)

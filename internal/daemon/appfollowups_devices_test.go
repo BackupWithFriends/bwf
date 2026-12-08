@@ -50,6 +50,7 @@ func enrolDeviceWith(t *testing.T, box, dev *testBox, req localapi.DeviceAddRequ
 // request's, else the box's default for new devices at that moment, and
 // it is copied to the device at the confirm (§25.2).
 func TestDeviceAddHomeOnlyAndQuota(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	w := newEchoWorld(t)
 	box := w.newBox("Home", deviceBoxConfig)
@@ -116,6 +117,7 @@ func TestDeviceAddHomeOnlyAndQuota(t *testing.T) {
 // resolved at add; a later change of the default changes no device; its
 // set is home only and the device view says so (contracts §25.2, §25.3).
 func TestDeviceConfirmCopiesQuota(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	w := newEchoWorld(t)
 	box := w.newBox("Home", deviceBoxConfig)
@@ -150,6 +152,7 @@ func TestDeviceConfirmCopiesQuota(t *testing.T) {
 // limit are fine; at 1024 a new device is refused with the ceiling's
 // message, and a box set can still be made (contracts §25.4).
 func TestDeviceSetCeilingDaemon(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	w := newEchoWorld(t)
 	box := w.newBox("Home", deviceBoxConfig)
@@ -201,6 +204,7 @@ func TestDeviceSetCeilingDaemon(t *testing.T) {
 // requests (contracts §25.4): a burst passes at once, then one request
 // per 1/rate.
 func TestRVTokenBucket(t *testing.T) {
+	t.Parallel()
 	if deviceRVRate != 2 || deviceRVBurst != 20 {
 		t.Fatalf("pacing %v/s, burst %d; contracts §25.4 say 2/s, burst 20", float64(deviceRVRate), deviceRVBurst)
 	}
@@ -239,6 +243,7 @@ func TestRVTokenBucket(t *testing.T) {
 // TestDeviceWebAddrRules: a device's web UI listens on loopback unless
 // --web-allow-remote; the flag is refused on a box (contracts §25.1.1).
 func TestDeviceWebAddrRules(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		device bool
 		addr   string
@@ -278,6 +283,7 @@ func TestDeviceWebAddrRules(t *testing.T) {
 // non-loopback listen address (contracts §25.1.1); GET /v1/web says
 // plain HTTP.
 func TestDeviceWebListenSetting(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	w := newEchoWorld(t)
 	dev := w.newBox("laptop-a", func(c *Config) {
@@ -309,6 +315,7 @@ func TestDeviceWebListenSetting(t *testing.T) {
 // a non-loopback address serves HTTPS, as a box does, and says so
 // (contracts §25.1.1).
 func TestDeviceWebAllowRemote(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	w := newEchoWorld(t)
 	dev := w.newBox("laptop-a", func(c *Config) {
@@ -336,6 +343,7 @@ func TestDeviceWebAllowRemote(t *testing.T) {
 // not claim the UI is reachable from the network (allow_remote reports
 // what is served, contracts §25.1.1).
 func TestDeviceWebAllowRemoteOnLoopback(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	w := newEchoWorld(t)
 	dev := w.newBox("laptop-a", func(c *Config) {
@@ -361,6 +369,7 @@ func TestDeviceWebAllowRemoteOnLoopback(t *testing.T) {
 // TestDeviceScheduleWindowAPI: a device's window may be up to 12 hours
 // and less than the interval (contracts §25.5).
 func TestDeviceScheduleWindowAPI(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	w := newEchoWorld(t)
 	dev := w.newBox("laptop-a", deviceConfig)
@@ -404,6 +413,7 @@ func windowOffset(t time.Time) time.Duration {
 // deviceSchedule. May and June have no daylight saving change in either
 // hemisphere.
 func TestDeviceScheduleWindowDraws(t *testing.T) {
+	t.Parallel()
 	const window = 3*time.Hour + 30*time.Minute
 	cfg := &state.DeviceConfig{Schedule: state.Schedule{Interval: 24 * time.Hour, At: "22:00", Jitter: window}}
 	start := time.Date(2026, 5, 1, 12, 0, 0, 0, time.Local)
@@ -428,6 +438,7 @@ func TestDeviceScheduleWindowDraws(t *testing.T) {
 // TestDeviceNextRunInWindow: an enrolled device with folders reports its
 // next run inside the window it was given (contracts §25.5).
 func TestDeviceNextRunInWindow(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	w := newEchoWorld(t)
 	box := w.newBox("Home", deviceBoxConfig)
@@ -449,6 +460,7 @@ func TestDeviceNextRunInWindow(t *testing.T) {
 // TestBoxFullText: what the laptop says when the box refused its upload
 // (contracts §25.2).
 func TestBoxFullText(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		why         string
 		quota, used uint64

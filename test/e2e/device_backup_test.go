@@ -28,6 +28,7 @@ import (
 // the history shows both; and the set password appears nowhere on the
 // laptop, in a log or in any answer.
 func TestDeviceBackupMirrorRestore(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startHome("box-a", 2, nil)
@@ -190,6 +191,7 @@ func TestDeviceBackupMirrorRestore(t *testing.T) {
 // TestDeviceBackupWaitsForBox: a backup that is asked for while the box is
 // away is "waiting" (202), and runs as soon as the box is back.
 func TestDeviceBackupWaitsForBox(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startHome("box-a", 2, nil)
@@ -234,6 +236,7 @@ func TestDeviceBackupWaitsForBox(t *testing.T) {
 // folders, "back up now" while paused, and that the data directory is
 // never backed up even when its parent is a source.
 func TestDeviceBackupSettings(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startHome("box-a", 2, nil)

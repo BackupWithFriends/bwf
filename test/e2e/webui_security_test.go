@@ -72,6 +72,7 @@ var getRoutes = []string{"/", "/welcome", "/welcome/name", "/welcome/folders", "
 // allow-list, unauthenticated access, no state change on GET, logout,
 // password change, rate limiting, TLS and plain HTTP. It needs no restic.
 func TestWebUISecurity(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	a := w.startWebBox("carol", 2, false)
 	base, fp := a.webInfo()

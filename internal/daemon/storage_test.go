@@ -18,9 +18,11 @@ import (
 
 	"github.com/bwf/bwf/internal/localapi"
 	"github.com/bwf/bwf/internal/storage"
+	"github.com/bwf/bwf/internal/testnet"
 )
 
 func TestRepoURL(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ in, want string }{
 		{"127.0.0.1:8431", "rest:http://127.0.0.1:8431/"},
 		{"192.168.1.5:8432", "rest:http://192.168.1.5:8432/"},
@@ -35,10 +37,9 @@ func TestRepoURL(t *testing.T) {
 	}
 }
 
-// setBind sets a box's forwarder bind address. Each box of a test gets its
-// own loopback address, because every state file allocates from 8431;
-// unusual addresses keep clear of other test packages running at the same
-// time.
+// setBind changes a box's forwarder bind address, to an address from
+// testnet.Addr (newBox already gave the box one of its own: every state
+// file allocates from 8431).
 func (b *testBox) setBind(ip string) {
 	b.t.Helper()
 	needLoopback(b.t, ip)
@@ -98,6 +99,9 @@ func blob(seed string, n int) ([]byte, string) {
 // runtime; nothing but 8000 and 8001 answers in the tunnel; the
 // forwarder keeps its address across a restart, follows a bind change,
 // reports a taken port, and fails fast when the tunnel is down.
+//
+// Not parallel: it shortens the package variable forwarderRetry, which
+// every daemon reads. Serial tests run before the parallel ones start.
 func TestStorageThroughForwarder(t *testing.T) {
 	oldRetry := forwarderRetry
 	forwarderRetry = 200 * time.Millisecond
@@ -106,8 +110,6 @@ func TestStorageThroughForwarder(t *testing.T) {
 	w := newEchoWorld(t)
 	a := w.newBox("Alice", fastConfig)
 	b := w.newBox("Bob", fastConfig)
-	a.setBind("127.77.0.1")
-	b.setBind("127.77.0.2")
 	// Alice offers Bob 1000 bytes; Bob offers Alice 8000, a little less
 	// than two 4 KiB allocation units (storage.Charge).
 	inv, err := a.api.CreateInvite(context.Background(), 1000)
@@ -121,7 +123,7 @@ func TestStorageThroughForwarder(t *testing.T) {
 	b.waitConnected(30 * time.Second)
 
 	pa, pb := a.onlyPartner(), b.onlyPartner() // a's view of Bob, b's view of Alice
-	if pa.Forwarder != "127.77.0.1:8431" || pa.RepoURL != "rest:http://127.77.0.1:8431/" || pa.ForwarderError != "" {
+	if pa.Forwarder != a.bind+":8431" || pa.RepoURL != "rest:http://"+a.bind+":8431/" || pa.ForwarderError != "" {
 		t.Fatalf("Alice's forwarder %q, URL %q, error %q", pa.Forwarder, pa.RepoURL, pa.ForwarderError)
 	}
 	if pb.StorageAppendOnly || pb.StorageUsedBytes != 0 || pb.QuotaOfferedBytes != 8000 || pb.StorageError != "" {
@@ -214,8 +216,9 @@ func TestStorageThroughForwarder(t *testing.T) {
 	}
 
 	// A bind change moves the forwarder at once.
-	a.setBind("127.77.0.3")
-	newFwd := "127.77.0.3:8431"
+	newIP := testnet.Addr(t)
+	a.setBind(newIP)
+	newFwd := newIP + ":8431"
 	if p := a.onlyPartner(); p.Forwarder != newFwd || p.RepoURL != "rest:http://"+newFwd+"/" {
 		t.Fatalf("after the bind change: %q %q", p.Forwarder, p.RepoURL)
 	}
@@ -232,15 +235,16 @@ func TestStorageThroughForwarder(t *testing.T) {
 	}
 
 	// A taken port is reported and retried.
-	squat, err := net.Listen("tcp", "127.77.0.4:8431")
+	squatIP := testnet.Addr(t)
+	squat, err := net.Listen("tcp", squatIP+":8431")
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.setBind("127.77.0.4")
+	a.setBind(squatIP)
 	waitFor(t, 10*time.Second, "the forwarder error", func() bool { return a.onlyPartner().ForwarderError != "" })
 	squat.Close()
 	waitFor(t, 10*time.Second, "the forwarder after the port was freed", func() bool { return a.onlyPartner().ForwarderError == "" })
-	fwd = "127.77.0.4:8431"
+	fwd = squatIP + ":8431"
 	if code, st := call(t, fwd, "GET", "/keys/", nil); code != 200 {
 		t.Fatalf("list via the retried forwarder: %s", st)
 	}
@@ -277,11 +281,10 @@ func TestStorageThroughForwarder(t *testing.T) {
 // stops serving its repository, and removes the repository directory if
 // the partner never stored anything.
 func TestRemovePairingStopsStorage(t *testing.T) {
+	t.Parallel()
 	w := newEchoWorld(t)
 	a := w.newBox("Alice", fastConfig)
 	b := w.newBox("Bob", fastConfig)
-	a.setBind("127.77.1.1")
-	b.setBind("127.77.1.2")
 	pairBoxes(t, a, b)
 	a.waitConnected(30 * time.Second)
 	pa := a.onlyPartner()
@@ -321,11 +324,10 @@ func TestRemovePairingStopsStorage(t *testing.T) {
 // half-close and pause). Before the forwarder let the other direction
 // drain after an error, about half of these lost the 507 to a reset.
 func TestStorageEarlyAnswerReachesClient(t *testing.T) {
+	t.Parallel()
 	w := newEchoWorld(t)
 	a := w.newBox("Alice", fastConfig)
 	b := w.newBox("Bob", fastConfig)
-	a.setBind("127.77.0.5")
-	b.setBind("127.77.0.6")
 	pairBoxes(t, a, b) // Bob offers Alice 2000 bytes
 	a.waitConnected(30 * time.Second)
 	b.waitConnected(30 * time.Second)
@@ -373,6 +375,9 @@ func TestStorageEarlyAnswerReachesClient(t *testing.T) {
 // so storage comes back once the problem is fixed without a restart
 // (finding: the failure was logged once and storage stayed off until the
 // next restart).
+//
+// Not parallel: it shortens the package variable storageRetryMin, which
+// every daemon reads. Serial tests run before the parallel ones start.
 func TestStorageAddRetried(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root can read a mode-0 directory")
@@ -384,8 +389,6 @@ func TestStorageAddRetried(t *testing.T) {
 	w := newEchoWorld(t)
 	a := w.newBox("Alice", fastConfig)
 	b := w.newBox("Bob", fastConfig)
-	a.setBind("127.77.0.7")
-	b.setBind("127.77.0.8")
 	pairBoxes(t, a, b) // Bob offers Alice 2000 bytes
 	a.waitConnected(30 * time.Second)
 	b.waitConnected(30 * time.Second)

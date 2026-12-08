@@ -30,6 +30,7 @@ import (
 
 	"github.com/bwf/bwf/internal/daemon"
 	"github.com/bwf/bwf/internal/localapi"
+	"github.com/bwf/bwf/internal/testnet"
 	"github.com/bwf/bwf/internal/web"
 	"github.com/bwf/bwf/internal/web/webtest"
 )
@@ -232,6 +233,7 @@ func checkNoKeys(t *testing.T, logs, dataDir string) {
 // reuses the cached certificate (no new order); "Turn off" goes back to
 // the self-signed certificate at once.
 func TestWebACMEIssueTLSALPN(t *testing.T) {
+	t.Parallel()
 	ca := webtest.NewACMECA(t, webtest.ChallengeTLSALPN) // before the box: stops after it
 	w := newWorld(t)
 	b := w.startACMEBox("Kitchen", ca)
@@ -326,6 +328,7 @@ func TestWebACMEIssueTLSALPN(t *testing.T) {
 // (before any certificate) is tried at once and the certificate arrives;
 // the warning clears.
 func TestWebACMEHTTP01Fallback(t *testing.T) {
+	t.Parallel()
 	ca := webtest.NewACMECA(t, webtest.ChallengeHTTP)
 	ca.SetMode(webtest.ACMEModeRefuse)
 	w := newWorld(t)
@@ -435,14 +438,12 @@ func acmeBwfdStart(t *testing.T, ca *webtest.ACMECA) *acmeBwfd {
 	if err := os.WriteFile(roots, ca.DirectoryCertPEM(), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// A free loopback port for the UI, so that the fake knows its target
-	// before bwfd's first attempt.
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := l.Addr().String()
-	l.Close()
+	// The UI's address is fixed before bwfd starts, so that the fake knows
+	// its target before bwfd's first attempt: port 8420 on a loopback
+	// address of the test's own. (A port taken from a 127.0.0.1:0 listener
+	// and closed again could be taken by a parallel test before bwfd
+	// binds it.)
+	addr := net.JoinHostPort(testnet.Addr(t), "8420")
 	ca.SetTarget(addr)
 
 	sockDir, err := os.MkdirTemp("", "bwf")
@@ -493,6 +494,7 @@ func acmeBwfdStart(t *testing.T, ca *webtest.ACMECA) *acmeBwfd {
 // over TLS-ALPN-01 at start, warns that a test CA is in use, serves the
 // certificate for the name, and never writes the flag into state.json.
 func TestWebACMEThroughBwfd(t *testing.T) {
+	t.Parallel()
 	ca := webtest.NewACMECA(t, webtest.ChallengeTLSALPN)
 	bd := acmeBwfdStart(t, ca)
 	api, addr, data, logs, stop := bd.api, bd.addr, bd.data, bd.logs, bd.stop
@@ -543,6 +545,7 @@ func TestWebACMEThroughBwfd(t *testing.T) {
 // (contracts §21.12.5 "never block startup"; review finding: only the web
 // package tested it).
 func TestWebACMEBwfdStartsWithFailingCA(t *testing.T) {
+	t.Parallel()
 	ca := webtest.NewACMECA(t, webtest.ChallengeTLSALPN)
 	ca.SetMode(webtest.ACMEModeRefuse)
 	bd := acmeBwfdStart(t, ca)

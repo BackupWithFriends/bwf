@@ -26,6 +26,7 @@ import (
 // ---- Timing
 
 func TestTimingM5(t *testing.T) {
+	t.Parallel()
 	d := DefaultTiming()
 	// contracts §18.8
 	if d.LivenessInterval != 25*time.Second || d.LivenessTimeout != 10*time.Second || d.LivenessMisses != 3 ||
@@ -120,6 +121,7 @@ var (
 // TestLivenessNoFlap: one or two unanswered pings in a row do nothing; any
 // answer (even an HTTP error) resets the count.
 func TestLivenessNoFlap(t *testing.T) {
+	t.Parallel()
 	always := func(int) bool { return true }
 	run := runScript(t, 3, always, []step{
 		{nil, time.Second}, {errTimeout, 10 * time.Second}, {nil, time.Second},
@@ -135,6 +137,7 @@ func TestLivenessNoFlap(t *testing.T) {
 // tunnel down once; pings are spaced start to start, so the third miss
 // comes 2 intervals plus one timeout after the first ping.
 func TestLivenessDownAfterMisses(t *testing.T) {
+	t.Parallel()
 	always := func(int) bool { return true }
 	run := runScript(t, 3, always, []step{
 		{nil, time.Second},
@@ -158,6 +161,7 @@ func TestLivenessDownAfterMisses(t *testing.T) {
 // TestLivenessOnlyWhileConnected: no pings while not connected, and a new
 // connected period starts with a clean count.
 func TestLivenessOnlyWhileConnected(t *testing.T) {
+	t.Parallel()
 	conn := func(poll int) bool { return poll != 3 } // a gap after two misses
 	run := runScript(t, 3, conn, []step{
 		{errTimeout, 10 * time.Second}, {errTimeout, 10 * time.Second},
@@ -172,6 +176,7 @@ func TestLivenessOnlyWhileConnected(t *testing.T) {
 // TestLivenessVersionMismatch: an answer with a version mismatch is an
 // answer, but ends the connected state (contracts §18.2).
 func TestLivenessVersionMismatch(t *testing.T) {
+	t.Parallel()
 	always := func(int) bool { return true }
 	run := runScript(t, 3, always, []step{
 		{&control.VersionError{Protocol: "control API", Ours: []int{1}, Theirs: []int{99}}, time.Second},
@@ -250,10 +255,10 @@ func pollUntil(t *testing.T, budget time.Duration, what string, cond func() bool
 // window; the forwarder then answers 503 at once; and when the partner is
 // back the normal down-path reconnects.
 func TestLivenessDeclaresDown(t *testing.T) {
+	t.Parallel()
 	w := newEchoWorld(t)
 	a := w.newBox("Alice", m5Config(nil))
 	b := w.newBox("Bob", m5Config(nil))
-	a.setBind("127.77.5.1")
 	pairBoxes(t, a, b)
 	a.waitConnected(30 * time.Second)
 	b.waitConnected(30 * time.Second)
@@ -299,6 +304,7 @@ func TestLivenessDeclaresDown(t *testing.T) {
 // versions), but the boxes never connect, and both say why, naming both
 // lists, in the partner's last error, in diagnose and in one event.
 func TestVersionMismatchReported(t *testing.T) {
+	t.Parallel()
 	w := newEchoWorld(t)
 	a := w.newBox("Alice", fastConfig)
 	b := w.newBox("Bob", func(c *Config) {
@@ -339,10 +345,10 @@ func TestVersionMismatchReported(t *testing.T) {
 // mine (local storage), with the plan §10 warnings, and the report turns
 // stale when the partner is gone.
 func TestStatusAggregation(t *testing.T) {
+	t.Parallel()
 	w := newEchoWorld(t)
 	a := w.newBox("Alice", m5Config(nil))
 	b := w.newBox("Bob", m5Config(nil))
-	a.setBind("127.77.5.2")
 	// Alice offers Bob 1 MB; Bob offers Alice 100 kB.
 	inv, err := a.api.CreateInvite(context.Background(), 1_000_000)
 	if err != nil {
@@ -483,6 +489,7 @@ func (wr *webhookReceiver) count(cond, st string) int {
 // nowhere: not in the log, the events, the settings, the alert list or
 // the status.
 func TestAlertUnreachableLifecycle(t *testing.T) {
+	t.Parallel()
 	var logs syncBuffer
 	w := newEchoWorld(t)
 	a := w.newBox("Alice", m5Config(&logs))
@@ -599,6 +606,7 @@ func testID(n int) string { return fmt.Sprintf("%032x", n) }
 // before it; both arrive once, in order, and the outbox empties. Removing
 // the destination drops what is pending for it.
 func TestAlertDeliveryOrderAndRetry(t *testing.T) {
+	t.Parallel()
 	var logs syncBuffer
 	d := newBareDaemon(t, t.TempDir(), &logs)
 	wr := newWebhookReceiver(t, 3)
@@ -661,6 +669,7 @@ func TestAlertDeliveryOrderAndRetry(t *testing.T) {
 // TestBackoffNotCutShort: while a delivery backs off, a new notification
 // does not trigger an attempt; a settings change does.
 func TestBackoffNotCutShort(t *testing.T) {
+	t.Parallel()
 	d := newBareDaemon(t, t.TempDir(), io.Discard)
 	d.timing.AlertRetry = time.Hour // one failure, then a long wait
 	d.timing.AlertRetryMax = time.Hour
@@ -699,6 +708,7 @@ func TestBackoffNotCutShort(t *testing.T) {
 // TestTestAlert: POST /v1/alerts/test reports each destination; with none
 // it is a 400.
 func TestTestAlert(t *testing.T) {
+	t.Parallel()
 	d := newBareDaemon(t, t.TempDir(), io.Discard)
 	if _, err := d.testAlert(context.Background()); err == nil {
 		t.Fatal("test alert without a destination succeeded")
@@ -725,6 +735,7 @@ func TestTestAlert(t *testing.T) {
 // ---- Settings
 
 func TestApplyAlertSettings(t *testing.T) {
+	t.Parallel()
 	cur := state.DefaultAlertSettings()
 	sp := func(s string) *string { return &s }
 	ip := func(n int) *int { return &n }
@@ -787,6 +798,7 @@ func TestApplyAlertSettings(t *testing.T) {
 // ---- Conditions
 
 func TestObservations(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
 	cfg := state.DefaultAlertSettings()
 	p := state.Pairing{PartnerDisplayName: "Bob", QuotaReceivedBytes: 1000, FirstConnectedAt: now.Add(-10 * 24 * time.Hour)}
@@ -846,6 +858,7 @@ func TestObservations(t *testing.T) {
 // TestOutboxSurvivesRestart: notifications that could not be delivered
 // before a restart are delivered after it, in order, once each.
 func TestOutboxSurvivesRestart(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	wr := newWebhookReceiver(t, 1_000_000) // down until further notice
 	d := newBareDaemon(t, dir, io.Discard)
@@ -889,6 +902,7 @@ func TestOutboxSurvivesRestart(t *testing.T) {
 // TestDisabledAlertClears: setting a threshold to 0 clears an active alert
 // of that kind even with nothing to observe (no report, partner away).
 func TestDisabledAlertClears(t *testing.T) {
+	t.Parallel()
 	d := newBareDaemon(t, t.TempDir(), io.Discard)
 	cfg := state.DefaultAlertSettings()
 	cfg.SnapshotMaxAge = 0
@@ -912,10 +926,10 @@ func TestDisabledAlertClears(t *testing.T) {
 // does not run. Here the partner is compatible after all, so the check's
 // hello connects again at once.
 func TestLivenessVersionKeepsTunnel(t *testing.T) {
+	t.Parallel()
 	w := newEchoWorld(t)
 	a := w.newBox("Alice", m5Config(nil))
 	b := w.newBox("Bob", m5Config(nil))
-	a.setBind("127.77.5.3")
 	pairBoxes(t, a, b)
 	a.waitConnected(30 * time.Second)
 	b.waitConnected(30 * time.Second)

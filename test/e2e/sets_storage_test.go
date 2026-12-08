@@ -24,6 +24,7 @@ import (
 // B's disk matches §19.5.1 and both sides' status list all three
 // repositories with the same ids and sizes.
 func TestSetsRestic(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startHealthBox("Alice's NAS", 2)
@@ -49,7 +50,7 @@ func TestSetsRestic(t *testing.T) {
 	pm := a.rawPartner(b.name)
 	urlDefault := pAB.RepoURL
 	urlP, urlD := setRepoURL(pm, idP), setRepoURL(pm, idD)
-	wantURL := regexp.MustCompile(`^rest:http://` + regexp.QuoteMeta(loopbackAddr(2)) + `:84\d\d/sets/[0-9a-f]{32}/$`)
+	wantURL := regexp.MustCompile(`^rest:http://` + regexp.QuoteMeta(w.loopbackAddr(2)) + `:84\d\d/sets/[0-9a-f]{32}/$`)
 	if !wantURL.MatchString(urlP) || !wantURL.MatchString(urlD) {
 		t.Fatalf("set URLs %q, %q", urlP, urlD)
 	}
@@ -205,13 +206,14 @@ func warningCodes(p map[string]any) []string {
 // repository lists only its own snapshots, and a restart of A keeps the
 // URL and the data.
 func TestSetsDefaultUnchanged(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startStorageBox("Alice's NAS", 2)
 	b := w.startStorageBox("Bob's Pi", 3)
 	w.pair(b, a, 500_000_000, 500_000_000)
 	before := a.partner(b.name).RepoURL
-	if !regexp.MustCompile(`^rest:http://` + regexp.QuoteMeta(loopbackAddr(2)) + `:84\d\d/$`).MatchString(before) {
+	if !regexp.MustCompile(`^rest:http://` + regexp.QuoteMeta(w.loopbackAddr(2)) + `:84\d\d/$`).MatchString(before) {
 		t.Fatalf("repo_url %q is not the M4 form", before)
 	}
 	src := srcDir(t, 51)
@@ -256,6 +258,7 @@ func TestSetsDefaultUnchanged(t *testing.T) {
 // only by ?create=true or a config upload; the same set id in two areas
 // names two repositories.
 func TestSetsIsolation(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	b := w.startStorageBox("Bob's Pi", 3)
 	const quota = 200_000_000
@@ -418,6 +421,7 @@ func TestSetsIsolation(t *testing.T) {
 // the total over the quota, and the control status reports the same
 // pairing quota in every entry (never a quota per set).
 func TestSetsSharedQuota(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	b := w.startStorageBox("Bob's Pi", 3)
 	const quota = 1_000_000
@@ -516,6 +520,7 @@ func TestSetsSharedQuota(t *testing.T) {
 // refused with 403 and nothing is created; the default repository and
 // the existing sets keep working; control status lists all 16.
 func TestSetsCap(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	b := w.startStorageBox("Bob's Pi", 3)
 	S := netstackPartner(t, w, b, 500_000_000)

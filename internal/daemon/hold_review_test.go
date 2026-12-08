@@ -35,6 +35,7 @@ func approveShown(t *testing.T, bx *testBox, ref string, confirmBurst bool) (loc
 // releases the rest and completes it (review finding: a compromised owner
 // box could get a fresh mass deletion approved and purged at once).
 func TestApproveBoundToShownView(t *testing.T) {
+	t.Parallel()
 	a, b, fwd := holdPair(t)
 	ctx := context.Background()
 	bob, alice := a.onlyPartner().ID, b.onlyPartner().ID
@@ -97,6 +98,7 @@ func TestApproveBoundToShownView(t *testing.T) {
 // partner, an approval without confirm_burst is refused (409); with it,
 // it goes through.
 func TestApproveNeedsBurstConfirm(t *testing.T) {
+	t.Parallel()
 	_, b, fwd := holdPair(t)
 	ctx := context.Background()
 	alice := b.onlyPartner().ID
@@ -135,6 +137,7 @@ func TestApproveNeedsBurstConfirm(t *testing.T) {
 // findings: only 0 and the default were tested; deleting the keys alone
 // raised nothing).
 func TestBurstOn(t *testing.T) {
+	t.Parallel()
 	const MiB = 1 << 20
 	for _, c := range []struct {
 		name                                   string
@@ -173,6 +176,7 @@ func TestBurstOn(t *testing.T) {
 // TestHoldBurstThreshold: the configured threshold is the one applied: a
 // 75 % burst raises the alert at the default 20 % and clears at 90 %.
 func TestHoldBurstThreshold(t *testing.T) {
+	t.Parallel()
 	_, b, fwd := holdPair(t)
 	ctx := context.Background()
 	var names []string
@@ -201,6 +205,7 @@ func TestHoldBurstThreshold(t *testing.T) {
 // TestHoldBurstKeys: deleting only a key file (a few hundred bytes, no
 // snapshot) raises the burst alert on the storer.
 func TestHoldBurstKeys(t *testing.T) {
+	t.Parallel()
 	_, b, fwd := holdPair(t)
 	data, name := blob("onlykey", 300)
 	if code, st := call(t, fwd, "POST", "/keys/"+name, data); code != 200 {

@@ -13,6 +13,7 @@ import (
 // in this version: no "507", no "ask for more space" (no command changes
 // the space offered after pairing).
 func TestQuotaFullMessageIsActionable(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
 	bobID := strings.Repeat("b", 32)
 	set := testSet(1, "Photos", now.Add(-time.Hour), bobID)
@@ -32,6 +33,7 @@ func TestQuotaFullMessageIsActionable(t *testing.T) {
 // only for a partner that does not use sets (hasSets false: an older bwf
 // that stores no sets).
 func TestTheirDefaultWarningOnlyWithoutSets(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
 	v := localapi.DataView{Repositories: []localapi.RepoStatus{{ID: "default"}}}
 	if ws := warningsFor(localapi.SideTheirData, "Bob", v, true, 90, now); len(ws) != 0 {

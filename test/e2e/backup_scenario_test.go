@@ -25,6 +25,7 @@ import (
 // cheap on the wire (no re-upload of what B already has), and no mirror
 // round reports local corruption.
 func TestBackupScenarioA(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	recA, recB := &recorder{}, &recorder{}

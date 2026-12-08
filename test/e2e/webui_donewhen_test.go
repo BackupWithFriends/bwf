@@ -30,6 +30,7 @@ var (
 // appears in a page other than the sheet, in a URL or in the logs, and
 // that every page works without JavaScript (the browser lints each one).
 func TestWebUIDoneWhen(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startWebBox("alice", 2, true)

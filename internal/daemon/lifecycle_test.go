@@ -36,6 +36,7 @@ func unpairedPairing(a time.Time, grace int) state.Pairing {
 // TestGraceRule: contracts §22.3.5: delete_at = a + max(G, E) days; never
 // while frozen; until_approved only by "delete now".
 func TestGraceRule(t *testing.T) {
+	t.Parallel()
 	d := lcDaemon()
 	a := time.Date(2027, 1, 1, 10, 0, 0, 0, time.UTC)
 	day := 24 * time.Hour
@@ -129,6 +130,7 @@ func TestGraceRule(t *testing.T) {
 
 // TestCanReplace: contracts §22.3.4's Replace row.
 func TestCanReplace(t *testing.T) {
+	t.Parallel()
 	a := time.Date(2027, 1, 1, 10, 0, 0, 0, time.UTC)
 	active := unpairedPairing(a, 30)
 	active.Unpair, active.Status = nil, state.StatusActive
@@ -167,6 +169,7 @@ func TestCanReplace(t *testing.T) {
 // TestAlreadyPairedDuringGrace: a box of an unpaired pairing cannot pair
 // again (contracts §22.3.4 "New invites").
 func TestAlreadyPairedDuringGrace(t *testing.T) {
+	t.Parallel()
 	d := lcDaemon()
 	a := time.Now().Add(-time.Hour)
 	p := unpairedPairing(a, 30)
@@ -248,6 +251,7 @@ func swapState(t *testing.T, now time.Time) (*state.State, tunnel.PublicKey) {
 
 // TestSwapPairingFields: contracts §22.5.5's field list.
 func TestSwapPairingFields(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2027, 3, 1, 12, 0, 0, 0, time.UTC)
 	s, newKey := swapState(t, now)
 	before := s.Clone()
@@ -305,6 +309,7 @@ func TestSwapPairingFields(t *testing.T) {
 // at the next counter, without candidates, and opens with the partner's
 // view of the same pairing.
 func TestRetiredBlobOpens(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2027, 3, 1, 12, 0, 0, 0, time.UTC)
 	s, _ := swapState(t, now)
 	p := s.Pairings[0]
@@ -343,6 +348,7 @@ func TestRetiredBlobOpens(t *testing.T) {
 // goes, the due pairing is recorded deleted; a pairing whose deletion is
 // not due keeps its area.
 func TestReconcileDeletions(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	d := newBareDaemon(t, dir, os.Stderr)
 	a := d.now().Add(-1000 * d.timing.HoldDay)
@@ -400,6 +406,7 @@ func TestReconcileDeletions(t *testing.T) {
 // §22.9): unpaired on; grace_ending_their_data within 7 days; nothing
 // about my data without a report; recovery_identity_conflict.
 func TestLifecycleObservations(t *testing.T) {
+	t.Parallel()
 	d := lcDaemon()
 	a := time.Date(2027, 1, 1, 10, 0, 0, 0, time.UTC)
 	p := unpairedPairing(a, 30)
@@ -434,6 +441,7 @@ func TestLifecycleObservations(t *testing.T) {
 
 // TestNoOffsiteAndFetchWarnings: the set warnings of the lifecycle.
 func TestNoOffsiteAndFetchWarnings(t *testing.T) {
+	t.Parallel()
 	d := lcDaemon()
 	d.runner = newRunner()
 	a := time.Date(2027, 1, 1, 10, 0, 0, 0, time.UTC)

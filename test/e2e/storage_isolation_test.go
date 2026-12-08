@@ -167,6 +167,7 @@ func dirListing(t *testing.T, dir string) string {
 // than 8000 and 8001, or can reach another partner's tunnel address
 // through B.
 func TestStorageIsolation(t *testing.T) {
+	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
 	a := w.startStorageBox("Alice's NAS", 2)

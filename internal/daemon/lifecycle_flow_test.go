@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -77,6 +76,7 @@ func tryCall(fwd, method, path string) (int, error) {
 // both sides; then Bob ends it, "delete now" refuses a stale view and a
 // freeze, deletes, and forget removes the record (contracts §22.3).
 func TestUnpairFlow(t *testing.T) {
+	t.Parallel()
 	a, b, fwd := holdPair(t)
 	ctx := context.Background()
 	bob, alice := a.onlyPartner().ID, b.onlyPartner().ID
@@ -222,6 +222,7 @@ func TestUnpairFlow(t *testing.T) {
 // confirms, and the old box finds itself replaced (contracts §22.4,
 // §22.5).
 func TestReplaceFlow(t *testing.T) {
+	t.Parallel()
 	w := newEchoWorld(t)
 	cfg := func(c *Config) {
 		fastConfig(c)
@@ -398,6 +399,7 @@ func hasPartnerWarning(p localapi.Partner, code string) bool {
 // TestBlockAndLifecycleUnsupported: a blocked partner box is no peer; an
 // older friend (no lifecycle API) is unpaired alone, and says so.
 func TestBlockAndLifecycleUnsupported(t *testing.T) {
+	t.Parallel()
 	w := newEchoWorld(t)
 	ctx := context.Background()
 	a := w.newBox("Alice", func(c *Config) {
@@ -487,6 +489,7 @@ func waitPartnersConnected(t *testing.T, b *testBox, n int, budget time.Duration
 // brings Bob's copy home, then merges Carol's newer snapshot (contracts
 // §22.5.6, §22.8).
 func TestAdoptFetchMerge(t *testing.T) {
+	t.Parallel()
 	bin := restictest.Find(t)
 	cfg := func(c *Config) {
 		m5Config(nil)(c)
@@ -501,9 +504,6 @@ func TestAdoptFetchMerge(t *testing.T) {
 	b := w.newBox("Bob", cfg)
 	c := w.newBox("Carol", cfg)
 	a2 := w.newBox("Alice2", cfg)
-	for i, bx := range []*testBox{a, b, c, a2} {
-		bx.setBind(fmt.Sprintf("127.77.30.%d", i+1))
-	}
 	for _, f := range []*testBox{b, c} {
 		inv, err := a.api.CreateInvite(ctx, 200_000_000)
 		if err != nil {
@@ -718,6 +718,7 @@ func partnerID(t *testing.T, b *testBox, ref string) string {
 // the state's rules), and a pending undo; the area goes, the storage
 // service no longer serves it.
 func TestDeleteNowEndsReplaceAndUndo(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	t.Run("replacement", func(t *testing.T) {
 		a, b, _ := holdPair(t)
@@ -779,6 +780,7 @@ func TestDeleteNowEndsReplaceAndUndo(t *testing.T) {
 // undo, a restored state), this box asks it to resume, and both are
 // active again.
 func TestResyncAfterStaleUnpair(t *testing.T) {
+	t.Parallel()
 	a, b, _ := holdPair(t)
 	ctx := context.Background()
 	bob, alice := a.onlyPartner().ID, b.onlyPartner().ID
@@ -806,6 +808,7 @@ func TestResyncAfterStaleUnpair(t *testing.T) {
 // pairing and its owner already chose "delete now", so it cannot
 // resume: this box stays active and says so once (contracts §22.3.3).
 func TestResyncRefused(t *testing.T) {
+	t.Parallel()
 	a, b, _ := holdPair(t)
 	ctx := context.Background()
 	bob, alice := a.onlyPartner().ID, b.onlyPartner().ID

@@ -17,10 +17,12 @@ import (
 	"github.com/bwf/bwf/internal/localapi"
 	"github.com/bwf/bwf/internal/rendezvous"
 	"github.com/bwf/bwf/internal/state"
+	"github.com/bwf/bwf/internal/testnet"
 	"github.com/bwf/bwf/internal/tunnel"
 )
 
 func TestCandidateSet(t *testing.T) {
+	t.Parallel()
 	ap := netip.MustParseAddrPort
 	got := candidateSet(ap("192.0.2.9:41820"), []netip.AddrPort{
 		ap("198.51.100.7:41820"),
@@ -68,6 +70,7 @@ func TestCandidateSet(t *testing.T) {
 // box's handshakes at its own services, its link-local neighbours,
 // broadcast or reserved addresses. Private LAN addresses stay usable.
 func TestCandidateSetRefusesLocalTargets(t *testing.T) {
+	t.Parallel()
 	ap := netip.MustParseAddrPort
 	hostile := []netip.AddrPort{
 		ap("127.0.0.1:53"),
@@ -93,6 +96,7 @@ func TestCandidateSetRefusesLocalTargets(t *testing.T) {
 }
 
 func TestFindPartner(t *testing.T) {
+	t.Parallel()
 	st := &state.State{Pairings: []state.Pairing{
 		{ID: "aaaa1111aaaa1111aaaa1111aaaa1111", PartnerDisplayName: "Bob's Pi"},
 		{ID: "aaaa2222aaaa2222aaaa2222aaaa2222", PartnerDisplayName: "Carol", Alias: "mum"},
@@ -161,6 +165,7 @@ type testBox struct {
 	t      *testing.T
 	d      *Daemon // the running daemon (replaced by start)
 	cfg    Config
+	bind   string // the forwarder bind newBox set (setBind does not update it)
 	api    *localapi.Client
 	cancel context.CancelFunc
 	done   chan error
@@ -187,7 +192,17 @@ func (w *testWorld) newBox(name string, mod func(*Config)) *testBox {
 		mod(&b.cfg)
 	}
 	b.start()
-	if _, err := b.api.UpdateSettings(context.Background(), localapi.Settings{DisplayName: &name}); err != nil {
+	// Every box gets a forwarder bind address of its own (testnet.Addr):
+	// every state allocates forwarder ports from 8431, so boxes on the
+	// default 127.0.0.1 would collide with each other, with parallel
+	// tests and with other test runs on this host. A device has no
+	// forwarder (409 wrong_role).
+	set := localapi.Settings{DisplayName: &name}
+	if b.cfg.Mode != state.RoleDevice {
+		b.bind = testnet.Addr(w.t)
+		set.ForwarderBind = &b.bind
+	}
+	if _, err := b.api.UpdateSettings(context.Background(), set); err != nil {
 		w.t.Fatal(err)
 	}
 	return b
@@ -260,6 +275,7 @@ func (b *testBox) waitConnected(budget time.Duration) {
 // pairing, before its slot b PUT (contracts §12.3 step 8, §12.6).
 // Restarting it posts the stored reply and the pairing completes.
 func TestAcceptCrashRecovery(t *testing.T) {
+	t.Parallel()
 	w := newTestWorld(t)
 	a := w.newBox("Alice's NAS", nil)
 	b := w.newBox("Bob's Pi", func(c *Config) { c.hooks.stopAfterAcceptPersist = true })
@@ -310,6 +326,7 @@ func TestAcceptCrashRecovery(t *testing.T) {
 // TestSettings: values are validated, a bad request changes nothing, and
 // partial updates leave other fields alone.
 func TestSettings(t *testing.T) {
+	t.Parallel()
 	w := newTestWorld(t)
 	b := w.newBox("Bob's Pi", nil)
 	ctx := context.Background()
@@ -363,6 +380,7 @@ func mustAddr(t *testing.T, s string) string {
 // answered 501 before M7), allow-prune stays replaced, and an unknown
 // action is a 400.
 func TestPartnerActions(t *testing.T) {
+	t.Parallel()
 	w := newTestWorld(t)
 	a := w.newBox("Alice's NAS", nil)
 	b := w.newBox("Bob's Pi", nil)
@@ -396,6 +414,7 @@ func TestPartnerActions(t *testing.T) {
 // TestSocketPathTooLong: a socket path the kernel cannot take is refused
 // with a hint.
 func TestSocketPathTooLong(t *testing.T) {
+	t.Parallel()
 	_, err := New(Config{DataDir: t.TempDir(), SocketPath: "/tmp/" + strings.Repeat("x", 120)})
 	if err == nil || !strings.Contains(err.Error(), "--socket") {
 		t.Fatalf("New = %v", err)
