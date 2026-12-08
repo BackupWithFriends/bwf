@@ -31,8 +31,61 @@ This page uses neutral names: the box is "Box A", the laptop "Laptop A".
 
 ## Installing on the laptop
 
-You need `bwfd`, `bwf` and restic 0.18.0 or later on the laptop. Until
-installers exist, start `bwfd` by hand as the user whose files it backs
+Install the package for the laptop's system (docs/user-guide.md says
+where the files are and how to check them). Each package holds `bwfd`,
+`bwf`, the tray `bwf-tray` and restic, which `bwfd` finds next to itself:
+you need not install restic.
+
+- **Linux (`.deb` or `.rpm`):** the same package serves a box and a
+  laptop, and installing it starts nothing. On a laptop, start `bwfd` as
+  yourself, now and at every login:
+
+  ```sh
+  systemctl --user enable --now bwfd
+  ```
+
+  It runs `bwfd --mode device` with your data directory
+  (`~/.local/share/bwf`); `journalctl --user -u bwfd` shows its log. Do
+  not also enable the box service (`sudo systemctl enable bwfd`) on a
+  laptop. Start the tray from the menu ("bwf"); its "Start at login"
+  starts the tray only, the user service starts `bwfd`.
+- **Windows (`.msi`):** installs for your account only, without
+  administrator rights, into `%LocalAppData%\Programs\bwf`, adds that
+  folder to your `PATH` and starts the tray at login. The tray starts
+  `bwfd` when none is running (its output goes to
+  `%LocalAppData%\bwf\bwfd.log`). The installer is not signed:
+  Windows SmartScreen warns; choose "More info", then "Run anyway".
+- **macOS (`.pkg`):** installs `bwf.app` in Applications and the
+  commands `bwf` and `bwfd` in `/usr/local/bin`, and starts the tray now
+  and at your login. The tray starts `bwfd` when none is running (its
+  output goes to `~/Library/Application Support/bwf/bwfd.log`). Give
+  `bwf.app` Full Disk Access (System Settings, Privacy & Security) so
+  that it can read Documents, Desktop and the other protected folders;
+  if backups report "operation not permitted", add `bwfd` there too (in
+  `/Applications/bwf.app/Contents/MacOS`).
+
+On Windows and macOS, `bwfd` runs while the tray started it: with "Start
+at login" off in the tray, backups run only after you open bwf. Quitting
+the tray leaves `bwfd` running.
+
+**A computer shared by several people:** each person backs up their own
+files with their own `bwfd`, enrolled as a separate device. Two `bwfd`
+on one computer want the same UDP port (41820) and web address
+(127.0.0.1:8420): the second one cannot start. On Linux the second person
+gives theirs other ones with a drop-in (`systemctl --user edit bwfd`):
+
+```ini
+[Service]
+Environment=BWF_UDP_PORT=0
+Environment=BWF_WEB=127.0.0.1:8421
+```
+
+Windows and macOS have no such setting for a tray-started `bwfd` yet.
+
+### Without a package
+
+You need `bwfd`, `bwf` and restic 0.18.0 or later (the static archives
+hold no restic). Start `bwfd` by hand as the user whose files it backs
 up (it must be able to read them):
 
 - **Linux and macOS:** `bwfd --mode device` (or set `BWF_MODE=device`).
@@ -41,7 +94,9 @@ up (it must be able to read them):
 - **Windows:** `bwfd.exe --mode device` in a terminal of your account.
   The data directory is `%LocalAppData%\bwf`.
 
-restic is found through `BWF_RESTIC` (a full path) or on `PATH`.
+restic is found through `BWF_RESTIC` (a full path), next to `bwfd`, or on
+`PATH`. `bwf-tray --start-bwfd` starts the `bwfd` next to it when none
+answers, as the Windows and macOS packages do.
 
 `--mode` matters only for a new data directory. If you already started
 `bwfd` without it, `--mode device` converts the empty box it made into a

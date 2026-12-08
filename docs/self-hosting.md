@@ -78,6 +78,67 @@ Automatic certificates are built into every binary. They have not yet been
 tested against a real certificate authority; until they are, running behind
 a TLS-terminating reverse proxy is the safer choice.
 
+## Option C: the Docker image
+
+The release also builds an image, `bwf-rendezvous`, for amd64 and arm64
+(see `docs/building.md`; no image is published yet). Load the file for
+your machine (`VERSION` and `ARCH` as in the file name); `docker load`
+prints the image name, which is `IMAGE` below. `podman` works in place of
+`docker`.
+
+```sh
+docker load -i bwf-rendezvous-VERSION-linux-ARCH.docker.tar
+```
+
+The image runs as a non-root user (65532), contains only the binary, and
+starts `bwf-rendezvous --http :8080`: plain HTTP on port 8080, for use
+behind a TLS-terminating reverse proxy (Option A). Its volume `/data` is
+used only by the certificate cache of Option B. It exposes TCP 8080 and
+UDP 41821 and 41822.
+
+**Use host networking** on Linux. The UDP echo must see each box's real
+source address and port; with a published port, Docker's userland proxy
+rewrites them, and boxes would learn wrong addresses. Behind a proxy on the
+same machine, listen on loopback only:
+
+```sh
+docker run -d --name bwf-rendezvous --network host --restart unless-stopped IMAGE --http 127.0.0.1:8080 --trusted-proxies 127.0.0.1/32
+```
+
+With a bridge network the echo ports can be published, but the addresses
+the echo reports are then those of the port proxy, not of the boxes. If
+you do this anyway (for a test or a trusted LAN), name the published
+ports with `--advertise-echo-ports` if they differ from the container's,
+and read `--trusted-proxies` as the proxy's address as the container sees
+it:
+
+```sh
+docker run -d --name bwf-rendezvous -p 8080:8080 -p 41821:41821/udp -p 41822:41822/udp --restart unless-stopped IMAGE
+```
+
+For built-in certificates (Option B) replace the command's arguments and
+keep the cache in the volume. The container listens on 8443; publish public
+443 to it (port 443 must reach the container from the internet):
+
+```sh
+docker run -d --name bwf-rendezvous --network host -v bwf-rendezvous-data:/data --restart unless-stopped IMAGE --acme-domain rv.example.org --acme-email you@example.org --https :8443
+```
+
+(With host networking the container uses the host's port 8443 directly;
+forward public 443 to it on your router or with a firewall rule.) The
+flags and variables of the table below apply unchanged; pass variables
+with `-e`. Logs: `docker logs bwf-rendezvous` (the same hourly counts,
+never paths or addresses).
+
+## Release archives
+
+`scripts/release.sh` also makes `bwf-rendezvous-VERSION-linux-ARCH.tar.gz`
+(amd64 and arm64): the static binary, `LICENSE`, a short `README.md` and
+`THIRD_PARTY_LICENSES.txt`, with the checksums in `SHA256SUMS`. Unpack it
+where you want the binary (for example `/usr/local/bin`) and run it as in
+Options A and B. The `Building` section below still works for building by
+hand.
+
 ## Flags
 
 Every flag has an environment variable; a flag wins over its variable.

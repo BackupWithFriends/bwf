@@ -1,7 +1,11 @@
 # Backup With Friends: protocol description
 
-Status: first version, written alongside milestones M1 to M7. It describes
-protocol version 1 of every part. The engineering contract with exact Go
+Status: first version, written alongside milestones M1 to M7 and checked
+for completeness against the code in M8 (every route of the control API,
+the device routes and the rendezvous API, and the fields of every sealed
+message, are named here). It describes protocol version 1 of every part.
+The JSON bodies of the control API answers are summarised, not listed
+field by field; the contract has them. The engineering contract with exact Go
 APIs is `docs/dev/contracts.md`. Where the two differ, the contract is
 authoritative until this document is corrected.
 
@@ -877,6 +881,18 @@ and the software version; slot a also carries the box's display name and
 the name it gave the device, slot b the device's operating system and
 architecture. Nothing else: no host name, user name or path.
 
+| Field | Slot | Meaning |
+|---|---|---|
+| `kind` | both | `"enrol"` |
+| `role` | both | `"box"` in slot a, `"device"` in slot b |
+| `wg_public_key` | both | the sender's WireGuard public key (base64) |
+| `display_name` | a only | the box's display name |
+| `device_name` | a only | the name the box's owner gave the device |
+| `proto_versions` | both | enrolment protocol versions, currently `[1]` |
+| `key_share` | both | the sender's X25519 key share (base64 of 32 bytes) |
+| `software` | both | for example `bwf/0.1.0` |
+| `os`, `arch` | b only | the device's Go `GOOS` and `GOARCH`, 1 to 16 characters of `a-z`, `0-9` and `_` |
+
 The **device secret** is HKDF-SHA256 (info `bwf-device-v1`) over
 `X25519(own share, other share) || key_share_a || key_share_b`. It takes
 the place of the pair secret of section 5: `pair_id`, the two endpoint
@@ -1202,7 +1218,10 @@ socket.
   to the account that asked for the link: the user id of the local API
   caller, read from its socket (`SO_PEERCRED`). That is right also when
   `bwfd` runs as a service account of its own while the person's tray
-  and browser run as theirs. Anything else (another uid, no match, an
+  and browser run as theirs, and on a box installed from a package,
+where every member of the group `bwf` may open the socket
+(`/run/bwf/bwfd.sock`, mode 0660): each member's link works only in
+that member's own browser. Anything else (another uid, no match, an
   unreadable table) refuses it. macOS and Windows hide another account's
   process arguments from a standard account; that is relied on, not
   verified here.
