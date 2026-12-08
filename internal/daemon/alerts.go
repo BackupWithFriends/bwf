@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -122,25 +123,71 @@ type pairingObservation struct {
 
 // evaluateAlerts runs one evaluation and stores what changed.
 func (d *Daemon) evaluateAlerts() {
+	d.applyAlertRound(d.observeAlerts())
+}
+
+// alertRound is what one evaluation observed, from one snapshot of the
+// state, before it is applied in a state write.
+type alertRound struct {
+	st     *state.State // the snapshot observed
+	now    time.Time
+	found  map[string]pairingObservation  // by pairing id
+	setObs map[string][]alert.Observation // by set id
+}
+
+// recordedEdge is one alert edge an evaluation stored.
+type recordedEdge struct {
+	partnerID, partner string
+	edge               alert.Edge
+}
+
+// observeAlerts evaluates every condition from a snapshot of the state.
+// It reads memory and the local repositories; it writes nothing.
+func (d *Daemon) observeAlerts() alertRound {
 	st := d.store.Get()
-	now := d.now().UTC()
-	found := make(map[string]pairingObservation, len(st.Pairings))
+	r := alertRound{st: st, now: d.now().UTC(),
+		found:  make(map[string]pairingObservation, len(st.Pairings)),
+		setObs: make(map[string][]alert.Observation, len(st.Sets))}
 	for _, p := range st.Pairings {
-		found[p.ID] = d.observe(st, p, now)
+		r.found[p.ID] = d.observe(st, p, r.now)
 	}
-	setObs := make(map[string][]alert.Observation, len(st.Sets))
 	for _, b := range st.Sets {
-		setObs[b.ID] = setObservations(d.alertSettings(st), b, now)
+		r.setObs[b.ID] = setObservations(d.alertSettings(st), b, r.now)
 		if b.IsDeviceSet() {
-			setObs[b.ID] = d.deviceSetObservations(st, b, setObs[b.ID], now)
+			r.setObs[b.ID] = d.deviceSetObservations(st, b, r.setObs[b.ID], r.now)
 		}
 	}
+	return r
+}
 
-	type recorded struct {
-		partnerID, partner string
-		edge               alert.Edge
-	}
-	var edges []recorded
+// changedUnder reports whether a pairing changed, between the snapshot
+// an evaluation observed (was) and the state it is applied to (cur), in
+// what its alert observations depend on and other state writes change:
+// its lifecycle (an unpair, a resume, a deletion step), a waiting
+// replacement, a block, the identity push, or its active alerts, which
+// those writes edit with their own edges (applyAlertEdges). Observations
+// made before such a write are stale: "unpaired" read off from the still
+// active pairing would clear the alert the unpair has just started, and
+// the next round would start it again. Such a pairing is evaluated again
+// next round, as one added since the snapshot is.
+//
+// Both are deep copies of the same state when nothing was written in
+// between (state.Store.Get, Update), so an unchanged pairing compares
+// equal.
+func changedUnder(was, cur *state.Pairing) bool {
+	return was.Status != cur.Status ||
+		!reflect.DeepEqual(was.Unpair, cur.Unpair) ||
+		!reflect.DeepEqual(was.ReplaceCandidate, cur.ReplaceCandidate) ||
+		was.IdentityPush != cur.IdentityPush ||
+		!was.BlockedAt.Equal(cur.BlockedAt) ||
+		!reflect.DeepEqual(was.Health.ActiveAlerts, cur.Health.ActiveAlerts)
+}
+
+// applyAlertRound stores what an evaluation found, in one state write,
+// and returns the edges it recorded.
+func (d *Daemon) applyAlertRound(r alertRound) []recordedEdge {
+	found, setObs, now := r.found, r.setObs, r.now
+	var edges []recordedEdge
 	var dropped int
 	err := d.store.Update(func(s *state.State) error {
 		edges, dropped = edges[:0], 0
@@ -151,6 +198,9 @@ func (d *Daemon) evaluateAlerts() {
 			po, ok := found[p.ID]
 			if !ok {
 				continue // a pairing added since the snapshot: next round
+			}
+			if was, _ := r.st.Pairing(p.ID); was == nil || changedUnder(was, p) {
+				continue // changed since the snapshot: next round
 			}
 			// Forget first, then add, so the list never holds more than
 			// the known repositories (state.MaxInitializedSeen).
@@ -181,7 +231,7 @@ func (d *Daemon) evaluateAlerts() {
 			changed = true
 			p.Health.ActiveAlerts = storedActive(next)
 			for _, e := range es {
-				edges = append(edges, recorded{p.ID, p.PartnerDisplayName, e})
+				edges = append(edges, recordedEdge{p.ID, p.PartnerDisplayName, e})
 				if len(dests) == 0 {
 					continue // nowhere to send it; the state and the event remain
 				}
@@ -204,13 +254,19 @@ func (d *Daemon) evaluateAlerts() {
 			if !ok {
 				continue
 			}
+			// A write in between that edited the set's alerts itself (a
+			// device revoked: clearDeviceAlert) makes these observations
+			// stale, as for a pairing (changedUnder): next round.
+			if was, _ := r.st.BackupSet(b.ID); was == nil || !reflect.DeepEqual(was.Run.ActiveAlerts, b.Run.ActiveAlerts) {
+				continue
+			}
 			es, err := applySetAlerts(s, b, obs, now)
 			if err != nil {
 				return err
 			}
 			for _, e := range es {
 				changed = true
-				edges = append(edges, recorded{"", "", e})
+				edges = append(edges, recordedEdge{"", "", e})
 			}
 		}
 		if len(s.AlertOutbox) > state.MaxAlertOutbox {
@@ -222,24 +278,25 @@ func (d *Daemon) evaluateAlerts() {
 		return nil
 	})
 	if errors.Is(err, errNoChange) {
-		return
+		return nil
 	}
 	if err != nil {
 		d.log.Warn("could not store the alert state", "err", err)
-		return
+		return nil
 	}
 	if dropped > 0 {
 		d.alerts.dropped.Add(int64(dropped))
 		d.log.Warn("the alert outbox is full; dropped the oldest undelivered notifications", "dropped", dropped)
 		d.event(evAlertDelivery, "", "", "The alert queue is full (%d notifications): dropped the %d oldest undelivered.", state.MaxAlertOutbox, dropped)
 	}
-	for _, r := range edges {
-		d.log.Info("alert "+r.edge.State, "partner", r.partner, "condition", r.edge.Key.String(), "message", r.edge.Message)
-		d.event(evAlert, r.partnerID, r.partner, "Alert %s (%s): %s", r.edge.State, r.edge.Key, r.edge.Message)
+	for _, e := range edges {
+		d.log.Info("alert "+e.edge.State, "partner", e.partner, "condition", e.edge.Key.String(), "message", e.edge.Message)
+		d.event(evAlert, e.partnerID, e.partner, "Alert %s (%s): %s", e.edge.State, e.edge.Key, e.edge.Message)
 	}
 	if len(edges) > 0 {
 		d.wakeDelivery()
 	}
+	return edges
 }
 
 // trimOutbox brings an outbox that holds more than limit notices down to
