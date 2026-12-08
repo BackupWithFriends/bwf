@@ -1,0 +1,20 @@
+Package: bwf
+Version: @DEBVERSION@
+Architecture: @ARCH@
+Maintainer: Backup With Friends <packages@backupwithfriends.com>
+Installed-Size: @SIZE@
+Depends: systemd | systemd-standalone-sysusers
+Section: admin
+Priority: optional
+Homepage: https://backupwithfriends.com/
+Description: Backup With Friends: back up to your friends' computers
+ bwf backs up your files to the computers of friends you trust, and
+ stores their backups in return, over an encrypted WireGuard tunnel.
+ Backups are encrypted with restic before they leave your machine.
+ .
+ This package holds both roles; nothing is enabled when it is
+ installed. On a box (an always-on computer at home):
+ "sudo systemctl enable --now bwfd". On a laptop:
+ "systemctl --user enable --now bwfd". It contains bwfd (the daemon),
+ bwf (the command line tool), bwf-tray (the system tray app) and
+ restic, which bwfd runs for backups.

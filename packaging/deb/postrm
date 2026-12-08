@@ -1,0 +1,19 @@
+#!/bin/sh
+# bwf postrm (contracts §27.5.3). Reloads systemd after removal. On
+# purge, /var/lib/bwf (friends' backups), the account and the group are
+# still kept; it says so when /var/lib/bwf exists.
+set -eu
+
+case "$1" in
+remove)
+	if [ -d /run/systemd/system ]; then
+		systemctl daemon-reload || true
+	fi
+	;;
+purge)
+	if [ -d /var/lib/bwf ]; then
+		echo "bwf: /var/lib/bwf was kept; it holds your friends' backups. Remove it yourself when you are sure."
+	fi
+	;;
+esac
+exit 0

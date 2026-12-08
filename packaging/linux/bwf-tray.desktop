@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=bwf
+Comment=Backup With Friends: backup status
+Exec=bwf-tray
+Icon=bwf-tray
+Terminal=false
+Categories=Utility;Archiving;
+Keywords=backup;restic;friends;

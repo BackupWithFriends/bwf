@@ -1,0 +1,106 @@
+# bwf.spec: the RPM package of bwf (contracts §27.7). Built by
+# scripts/release.sh with "rpmbuild -bb" in the pinned Fedora container
+# from an already built and checked file tree (SOURCES/root); no
+# compiling happens here, and nothing is enabled at install.
+
+# The binaries are stripped static Go programs built by the release
+# script: no debug package, no rpm post-processing (it would run the host
+# architecture's strip on another architecture's files).
+%global debug_package %{nil}
+%global __os_install_post %{nil}
+%global _build_id_links none
+%global _missing_build_ids_terminate_build 0
+# Reproducible builds (SOURCE_DATE_EPOCH is set by the release script).
+%global _buildhost reproducible
+%global clamp_mtime_to_source_date_epoch 1
+%global use_source_date_epoch_as_buildtime 1
+%global source_date_epoch_from_changelog 0
+
+Name:           bwf
+Version:        @RPMVERSION@
+Release:        1
+Summary:        Backup With Friends: back up to your friends' computers
+License:        MIT AND BSD-2-Clause AND BSD-3-Clause AND Apache-2.0
+URL:            https://backupwithfriends.com/
+# The account bwf: rpm 4.19 and later create it from the sysusers file
+# in the package (the user() and group() provides below), before the
+# files are installed. For older rpm (for example RHEL 9's 4.16), %post
+# runs systemd-sysusers on the same file. (%%sysusers_create_compat is
+# not used: it expands to nothing when built with rpm 6, so the package
+# would carry no %%pre at all.)
+
+%description
+bwf backs up your files to the computers of friends you trust, and
+stores their backups in return, over an encrypted WireGuard tunnel.
+Backups are encrypted with restic before they leave your machine.
+
+This package holds both roles; nothing is enabled when it is installed.
+On a box (an always-on computer at home): "sudo systemctl enable --now
+bwfd". On a laptop: "systemctl --user enable --now bwfd". It contains
+bwfd (the daemon), bwf (the command line tool), bwf-tray (the system tray
+app) and restic, which bwfd runs for backups.
+
+%prep
+
+%build
+
+%install
+cp -a %{_sourcedir}/root/. %{buildroot}/
+
+%post
+# The account bwf on an rpm older than 4.19 (above); idempotent.
+if command -v systemd-sysusers >/dev/null 2>&1; then
+    systemd-sysusers %{_sysusersdir}/bwf.conf || :
+fi
+# Never enables or starts bwfd (contracts §27.5.3). On an upgrade ($1 > 1)
+# a running box service is restarted with the new binary.
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload || :
+    if [ "$1" -gt 1 ]; then
+        systemctl try-restart bwfd.service || :
+    fi
+fi
+
+%preun
+# On erase ($1 = 0): stop and disable the box service. The data in
+# /var/lib/bwf, the account and the group are kept.
+if [ "$1" -eq 0 ]; then
+    if [ -d /run/systemd/system ]; then
+        systemctl disable --now bwfd.service || :
+    else
+        systemctl disable bwfd.service >/dev/null 2>&1 || :
+    fi
+fi
+
+%postun
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload || :
+fi
+if [ "$1" -eq 0 ] && [ -d /var/lib/bwf ]; then
+    echo "bwf: /var/lib/bwf was kept; it holds your friends' backups. Remove it yourself when you are sure."
+fi
+
+%files
+%dir %{_defaultlicensedir}/%{name}
+%license %{_defaultlicensedir}/%{name}/LICENSE
+%license %{_defaultlicensedir}/%{name}/THIRD_PARTY_LICENSES.txt
+%doc %{_docdir}/%{name}/README.md
+%doc %{_docdir}/%{name}/user-guide.md
+%doc %{_docdir}/%{name}/laptops.md
+%doc %{_docdir}/%{name}/examples/bwfd-read-all.conf
+%dir %{_docdir}/%{name}
+%dir %{_docdir}/%{name}/examples
+%{_bindir}/bwfd
+%{_bindir}/bwf
+%{_bindir}/bwf-tray
+%dir %{_libexecdir}/bwf
+%{_libexecdir}/bwf/restic
+%{_unitdir}/bwfd.service
+%{_userunitdir}/bwfd.service
+%{_sysusersdir}/bwf.conf
+%{_datadir}/applications/bwf-tray.desktop
+%{_datadir}/icons/hicolor/@ICONSIZE@/apps/bwf-tray.png
+
+%changelog
+* @CHANGELOGDATE@ Backup With Friends <packages@backupwithfriends.com> - @RPMVERSION@-1
+- Release @RPMVERSION@.

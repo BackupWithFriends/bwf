@@ -1,0 +1,16 @@
+# bwfd on a laptop: runs as you, backs up your files to your home box
+# (docs/laptops.md). Enable with: systemctl --user enable --now bwfd
+[Unit]
+Description=Backup With Friends on this computer (bwfd, device mode)
+Documentation=file:///usr/share/doc/bwf/laptops.md
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/bwfd --mode device
+Restart=on-failure
+RestartSec=10s
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

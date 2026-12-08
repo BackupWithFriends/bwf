@@ -1,0 +1,27 @@
+# rpmlint configuration for bwf (contracts §27.7.2): the accepted
+# findings, each with its reason. Used by packaging/build/rpm-build.sh
+# (rpmlint --strict: every warning not filtered here fails the build).
+# docs/building.md lists them.
+Filters = [
+    # The programs are Go programs built with CGO_ENABLED=0, and restic
+    # is the upstream static release binary: static linking is how both
+    # are made, and a static Go binary is not a PIE (the release build
+    # flags are fixed by contracts §27.13.2).
+    'statically-linked-binary /usr/bin/bwf$',
+    'statically-linked-binary /usr/bin/bwfd$',
+    'statically-linked-binary /usr/bin/bwf-tray$',
+    'statically-linked-binary /usr/libexec/bwf/restic$',
+    'position-independent-executable-suggested /usr/bin/bwf$',
+    'position-independent-executable-suggested /usr/bin/bwfd$',
+    'position-independent-executable-suggested /usr/bin/bwf-tray$',
+    'position-independent-executable-suggested /usr/libexec/bwf/restic$',
+    # No manual pages: "bwf help", "bwfd --help" and "bwf-tray --help"
+    # print the usage, and the user guide is in /usr/share/doc/bwf.
+    'no-manual-page-for-binary bwf$',
+    'no-manual-page-for-binary bwfd$',
+    'no-manual-page-for-binary bwf-tray$',
+    # The description quotes the two commands that enable bwfd; the
+    # spelling dictionary does not know the command names.
+    "spelling-error \\('sudo', '%description",
+    "spelling-error \\('systemctl', '%description",
+]

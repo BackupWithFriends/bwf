@@ -1,0 +1,15 @@
+#!/bin/sh
+# bwf prerm (contracts §27.5.3). On removal, stops and disables the box
+# service. The data in /var/lib/bwf, the account and the group are kept.
+set -eu
+
+case "$1" in
+remove)
+	if [ -d /run/systemd/system ]; then
+		systemctl disable --now bwfd.service || true
+	else
+		systemctl disable bwfd.service >/dev/null 2>&1 || true
+	fi
+	;;
+esac
+exit 0

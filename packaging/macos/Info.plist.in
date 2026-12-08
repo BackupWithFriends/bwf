@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  bwf.app's Info.plist (contracts §27.11.1). build-pkg.sh replaces
+  @SHORTVERSION@ (MAJOR.MINOR.PATCH) and @VERSION@ (the full VERSION).
+  LSUIElement: a menu bar app without a Dock icon. LSEnvironment
+  BWF_TRAY_START_BWFD=1: the tray starts bwfd when none answers
+  (contracts §27.4.5), also when opened from Finder.
+-->
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>com.backupwithfriends.bwf</string>
+	<key>CFBundleName</key>
+	<string>bwf</string>
+	<key>CFBundleDisplayName</key>
+	<string>bwf</string>
+	<key>CFBundleExecutable</key>
+	<string>bwf-tray</string>
+	<key>CFBundleIconFile</key>
+	<string>bwf</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleShortVersionString</key>
+	<string>@SHORTVERSION@</string>
+	<key>CFBundleVersion</key>
+	<string>@VERSION@</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>LSMinimumSystemVersion</key>
+	<string>12.0</string>
+	<key>LSEnvironment</key>
+	<dict>
+		<key>BWF_TRAY_START_BWFD</key>
+		<string>1</string>
+	</dict>
+	<key>NSHumanReadableCopyright</key>
+	<string>Backup With Friends. See Contents/Resources/LICENSE.</string>
+</dict>
+</plist>

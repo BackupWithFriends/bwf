@@ -1,0 +1,23 @@
+#!/bin/sh
+# bwf postinst (contracts §27.5.3). Creates the account and group bwf
+# from the package's sysusers file and reloads systemd. It never enables
+# or starts bwfd: the same package serves boxes and laptops, and the user
+# guide says which to enable. On an upgrade (or a reinstall) a running
+# box service is restarted with the new binary; a stopped one stays
+# stopped. It never uses sudo and contacts nothing.
+set -eu
+
+case "$1" in
+configure)
+	# The account bwf (and its group): systemd-sysusers is idempotent.
+	systemd-sysusers /usr/lib/sysusers.d/bwf.conf
+	if [ -d /run/systemd/system ]; then
+		systemctl daemon-reload || true
+		# $2 is the version configured before: an upgrade or reinstall.
+		if [ -n "${2:-}" ]; then
+			systemctl try-restart bwfd.service || true
+		fi
+	fi
+	;;
+esac
+exit 0

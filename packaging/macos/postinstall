@@ -1,0 +1,55 @@
+#!/bin/sh
+# postinstall: run by the macOS installer (as root) after bwf.app is in
+# /Applications (contracts §27.11.1). For the user logged in at the
+# console, it writes the tray's LaunchAgent (the same file the tray's
+# "Start at login" writes, so the tray shows it ticked) and starts it,
+# so that the tray, and with it bwfd, runs now. On an upgrade it first
+# stops the old tray and the old bwfd. Nothing else: no system
+# daemon, no change for other users (each enables "Start at login" in
+# the tray, or opens bwf.app once).
+set -eu
+
+LABEL=com.backupwithfriends.bwf-tray
+# BWFD is the bwfd the tray starts (the one next to it in the app).
+BWFD=/Applications/bwf.app/Contents/MacOS/bwfd
+
+# stop_bwfd UID: asks that user's bwfd from the app to stop (SIGTERM: it
+# finishes cleanly) and waits up to 60 seconds for it to exit.
+stop_bwfd() {
+	pkill -TERM -U "$1" -f "^$BWFD( |\$)" 2>/dev/null || return 0
+	i=0
+	while pgrep -U "$1" -f "^$BWFD( |\$)" >/dev/null 2>&1 && [ $i -lt 60 ]; do
+		sleep 1
+		i=$((i + 1))
+	done
+}
+
+# The template sits next to this script (pkgbuild --scripts).
+TEMPLATE="$(dirname "$0")/$LABEL.plist.in"
+
+user=$(stat -f %Su /dev/console 2>/dev/null || true)
+if [ -z "$user" ] || [ "$user" = root ] || [ "$user" = loginwindow ]; then
+	echo "bwf: nobody is logged in at the console; open bwf.app once to start it."
+	exit 0
+fi
+uid=$(id -u "$user")
+home=$(dscacheutil -q user -a name "$user" | sed -n 's/^dir: //p')
+if [ -z "$home" ]; then
+	echo "bwf: cannot find the home folder of $user; open bwf.app once to start it."
+	exit 0
+fi
+agents="$home/Library/LaunchAgents"
+plist="$agents/$LABEL.plist"
+
+# Written as the user, so that the file and a missing LaunchAgents
+# directory are theirs (0644 file, as launchd expects).
+sudo -u "$user" mkdir -p "$agents"
+sudo -u "$user" install -m 0644 "$TEMPLATE" "$plist"
+
+# An upgrade: stop the running tray, then the bwfd the old tray started
+# (it runs in a session of its own and would otherwise keep running the
+# old program until the user logs out; the new tray starts the new one).
+launchctl bootout "gui/$uid/$LABEL" 2>/dev/null || true
+stop_bwfd "$uid"
+launchctl bootstrap "gui/$uid" "$plist" || echo "bwf: could not start the tray now; it starts at the next login."
+exit 0

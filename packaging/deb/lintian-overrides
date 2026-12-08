@@ -1,0 +1,26 @@
+# Lintian overrides for bwf (contracts §27.7.2), installed as
+# /usr/share/lintian/overrides/bwf. Each has its reason; docs/building.md
+# lists them.
+
+# The programs are Go programs built with CGO_ENABLED=0 (bwf-tray on
+# Linux too: its tray library speaks D-Bus in Go), and restic is the
+# upstream static release binary: static linking is how both are made.
+bwf: statically-linked-binary [usr/bin/bwf]
+bwf: statically-linked-binary [usr/bin/bwfd]
+bwf: statically-linked-binary [usr/bin/bwf-tray]
+bwf: statically-linked-binary [usr/libexec/bwf/restic]
+
+# No manual pages: "bwf help", "bwfd --help" and "bwf-tray --help" print
+# the usage, and the user guide is in /usr/share/doc/bwf.
+bwf: no-manual-page [usr/bin/bwf]
+bwf: no-manual-page [usr/bin/bwfd]
+bwf: no-manual-page [usr/bin/bwf-tray]
+
+# The maintainer scripts call systemctl directly for daemon-reload,
+# try-restart on upgrade and disable --now on removal (contracts
+# §27.5.3): the unit is never enabled by the package, which is what
+# deb-systemd-helper exists to track, and using it would add a
+# dependency on init-system-helpers. Each call is guarded by
+# /run/systemd/system and tolerates failure.
+bwf: maintainer-script-calls-systemctl [postinst:*]
+bwf: maintainer-script-calls-systemctl [prerm:*]

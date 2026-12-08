@@ -1,0 +1,62 @@
+# bwfd as a box: a system service under the account bwf (contracts §27.5).
+# Data: /var/lib/bwf (0700). Socket: /run/bwf/bwfd.sock, mode 0660, group
+# bwf: members of bwf administer the box with bwf and bwf-tray.
+# Enable with: sudo systemctl enable --now bwfd
+[Unit]
+Description=Backup With Friends box (bwfd)
+Documentation=file:///usr/share/doc/bwf/user-guide.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=bwf
+Group=bwf
+Environment=BWF_DATA=/var/lib/bwf
+Environment=BWF_SOCKET=/run/bwf/bwfd.sock
+Environment=BWF_SOCKET_GROUP=bwf
+ExecStart=/usr/bin/bwfd --mode box
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=90s
+StateDirectory=bwf
+StateDirectoryMode=0700
+RuntimeDirectory=bwf
+RuntimeDirectoryMode=0750
+UMask=0077
+
+# Sandboxing. Not ProcSubset=pid: the sign-in link reads /proc/net/tcp.
+# AF_NETLINK: Go lists network interfaces through netlink.
+# ProtectSystem=full, not strict: restores write where the administrator
+# allows the account bwf to write (docs/user-guide.md).
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=full
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+# @privileged contains @chown; allow it back: bwfd may give its socket to
+# a group (when the group differs), and restic restores file groups. An
+# unprivileged process can only chgrp its own files to its own groups.
+SystemCallFilter=@chown
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

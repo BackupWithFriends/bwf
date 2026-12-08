@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The Windows installer for bwf (contracts §27.10), built by
+  scripts/release.sh (step "msi") with wixl from msitools, in the pinned
+  Fedora container:
+
+    wixl -a x64 -D Version=MSIVERSION -o bwf-VERSION-windows-amd64.msi bwf.wxs
+
+  run in a directory holding the files below. Only elements and
+  attributes that wixl knows are used. (Flags are written without their
+  two leading dashes in these comments: an XML comment cannot hold two
+  dashes in a row.)
+
+  - Per-user, no elevation: InstallScope="perUser", ALLUSERS=2 and
+    MSIINSTALLPERUSER=1. The files go to %LocalAppData%\Programs\bwf.
+    The release script checks that the summary's Word Count marks the
+    package as not needing elevation.
+  - Start at login: the tray's own Run value (HKCU ...\Run, "bwf-tray",
+    contracts §26.10), with the flag start-bwfd, so the tray starts bwfd
+    (§27.4.5). The tray reads it as ticked; unticking it in the tray
+    removes it; uninstalling removes it.
+  - A Start menu shortcut "bwf" to the tray with the flag start-bwfd.
+  - PATH: the install directory is added to the user's PATH (HKCU
+    Environment), so that bwf works in a new terminal.
+  - Upgrades: a fixed UpgradeCode and a major upgrade, so a newer version
+    replaces an older one. The ProductVersion is MAJOR.MINOR.PATCH of
+    VERSION, or 0.0.N (N commits) for a build with no release tag in its
+    history (scripts/release.sh, MSIVERSION). AllowSameVersionUpgrades:
+    an installer of the same version replaces the installed one too, so
+    development builds of one base upgrade each other (in any order).
+    An older version is refused. The running tray and bwfd are not
+    stopped by the installer (no custom actions): the user guide says to
+    quit them first.
+  - %LocalAppData%\bwf (bwfd's data) is never removed by uninstall.
+  - No custom actions, no service, no scheduled task. Unsigned.
+
+  The GUIDs below are fixed: never change the UpgradeCode (upgrades find
+  the old version by it); the component GUIDs stay with their components.
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="bwf" Language="1033" Version="$(var.Version)"
+           Manufacturer="Backup With Friends"
+           UpgradeCode="0606E040-E96B-488F-98FD-D33D732F376E">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser"
+             Description="bwf: Backup With Friends"
+             Comments="Backup With Friends: encrypted backups to a friend's computer"/>
+    <Property Id="ALLUSERS" Value="2"/>
+    <Property Id="MSIINSTALLPERUSER" Value="1"/>
+    <Property Id="ARPNOMODIFY" Value="1"/>
+
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of bwf is already installed."/>
+
+    <Media Id="1" Cabinet="bwf.cab" EmbedCab="yes"/>
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="UserPrograms" Name="Programs">
+          <Directory Id="INSTALLDIR" Name="bwf">
+            <!-- Per-user components: each has a registry key path under
+                 HKCU (the Windows Installer rule for per-user files). -->
+            <Component Id="Programs" Guid="BBC375F1-983D-4FDD-8D00-4807C449F74D">
+              <RegistryValue Root="HKCU" Key="Software\Backup With Friends\bwf" Name="programs"
+                             Type="integer" Value="1" KeyPath="yes"/>
+              <File Id="bwf.exe" Name="bwf.exe" Source="bwf.exe"/>
+              <File Id="bwfd.exe" Name="bwfd.exe" Source="bwfd.exe"/>
+              <File Id="bwf_tray.exe" Name="bwf-tray.exe" Source="bwf-tray.exe"/>
+              <!-- The bundled restic: bwfd finds it next to itself
+                   (contracts §27.4.4). -->
+              <File Id="restic.exe" Name="restic.exe" Source="restic.exe"/>
+              <File Id="LICENSE.txt" Name="LICENSE.txt" Source="LICENSE.txt"/>
+              <File Id="THIRD_PARTY_LICENSES.txt" Name="THIRD_PARTY_LICENSES.txt" Source="THIRD_PARTY_LICENSES.txt"/>
+              <File Id="README.txt" Name="README.txt" Source="README.txt"/>
+              <RemoveFolder Id="RemoveINSTALLDIR" On="uninstall"/>
+            </Component>
+            <!-- Start at login: the tray's own entry (runName "bwf-tray"
+                 in internal/tray), the value RunValue writes, with
+                 the flag start-bwfd. -->
+            <Component Id="StartAtLogin" Guid="A6584D23-A571-41C9-A76B-54461EB111B1">
+              <RegistryValue Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="bwf-tray"
+                             Type="string" Value="&quot;[INSTALLDIR]bwf-tray.exe&quot; --start-bwfd" KeyPath="yes"/>
+            </Component>
+            <!-- PATH: the install directory, at the end of the user's PATH. -->
+            <Component Id="UserPath" Guid="0F3C85B7-BDD3-4D8B-8A9D-2593DF8B5E4F">
+              <RegistryValue Root="HKCU" Key="Software\Backup With Friends\bwf" Name="path"
+                             Type="integer" Value="1" KeyPath="yes"/>
+              <Environment Id="PATH" Name="PATH" Value="[INSTALLDIR]" Permanent="no" Part="last"
+                           Action="set" System="no"/>
+            </Component>
+          </Directory>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Component Id="StartMenu" Guid="8C42F64F-BD54-4FD6-BC80-B4043CBBE337">
+          <Shortcut Id="TrayShortcut" Name="bwf" Description="Backup With Friends in the system tray"
+                    Target="[INSTALLDIR]bwf-tray.exe" Arguments="--start-bwfd" WorkingDirectory="INSTALLDIR"/>
+          <RegistryValue Root="HKCU" Key="Software\Backup With Friends\bwf" Name="shortcut"
+                         Type="integer" Value="1" KeyPath="yes"/>
+        </Component>
+      </Directory>
+    </Directory>
+
+    <Feature Id="Main" Title="bwf" Level="1">
+      <ComponentRef Id="Programs"/>
+      <ComponentRef Id="StartAtLogin"/>
+      <ComponentRef Id="UserPath"/>
+      <ComponentRef Id="StartMenu"/>
+    </Feature>
+  </Product>
+</Wix>
