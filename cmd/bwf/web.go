@@ -2,12 +2,19 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"flag"
 	"fmt"
+	"net/http"
 	"strings"
 
+	"github.com/bwf/bwf/internal/browser"
 	"github.com/bwf/bwf/internal/localapi"
 )
+
+// openBrowser opens an address in the default browser; a test replaces
+// it so that no real browser starts.
+var openBrowser = browser.Open
 
 // ---- web (contracts §20.11): the web UI's status, the setup token, the
 // admin password and its sessions. bwf talks to /v1/web over the socket;
@@ -32,8 +39,13 @@ func (c *cli) web(g globals, args []string) error {
 	case "status", "token", "password", "logout-all":
 	case "acme":
 		return c.webACME(g, fs, acme, pos, *asJSON)
+	case "open":
+		if len(pos) > 0 || *asJSON {
+			return usagef("usage: bwf web open (no arguments)")
+		}
+		return c.webOpen(g)
 	default:
-		return usagef("unknown web command %q; use status, token, password, logout-all or acme", sub)
+		return usagef("unknown web command %q; use status, open, token, password, logout-all or acme", sub)
 	}
 	if len(pos) > 0 {
 		if sub == "password" {
@@ -262,4 +274,68 @@ func (c *cli) printACME(a *localapi.ACMEStatus) {
 	default:
 		fmt.Fprintln(w, "  state          starting")
 	}
+}
+
+// webOpen is "bwf web open" (contracts §26.8.4): a one-time sign-in link
+// from the daemon, opened in the browser. The link is never printed.
+// Without a link (no password yet, a UI that is not on loopback, an
+// older bwfd) it opens the plain address and says why.
+func (c *cli) webOpen(g globals) error {
+	if err := c.connect(g); err != nil {
+		return err
+	}
+	cx, cancel := ctx()
+	defer cancel()
+	link, err := c.api.WebSignInLink(cx)
+	if err == nil {
+		if oerr := openBrowser(link.URL); oerr != nil {
+			return c.couldNotOpen(oerr)
+		}
+		fmt.Fprintln(c.out, "Opened bwf in your browser (the sign-in link works once, for 60 seconds).")
+		return nil
+	}
+	var why string
+	var ae *localapi.APIError
+	switch {
+	case !errors.As(err, &ae):
+		return err
+	case ae.Code == localapi.CodeWebSetupNeeded:
+		why = "bwf has no admin password yet: the page asks for the setup token (bwf web token)."
+	case ae.Code == localapi.CodeWebNotLocal:
+		why = "Sign in with your password."
+	case ae.Status == http.StatusNotFound && ae.Code == localapi.CodeUnknownAPI:
+		why = "Sign in with your password (bwfd is an older version)."
+	default:
+		return err // web_off and others: the daemon's message, exit 1
+	}
+	ws, err := c.api.Web(cx)
+	if err != nil {
+		return err
+	}
+	addr := localapi.WebPlainAddress(ws)
+	if addr == "" {
+		return errors.New("the web UI is not listening now")
+	}
+	if oerr := openBrowser(addr); oerr != nil {
+		if ae.Code == localapi.CodeWebSetupNeeded {
+			return fmt.Errorf("Could not open a browser (%v). Open %s and enter the setup token (bwf web token).", oerr, addr)
+		}
+		return fmt.Errorf("Could not open a browser (%v). Open %s and sign in with your password.", oerr, addr)
+	}
+	fmt.Fprintf(c.out, "Opened %s in your browser. %s\n", addr, why)
+	return nil
+}
+
+// couldNotOpen is the error when the browser cannot be opened for a
+// link: the plain address instead, never the link.
+func (c *cli) couldNotOpen(oerr error) error {
+	cx, cancel := ctx()
+	defer cancel()
+	addr := "the web UI"
+	if ws, err := c.api.Web(cx); err == nil {
+		if a := localapi.WebPlainAddress(ws); a != "" {
+			addr = a
+		}
+	}
+	return fmt.Errorf("Could not open a browser (%v). Open %s and sign in with your password.", oerr, addr)
 }

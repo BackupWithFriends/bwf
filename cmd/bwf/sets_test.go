@@ -280,6 +280,7 @@ func TestCLIImports(t *testing.T) {
 	allowed := map[string]bool{
 		"github.com/bwf/bwf/cmd/bwf":            true,
 		"github.com/bwf/bwf/internal/localapi":  true,
+		"github.com/bwf/bwf/internal/browser":   true, // bwf web open (contracts §26.8.4)
 		"github.com/bwf/bwf/internal/version":   true,
 		"github.com/bwf/bwf/internal/household": true,
 		"github.com/bwf/bwf/internal/state":     true,
