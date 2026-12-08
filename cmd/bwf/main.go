@@ -85,11 +85,14 @@ Commands:
            [alert flags, see below] [--test-alert]
   alerts [--json]                    active alerts and alert delivery
   set create --label L --source P [--source P]... [--exclude PAT]...
-             [--to FRIEND]... [--all-friends] [--every D] [--at HH:MM]
+             [--to FRIEND]... [--all-friends] [--home-only]
+             [--every D] [--at HH:MM]
              [--jitter D] [--keep-daily N] [--keep-weekly N]
              [--keep-monthly N] [--keep-yearly N] [--paused] [--json]
                                      define a backup set (what to back up, to
-                                     which friends, when, how long to keep)
+                                     which friends, when, how long to keep);
+                                     with no friend chosen it is asked at a
+                                     terminal, else the set stays home only
   set list [--json]                  the backup sets
   set show REF [--json]              one set (REF: label, ID or ID prefix)
   set edit REF [flags of create] [--no-excludes] [--home-only]
@@ -422,6 +425,26 @@ func ctx() (context.Context, context.CancelFunc) {
 
 // ---- status
 
+// homeOnlyLine names the sets (the box's and devices') kept on this box
+// only, while the box has an active friend (contracts §26.2.3); "" else.
+func homeOnlyLine(s localapi.Status) string {
+	active := false
+	for _, p := range s.Partners {
+		active = active || p.Status == localapi.StatusActive
+	}
+	var labels []string
+	for _, set := range s.Sets {
+		if !set.AllFriends && len(set.Destinations) == 0 {
+			labels = append(labels, set.Label)
+		}
+	}
+	if !active || len(labels) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("Kept on this box only (no friend): %s. Choose friends with: bwf set edit %q --to FRIEND",
+		strings.Join(labels, ", "), labels[0])
+}
+
 func (c *cli) status(g globals, args []string) error {
 	fs := c.newFlagSet("status", &g)
 	asJSON := fs.Bool("json", false, "print JSON")
@@ -475,6 +498,9 @@ func (c *cli) status(g globals, args []string) error {
 			}
 			fmt.Fprintf(c.out, "    warning: %s\n", w.Message)
 		}
+	}
+	if l := homeOnlyLine(s); l != "" {
+		fmt.Fprintln(c.out, l)
 	}
 	if len(s.Devices) > 0 || len(s.PendingEnrolments) > 0 {
 		ok := 0

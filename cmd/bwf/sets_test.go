@@ -74,8 +74,12 @@ func TestSetFlags(t *testing.T) {
 			t.Errorf("%v: no error", args)
 		}
 	}
-	if _, err := setRequestOf(t, false, "--home-only"); err == nil || !strings.Contains(err.Error(), "not defined") {
-		t.Errorf("--home-only on create: %v", err)
+	// --home-only is a create flag too (contracts §26.2.4).
+	if req, err := setRequestOf(t, false, "--home-only"); err != nil || req != `{"destinations":[],"all_friends":false}` {
+		t.Errorf("--home-only on create: %s %v", req, err)
+	}
+	if _, err := setRequestOf(t, false, "--home-only", "--all-friends"); err == nil {
+		t.Error("--home-only --all-friends on create: no error")
 	}
 	var fl flag.Value = &listFlag{}
 	fl.Set("a")

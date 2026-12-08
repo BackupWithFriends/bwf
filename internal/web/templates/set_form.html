@@ -13,7 +13,7 @@
 <label for="all_friends">Every friend, including friends you add later</label></p>
 {{range .Friends}}<p><input id="dest-{{.ID}}" name="dest" type="checkbox" value="{{.ID}}"{{if .Checked}} checked{{end}}>
 <label for="dest-{{.ID}}">{{.Name}}</label></p>{{end}}
-<p class="muted">The friends you tick count only when "every friend" is not ticked. With none, the set stays on this box.</p>
+<p id="destinations-note" class="muted">Tick either "Every friend" or some friends. Nothing ticked: this set stays on this box only until you choose friends (it is lost with the box).{{if not .Edit}} You can add friends later on the set's page.{{end}}</p>
 {{if .AskLocalOnly}}<p><input id="confirm_local_only" name="confirm_local_only" type="checkbox" value="1">
 <label for="confirm_local_only">Keep this set on this box only (no copy on any friend's box)</label></p>{{end}}
 </fieldset>

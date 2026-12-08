@@ -65,10 +65,13 @@ func (s *Server) welcomeNamePost(w http.ResponseWriter, r *http.Request, c *reqC
 }
 
 type welcomeFoldersData struct {
-	Step          int
-	Label         string
-	Sources       string
-	AllFriends    bool
+	Step       int
+	Label      string
+	Sources    string
+	AllFriends bool
+	// Friends are the box's friends (a box set up with the command line
+	// may have some already), none ticked at first (contracts §26.2.2).
+	Friends       []friendChoice
 	ImportOffered bool // no household key and no set yet
 	ImportLink    bool // the error says old set repositories need the sheet
 }
@@ -84,8 +87,9 @@ func (s *Server) welcomeFoldersPage(w http.ResponseWriter, r *http.Request, c *r
 	p := s.newPage(c, "Choose folders", "")
 	s.withStatus(p, st)
 	p.SetupUnfinished = false
+	// Nothing ticked: the owner chooses (contracts §26.2.2).
 	p.Data = welcomeFoldersData{
-		Step: 2, Label: "Home", AllFriends: true,
+		Step: 2, Label: "Home", Friends: friendChoices(st.Partners, nil),
 		ImportOffered: !st.Recovery.Initialized && len(st.Sets) == 0,
 	}
 	s.render(w, http.StatusOK, "welcome_folders.html", p)
@@ -95,19 +99,30 @@ func (s *Server) welcomeFoldersPost(w http.ResponseWriter, r *http.Request, c *r
 	label := r.PostFormValue("label")
 	sources := splitLines(r.PostFormValue("sources"))
 	all := r.PostFormValue("all_friends") != ""
+	dest := []string{}
+	for _, d := range r.PostForm["dest"] {
+		if validID(d) {
+			dest = append(dest, d)
+		}
+	}
+	data := welcomeFoldersData{Step: 2, Label: label, Sources: r.PostFormValue("sources"), AllFriends: all}
+	// Every friend, the friends ticked, or nothing (home only); never
+	// both (contracts §26.2.2).
+	if all && len(dest) > 0 {
+		s.renderFolders(w, r, c, http.StatusBadRequest, errBothDestinations.Error(), data)
+		return
+	}
 	req := localapi.SetRequest{Label: &label, Sources: &sources, AllFriends: &all}
+	if !all {
+		req.Destinations = &dest
+	}
 	ctx, cancel := apiCtx(r, apiDefault)
 	defer cancel()
 	set, err := s.api.CreateSet(ctx, req)
 	if err != nil {
 		status, msg := apiMessage(err)
-		p := s.newPage(c, "Choose folders", "")
-		p.Error = msg
-		p.Data = welcomeFoldersData{
-			Step: 2, Label: label, Sources: r.PostFormValue("sources"), AllFriends: all,
-			ImportLink: status == http.StatusConflict,
-		}
-		s.render(w, status, "welcome_folders.html", p)
+		data.ImportLink = status == http.StatusConflict
+		s.renderFolders(w, r, c, status, msg, data)
 		return
 	}
 	// The first backup starts now, not at the next scheduled time (up to
@@ -115,6 +130,24 @@ func (s *Server) welcomeFoldersPost(w http.ResponseWriter, r *http.Request, c *r
 	// page and must not stop the wizard.
 	_, _ = s.api.RunSet(ctx, set.ID)
 	s.redirect(w, r, "/welcome")
+}
+
+// renderFolders shows the folders step again with an error and the
+// user's input, the friends ticked as they were.
+func (s *Server) renderFolders(w http.ResponseWriter, r *http.Request, c *reqCtx, status int, msg string, data welcomeFoldersData) {
+	ctx, cancel := apiCtx(r, apiDefault)
+	defer cancel()
+	checked := map[string]bool{}
+	for _, d := range r.PostForm["dest"] {
+		checked[d] = true
+	}
+	if st, err := s.api.Status(ctx); err == nil {
+		data.Friends = friendChoices(st.Partners, checked)
+	}
+	p := s.newPage(c, "Choose folders", "")
+	p.Error = msg
+	p.Data = data
+	s.render(w, status, "welcome_folders.html", p)
 }
 
 // welcomeSkipPost: "I only want to store a friend's backups". A household
@@ -132,7 +165,7 @@ func (s *Server) welcomeSkipPost(w http.ResponseWriter, r *http.Request, c *reqC
 			status, msg := apiMessage(err)
 			p := s.newPage(c, "Choose folders", "")
 			p.Error = msg
-			p.Data = welcomeFoldersData{Step: 2, Label: "Home", AllFriends: true, ImportLink: status == http.StatusConflict}
+			p.Data = welcomeFoldersData{Step: 2, Label: "Home", ImportLink: status == http.StatusConflict}
 			s.render(w, status, "welcome_folders.html", p)
 			return
 		}
@@ -168,6 +201,10 @@ func (s *Server) recentlyAuthed(c *reqCtx) bool {
 type welcomeFriendData struct {
 	Step  int
 	Quota string
+	// HomeOnly: the first of the box's own sets kept on this box only, and
+	// how many more there are (contracts §26.2.2, W4).
+	HomeOnly     *localapi.Set
+	HomeOnlyMore int
 }
 
 func (s *Server) welcomeFriendPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
@@ -186,7 +223,17 @@ func (s *Server) welcomeFriendPage(w http.ResponseWriter, r *http.Request, c *re
 	p := s.newPage(c, "Invite a friend", "")
 	s.withStatus(p, st)
 	p.SetupUnfinished = false
-	p.Data = welcomeFriendData{Step: 4, Quota: "500G"}
+	d := welcomeFriendData{Step: 4, Quota: "500G"}
+	for _, set := range st.Sets {
+		if isBoxSet(set) && homeOnly(set) {
+			if d.HomeOnly == nil {
+				d.HomeOnly = &set
+			} else {
+				d.HomeOnlyMore++
+			}
+		}
+	}
+	p.Data = d
 	s.render(w, http.StatusOK, "welcome_friend.html", p)
 }
 
@@ -222,6 +269,15 @@ func (s *Server) finishWizardIfReady(r *http.Request) {
 		_ = s.markWizard(true)
 	}
 }
+
+// homeOnly reports whether a set goes to no friend (contracts §26.1): not
+// every friend and no destination. A set for every friend on a box
+// without friends has no destination either, and is not home only.
+func homeOnly(set localapi.Set) bool { return !set.AllFriends && len(set.Destinations) == 0 }
+
+// isBoxSet reports whether a set is the box's own (not a device's); an
+// older daemon sends no source.
+func isBoxSet(set localapi.Set) bool { return set.Source == "" || set.Source == "box" }
 
 // apiError renders a local API failure as the error page, with a link
 // back.

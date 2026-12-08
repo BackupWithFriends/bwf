@@ -57,9 +57,11 @@ func (c *cli) newSetFlags(name string, g *globals, edit bool) *setFlags {
 	f.keepYearly = fs.Int("keep-yearly", 0, "")
 	f.paused = fs.Bool("paused", false, "create the set paused")
 	f.asJSON = fs.Bool("json", false, "print JSON")
+	// --home-only on create too (contracts §26.2.4): say it without the
+	// question at a terminal.
+	f.homeOnly = fs.Bool("home-only", false, "the set goes to no friend")
 	if edit {
 		f.noExcludes = fs.Bool("no-excludes", false, "remove every exclude pattern")
-		f.homeOnly = fs.Bool("home-only", false, "the set goes to no friend")
 		f.pause = fs.Bool("pause", false, "pause the set")
 		f.resume = fs.Bool("resume", false, "resume the set")
 	}
@@ -220,6 +222,19 @@ func (c *cli) setCreate(g globals, args []string) error {
 	}
 	if err := c.connect(g); err != nil {
 		return err
+	}
+	// Where the set goes (contracts §26.2.4): asked when nothing says
+	// and a person can answer, as bwf device add does; else home only.
+	given := map[string]bool{}
+	f.fs.Visit(func(fl *flag.Flag) { given[fl.Name] = true })
+	if !given["to"] && !given["all-friends"] && !given["home-only"] {
+		all, ids := c.askFriends(bufio.NewReader(c.stdin), "this set's backups", *f.asJSON, true)
+		switch {
+		case all:
+			req.AllFriends = ptrTo(true)
+		case len(ids) > 0:
+			req.Destinations, req.AllFriends = &ids, ptrTo(false)
+		}
 	}
 	cx, cancel := ctx()
 	defer cancel()

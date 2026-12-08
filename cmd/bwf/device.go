@@ -180,41 +180,63 @@ func (c *cli) deviceAdd(g globals, args []string) error {
 // again. Otherwise the request stays home only.
 func (c *cli) askDestinations(in *bufio.Reader, req *localapi.DeviceAddRequest, asJSON bool) error {
 	req.HomeOnly = true
+	all, ids := c.askFriends(in, "this laptop's backups", asJSON, false)
+	switch {
+	case all:
+		req.HomeOnly, req.AllFriends = false, ptrTo(true)
+	case len(ids) > 0:
+		req.HomeOnly, req.Destinations = false, &ids
+	}
+	return nil
+}
+
+// askFriends is the destination question of bwf device add and bwf set
+// create (contracts §25.3, §26.2.4): when stdin is a terminal, --json is
+// not given and the box has friends (only active ones with activeOnly),
+// it lists them and asks where noun ("this set's backups") is copied.
+// "all" is every friend, names separated by commas are those friends,
+// Enter or the end of input is none (home only); an unknown name asks
+// again.
+func (c *cli) askFriends(in *bufio.Reader, noun string, asJSON, activeOnly bool) (all bool, ids []string) {
 	if asJSON || !stdinIsTerminal(c.stdin) {
-		return nil
+		return false, nil
 	}
 	cx, cancel := ctx()
 	st, err := c.api.Status(cx)
 	cancel()
-	if err != nil || len(st.Partners) == 0 {
-		return nil
+	if err != nil {
+		return false, nil
 	}
-	names := make([]string, len(st.Partners))
-	for i, p := range st.Partners {
+	var partners []localapi.Partner
+	for _, p := range st.Partners {
+		if !activeOnly || p.Status == localapi.StatusActive {
+			partners = append(partners, p)
+		}
+	}
+	if len(partners) == 0 {
+		return false, nil
+	}
+	names := make([]string, len(partners))
+	for i, p := range partners {
 		names[i] = p.Name
 	}
 	fmt.Fprintf(c.out, "Your friends: %s.\n", strings.Join(names, ", "))
 	for {
-		fmt.Fprint(c.out, "Copy this laptop's backups to which friends? Names separated by commas, \"all\" for every friend, or Enter for this box only: ")
+		fmt.Fprintf(c.out, "Copy %s to which friends? Names separated by commas, \"all\" for every friend, or Enter for this box only: ", noun)
 		line, err := in.ReadString('\n')
 		if err != nil && line == "" {
-			return nil // end of input: home only
+			return false, nil // end of input: home only
 		}
 		line = strings.TrimSpace(line)
 		if strings.EqualFold(line, "all") {
-			req.HomeOnly, req.AllFriends = false, ptrTo(true)
-			return nil
+			return true, nil
 		}
-		picked, unknown := pickFriends(line, st.Partners)
+		picked, unknown := pickFriends(line, partners)
 		if unknown != "" {
 			fmt.Fprintf(c.out, "No friend is called %q.\n", unknown)
 			continue
 		}
-		if len(picked) == 0 {
-			return nil
-		}
-		req.HomeOnly, req.Destinations = false, &picked
-		return nil
+		return false, picked
 	}
 }
 

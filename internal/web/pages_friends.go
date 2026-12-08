@@ -14,6 +14,29 @@ type dashboardData struct {
 	Status      localapi.Status
 	Alerts      localapi.AlertList
 	AlertsError string
+	// HomeOnly are the sets (the box's and devices') kept on this box
+	// only, listed while the box has an active friend (contracts
+	// §26.2.3). Information, not a warning.
+	HomeOnly []localapi.Set
+}
+
+// homeOnlySets lists the home-only sets of a box that has at least one
+// active friend; none otherwise.
+func homeOnlySets(st localapi.Status) []localapi.Set {
+	active := false
+	for _, p := range st.Partners {
+		active = active || p.Status == localapi.StatusActive
+	}
+	if !active {
+		return nil
+	}
+	var out []localapi.Set
+	for _, set := range st.Sets {
+		if homeOnly(set) {
+			out = append(out, set)
+		}
+	}
+	return out
 }
 
 func (s *Server) dashboardPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
@@ -28,7 +51,7 @@ func (s *Server) dashboardPage(w http.ResponseWriter, r *http.Request, c *reqCtx
 		s.redirect(w, r, "/welcome")
 		return
 	}
-	d := dashboardData{Status: st}
+	d := dashboardData{Status: st, HomeOnly: homeOnlySets(st)}
 	if d.Alerts, err = s.api.Alerts(ctx); err != nil {
 		_, d.AlertsError = apiMessage(err)
 	}

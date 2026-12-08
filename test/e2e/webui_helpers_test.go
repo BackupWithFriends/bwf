@@ -161,17 +161,19 @@ func (w *world) uiWizardName(br *wbrowser, p *wpage, name string) *wpage {
 	return p.submit("name-form", url.Values{field: {name}})
 }
 
-// uiWizardFolders is W2 with one folder, copied to every friend.
+// uiWizardFolders is W2 with one folder, copied to every friend: the
+// "every friend" box is not ticked by default (contracts §26.2.2), so it
+// is ticked here explicitly, as a person who wants that does.
 func (w *world) uiWizardFolders(p *wpage, label, src string) *wpage {
 	w.t.Helper()
 	if !strings.HasSuffix(p.URL, "/welcome/folders") {
 		w.t.Fatalf("expected /welcome/folders, at %s", p.URL)
 	}
 	f := p.formOf("folders-form")
-	if fl := f.field("all_friends"); fl == nil || !fl.checked {
-		w.t.Errorf("all_friends should be checked by default in the wizard (§20.7)")
+	if fl := f.field("all_friends"); fl == nil || fl.checked {
+		w.t.Errorf("all_friends should be offered and not checked by default in the wizard (§26.2.2): %+v", fl)
 	}
-	return p.submit("folders-form", url.Values{"label": {label}, "sources": {src}})
+	return p.submit("folders-form", url.Values{"label": {label}, "sources": {src}, "all_friends": {"1"}})
 }
 
 // sheetWords reads the key words of a sheet page: position (1..32) -> word.

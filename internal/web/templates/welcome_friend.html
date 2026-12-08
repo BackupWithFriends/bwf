@@ -1,6 +1,7 @@
 {{define "content"}}{{with .Data}}
 {{template "step" .Step}}
 <p>Pair with a friend: one of you makes an invite, the other accepts it.</p>
+{{with .HomeOnly}}<p id="home-only-note">Your backup "{{.Label}}"{{if $.Data.HomeOnlyMore}} and {{$.Data.HomeOnlyMore}} more are{{else}} is{{end}} kept on this box only. After you add a friend, choose it on the set's page (Backup sets, {{.Label}}, Edit).</p>{{end}}
 <h2>Invite a friend</h2>
 <form id="invite-form" method="post" action="/invite">
 {{template "csrf" $}}

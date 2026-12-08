@@ -7,6 +7,7 @@
 
 <section aria-labelledby="h-sets">
 <h2 id="h-sets">Backup sets</h2>
+{{with .HomeOnly}}<p id="home-only-sets">Kept on this box only: {{range $i, $s := .}}{{if $i}}, {{end}}<a href="/sets/{{$s.ID}}/edit">{{$s.Label}}</a>{{end}} (choose friends on each set's page).</p>{{end}}
 {{range .Status.Sets}}
 <article class="card">
 <h3><a href="/sets/{{.ID}}">{{.Label}}</a></h3>

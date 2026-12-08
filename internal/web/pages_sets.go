@@ -1,6 +1,7 @@
 package web
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -125,8 +126,10 @@ func (s *Server) setNewPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 		s.apiError(w, r, c, err, "/sets")
 		return
 	}
+	// Nothing ticked: a new set is home only until the owner chooses
+	// friends; "Every friend" is an explicit choice (contracts §26.2.1).
 	f := setForm{
-		AllFriends: true, Every: "24h", Choices: everyChoices,
+		Every: "24h", Choices: everyChoices,
 		KeepDaily: "7", KeepWeekly: "4", KeepMonth: "12", KeepYear: "3",
 		Friends: friendChoices(st.Partners, nil),
 	}
@@ -156,11 +159,9 @@ func (s *Server) formSet(r *http.Request, create bool) (localapi.SetRequest, set
 	}
 	f.Choices = choicesWith(f.Every)
 	dest := []string{}
-	if !f.AllFriends {
-		for _, d := range r.PostForm["dest"] {
-			if validID(d) {
-				dest = append(dest, d)
-			}
+	for _, d := range r.PostForm["dest"] {
+		if validID(d) {
+			dest = append(dest, d)
 		}
 	}
 	sources, excludes := splitLines(f.Sources), splitLines(f.Excludes)
@@ -170,7 +171,11 @@ func (s *Server) formSet(r *http.Request, create bool) (localapi.SetRequest, set
 		Schedule:  &localapi.SetScheduleRequest{},
 		Retention: &localapi.SetRetentionRequest{},
 	}
-	// all_friends drops dest, so that the API never gets both.
+	// Either every friend or the friends ticked, never both (contracts
+	// §26.2.1); nothing ticked is home only.
+	if f.AllFriends && len(dest) > 0 {
+		return req, f, errBothDestinations
+	}
 	if !f.AllFriends {
 		req.Destinations = &dest
 	}
@@ -207,6 +212,10 @@ func (s *Server) formSet(r *http.Request, create bool) (localapi.SetRequest, set
 	}
 	return req, f, nil
 }
+
+// errBothDestinations: "Every friend" and some friends were ticked
+// together (the set form, the wizard's folders step, the device form).
+var errBothDestinations = errors.New("Tick either \"Every friend\" or some friends, not both.")
 
 // renderSetForm shows the set form again with an error.
 func (s *Server) renderSetForm(w http.ResponseWriter, r *http.Request, c *reqCtx, f setForm, status int, msg string) {

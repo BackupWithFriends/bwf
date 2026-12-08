@@ -10,6 +10,9 @@
 <textarea id="sources" name="sources" rows="4" required autocapitalize="none" spellcheck="false">{{.Sources}}</textarea></p>
 <p><input id="all_friends" name="all_friends" type="checkbox" value="1"{{if .AllFriends}} checked{{end}}>
 <label for="all_friends">Copy to every friend, including friends you add later</label></p>
+{{range .Friends}}<p><input id="dest-{{.ID}}" name="dest" type="checkbox" value="{{.ID}}"{{if .Checked}} checked{{end}}>
+<label for="dest-{{.ID}}">{{.Name}}</label></p>{{end}}
+<p id="destinations-note" class="muted">Not ticked: this backup stays on this box only until you choose friends on its page (it is lost with the box). Ticked: every friend you add, starting with the first one in the next steps, gets an encrypted copy.</p>
 <p class="muted">The first backup starts as soon as you press Next; after that it runs once a day and keeps 7 daily, 4 weekly, 12 monthly and 3 yearly snapshots. You can change this later under Backup sets.</p>
 <p><button type="submit">Next</button></p>
 </form>

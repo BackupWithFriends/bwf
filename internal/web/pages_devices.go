@@ -160,7 +160,7 @@ func (s *Server) deviceNewPost(w http.ResponseWriter, r *http.Request, c *reqCtx
 	switch {
 	case set != "":
 	case allFriends && len(ids) > 0:
-		formErr = "Tick either \"Every friend\" or some friends, not both."
+		formErr = errBothDestinations.Error()
 	case allFriends:
 		yes := true
 		req.AllFriends = &yes
