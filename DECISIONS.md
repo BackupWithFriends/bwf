@@ -136,6 +136,29 @@ The first owner decision above (contracts §13.3.1, `internal/daemon/samenet.go`
 - **The match is the partner's claim:** a partner knows this box's public address and can claim it, and so learn this box's private IPv4 LAN addresses. Accepted: it could already aim this box's handshakes at private addresses of its choice; the docs say "unless it lies", not "never".
 - **Known cost:** homes behind any shared NAT address (carrier-grade NAT, campus, apartment network) match too; each learns the other's private LAN addresses and sends a few stray handshakes on its own LAN.
 
+### Built from the owner decisions after M8 (bullets 2 to 5)
+
+Contracts §27.19 has the details. The wire between boxes and the state schema (v9) do not change.
+
+- **Docker `/restore`:** like `/data`, the directory comes from the staged `rootfs/` (`COPY --chown=65532:65532`, mode 0700), so the image still needs no `RUN` step and builds without emulation. It is declared a second `VOLUME`: without a mount, a restore lands in an anonymous volume and not in the container's layer. The guide mounts `/srv/bwf-restore` (0755, owned by 65532) and restores to `/restore/photos`. restic makes the restored folder 0700, so the guide adds a `sudo chown -R "$USER"` step. `docker cp` stays only for a box started without the mount. In the acceptance test, rootless podman's `podman unshare chown` stands in for the guide's `sudo install -o 65532`.
+- **Stop bwf:**
+  - The tray stops the `bwfd` it manages:
+    - with `--start-bwfd`, through a new local API call `POST /v1/shutdown`, which a device accepts and a box refuses with 409. After 30 s the tray ends the process. It then holds its launcher until "Start bwf";
+    - on Linux, through `systemctl --user stop|start bwfd.service`, but only when that unit is loaded and the socket is the default.
+  - Departure: `bwf-tray --stop-bwfd` was added for the installers, and no `bwf stop` command, because the tray binary is what the MSI and the macOS app install next to `bwfd`.
+  - `internal/tray` now imports `golang.org/x/sys/windows` directly, for `OpenProcess` and `TerminateProcess`. This is an existing module and nothing new.
+- **Installers stop bwf:**
+  - wixl 0.106.73 supports neither `CustomAction/@Directory` nor `util:CloseApplication`.
+  - The MSI therefore uses type 51 actions to set properties and type 50 actions (exit status ignored) to run the EXE a property names, in this order: `taskkill /F /IM bwf-tray.exe`, then the installed `bwf-tray.exe --stop-bwfd --data "[LocalAppDataFolder]bwf"`, then `taskkill /F /T /IM bwfd.exe`.
+  - The actions are scheduled after CostFinalize and before InstallValidate and RemoveExistingProducts. They run only when something is installed.
+  - `msi-build.sh` checks the built tables with `msiinfo`.
+  - The macOS `postinstall` and `uninstall.sh` run `bwf-tray --stop-bwfd` as the user first, then SIGTERM as before. They now send SIGKILL after 60 s.
+  - **None of this has been run on Windows or macOS.**
+- **First release tag `v0.1.0`:** `scripts/release.sh` refuses a `v0.0.X` tag, and `docs/building.md` explains why. No tag was made.
+- **A new device's ports:** the choice is made when a device's state file is created, or when an empty box is converted with `--mode device`. The UDP port is random in 49152 to 65535, and the web port is the first free one from `127.0.0.1:8420` to `:8499`. Both are stored in the existing `settings.udp_port` and `settings.web.listen`, so there is no schema change. The tray and `bwf web` already ask `bwfd` for the address. Known limit: "free" means free at creation. A `bwfd` that was not running then can collide later, and `docs/laptops.md` gives the `bwf settings` fix.
+- **Maintainer address and start at login:** unchanged, as confirmed.
+- **Superseded:** M8's "Docker restore target" deviation and the open items "The Docker restore target", "Windows: stop `bwfd` from the installer?" and "The first release tag" (under M8 below) are built as above.
+
 ## Public deployment (2026-12-04)
 
 - **Host:** the owner's server at `backupwithfriends.com` (Ubuntu 24.04, 1 vCPU, 1 GB RAM), which already runs nginx and certbot for other sites. The website (apex, `www` redirect) and the rendezvous (`rv`) share it. Files and steps are in `deploy/`.

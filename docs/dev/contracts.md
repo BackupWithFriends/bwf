@@ -18113,7 +18113,8 @@ restic discovery (§19.9) gains the bundled copy between `BWF_RESTIC` and
 `PATH`; restic is shipped in the image and the packages (the
 `DECISIONS.md` Dependencies line said "not shipped with bwf"); §26's
 "Out of scope: starting or stopping `bwfd` from the tray" is replaced
-by `--start-bwfd` (start only, never stop).
+by `--start-bwfd` (start only, never stop; superseded after M8: the
+tray's "Stop bwf" stops the `bwfd` it manages, §27.19.2).
 
 **Owner of the work:** the builder: the product changes of §27.4 in
 `cmd/bwfd`, `internal/daemon`, `internal/localapi`, `internal/restic`,
@@ -18359,8 +18360,10 @@ systemd user unit instead (§27.6).
   the file holds none.
 - **Detached:** Unix: `SysProcAttr{Setsid: true}`; Windows:
   `CreationFlags: CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP` and
-  `HideWindow: true` (no console window). The tray never stops `bwfd`:
-  "Quit tray" leaves it running, as today.
+  `HideWindow: true` (no console window). "Quit tray" leaves `bwfd`
+  running, as today. (Superseded after M8: "The tray never stops
+  `bwfd`"; "Stop bwf" stops it and holds the launcher until "Start
+  bwf", §27.19.2.)
 - **When:** only after a status poll failed with a transport error
   (socket missing or refused; not an HTTP error answer). First start: at
   the first such failure. While the tray runs, if the child it started
@@ -18656,6 +18659,12 @@ WantedBy=default.target
 
 #### 27.6.2 A shared laptop
 
+**Superseded after M8 (§27.19.4):** a new device data directory chooses
+a random free UDP port and the first free loopback web port from 8420 at
+creation and stores them, so the collision below no longer happens for
+new laptops; existing data directories keep their ports. The text below
+is the M8 state.
+
 Each person runs their own `bwfd` with their own data directory and
 enrols as a separate device (owner). Two `bwfd`s on one machine collide
 on the confirmed defaults UDP 41820 and web `127.0.0.1:8420`: the second
@@ -18762,6 +18771,9 @@ USER 65532:65532
 VOLUME ["/data"]
 EXPOSE 41820/udp 8420/tcp
 ENTRYPOINT ["/usr/bin/bwfd"]
+# As built (M8 review and after M8, §27.19.1): /data and /restore come
+# from a staged rootfs/ (COPY --chown=65532:65532 rootfs/ /, both 0700),
+# and VOLUME ["/data", "/restore"].
 LABEL org.opencontainers.image.title="bwf" \
       org.opencontainers.image.description="Backup With Friends box (bwfd)" \
       org.opencontainers.image.version="${VERSION}" \
@@ -18918,17 +18930,20 @@ systemd unit).
   commits, at most 65535), so development MSIs before the first tag
   order by commit count; development MSIs of one base replace each other
   (same version, in any order).
-- **Running programs:** the installer does not stop the tray or the
-  `bwfd` it started (no custom actions; nothing of it can be run here).
-  The guide's upgrade and removal steps quit the tray and stop `bwfd`
-  (`taskkill /F /T /IM bwfd.exe`) first.
+- **Running programs:** superseded after M8 (§27.19.3): before an
+  upgrade, a removal or a repair the installer ends the trays, runs the
+  installed `bwf-tray.exe --stop-bwfd`, and ends what is left of
+  `bwfd.exe` (custom actions of type 50). (M8: "the installer does not
+  stop the tray or the `bwfd` it started (no custom actions)"; the guide
+  said to quit the tray and run `taskkill /F /T /IM bwfd.exe` first.)
 - **Data:** `%LocalAppData%\bwf` is never removed by uninstall.
 - **Unsigned:** SmartScreen warns; the guide says how to proceed and
   `docs/building.md` how the owner signs (§27.16).
 - **Not reproducible** unless wixl allows a fixed package code and
   fixed timestamps; the reproducibility check reports it and does not
   fail.
-- No custom actions, no service installation, no scheduled task.
+- No service installation, no scheduled task. (M8: "No custom
+  actions"; after M8 the stop actions of §27.19.3 are the only ones.)
 
 ### 27.11 macOS packaging scripts (run on a Mac; not run here)
 
@@ -18966,7 +18981,10 @@ then `launchctl bootstrap gui/UID` it so the tray (and with it `bwfd`)
 starts now. Before that (an upgrade; added in the M8 review) it boots
 out the running tray and sends SIGTERM to that user's
 `/Applications/bwf.app/Contents/MacOS/bwfd` (`pkill -U UID -f`), waiting
-up to 60 s for it to exit, so the new tray starts the new `bwfd`. The template **must equal** `tray.LaunchAgentPlist(
+up to 60 s for it to exit, so the new tray starts the new `bwfd`. After
+M8 (§27.19.3) it first runs `bwf-tray --stop-bwfd` as that user (`sudo
+-H -u`), and sends SIGKILL to what is left after the 60 s; `uninstall.sh`
+does the same. The template **must equal** `tray.LaunchAgentPlist(
 "/Applications/bwf.app/Contents/MacOS/bwf-tray", []string{"--start-bwfd"})`
 byte for byte (a test in `test/packaging`, §27.15.2), so "Start at
 login" in the tray reads it as its own.
@@ -19060,7 +19078,10 @@ Computed by `scripts/release.sh` from git (no `VERSION` file):
 
 - **Release:** HEAD carries a tag `vX.Y.Z` (`git describe --tags
   --exact-match --match 'v[0-9]*.[0-9]*.[0-9]*'`) and the tree is clean →
-  `VERSION=X.Y.Z`.
+  `VERSION=X.Y.Z`. **The first release tag is `v0.1.0`** (owner, after
+  M8; §27.19.5): development MSIs before it are `0.0.N`, so a `v0.0.X`
+  release would be refused by Windows as a downgrade; the script refuses
+  a `v0.0.X` tag.
 - **Development build:** otherwise, with `B` the newest such tag
   reachable from HEAD (or `0.0.0` when there is none), `N` the number of
   commits since it (`git rev-list --count`), `H` the first 12 hex of
@@ -19357,11 +19378,15 @@ backup by following the guide alone.
   `snapshots/`); **no file anywhere in B's volume contains the marker
   string or any source file name** (encrypted). Then A: the guide's
   restore command from the friend (`bwf restore Photos --from FRIEND
-  --target /tmp/restore/photos --wait`, a target in the container's own
-  file system: §19.12 refuses a target inside the data directory, so
-  not `/data/...`) and the guide's `docker cp` that copies it out; every file is
+  --target /restore/photos --wait`, after M8 (§27.19.1): `/restore` is
+  the host folder the guide's run line mounts, `-v
+  /srv/bwf-restore:/restore`, substituted by a test folder owned by the
+  engine's uid 65532; M8 restored to `/tmp/restore/photos` in the
+  container and copied it out with `docker cp`); every file is
   byte-identical to the source (same set of relative paths, same
-  contents by SHA-256, same file modes).
+  contents by SHA-256, same file modes). `TestImageRestoreDir` checks
+  that the image declares both volumes and that `/data` and `/restore`
+  are empty directories, mode 0700, owned by 65532:65532.
 - **Host networking** (`TestAcceptanceHostNetwork`): the guide's Linux
   host-networking command (`--network host`) for both boxes and the
   rendezvous's host-network command. Two boxes and a rendezvous share
@@ -19557,6 +19582,14 @@ namespaces, `DAC_READ_SEARCH` lets the read-all drop-in be tested):
   macOS postinstall write the entry (§27.10, §27.11.1).
 - **`docs/laptops.md`** ("Until installers exist, start `bwfd` by
   hand"): §27.16.
+- **After M8 (§27.19):** "the tray never stops `bwfd`" (§26 "Out of
+  scope", §27 intro, §27.4.5) → "Stop bwf"; "no custom actions" and the
+  guide's `taskkill` step (§27.10) → the installer's stop actions; the
+  shared-laptop collision and its drop-in (§27.6.2, §27.18 item 5) → a
+  new device chooses its ports; the Docker restore to `/tmp/restore` with
+  `docker cp` (§27.15.3, `DECISIONS.md` integration notes) → `/restore`
+  mounted from the host; plan §13 "one volume at `/data`" → two volumes,
+  `/data` and `/restore`.
 
 ### 27.18 For the owner, DECISIONS lines, known gaps
 
@@ -19600,7 +19633,8 @@ each can be changed):
    documented drop-in, which also makes every `bwf` group member able to
    read every file through backups and restores. Alternative: ship the
    capability on by default.
-5. **Shared laptops collide on the default ports** (§27.6.2): the second
+5. **Resolved after M8** (owner accepted the proposal; §27.19.4).
+   **Shared laptops collide on the default ports** (§27.6.2): the second
    person's `bwfd` cannot bind UDP 41820 (and has no web UI on 8420).
    The defaults are owner-confirmed, so they are not changed here.
    Proposal: a new **device** data directory gets UDP port 0 (random;
@@ -19608,7 +19642,7 @@ each can be changed):
    8420 up to the first free one at creation, stored in its state. Until
    decided, Linux users have a drop-in; Windows and macOS users have no
    workaround.
-6. **Package maintainer address:** `Backup With Friends
+6. **Resolved after M8: the address stays.** **Package maintainer address:** `Backup With Friends
    <packages@backupwithfriends.com>` is a placeholder (Debian requires
    a maintainer with an address). Confirm or give another.
 7. **restic 0.18.1, not the newest 0.20.0** (§27.12): newer versions
@@ -19622,7 +19656,9 @@ each can be changed):
    alternative, at the cost of a second per-user file. On Windows the
    tray is forced (a console `bwfd.exe` started at login opens a
    window); the `Run` value is used instead of a logon task.
-9. **The MSI and the macOS package tick "Start at login" for the
+9. **Resolved after M8: kept (owner accepted; confirmed in
+   `packaging/windows/bwf.wxs` and `packaging/macos/postinstall`).**
+   **The MSI and the macOS package tick "Start at login" for the
    installing user** (the tray's own rule, §26.10, is "nothing enabled
    unless the user ticks it"; installing is taken as that choice).
 10. **Development builds' MSIs do not upgrade each other** (§27.10).
@@ -19648,3 +19684,153 @@ each can be changed):
 - The rendezvous image's built-in certificates are as untested against a
   real CA as the binary's (`docs/self-hosting.md`).
 - The WireGuard netstack shutdown race stays (owner: not patched).
+
+### 27.19 Owner decisions after M8 (built)
+
+Binding: `DECISIONS.md` "Owner decisions after M8 (2026-12-08)", bullets
+2 to 5 (the first, partners on one network, is built separately in the
+daemon and `docs/protocol.md`). **Wire:** no change between boxes. **Local
+API:** one new call (§27.19.2). **State:** schema v9, unchanged (both
+ports of §27.19.4 were stored already).
+
+#### 27.19.1 Docker: `/restore`
+
+- The box image has `/restore`, an empty directory of mode 0700 owned by
+  65532:65532, made like `/data` from the staged `rootfs/` (`COPY
+  --chown=65532:65532 rootfs/ /`; still no `RUN` step, so every
+  architecture builds without emulation), and declares `VOLUME
+  ["/data", "/restore"]`: a box started without a mount there restores
+  into an anonymous volume, not into the container's layer (`docker rm
+  -v` removes it; the container tests' cleanup uses `-v`).
+- The guide's run lines (both networkings) add `-v
+  /srv/bwf-restore:/restore`, after `sudo install -d -o 65532 -g 65532
+  -m 0755 /srv/bwf-restore`. The restore step is `docker exec bwf bwf
+  restore Photos --from FRIEND --target /restore/photos --wait`; the
+  files land in `/srv/bwf-restore/photos/srv/photos/...` on the host,
+  owned by 65532, in a folder restic makes with mode 0700 (checked with
+  restic 0.18.0), so the guide says to take them over with `sudo chown
+  -R "$USER"`. `docker cp` stays only for a box started without the
+  mount.
+- Test: §27.15.3 as amended; the test's host folder is made 65532's
+  with `podman unshare chown 65532:65532` (the guide's `install -d -o
+  65532`, in rootless podman's user namespace) and given back with
+  `podman unshare chown -R 0:0` before it is read (the guide's `chown`).
+  With docker as the engine the folder is made 0777 and the restore is
+  read with `docker cp`.
+
+#### 27.19.2 Stopping `bwfd`: the tray
+
+- **Local API `POST /v1/shutdown`** (body `{}` or empty): on a device,
+  200 `{"pid": N}` (bwfd's process id), then the daemon stops exactly as
+  on SIGTERM (`serve` returns through `shutdown`; the answer is written
+  before the API server closes); `Run` returns nil, `bwfd` exits 0, the
+  socket is removed. On a box: 409 `wrong_role`, "This is a box: stop it
+  with what started it (sudo systemctl stop bwfd, or docker stop bwf).",
+  and nothing stops (a box's service manager or Docker starts it and
+  must know it stopped). An older `bwfd` answers 404 `unknown_api`.
+  `localapi.Client.Shutdown`.
+- **`tray.StopBwfd(ctx, api, grace, log)`:** `POST /v1/shutdown`; a
+  transport error "nothing listens" is `StopNotRunning`; 404
+  `unknown_api` is `ErrStopTooOld`; another error is returned. Then the
+  process named by `pid` is opened (Linux: a pidfd through
+  `os.FindProcess`; Windows: `OpenProcess(SYNCHRONIZE |
+  PROCESS_TERMINATE)`, so the id cannot be reused while it is held;
+  macOS: the id) and polled every 100 ms; exited within `grace`
+  (`StopGrace` = 30 s): `StopClean`; else it is ended (SIGKILL,
+  `TerminateProcess`) and waited for 5 s more: `StopKilled`.
+- **Menu item `ItemStartStop`** after "Open bwf" (before the separator
+  of "Start at login"), shown only when the tray manages `bwfd`:
+  - with `--start-bwfd` (the launcher; Windows and macOS): "Stop bwf"
+    calls `StopBwfd` on a goroutine of its own and holds the launcher
+    (`Launcher.Hold`: `Unreachable` starts nothing, `Exited` shows no
+    notice) until "Start bwf" (`Launcher.Release`: the back-off starts
+    over, and the poll right after the click starts `bwfd`);
+  - else on Linux, when the socket is the per-user default and `systemctl
+    --user show --property=LoadState --value bwfd.service` says `loaded`
+    (checked once at start): "Stop bwf" runs `systemctl --user stop
+    bwfd.service`, "Start bwf" `systemctl --user start bwfd.service`
+    (each bounded by 2 min). If `bwfd` still answers after the unit
+    stopped, the notice says it was not started by `systemctl --user`;
+  - never for another socket (a box's system socket included) or a
+    `bwfd` started by hand without a unit.
+  Titles: "Stop bwf" (enabled) while `bwfd` answers; "Start bwf"
+  (enabled) while it does not; "Stopping bwf…" / "Starting bwf…"
+  (disabled) while one runs. After a stop: headline "bwf is stopped: no
+  backups run", warning icon, notice "bwf is stopped." (or "bwf did not
+  stop within 30s and was ended."); a failed stop: "Could not stop bwf:
+  MESSAGE", the launcher released. The stopped state ends when `bwfd`
+  answers again, however it was started.
+- **`bwf-tray --stop-bwfd`:** no tray, no lock; the socket from
+  `--socket`, `--data` and their variables as without the flag (any
+  socket: a box refuses); `StopBwfd` with 30 s; exit 0 (stopped or not
+  running), 1 (not stopped, logged), 2 (with `--start-bwfd`). A GUI
+  program on Windows (no console window).
+
+#### 27.19.3 Stopping `bwfd`: the installers
+
+- **MSI** (`packaging/windows/bwf.wxs`; wixl 0.106.73 checked in the
+  pinned Fedora container): wixl has no `Directory` attribute on
+  `CustomAction` (so no type 34) and no `util:CloseApplication`; it
+  writes type 51 (set a property) and type 50 (run the EXE a property
+  names) actions. Five immediate actions, in this order after
+  `CostFinalize`, all before `InstallValidate` (1400) and
+  `RemoveExistingProducts` (1401), each with the condition `Installed OR
+  WIX_UPGRADE_DETECTED OR WIX_SAME_VERSION_UPGRADE_DETECTED` (never a
+  first install): `BWF_TASKKILL` = `[System64Folder]taskkill.exe`;
+  `BWF_INSTALLED_TRAY` = `[INSTALLDIR]bwf-tray.exe`; run `taskkill /F
+  /IM bwf-tray.exe` (the trays first, so that none starts `bwfd` again;
+  not `/T`, which would end the tray's `bwfd` child hard); run the
+  installed `bwf-tray.exe --stop-bwfd --data "[LocalAppDataFolder]bwf"`
+  (the data directory named because a custom action may not see the
+  user's environment); run `taskkill /F /T /IM bwfd.exe` (whatever is
+  left: an installed version older than `--stop-bwfd`, whose tray exits
+  2 on the unknown flag). Return="ignore" on the three (type 114). As a
+  per-user package without elevation, taskkill ends this user's
+  processes only. `msi-build.sh` checks the CustomAction rows and the
+  sequence numbers with `msiinfo export`; `test/packaging` checks the
+  source. **Not run on Windows:** whether the console of taskkill
+  flashes, whether the actions run with the user's rights in every UI
+  level, and whether a missing `bwf-tray.exe` is ignored are unverified.
+- **macOS** (`postinstall`, `uninstall.sh`): first `sudo -H -u USER
+  /Applications/bwf.app/Contents/MacOS/bwf-tray --stop-bwfd` (ignored if
+  it fails), then as before SIGTERM to that user's app `bwfd` and up to
+  60 s, then SIGKILL to what is left. Not run (no Mac).
+
+#### 27.19.4 A new device's ports
+
+- When `daemon.New` makes a device's state file, or converts an empty
+  box state to a device (`--mode device`, §24.2.1), it picks and stores
+  (`internal/daemon/ports.go`): `settings.udp_port` = a random port in
+  49152 to 65535 that `net.ListenPacket("udp", ":PORT")` can bind (up to
+  64 tries; none: 41820 stays, with a warning), and
+  `settings.web.listen` = the first of `127.0.0.1:8420` to
+  `127.0.0.1:8499` that `net.Listen("tcp", …)` can bind (none:
+  `127.0.0.1:8420` stays, with a warning). Logged at Info.
+- Existing data directories (devices and boxes) and new boxes keep
+  their ports (41820, `:8420` or what is stored). `--udp-port`, `--web`,
+  `BWF_UDP_PORT` and `BWF_WEB` still win for their run. `bwf settings
+  --udp-port`/`--web-listen` change the stored values.
+- The tray ("Open bwf": `POST /v1/web/signin-link`, else `GET /v1/web`)
+  and `bwf web`/`bwf web open` already ask `bwfd` for the address, so
+  they need no change.
+- Known limit: "first free" is at creation. A person whose `bwfd` was
+  not running then may share 8420 with the new one; the second to start
+  has no web UI (its log says why) until `bwf settings --web-listen`
+  gives it another (`docs/laptops.md`).
+- Tests: `TestDevicePortsProbe` (the choice, with a fake probe),
+  `TestNewDevicePortsStored` (stored; kept at the next start with or
+  without `--mode`; a new box keeps the defaults; a converted empty box
+  chooses; an existing device keeps 41820 and 8420),
+  `TestNewDevicePortsReal` (real ports: a second device chooses another
+  web port while the first one's is held), `TestStopRealBwfd` (the real
+  binary stores a port in the dynamic range).
+
+#### 27.19.5 First release tag, maintainer address, start at login
+
+- The first release tag is `v0.1.0` (§27.13.1); no tag is made by the
+  builder. `scripts/release.sh` refuses `v0.0.X`; `docs/building.md`
+  says why.
+- The Debian and RPM maintainer stays `Backup With Friends
+  <packages@backupwithfriends.com>` (`packaging/deb/control.in`,
+  `packaging/rpm/bwf.spec.in`); the MSI's Run value and the macOS
+  postinstall still turn on "Start at login" for the installing user.
