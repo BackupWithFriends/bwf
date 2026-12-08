@@ -97,6 +97,20 @@ Builder's notes: the §23.8.3 fixture recipe used `--udp-port 0`, which cannot c
 - **macOS and Windows account checks are deferred to M8,** where they can be tested on real machines. Until then those systems rely on hiding other accounts' process arguments.
 - **A box in Docker or another network namespace always refuses the sign-in link** (the browser's connection is not in the box's socket table). Accepted by the owner: such users sign in with the password.
 
+## Owner decisions for M8 packaging (2026-12-08)
+
+- **Box or NAS:** `bwfd` runs as a system service under its own account. Its socket is mode 0660, group `bwf`: members use `bwf` and the tray without sudo, and the installer creates the group. This follows the Docker group and Tailscale operator pattern.
+- **Laptop:** `bwfd` runs per user, as the logged-in person: a systemd user service, a LaunchAgent, or a Windows logon task, started together with the tray. The socket stays 0600. It backs up that person's files only; on a shared laptop each person enrolls as a separate device. A system-service mode may come later.
+- **Packages:**
+  - A Docker image for amd64 and arm64, with restic bundled.
+  - Static binaries with checksums.
+  - `.deb` and `.rpm` packages with systemd units and the `bwf` group.
+  - A Windows MSI, unsigned.
+  - macOS packaging scripts, unsigned, to run on a Mac.
+  
+  Signing and notarisation are documented steps for the owner, once the Apple Developer ID and Windows code-signing accounts exist.
+- **Publishing:** none. M8 makes reproducible build scripts and local artifacts only. Nothing leaves this machine.
+
 ## Public deployment (2026-12-04)
 
 - **Host:** the owner's server at `backupwithfriends.com` (Ubuntu 24.04, 1 vCPU, 1 GB RAM), which already runs nginx and certbot for other sites. The website (apex, `www` redirect) and the rendezvous (`rv`) share it. Files and steps are in `deploy/`.
