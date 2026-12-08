@@ -640,6 +640,10 @@ func (d *Daemon) serve(ctx, runCtx context.Context, cancelRun context.CancelFunc
 		Handler:           d.roleGate(d.apiHandler()),
 		ReadHeaderTimeout: 10 * time.Second,
 		ErrorLog:          discardLog,
+		// The caller's account, for a sign-in link bound to it.
+		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
+			return context.WithValue(ctx, peerUIDKey{}, socketPeerUID(c))
+		},
 	}
 	// The web UI, once the local API's socket listens (contracts §20.3)
 	// and before it answers, so that the first /v1/web call already sees

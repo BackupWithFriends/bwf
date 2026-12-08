@@ -51,10 +51,12 @@ var (
 var errOtherAccount = errors.New("the browser runs as another account")
 
 // signInLink is one unexpired link: the token's hash, the origin it is
-// bound to ("http://127.0.0.1:8420") and its expiry.
+// bound to ("http://127.0.0.1:8420"), the account that asked for it and
+// its expiry.
 type signInLink struct {
 	hash    [32]byte
 	origin  string
+	uid     int // the requesting account's user id; -1: bwfd's own
 	expires time.Time
 }
 
@@ -74,10 +76,19 @@ const (
 // other-account event.
 const signInLogEvery = 10 * time.Minute
 
-// NewSignInLink makes a one-time sign-in link (contracts §26.8.2). The
-// returned URL is a secret: the caller hands it to a browser and keeps it
-// nowhere else.
+// NewSignInLink makes a one-time sign-in link (contracts §26.8.2) for a
+// browser of bwfd's own account. The returned URL is a secret: the caller
+// hands it to a browser and keeps it nowhere else.
 func (s *Server) NewSignInLink() (url string, expires time.Time, err error) {
+	return s.NewSignInLinkFor(-1)
+}
+
+// NewSignInLinkFor is NewSignInLink for a link that only a browser of the
+// account uid may use: the account that asked for it over the local API
+// (its socket peer). bwfd may run as a service account of its own, while
+// the person and the browser run as theirs. A negative uid means bwfd's
+// own account. Only Linux checks the browser's account (peer_linux.go).
+func (s *Server) NewSignInLinkFor(uid int) (url string, expires time.Time, err error) {
 	if s.firstRun() {
 		return "", time.Time{}, ErrSetupNeeded
 	}
@@ -87,7 +98,7 @@ func (s *Server) NewSignInLink() (url string, expires time.Time, err error) {
 	}
 	tok := randomToken()
 	expires = s.now().Add(SignInLinkLifetime)
-	s.sessions.addLink(signInLink{hash: sha256.Sum256([]byte(tok)), origin: origin, expires: expires})
+	s.sessions.addLink(signInLink{hash: sha256.Sum256([]byte(tok)), origin: origin, uid: uid, expires: expires})
 	s.log.Info("web UI: a one-time sign-in link was made", "expires_at", expires.UTC().Format(time.RFC3339))
 	return origin + "/signin?token=" + tok, expires, nil
 }
@@ -178,18 +189,18 @@ func (st *sessionStore) addLink(l signInLink) {
 	st.links = append(st.links, l)
 }
 
-// linkOrigin returns the origin of the unexpired link with this hash,
-// without using it up.
-func (st *sessionStore) linkOrigin(h [32]byte) (string, bool) {
+// linkOrigin returns the origin and the requesting account of the
+// unexpired link with this hash, without using it up.
+func (st *sessionStore) linkOrigin(h [32]byte) (string, int, bool) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	st.dropExpiredLinks(st.now())
 	for _, l := range st.links {
 		if l.hash == h {
-			return l.origin, true
+			return l.origin, l.uid, true
 		}
 	}
-	return "", false
+	return "", 0, false
 }
 
 // takeLink uses up the unexpired link with this hash; false when there is
@@ -271,7 +282,7 @@ func (s *Server) signinPage(w http.ResponseWriter, r *http.Request, _ *reqCtx) {
 	// 4. Origin: the request's scheme, host and port are the link's (a
 	// Host without a port means the scheme's default port). A missing
 	// link is reported as such.
-	origin, ok := s.sessions.linkOrigin(h)
+	origin, uid, ok := s.sessions.linkOrigin(h)
 	if !ok {
 		refuse(refusedExpired)
 		return
@@ -285,8 +296,8 @@ func (s *Server) signinPage(w http.ResponseWriter, r *http.Request, _ *reqCtx) {
 		return
 	}
 	// 5. Peer: both ends of the connection are loopback, and (Linux) the
-	// browser runs as bwfd's own account.
-	if reason := s.checkSignInPeer(r); reason != "" {
+	// browser runs as the account that asked for the link.
+	if reason := s.checkSignInPeer(r, uid); reason != "" {
 		refuse(reason)
 		return
 	}
@@ -328,7 +339,7 @@ func tokenShape(t string) bool {
 // refusal reason. The remote and the local address must be loopback (a
 // box listens on every address: a LAN client cannot use a link); then
 // the peer check of the system, or the test hook, applies.
-func (s *Server) checkSignInPeer(r *http.Request) string {
+func (s *Server) checkSignInPeer(r *http.Request, uid int) string {
 	remote, err := netip.ParseAddrPort(r.RemoteAddr)
 	if err != nil || !remote.Addr().Unmap().IsLoopback() {
 		return refusedNotLocal
@@ -345,7 +356,7 @@ func (s *Server) checkSignInPeer(r *http.Request) string {
 	if s.cfg.SignInPeerCheck != nil {
 		check = s.cfg.SignInPeerCheck
 	}
-	if err := check(remote, local); err != nil {
+	if err := check(remote, local, uid); err != nil {
 		return refusedOtherAcct
 	}
 	return ""

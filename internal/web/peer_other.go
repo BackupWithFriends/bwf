@@ -9,4 +9,4 @@ import "net/netip"
 // the caller, applies. macOS and Windows do not show another account's
 // process arguments to a standard user, so the URL handed to the browser
 // is not visible to other accounts there (relied on, §26.9.2).
-func samePeerAccount(remote, local netip.AddrPort) error { return nil }
+func samePeerAccount(remote, local netip.AddrPort, uid int) error { return nil }

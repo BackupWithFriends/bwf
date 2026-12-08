@@ -403,7 +403,7 @@ func TestSignInLinkPeerHook(t *testing.T) {
 	var events atomic.Int32
 	e := newEnv(t, envOpts{configure: func(c *Config) {
 		c.Role, c.PlainHTTP = RoleDevice, true
-		c.SignInPeerCheck = func(remote, local netip.AddrPort) error {
+		c.SignInPeerCheck = func(remote, local netip.AddrPort, uid int) error {
 			if !remote.Addr().IsLoopback() || !local.Addr().IsLoopback() {
 				t.Errorf("hook called with %s %s", remote, local)
 			}
@@ -468,7 +468,7 @@ func TestSignInLinkNotFromNetwork(t *testing.T) {
 	var hookCalls atomic.Int32
 	e := newEnv(t, envOpts{configure: func(c *Config) {
 		c.Role, c.PlainHTTP = RoleDevice, true
-		c.SignInPeerCheck = func(remote, local netip.AddrPort) error {
+		c.SignInPeerCheck = func(remote, local netip.AddrPort, uid int) error {
 			hookCalls.Add(1)
 			return nil
 		}
@@ -562,7 +562,7 @@ func TestSignInLinkDefaultPort(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t, envOpts{configure: func(c *Config) {
 				c.Role, c.PlainHTTP = RoleDevice, !tc.tls
-				c.SignInPeerCheck = func(remote, local netip.AddrPort) error { return nil }
+				c.SignInPeerCheck = func(remote, local netip.AddrPort, uid int) error { return nil }
 			}})
 			mint(t, e) // waits until the server listens
 			// Pretend the UI listens on the default port (binding it
@@ -590,5 +590,37 @@ func TestSignInLinkDefaultPort(t *testing.T) {
 				t.Fatalf("Host %s for link %s: %d, want 200\n%s", tc.host, strings.Split(link, "?")[0], code, e.logs)
 			}
 		})
+	}
+}
+
+// TestSignInLinkBoundToRequester: the account a link was made for reaches
+// the peer check of its exchange, and a link made by NewSignInLink stands
+// for bwfd's own account (-1).
+func TestSignInLinkBoundToRequester(t *testing.T) {
+	var got atomic.Int64
+	e := newEnv(t, envOpts{configure: func(c *Config) {
+		c.Role, c.PlainHTTP = RoleDevice, true
+		c.SignInPeerCheck = func(remote, local netip.AddrPort, uid int) error {
+			got.Store(int64(uid))
+			return nil
+		}
+	}})
+	mint(t, e) // waits for the listener
+	link, _, err := e.srv.NewSignInLinkFor(4242)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp, _ := open(t, e.browser(), link, nil); resp.StatusCode != http.StatusOK {
+		t.Fatalf("exchange: %d", resp.StatusCode)
+	}
+	if got.Load() != 4242 {
+		t.Fatalf("peer check saw account %d, want 4242", got.Load())
+	}
+	link = mint(t, e)
+	if resp, _ := open(t, e.browser(), link, nil); resp.StatusCode != http.StatusOK {
+		t.Fatalf("exchange: %d", resp.StatusCode)
+	}
+	if got.Load() != -1 {
+		t.Fatalf("peer check saw account %d for NewSignInLink, want -1", got.Load())
 	}
 }

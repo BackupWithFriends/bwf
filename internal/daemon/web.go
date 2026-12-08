@@ -318,6 +318,10 @@ func (d *Daemon) handleWebLogoutAll(_ http.ResponseWriter, r *http.Request) (any
 	return localapi.WebLogoutAllAnswer{SignedOut: n}, nil
 }
 
+// peerUIDKey is the request context key of the local API caller's user
+// id (-1 when unknown), set by the API server's ConnContext.
+type peerUIDKey struct{}
+
 // handleWebSignInLink is POST /v1/web/signin-link (contracts §26.8.1): a
 // one-time link that signs a browser on this computer in to the web UI.
 // The socket is the trust boundary: its caller can already replace the
@@ -331,7 +335,13 @@ func (d *Daemon) handleWebSignInLink(_ http.ResponseWriter, r *http.Request) (an
 	if srv == nil {
 		return nil, &apiError{http.StatusConflict, localapi.CodeWebOff, d.webOff().Error()}
 	}
-	url, expires, err := srv.NewSignInLink()
+	// The link is for a browser of the account that asked (the socket's
+	// peer), which need not be bwfd's own (a service account).
+	uid, ok := r.Context().Value(peerUIDKey{}).(int)
+	if !ok {
+		uid = -1
+	}
+	url, expires, err := srv.NewSignInLinkFor(uid)
 	switch {
 	case errors.Is(err, web.ErrSetupNeeded):
 		return nil, &apiError{http.StatusConflict, localapi.CodeWebSetupNeeded,

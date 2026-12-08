@@ -41,20 +41,34 @@ func TestSamePeerAccountReal(t *testing.T) {
 		server := <-accepted
 		remote := netip.MustParseAddrPort(server.RemoteAddr().String())
 		local := netip.MustParseAddrPort(server.LocalAddr().String())
-		if err := samePeerAccount(remote, local); err != nil {
+		if err := samePeerAccount(remote, local, -1); err != nil {
 			t.Errorf("%s: own connection refused: %v", network, err)
 		}
 		// The same connection seen by a server of another account (its
 		// uid differs from the socket's owner) is refused.
 		ownUID = func() int { return os.Getuid() + 1 }
-		err = samePeerAccount(remote, local)
+		err = samePeerAccount(remote, local, -1)
 		ownUID = os.Getuid
 		if !errors.Is(err, errOtherAccount) {
 			t.Errorf("%s: another account's connection: %v", network, err)
 		}
+		// A link bound to the requesting account: bwfd may run as a
+		// service account of its own (ownUID differs), and the browser of
+		// the account that asked is still accepted; another account's
+		// is not.
+		ownUID = func() int { return os.Getuid() + 1 }
+		errSame := samePeerAccount(remote, local, os.Getuid())
+		errOther := samePeerAccount(remote, local, os.Getuid()+2)
+		ownUID = os.Getuid
+		if errSame != nil {
+			t.Errorf("%s: the requesting account's browser refused: %v", network, errSame)
+		}
+		if !errors.Is(errOther, errOtherAccount) {
+			t.Errorf("%s: a link of another account was accepted: %v", network, errOther)
+		}
 		// A port nobody uses is not found: fail closed.
 		other := netip.AddrPortFrom(remote.Addr(), remote.Port()+1)
-		if err := samePeerAccount(other, local); err == nil {
+		if err := samePeerAccount(other, local, -1); err == nil {
 			t.Errorf("%s: a connection that does not exist was accepted", network)
 		}
 		client.Close()

@@ -111,9 +111,10 @@ type Config struct {
 	// min, 24 h and 12 h; ACMERenewBefore is autocert's RenewBefore.
 	ACMERetry, ACMERetryMax, ACMERecheck, ACMERenewBefore time.Duration
 	// SignInPeerCheck replaces the system's check that a sign-in link's
-	// browser runs as bwfd's own account (contracts §26.8.3 step 5); a
-	// non-nil error refuses the link. The loopback check is always done.
-	SignInPeerCheck func(remote, local netip.AddrPort) error
+	// browser runs as the account uid that asked for the link (negative:
+	// bwfd's own; contracts §26.8.3 step 5); a non-nil error refuses the
+	// link. The loopback check is always done.
+	SignInPeerCheck func(remote, local netip.AddrPort, uid int) error
 }
 
 // AdminRecord is the web UI's persistent record (state's web_admin).
