@@ -76,20 +76,27 @@ The image is small: a minimal Debian-based base without a shell, `bwfd`,
 ### 2.2 Start the box
 
 The box keeps everything in one volume, mounted at `/data`. Docker
-creates the named volume `bwf-data` the first time you use it.
+creates the named volume `bwf-data` the first time you use it. Restores
+go to a folder of your computer mounted at `/restore`; make it first,
+owned by the container's user 65532 (on Docker Desktop for Mac or
+Windows a folder of yours is enough, without `sudo`):
+
+```sh
+sudo install -d -o 65532 -g 65532 -m 0755 /srv/bwf-restore
+```
 
 **On Linux, use host networking.** The box then sees your real network
 addresses, so your own laptops at home connect to it directly:
 
 ```sh
-docker run -d --name bwf --network host -e TZ=Europe/Berlin -v bwf-data:/data -v /srv/photos:/srv/photos:ro --restart unless-stopped IMAGE
+docker run -d --name bwf --network host -e TZ=Europe/Berlin -v bwf-data:/data -v /srv/photos:/srv/photos:ro -v /srv/bwf-restore:/restore --restart unless-stopped IMAGE
 ```
 
 **Anywhere else (Docker Desktop, or if you prefer), use bridge
 networking** and publish the two ports:
 
 ```sh
-docker run -d --name bwf -e TZ=Europe/Berlin -p 41820:41820/udp -p 8420:8420 -v bwf-data:/data -v /srv/photos:/srv/photos:ro --restart unless-stopped IMAGE
+docker run -d --name bwf -e TZ=Europe/Berlin -p 41820:41820/udp -p 8420:8420 -v bwf-data:/data -v /srv/photos:/srv/photos:ro -v /srv/bwf-restore:/restore --restart unless-stopped IMAGE
 ```
 
 In bridge networking the box only knows the container's own addresses.
@@ -132,6 +139,8 @@ What the options do:
 - `-v /srv/photos:/srv/photos:ro` shows a folder of your computer to the
   box, read-only, so that it can back it up. Add one `-v` per folder.
   Mounting it read-only means the box cannot change your files.
+- `-v /srv/bwf-restore:/restore` is where restored files appear on your
+  computer (section 7). It is the only folder of yours the box may write.
 - `--restart unless-stopped` starts the box again after a reboot.
 
 Who reads your folders: the container runs as user 65532. If the files in
@@ -140,9 +149,10 @@ enough. If only their owner may read them, start the container as that
 owner, with `--user UID:GID` (the owner's numbers, see `id`), and make
 sure the volume is writable by that user, for example with a folder you
 own instead of a named volume: `-v /srv/bwf-data:/data` with `/srv/bwf-data`
-owned by that user. On a system with SELinux (Fedora and relatives) add
-`,z` to a folder mount (`-v /srv/photos:/srv/photos:ro,z`) if the box
-reports that it cannot read the folder.
+owned by that user. Make `/srv/bwf-restore` that user's too. On a
+system with SELinux (Fedora and relatives) add `,z` to a folder mount
+(`-v /srv/photos:/srv/photos:ro,z`, `-v /srv/bwf-restore:/restore:z`) if
+the box reports that it cannot read or write the folder.
 
 The ports: UDP 41820 (the tunnel) and TCP 8420 (the web UI, HTTPS). With
 bridge networking, `-p 41820:41820/udp -p 8420:8420` publishes them; with
@@ -692,32 +702,32 @@ whether to read your own copy or a friend's. After a lost disk, or to
 check that a friend's copy is good, restore from the friend:
 
 ```sh
-docker exec bwf bwf restore Photos --from FRIEND --target /tmp/restore/photos --wait
+docker exec bwf bwf restore Photos --from FRIEND --target /restore/photos --wait
 ```
 
 `--wait` waits until the files are written. `--snapshot ID` restores an
 older backup (see `bwf snapshots Photos --from FRIEND`), `--include PATH`
 only part of one. Without `--from`, or with `--from local`, it reads the
 copy on your own box. The files land under the target with their full
-path, here `/tmp/restore/photos/srv/photos/...`.
+path: `/restore` in the container is the folder `/srv/bwf-restore` of your
+computer (the `-v /srv/bwf-restore:/restore` of section 2.2), so here they
+are in `/srv/bwf-restore/photos/srv/photos/...`.
+
+The restored files belong to the container's user 65532, and the folder
+`photos` that the restore made can be opened by that user only. On Linux,
+take them over with `sudo chown -R "$USER" /srv/bwf-restore/photos`
+before you use them (Docker Desktop on a Mac or Windows shows them as
+yours already). Each restore needs a new or empty folder: the next one
+goes to `/restore/photos-2`, for example. Delete restored folders you no
+longer need.
 
 The target may not be inside the data directory `/data` (bwf refuses
-that, so that a restore can never overwrite the box's own state). In
-Docker, `/tmp/restore/photos` is inside the container itself, not in a
-volume. Copy the files out of the container to a folder of your
-computer:
-
-```sh
-docker cp bwf:/tmp/restore/photos ./restored
-```
-
-The copy inside the container uses space in the container engine's
-storage until the container is removed (`docker rm bwf`, as when you
-update the image; your volume `bwf-data` stays). For large restores, or
-restores you repeat, mount a folder of your computer for them: add for
-example `-v /srv/restore:/restore` to the `docker run` line, with a
-folder that user 65532 may write (`sudo install -d -o 65532 -g 65532 -m
-0700 /srv/restore`), and restore into `/restore/photos`.
+that, so that a restore can never overwrite the box's own state). If you
+started the box without the `/restore` mount, a restore into `/restore`
+still works but stays inside Docker, in an unnamed volume of the
+container; copy it out with `docker cp bwf:/restore/photos ./restored`,
+then start the box again with the mount (section 2.7 shows how to replace
+the container; the volume `bwf-data` keeps the box).
 
 On a package install, write straight to a folder the account `bwf` may
 write (section 3.7).

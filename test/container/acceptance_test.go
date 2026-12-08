@@ -3,12 +3,15 @@
 package container
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"math/rand/v2"
 	"net"
@@ -38,8 +41,8 @@ import (
 // the guide no longer contains one.
 const (
 	gLoad        = "docker load -i bwf-VERSION-linux-ARCH.docker.tar"
-	gRunHost     = "docker run -d --name bwf --network host -e TZ=Europe/Berlin -v bwf-data:/data -v /srv/photos:/srv/photos:ro --restart unless-stopped IMAGE"
-	gRunBridge   = "docker run -d --name bwf -e TZ=Europe/Berlin -p 41820:41820/udp -p 8420:8420 -v bwf-data:/data -v /srv/photos:/srv/photos:ro --restart unless-stopped IMAGE"
+	gRunHost     = "docker run -d --name bwf --network host -e TZ=Europe/Berlin -v bwf-data:/data -v /srv/photos:/srv/photos:ro -v /srv/bwf-restore:/restore --restart unless-stopped IMAGE"
+	gRunBridge   = "docker run -d --name bwf -e TZ=Europe/Berlin -p 41820:41820/udp -p 8420:8420 -v bwf-data:/data -v /srv/photos:/srv/photos:ro -v /srv/bwf-restore:/restore --restart unless-stopped IMAGE"
 	gStatus      = "docker exec bwf bwf status"
 	gWeb         = "docker exec bwf bwf web"
 	gLogs        = "docker logs bwf"
@@ -49,8 +52,7 @@ const (
 	gAccept      = "docker exec -i bwf bwf accept --quota 10G"
 	gSetCreate   = "docker exec bwf bwf set create --label Photos --source /srv/photos --to FRIEND"
 	gSetRun      = "docker exec bwf bwf set run Photos"
-	gRestore     = "docker exec bwf bwf restore Photos --from FRIEND --target /tmp/restore/photos --wait"
-	gCopyOut     = "docker cp bwf:/tmp/restore/photos ./restored"
+	gRestore     = "docker exec bwf bwf restore Photos --from FRIEND --target /restore/photos --wait"
 	gRecovery    = "docker exec bwf bwf recovery show"
 
 	// docs/self-hosting.md, "Option C: the Docker image".
@@ -77,7 +79,7 @@ type subst struct {
 	rv      string // "bwf-rendezvous" as container name
 	friend  string // FRIEND: the other box's display name
 	src     string // the host side of "-v /srv/photos:/srv/photos:ro"
-	out     string // "./restored" in docker cp: a directory of the test
+	restore string // the host side of "-v /srv/bwf-restore:/restore"
 	network string // added to docker run: --network NET (bridge tests)
 	rvURL   string // added to docker run: -e BWF_RENDEZVOUS=URL (boxes)
 	// Host networking only (two boxes and a rendezvous on one machine;
@@ -158,11 +160,12 @@ func (s subst) apply(t *testing.T, line string) []string {
 			out = append(out, a, s.file)
 			i++
 			continue
-		case sub == "cp" && strings.HasPrefix(a, "bwf:"):
-			out = append(out, s.b.name+strings.TrimPrefix(a, "bwf"))
-			continue
-		case sub == "cp" && a == "./restored":
-			out = append(out, s.out)
+		case a == "-v" && strings.HasPrefix(args[i+1], "/srv/bwf-restore:"):
+			if s.restore == "" {
+				t.Fatalf("no host folder for %s", args[i+1])
+			}
+			out = append(out, a, s.restore+strings.TrimPrefix(args[i+1], "/srv/bwf-restore"))
+			i++
 			continue
 		case a == "IMAGE":
 			out = append(out, s.image)
@@ -331,7 +334,7 @@ func neededSteps() string {
 		}
 	}
 	var steps []string
-	if sel("TestAcceptance") || sel("TestAcceptanceHostNetwork") || sel("TestImageArbitraryUser") {
+	if sel("TestAcceptance") || sel("TestAcceptanceHostNetwork") || sel("TestImageArbitraryUser") || sel("TestImageRestoreDir") {
 		steps = append(steps, "images")
 	}
 	if sel("TestPackages") {
@@ -617,11 +620,10 @@ func TestAcceptance(t *testing.T) {
 	a := &box{name: name("a"), volume: name("a-data"), display: "Box A"}
 	b := &box{name: name("b"), volume: name("b-data"), display: "Box B"}
 	w.boxes = []*box{a, b}
-	restored := t.TempDir()
-	sa := subst{image: boxImage, b: a, friend: b.display, src: src, out: filepath.Join(restored, "photos"),
+	sa := subst{image: boxImage, b: a, friend: b.display, src: src, restore: restoreFolder(t),
 		network: netw, rvURL: "http://" + rv.rv + ":8080"}
 	sb := sa
-	sb.b, sb.friend = b, a.display
+	sb.b, sb.friend, sb.restore = b, a.display, restoreFolder(t)
 	w.startBox(g, gRunBridge, sa)
 	w.startBox(g, gRunBridge, sb)
 
@@ -662,11 +664,11 @@ func TestAcceptance(t *testing.T) {
 	// On box B: A's restic repository for the set, and nothing readable.
 	checkEncrypted(t, b, set.ID, marker, srcNames)
 
-	// Restore from the friend and copy it out, with the guide's commands.
+	// Restore from the friend with the guide's command: the files land
+	// in the host folder mounted at /restore.
 	must(t, 10*time.Minute, "", sa.apply(t, g.cmd(t, gRestore))...)
-	must(t, 5*time.Minute, "", sa.apply(t, g.cmd(t, gCopyOut))...)
 	// restic restores the snapshot's full paths under the target.
-	got := treeDigest(t, filepath.Join(sa.out, "srv", "photos"))
+	got := treeDigest(t, filepath.Join(restoredOnHost(t, sa, "photos"), "srv", "photos"))
 	want := treeDigest(t, src)
 	if len(got) != len(want) {
 		t.Errorf("restored %d entries, want %d", len(got), len(want))
@@ -677,6 +679,65 @@ func TestAcceptance(t *testing.T) {
 		}
 	}
 	w.checkLogs(invite)
+}
+
+// restoreFolder makes the host side of the guide's "-v
+// /srv/bwf-restore:/restore": a folder of mode 0755 owned by the
+// container's user 65532, as the guide's "sudo install -d -o 65532 -g
+// 65532 -m 0755 /srv/bwf-restore" makes it. With podman (rootless, as the
+// suite runs) that is "podman unshare chown", 65532 of the engine's user
+// namespace; at the end the folder is given back to the test's user
+// (uid 0 there), so that it can be removed. Docker would need root for
+// the chown: the folder is made writable by everyone instead and left
+// behind if it cannot be removed.
+func restoreFolder(t *testing.T) string {
+	t.Helper()
+	if filepath.Base(engine) != "podman" {
+		dir, err := os.MkdirTemp("", "bwf-ct-restore")
+		if err != nil {
+			t.Fatal(err)
+		}
+		os.Chmod(dir, 0o777)
+		t.Cleanup(func() {
+			if err := os.RemoveAll(dir); err != nil {
+				t.Logf("cannot remove the restore folder (files of uid 65532): %v", err)
+			}
+		})
+		return dir
+	}
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	must(t, time.Minute, "", "podman", "unshare", "chown", "65532:65532", dir)
+	// Registered after TempDir's own cleanup, so it runs before it.
+	t.Cleanup(func() { giveBack(t, dir) })
+	return dir
+}
+
+// giveBack makes a restore folder the test user's again (podman only).
+func giveBack(t *testing.T, dir string) {
+	t.Helper()
+	if r := run(time.Minute, "", "podman", "unshare", "chown", "-R", "0:0", dir); r.err != nil {
+		t.Logf("podman unshare chown %s: %v %s", dir, r.err, r.stderr)
+	}
+}
+
+// restoredOnHost returns where the test reads the restore into
+// /restore/NAME of s's box. The files are in s.restore/NAME on the host,
+// owned by 65532 and in a folder of mode 0700 (as the guide says, the
+// user takes them over with chown): with podman the test does that too;
+// with docker it copies them out with "docker cp" instead.
+func restoredOnHost(t *testing.T, s subst, name string) string {
+	t.Helper()
+	p := filepath.Join(s.restore, name)
+	if filepath.Base(engine) == "podman" {
+		giveBack(t, s.restore)
+		return p
+	}
+	out := filepath.Join(t.TempDir(), name)
+	must(t, 5*time.Minute, "", "docker", "cp", s.b.name+":/restore/"+name, out)
+	return out
 }
 
 // checkWeb: HTTPS on the published port answers 200 or 303 with the
@@ -801,7 +862,7 @@ func TestAcceptanceHostNetwork(t *testing.T) {
 	var subs []subst
 	for _, bx := range w.boxes {
 		addr := testnet.Addr(t)
-		s := subst{image: boxImage, b: bx, src: src, rvURL: rvURL,
+		s := subst{image: boxImage, b: bx, src: src, restore: restoreFolder(t), rvURL: rvURL,
 			env: []string{"BWF_UDP_PORT=0", "BWF_WEB=" + addr + ":8420"}}
 		w.startBox(g, gRunHost, s)
 		must(t, time.Minute, "", "docker", "exec", bx.name, "bwf", "settings", "--forwarder-bind", addr)
@@ -862,4 +923,96 @@ func TestImageArbitraryUser(t *testing.T) {
 		}
 		return ""
 	})
+}
+
+// TestImageRestoreDir: the box image has /data and /restore, empty
+// directories of mode 0700 owned by the image's user 65532, and declares
+// both as volumes (the guide mounts a host folder at /restore). The
+// directories are read from the image archive the release made.
+func TestImageRestoreDir(t *testing.T) {
+	t.Parallel()
+	boxImage, _ := loadImages(t)
+	var vols map[string]any
+	out := must(t, time.Minute, "", "docker", "image", "inspect", "--format", "{{json .Config.Volumes}}", boxImage)
+	if err := json.Unmarshal([]byte(out), &vols); err != nil {
+		t.Fatalf("image volumes %q: %v", out, err)
+	}
+	for _, v := range []string{"/data", "/restore"} {
+		if _, ok := vols[v]; !ok {
+			t.Errorf("the image does not declare the volume %s: %v", v, vols)
+		}
+	}
+	files, _ := filepath.Glob(filepath.Join(images.dir, "bwf-[0-9]*-linux-"+hostArch()+".docker.tar"))
+	if len(files) != 1 {
+		t.Fatalf("box image archives: %v", files)
+	}
+	found := map[string]string{}
+	forEachLayerEntry(t, files[0], func(h *tar.Header) {
+		n := strings.TrimSuffix(strings.TrimPrefix(h.Name, "./"), "/")
+		switch {
+		case n == "data" || n == "restore":
+			found[n] = fmt.Sprintf("%v %d:%d", h.FileInfo().Mode(), h.Uid, h.Gid)
+		case strings.HasPrefix(n, "data/") || strings.HasPrefix(n, "restore/"):
+			t.Errorf("the image's /%s is not empty", n)
+		}
+	})
+	for _, d := range []string{"data", "restore"} {
+		if want := "drwx------ 65532:65532"; found[d] != want {
+			t.Errorf("/%s in the image: %q, want %q", d, found[d], want)
+		}
+	}
+}
+
+// forEachLayerEntry calls fn for every entry of every layer of a
+// docker-archive file (each layer a tar file, maybe gzip-compressed).
+func forEachLayerEntry(t *testing.T, archive string, fn func(*tar.Header)) {
+	t.Helper()
+	f, err := os.Open(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var manifest []struct{ Layers []string }
+	layers := map[string][]byte{}
+	tr := tar.NewReader(f)
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := io.ReadAll(tr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if h.Name == "manifest.json" {
+			if err := json.Unmarshal(b, &manifest); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		layers[h.Name] = b
+	}
+	if len(manifest) != 1 || len(manifest[0].Layers) == 0 {
+		t.Fatalf("%s: unexpected manifest %+v", archive, manifest)
+	}
+	for _, l := range manifest[0].Layers {
+		var r io.Reader = bytes.NewReader(layers[l])
+		if zr, err := gzip.NewReader(bytes.NewReader(layers[l])); err == nil {
+			r = zr
+		}
+		lr := tar.NewReader(r)
+		for {
+			h, err := lr.Next()
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				t.Fatalf("layer %s: %v", l, err)
+			}
+			fn(h)
+		}
+	}
 }

@@ -3,8 +3,9 @@
 #
 # Built by scripts/release.sh (step "images") from a staged context
 # directory holding exactly: linux-ARCH/{bwfd,bwf}, restic/linux-ARCH/restic,
-# licenses/ and rootfs/data (an empty directory, mode 0700). BASE is the
-# distroless image pinned by digest (scripts/release.sh, DECISIONS.md).
+# licenses/, and rootfs/data and rootfs/restore (empty directories, mode
+# 0700). BASE is the distroless image pinned by digest (scripts/release.sh,
+# DECISIONS.md).
 ARG BASE
 FROM ${BASE}
 ARG TARGETARCH
@@ -13,9 +14,15 @@ ARG COMMIT
 COPY --chmod=0755 linux-${TARGETARCH}/bwfd linux-${TARGETARCH}/bwf /usr/bin/
 COPY --chmod=0755 restic/linux-${TARGETARCH}/restic /usr/libexec/bwf/restic
 COPY licenses/ /usr/share/doc/bwf/
-# rootfs/ holds one empty directory, data, mode 0700: copied into /, it
-# becomes /data with that mode (a COPY into /data/ would only set the
-# mode of what is inside, leaving /data 0755).
+# rootfs/ holds two empty directories, data and restore, mode 0700:
+# copied into /, they become /data and /restore with that mode, owned by
+# the image's user (a COPY into /data/ would only set the mode of what is
+# inside, leaving /data 0755). No RUN step is needed for them, so every
+# architecture still builds without emulation.
+#   /data     the box's state (its volume).
+#   /restore  where restores go: the user guide mounts a host folder
+#             here (-v /srv/bwf-restore:/restore), so restored files land
+#             on the host (owner decision after M8).
 COPY --chown=65532:65532 rootfs/ /
 # bwfd and bwf find the data directory (and the socket in it) here, so
 # "docker exec bwf bwf status" needs no flags. restic is found next to
@@ -23,7 +30,10 @@ COPY --chown=65532:65532 rootfs/ /
 # can point it at their own.
 ENV BWF_DATA=/data
 USER 65532:65532
-VOLUME ["/data"]
+# /restore is a volume too: without a host folder mounted there, a
+# restore goes into an anonymous volume, not into the container's own
+# layer (docker rm -v removes it).
+VOLUME ["/data", "/restore"]
 # UDP 41820: WireGuard and probes. TCP 8420: the web UI (HTTPS).
 EXPOSE 41820/udp 8420/tcp
 ENTRYPOINT ["/usr/bin/bwfd"]

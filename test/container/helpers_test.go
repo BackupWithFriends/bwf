@@ -115,7 +115,9 @@ func cleanupRm(t *testing.T, kind, obj string) {
 		var argv []string
 		switch kind {
 		case "container":
-			argv = []string{"docker", "rm", "-f", "-t", "5", obj}
+			// -v: also the anonymous volumes of the image's VOLUMEs
+			// (/restore when a test mounts nothing there).
+			argv = []string{"docker", "rm", "-f", "-v", "-t", "5", obj}
 		case "volume":
 			argv = []string{"docker", "volume", "rm", "-f", obj}
 		case "network":

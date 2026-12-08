@@ -420,6 +420,12 @@ image_one() {
 	local name=$1 file=$2 ctx="$WORK/ctx-$1" a ref index host size
 	mkdir -p "$ctx/rootfs/data" "$ctx/licenses"
 	chmod 0700 "$ctx/rootfs/data"
+	if [ "$name" = bwf ]; then
+		# The box image's restore folder (owner decision after M8): the
+		# guide mounts a host folder there.
+		mkdir -p "$ctx/rootfs/restore"
+		chmod 0700 "$ctx/rootfs/restore"
+	fi
 	cp "$WORK/src/LICENSE" "$ctx/licenses/"
 	for a in $ARCHES; do
 		mkdir -p "$ctx/linux-$a"
