@@ -309,7 +309,7 @@ func TestLocalCandidates(t *testing.T) {
 		obs = append(obs, netip.AddrPortFrom(netip.AddrFrom4([4]byte{198, 51, 100, byte(i + 1)}), 41820))
 	}
 	d.net.published = obs
-	got := d.localCandidates()
+	got := d.localCandidates(nil)
 	if len(got) != pairing.MaxCandidates || got[0] != (pairing.Candidate{Addr: ep, Source: pairing.SourceManual}) ||
 		got[1] != (pairing.Candidate{Addr: "198.51.100.1:41820", Source: pairing.SourceObserved}) {
 		t.Fatalf("localCandidates = %v", got)

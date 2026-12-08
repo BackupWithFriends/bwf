@@ -505,6 +505,10 @@ func (d *Daemon) handlePutSettings(_ http.ResponseWriter, r *http.Request) (any,
 	}
 	if manualChanged {
 		d.log.Info("manual endpoint changed; republishing", "manual_endpoint", manual)
+	}
+	if manualChanged || localChanged {
+		// A partner behind the same router gets the local endpoint too
+		// (samenet.go); for the others, the republish sends nothing.
 		d.republishAll()
 	}
 	if manualChanged || localChanged {

@@ -599,7 +599,9 @@ func (d *Daemon) interfaces() ([]net.Interface, map[string][]netip.Prefix, error
 }
 
 // localAddrLoop re-reads the box's local candidates every LocalAddrWatch
-// and republishes the device links when they change.
+// and republishes the device links when they change, and the pairings:
+// a partner behind the same router gets them too (samenet.go; the others'
+// candidates do not change, so their republish sends nothing).
 func (d *Daemon) localAddrLoop(ctx context.Context) {
 	last := d.localAddrs()
 	for sleep(ctx, d.timing.LocalAddrWatch) {
@@ -607,6 +609,7 @@ func (d *Daemon) localAddrLoop(ctx context.Context) {
 		if !slices.Equal(now, last) {
 			last = now
 			d.republishDevices()
+			d.republishAll()
 		}
 	}
 }

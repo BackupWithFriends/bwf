@@ -120,6 +120,11 @@ type manager struct {
 	// the "not connected" explanation. Published is false until a blob
 	// from the partner has been read in this process.
 	hints discovery.PartnerHints
+	// partnerObserved are the observed addresses in the partner's latest
+	// blob, and installedSameNet whether the last apply found both boxes
+	// behind the same router (samenet.go).
+	partnerObserved  []netip.AddrPort
+	installedSameNet bool
 	// fwdAddr is where the pairing's restic forwarder listens (invalid
 	// while it does not), and fwdErr why it cannot listen (storage.go).
 	fwdAddr netip.AddrPort
@@ -447,7 +452,10 @@ var errPairingGone = errors.New("the pairing no longer exists")
 // pairing's first blob is published in any case: the acceptor treats a
 // pairing whose partner never published as unconfirmed (contracts §12.3).
 func (m *manager) publish(ctx context.Context, onlyIfChanged bool) error {
-	cands := m.d.localCandidates()
+	m.mu.Lock()
+	partnerObserved := m.partnerObserved
+	m.mu.Unlock()
+	cands := m.d.localCandidates(partnerObserved)
 	if p, ok := m.d.store.Get().Pairing(m.id); ok && p.OurBlobCounter > 0 && !m.d.discoveryAnswered() {
 		cands = m.previousObserved(ctx, cands)
 	}
@@ -485,7 +493,7 @@ func (m *manager) publish(ctx context.Context, onlyIfChanged bool) error {
 	m.mu.Lock()
 	m.published = cands
 	m.mu.Unlock()
-	m.d.log.Debug("published this box's addresses", "partner", m.partnerName(), "candidates", len(cands))
+	m.d.log.Debug("published this box's addresses", "partner", m.partnerName(), "candidates", cands)
 	return nil
 }
 
@@ -514,25 +522,31 @@ func (m *manager) previousObserved(ctx context.Context, cands []pairing.Candidat
 	return out
 }
 
-// localCandidates returns the addresses this box publishes to its
-// partners (plan §7.2): the manual endpoint, if set, as the user typed it
-// (a DNS name is resolved by the partner, contracts §5.1); then the
-// addresses the rendezvous echo observed, IPv6 first (netwatch.go keeps
-// them, and republishes when they change). M9 will add port mappings.
+// localCandidates returns the addresses this box publishes to a partner
+// whose latest blob carried the observed addresses partnerObserved (plan
+// §7.2): the manual endpoint, if set, as the user typed it (a DNS name is
+// resolved by the partner, contracts §5.1); then the addresses the
+// rendezvous echo observed, IPv6 first (netwatch.go keeps them, and
+// republishes when they change). M9 will add port mappings.
 //
-// Never published: this box's LAN or interface addresses. They would
-// tell the partner about the inside of this network and help only when
-// both boxes share a LAN, where the router's hairpin NAT or a manual
-// endpoint with the LAN address does the job. Loopback, link-local and
-// unspecified observed addresses are dropped (discovery.Usable);
-// private and unique-local ones are kept, because when the rendezvous
-// sees them a partner can use them too (labs, company networks).
-func (d *Daemon) localCandidates() []pairing.Candidate {
+// This box's LAN and interface addresses are published only to a partner
+// behind the same router (sameNetwork, samenet.go): then the candidates
+// are those a device gets (boxDeviceCandidates: the manual endpoint, at
+// most 4 observed addresses, then the LAN candidates). Otherwise they
+// would only tell the partner about the inside of this network. Loopback,
+// link-local and unspecified observed addresses are dropped
+// (discovery.Usable); private and unique-local ones are kept, because
+// when the rendezvous sees them a partner can use them too (labs, company
+// networks).
+func (d *Daemon) localCandidates(partnerObserved []netip.AddrPort) []pairing.Candidate {
+	_, _, observed := d.netSnapshot()
+	if sameNetwork(observed, partnerObserved) {
+		return d.boxDeviceCandidates()
+	}
 	var cands []pairing.Candidate
 	if ep := d.store.Get().Settings.ManualEndpoint; ep != "" {
 		cands = append(cands, pairing.Candidate{Addr: ep, Source: pairing.SourceManual})
 	}
-	_, _, observed := d.netSnapshot()
 	for _, ap := range observed {
 		if len(cands) == pairing.MaxCandidates {
 			break
@@ -708,17 +722,22 @@ func (m *manager) fetch(ctx context.Context) time.Duration {
 			m.d.kickHold()
 			return 0
 		}
-		m.setHints(p.PartnerDisplayName, blob.Candidates)
+		m.notePartner(p.PartnerDisplayName, blob.Candidates)
 		m.apply(ctx, blob.Candidates)
 	case errors.Is(err, pairing.ErrUnchanged):
 		m.stopRejecting()
 		// The blob we already accepted. Use it if this process has
-		// installed nothing yet (for example right after a restart), and
+		// installed nothing yet (for example right after a restart);
 		// while the tunnel is down if it names hosts: their addresses may
-		// have changed since (dynamic DNS). apply installs only a set
-		// that differs from the installed one.
-		m.setHints(p.PartnerDisplayName, blob.Candidates)
-		if !m.hasInstalled() || hasNames(blob.Candidates) {
+		// have changed since (dynamic DNS); and if the boxes went onto or
+		// off the same network since the last install (this box's own
+		// observed addresses changed, samenet.go). apply installs only a
+		// set that differs from the installed one.
+		m.notePartner(p.PartnerDisplayName, blob.Candidates)
+		m.mu.Lock()
+		sameNetBefore := m.installedSameNet
+		m.mu.Unlock()
+		if !m.hasInstalled() || hasNames(blob.Candidates) || m.d.sameNetworkAs(blob.Candidates) != sameNetBefore {
 			m.apply(ctx, blob.Candidates)
 		}
 	case errors.Is(err, pairing.ErrReplay):
@@ -826,15 +845,19 @@ func (m *manager) hasInstalled() bool {
 // working endpoint would make it send to every candidate again. "Up" here
 // is pathWorks, not tunnelUp: after the liveness ping declared the tunnel
 // down, a newer handshake already proves the path works (liveness.go).
+// The partner's LAN candidates are used, first, only while both boxes are
+// behind the same router (partnerCandidateSet, samenet.go).
 func (m *manager) apply(ctx context.Context, cands []pairing.Candidate) {
 	if m.pathWorks() {
 		return
 	}
+	sameNet := m.d.sameNetworkAs(cands)
 	m.mu.Lock()
 	confirmed := m.confirmed
+	m.installedSameNet = sameNet
 	m.mu.Unlock()
 
-	set := candidateSet(confirmed, resolveCandidates(ctx, cands), m.d.cfg.AcceptLoopbackPeers)
+	set := partnerCandidateSet(ctx, confirmed, cands, sameNet, m.d.cfg.AcceptLoopbackPeers)
 	if len(set) == 0 {
 		return
 	}
