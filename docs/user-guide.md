@@ -332,13 +332,19 @@ bwf web open
 ```
 
 The link works once, for a minute, and only in a browser of the account
-that asked for it. From another computer, open `https://BOX-ADDRESS:8420/`
-and sign in with the admin password. The first time, set it with the setup
-token:
+that asked for it. Add a page to open it there, for example
+`bwf web open /settings`.
+
+**The first time**, before the box has an admin password, `bwf web open`
+(or "Open bwf" in the tray) on the box itself leads to a page where you
+only choose the password. Or, from any computer, open
+`https://BOX-ADDRESS:8420/` and set the password with the setup token:
 
 ```sh
 bwf web token
 ```
+
+After that, from another computer, sign in with the admin password.
 
 Compare the certificate fingerprint your browser shows with `bwf web`.
 
@@ -834,8 +840,10 @@ recent connection events. In Docker: `docker exec bwf bwf diagnose`.
 - **The browser warns about the certificate.** Expected: the box's
   certificate is its own. Compare the fingerprint with `bwf web`, and
   accept it once. Or get a trusted certificate (`bwf web acme`).
-- **No admin password yet / lost the setup token.** `bwf web token`
-  prints it while no password exists. Once a password exists, set a new
+- **No admin password yet / lost the setup token.** On the box itself,
+  run `bwf web open` (or choose "Open bwf" in the tray): you only choose
+  the password. Or `bwf web token` prints the token while no password
+  exists. Once a password exists, set a new
   one with `bwf web password` (reads it from standard input), which needs
   the socket, so only an administrator can do it.
 - **A backup reports a read error.** The box could not read a file:

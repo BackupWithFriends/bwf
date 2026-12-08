@@ -198,6 +198,28 @@ program arguments from another, which has not been verified there
 (the browser's connection is not inside the container) and you sign in
 with the password (protocol §12.5).
 
+**First run** (contracts §28.2, owner decision 2026-12-08). Before an
+admin password exists, the same link is a **setup link**: it leads to a
+page where the user only chooses the password, with no setup token. So,
+in this state, the proof of ownership is control of the local API socket
+(the link) or of the log (the setup token). The socket's caller could
+already read the token (`bwf web token`) and set the password (`bwf web
+password`), so the link gives it nothing new. The link keeps every rule
+above: it works once, for 60 seconds, from this computer only, and its
+URL is never logged. Using it gives that browser 10 minutes to choose the
+password, bound to its own cookie. The kind of link is fixed when it is
+made: a link made after a password exists only signs in, and can never
+set or replace a password. Setting any password voids every link. Someone
+on the network still needs the setup token. **Residual, higher in this
+state:** on macOS and Windows, where the account check does not exist
+yet, another account that got hold of the link first could choose the
+first admin password, not only open a session. The setup token remains
+the other way, and a password chosen by someone else shows at once: your
+own link is then refused. A link can also name the page it opens (such as
+`/snapshots`); that page is kept by `bwfd` with the link, never put in the
+URL, and must be a page of the web UI, so it cannot send a browser to
+another site.
+
 **On a laptop**, the per-user `bwfd` has a 0600 socket in a 0700 data
 directory, so other accounts cannot open it (§24.16.6, §26.9.1); on Windows
 the profile folder's access list is relied on, not verified (§26.9.1).
@@ -267,7 +289,8 @@ WireGuard (§24.16.3).
   cookies, invites, recovery words, webhook URLs or passwords. The one
   exception is the **one-time setup token**, printed once while no admin
   password exists, and void once a password is set (§20.14).
-  The sign-in link is never printed or logged (§26.9.2).
+  The sign-in link and the first-run setup link are never printed or
+  logged (§26.9.2, §28.2).
 - The recovery sheet is the household key in 42 words: anyone holding it
   can read all your backups wherever they obtain a copy; it alone does not
   give them any copy (§22.6).

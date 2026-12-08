@@ -20593,6 +20593,56 @@ control of the socket or of the log, as stated in §28 and in
 - `docs/user-guide.md` first run of a box: the token as today, and "or
   choose Open bwf in the tray, or run bwf web open, on the box itself".
 
+#### 28.2.9 As built
+
+- **Where a grant lives.** Anonymous sessions are stateless (a signed
+  cookie, `session.go`), so a grant cannot sit on the session. The
+  session store keeps `grants map[[32]byte]setupGrant{until, next}`,
+  keyed by the anonymous cookie's hash, at most 4 (a fifth drops the one
+  that ends first). An expired grant is kept until `/setup` reports it
+  (or for an hour, the anonymous cookie's life), so that "The link from
+  the tray has expired" can be told from "no grant". `voidLinks` clears
+  the grants too: it is the one place that `POST /setup` (both paths),
+  `bwf web password`, a change on the web, `bwf web logout-all` and the
+  server stopping all call.
+- **A refused link in S0** shows the setup page (the token form, `403`)
+  with "This link has expired or was already used. Choose Open bwf in the
+  tray again, or enter the setup token." The §26.8.3 text ("Sign in with
+  your password") is wrong while no password exists. After setup the
+  refusal is as before.
+- **The refresh target.** `layout.html` rendered only the two literal
+  targets `/` and `/welcome`. It now renders any `RefreshTo`, and
+  `render` clears a `RefreshTo` that `localapi.ValidLinkNext` refuses, so
+  only a page of this UI is ever written into the meta refresh.
+- `NewSignInLink()` also returns four values (`url, expires, setup,
+  err`). The setup answer of `GET /signin` is `signin_done.html` with
+  `#signin-setup` and `#signin-continue` ("Continue"); its title is
+  "Choose a password". The granted `/setup` has `#setup-granted`; the
+  expired note is `#setup-note`. The line "Forgot it later? Set a new one
+  on the box" says "computer" on a device.
+- `localapi` also has `MaxLinkNext` (128), `BadLinkNextText` (the `400`
+  text) and `ErrBadLinkNext`: `WebSignInLinkTo` returns it for an invalid
+  `next` without calling `bwfd`. The retry for an older daemon happens on
+  any `400` when `next` is not empty (a new daemon never answers `400`
+  to a `next` that passes the same check).
+- The tray has `openPage(ctx, next)`; "Open bwf" is `openPage(ctx, "")`.
+  The fallback opens the plain address followed by `next` without its
+  "/". `bwf web open ""` is a usage error, like any PAGE that
+  `ValidLinkNext` refuses.
+- A grant's post with a password that fails the policy answers `400` and
+  keeps the granted form. The successful grant post records the same
+  event as the token path ("The web UI admin password was set.") and does
+  not touch the rate limits.
+- Tests as §28.2.7, plus: `internal/localapi` `TestWebSignInLinkTo`;
+  `internal/web` `TestSignInLinkS0Refused` replaces
+  `TestSignInLinkSetupNeeded`, and `TestSetupLinkKindFixedAtMint` and
+  `TestSetupGrantRace` each also cover the second line of defence (a hash
+  written past the void: the link is refused at use; `setupWithGrant`
+  called over a hash: `303 /login`, hash unchanged). `internal/daemon`
+  `TestSignInLinkS0` redeems the setup link end to end (with `next =
+  /settings`; an unenrolled device's `/snapshots` answers `409`).
+  `TestWebSignInLinkDevice` now expects a setup link before the password.
+
 ### 28.3 Suggested folders [folders]
 
 Owner decision 2 (§28.0).

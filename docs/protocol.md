@@ -1231,7 +1231,14 @@ socket.
   and the expiry. It works **once**, for **60 seconds**; at most four are
   pending (a fifth drops the oldest); a password change, `bwf web
   logout-all` and a restart of `bwfd` void them all. Before a password
-  exists no link is made (the page asks for the setup token).
+  exists the link is a **setup link** (contracts §28.2): see below.
+- **The page to open:** the request may name a page of the web UI
+  (`{"next":"/snapshots"}`): a path of at most 128 bytes of `a`–`z`,
+  `0`–`9`, `/`, `-` and `_`, without `//`. Anything else is a `400`. The
+  page is stored with the token's hash and is never in the URL, so it
+  cannot be changed by whoever sees the link, and it cannot lead to
+  another site. An older `bwfd` refuses the key; `bwf` and the tray then
+  ask again without it.
 - **Bound to this computer:** the link's origin is a loopback address
   (`127.0.0.1` or `[::1]` and the UI's port); a UI that listens only on
   a network address gets no link. The request's scheme and `Host`,
@@ -1262,6 +1269,16 @@ that member's own browser. Anything else (another uid, no match, an
   ask for the password still ask. The answer is a page with a meta
   refresh, sent with `Referrer-Policy: no-referrer`, so the spent token
   leaves the address bar and is sent nowhere as a `Referer`.
+- **A setup link** (no admin password yet; the answer has
+  `"setup": true`): the exchange makes no signed-in session. It gives a
+  new anonymous session (a new cookie) a **setup grant** for 10 minutes:
+  `/setup` then asks only for the new password, with no setup token and
+  no rate-limit charge (no secret is checked; the form needs the
+  session's CSRF token). The kind is fixed when the link is made, so a
+  link made after a password exists can never set one. The password is
+  stored only if none exists yet. Every password set (the setup page,
+  `bwf web password`, a change on the web) voids every link and grant.
+  The setup token keeps working.
 - **Never written down:** the token is not logged, not printed by `bwf`
   or the tray, and not in any error text. `/signin` charges no
   rate-limit bucket (a 256-bit token cannot be guessed; charging would

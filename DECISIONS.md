@@ -1287,3 +1287,14 @@ Built as contracts §28.1. Departures and notes:
 - **Times:** `formatLayout(t, layout, zero ...string)` takes an optional word (the contract's signature has none); the default is "never". `bwf set show` and `bwf backup show` now always print `next run` (as "not planned" when nothing is planned) instead of hiding the line.
 - **`bwf doctor`** is not built yet (§28.7); the tray's lines that say "run bwf doctor in a terminal" (rows 1g and the `LogHint` of a tray that manages nothing) are as the contract wrote them and name a command that arrives with that slice.
 - No new dependency.
+
+### Device user experience (contracts §28), slice 2: first run through the tray link
+
+Built as contracts §28.2 (owner decision 1 above; plan §15.9 widened with the owner's approval). Before an admin password exists, `POST /v1/web/signin-link` makes a setup link instead of answering `409 web_setup_needed`. The link gives its browser a setup grant for 10 minutes, with which `/setup` asks only for the password. The setup token keeps working. A link can also name a page of the web UI to open afterwards (`{"next"}`, `bwf web open [PAGE]`, the tray's `openPage`). Departures and notes (contracts §28.2.9):
+
+- **Grants are kept in the session store**, keyed by the hash of the anonymous cookie, at most 4, because anonymous sessions are stateless and cannot carry one. `voidLinks` also clears the grants, so every password set, `bwf web logout-all` and a restart void them.
+- **A refused link before setup shows the setup page** (with the token field and "Choose Open bwf in the tray again, or enter the setup token"), not the sign-in page, since there is no password to sign in with.
+- **The meta refresh renders any page that `localapi.ValidLinkNext` accepts**, where it rendered only `/` and `/welcome`; `render` drops any other value.
+- **Residual for the owner, unchanged from contracts §28.11 item 1:** on macOS and Windows, where the account check of the link does not exist, another account that gets the link first could choose the first admin password. `docs/threat-model.md` says so.
+- No new dependency.
+

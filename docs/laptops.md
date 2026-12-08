@@ -189,10 +189,13 @@ laptop's sign-in cookie to every page served from `localhost` or
 `127.0.0.1`, whatever the port. Sign out when you are done, and do not
 use the same browser for local web servers you do not trust.
 
-The first visit asks for the one-time setup token from the log (or from
-`bwf web token`) and an admin password, as on a box. This keeps other
-accounts on a shared computer out: the restore page writes files where
-it is told. Then the pages are:
+**The first time**, choose **Open bwf** in the tray (or run
+`bwf web open`), then choose an admin password. No setup token is
+needed: only your account can ask `bwfd` for that link. The password
+keeps other accounts on a shared computer out: the restore page writes
+files where it is told. If you open the page some other way (by typing
+its address, say), it asks for the one-time setup token from the log (or
+from `bwf web token`) and a password, as on a box. Then the pages are:
 
 - **Home:** the box and its connection, the last backup, the next one,
   "Back up now", and what the box holds (size, copies on friends).
@@ -240,8 +243,8 @@ warnings, then:
   link if it got hold of it: those systems are relied on to hide one
   account's programs and their arguments from another, which has not
   been checked.) Otherwise you get the password page. Before the first
-  password is set, the page asks for the setup token (`bwf web token`)
-  instead;
+  password is set, the link leads to a page where you only choose the
+  password; that page works for 10 minutes;
 - **Start at login** (a tick) starts `bwf-tray` when you log in. It is
   off until you tick it. The entry names the socket the tray uses now
   (found from `--socket`, `--data`, `BWF_SOCKET` or `BWF_DATA`) when it
@@ -267,7 +270,8 @@ and alerts) and "Open bwf", without "Back up now" or "Pause": a box has
 several sets, which its web pages manage.
 
 `bwf web open` does what "Open bwf" does from a terminal: it opens the
-web page signed in, without printing the link.
+web page signed in, without printing the link. Give it a page to open
+that page: `bwf web open /snapshots`.
 
 **Linux:** the icon needs a tray that speaks StatusNotifierItem: KDE
 Plasma, Xfce and most others have one; on GNOME install the
