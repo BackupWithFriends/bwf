@@ -278,6 +278,14 @@ small as possible, option 3.
    friends, possibly empty for home only). This replaces the fixed
    protection levels. The UI may offer "all friends" as a shortcut, and a
    set marked that way gains new friends automatically.
+   - **As built (laptop app slice 2, owner 2026-12-07; contracts §26.2):**
+     every set's destinations are chosen, never defaulted: the web form
+     for a new set and the wizard's first set start with nothing ticked
+     (home only until the owner picks friends or "every friend"), "every
+     friend" and some friends ticked together are refused, and `bwf set
+     create` asks at a terminal (`--home-only` says it in a script).
+     Home, the wizard's last step and `bwf status` name the sets kept on
+     the box only once the box has a friend.
 
 ## 12. Open questions for the bwf app (to settle before its milestone)
 
@@ -299,3 +307,14 @@ pages, on 127.0.0.1 only (plain HTTP there since the 2026-12-07
 follow-ups, contracts §25.1); the tray is later work (slice 2). Away from home: built (§24.5). Enrolment: built as proposed, with
 the code stretched by Argon2id and the six words confirmed on both
 sides (§24.3).
+
+**As built (slice 2, contracts §26):** a separate tray program,
+`bwf-tray`, over the owner-approved `fyne.io/systray`: pure Go on Linux
+(D-Bus) and Windows, cgo on macOS only, so `bwfd` and `bwf` stay pure Go
+and do not link it. It shows the status as one of four icons and a menu
+("Back up now", "Pause backups", "Open bwf", "Start at login", "Quit
+tray") and talks only to the local `bwfd` over its socket. "Open bwf"
+(and `bwf web open`) signs the browser in with a one-time link from the
+daemon: one use, 60 seconds, bound to the page's address, and on Linux
+refused when the browser runs under another account.
+

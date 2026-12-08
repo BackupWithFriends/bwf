@@ -1174,6 +1174,59 @@ consequences are:
 - **A friend** stores a device set as one more set id, with no hint that
   it belongs to a laptop.
 
+### 12.5 The one-time sign-in link (bwf-tray, `bwf web open`)
+
+"Open bwf" in `bwf-tray` and `bwf web open` open the web UI signed in
+without the password, with a link that only the local API socket mints
+(`POST /v1/web/signin-link`, contracts §26.8). Whoever can open the
+socket can already replace the admin password, so the link gives such a
+caller nothing new; the rules below cover the link after it leaves the
+socket.
+
+- **The token:** 32 random bytes (256 bits), base64url, in
+  `/signin?token=…`. The web server keeps only its SHA-256, the origin
+  and the expiry. It works **once**, for **60 seconds**; at most four are
+  pending (a fifth drops the oldest); a password change, `bwf web
+  logout-all` and a restart of `bwfd` void them all. Before a password
+  exists no link is made (the page asks for the setup token).
+- **Bound to this computer:** the link's origin is a loopback address
+  (`127.0.0.1` or `[::1]` and the UI's port); a UI that listens only on
+  a network address gets no link. The request's scheme and `Host`,
+  port included (no port means the scheme's default, 80 or 443), must
+  equal that origin, and the connection must come from loopback.
+- **Bound to this account (Linux):** process arguments are readable by
+  every account on Linux, so another account could read the link from
+  the opener's command line. The web UI therefore looks up the
+  browser's connection in the kernel's TCP table (`/proc/net/tcp`,
+  `/proc/net/tcp6`) and accepts the link only when that socket belongs
+  to `bwfd`'s own user id; anything else (another uid, no match, an
+  unreadable table) refuses it. macOS and Windows hide another account's
+  process arguments from a standard account; that is relied on, not
+  verified here.
+- **Refusals never spend the link:** a wrong origin, a request that is
+  not a navigation (`Sec-Fetch-Mode` other than `navigate`, for example
+  an image load from a web page), or another account's browser are
+  refused and the link still works for the owner's browser. Only the
+  successful exchange deletes it.
+- **What the link grants:** a new signed-in session, as after the
+  password, but without the "password just entered" credit: actions that
+  ask for the password still ask. The answer is a page with a meta
+  refresh, sent with `Referrer-Policy: no-referrer`, so the spent token
+  leaves the address bar and is sent nowhere as a `Referer`.
+- **Never written down:** the token is not logged, not printed by `bwf`
+  or the tray, and not in any error text. `/signin` charges no
+  rate-limit bucket (a 256-bit token cannot be guessed; charging would
+  let any page delay the owner's password sign-in).
+
+**Residuals:** in a container or another network namespace (a box in
+Docker) the browser's connection is not loopback there, so the link is
+refused and the password page is shown. On a box with HTTPS, the
+browser's warning for its self-signed certificate may take longer than
+60 seconds to click through; the link then expires (the next one works
+once the browser remembers the exception). An administrator or root on
+the computer can read other accounts' process arguments, and the data
+directory anyway.
+
 ## 13. Versioning
 
 | Part | Version marker | Negotiation |

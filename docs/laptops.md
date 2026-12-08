@@ -23,10 +23,11 @@ This page uses neutral names: the box is "Box A", the laptop "Laptop A".
   the web UI has a Devices page; on the laptop, `bwfd` serves its own
   pages at `http://127.0.0.1:8420/`, for this computer only (see "The
   laptop's web page" below).
-- There is no tray icon yet, and no battery or Wi-Fi rules: backups run
-  on a schedule (daily by default) whenever the laptop is on and can
-  reach the box. Open files on Windows may be skipped (the run then
-  ends with a warning).
+- There are no battery or Wi-Fi rules: backups run on a schedule (daily
+  by default) whenever the laptop is on and can reach the box. Open
+  files on Windows may be skipped (the run then ends with a warning).
+- `bwf-tray` shows the backup status in the system tray (see "The tray
+  icon" below).
 
 ## Installing on the laptop
 
@@ -126,6 +127,82 @@ it is told. Then the pages are:
   tick files or folders and restore them into a folder of this computer.
 - **Settings:** "Forget this box", the UDP port, the web address and the
   admin password.
+
+## The tray icon (bwf-tray)
+
+`bwf-tray` puts an icon in the system tray (the notification area on
+Windows, the menu bar on macOS) that says whether the laptop's backups
+work. Start it as the same user as `bwfd`: `bwf-tray`, with `--data DIR`
+or `--socket PATH` when you give them to `bwf` too (it reads
+`BWF_DATA` and `BWF_SOCKET` the same way). `--log-file PATH` keeps its
+log in a file. It talks only to the local `bwfd`, over the same socket
+as `bwf`; it listens on nothing. Only one runs per `bwfd`: a second
+start exits at once.
+
+The icon has four states, which differ by shape as well as by colour:
+
+- **green tick:** backups are up to date (or none has run yet);
+- **blue arrow:** a backup is running;
+- **yellow "!":** something needs a look: backups are paused, there are
+  warnings, or the laptop is still being connected to its box;
+- **red "×":** backups do not work: the last one failed, the laptop is
+  not connected to a box (or was removed), or `bwfd` is not running.
+
+The tooltip says the same in words. The menu shows the state, the last
+backup ("today at 14:05"), the next one, the box's connection and the
+warnings, then:
+
+- **Back up now** starts a backup (if the box is out of reach it starts
+  when the box is back);
+- **Pause backups** / **Resume backups** stops or restarts the schedule
+  ("Back up now" still works while paused);
+- **Open bwf** opens the laptop's web page **already signed in**: the
+  tray asks `bwfd` for a one-time sign-in link and opens it in your
+  default browser. The link works once, for one minute, and only from
+  this computer; on Linux also only in a browser of your own account.
+  (On macOS and Windows another account on the computer could use the
+  link if it got hold of it: those systems are relied on to hide one
+  account's programs and their arguments from another, which has not
+  been checked.) Otherwise you get the password page. Before the first
+  password is set, the page asks for the setup token (`bwf web token`)
+  instead;
+- **Start at login** (a tick) starts `bwf-tray` when you log in. It is
+  off until you tick it. The entry names the socket the tray uses now
+  (found from `--socket`, `--data`, `BWF_SOCKET` or `BWF_DATA`) when it
+  is not the usual one, since a login has none of your shell's
+  variables. It is kept in
+  `~/.config/autostart/bwf-tray.desktop` on Linux (a desktop's own
+  "disable" switch is respected), in
+  `~/Library/LaunchAgents/com.backupwithfriends.bwf-tray.plist` on
+  macOS, and as the `bwf-tray` value of
+  `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` on Windows.
+  macOS's Login Items list and Task Manager's Startup tab are not read
+  back by the tick;
+- **Quit tray** closes the icon only. **`bwfd` keeps running** and keeps
+  backing up.
+
+On a box, `bwf-tray` shows the box's status (its sets, friends, warnings
+and alerts) and "Open bwf", without "Back up now" or "Pause": a box has
+several sets, which its web pages manage.
+
+`bwf web open` does what "Open bwf" does from a terminal: it opens the
+web page signed in, without printing the link.
+
+**Linux:** the icon needs a tray that speaks StatusNotifierItem: KDE
+Plasma, Xfce and most others have one; on GNOME install the
+"AppIndicator and KStatusNotifierItem Support" extension (Ubuntu has it
+on). Without one, `bwf-tray` runs but shows nothing. It also needs the
+desktop's D-Bus session bus: started where there is none (a text
+console, or an SSH login on a system without a per-user bus) it prints "bwf-tray needs a desktop session (no D-Bus session
+bus)" and exits 1, so that a start from the desktop later is not turned
+away as already running.
+
+**Building it:** on Linux and Windows `bwf-tray` builds like `bwf`
+(`CGO_ENABLED=0 go build ./cmd/bwf-tray`); on Windows add
+`-ldflags=-H=windowsgui` so that it opens no console window. On macOS it
+needs cgo and must be built on a Mac with the Xcode command line tools
+(`xcode-select --install`, then `CGO_ENABLED=1 go build ./cmd/bwf-tray`);
+a copy built elsewhere for macOS only prints how to build it.
 
 ## Choosing folders and the schedule
 

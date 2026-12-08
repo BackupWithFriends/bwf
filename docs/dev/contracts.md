@@ -2090,6 +2090,8 @@ As built, parsing is exact (`math/big`, so `0.1T` is exactly 10^11) and
 
 ### 11.4 CLI (`cmd/bwf`)
 
+> **Superseded in part by §26.4:** the socket is resolved by `localapi.ResolveSocket` (same order), which `bwf-tray` uses too.
+
 Global flags: `--data` / `BWF_DATA` (only used to find the socket), and
 `--socket` / `BWF_SOCKET`. Flags may appear before or after positional
 arguments. Go's `flag` package stops at the first positional argument, so
@@ -4896,6 +4898,8 @@ appear in local answers, logs and events (they are the user's own).
 
 #### 19.4.2 CLI
 
+> **Superseded in part by §26.2.4:** `bwf set create` accepts `--home-only` and, at a terminal with friends and none of `--to`/`--all-friends`/`--home-only`, asks where the set's backups go.
+
 | Command | Behaviour |
 |---|---|
 | `bwf set create --label L --source P [--source P]... [--exclude PAT]... [--to FRIEND]... [--all-friends] [--every D] [--at HH:MM] [--jitter D] [--keep-daily N] [--keep-weekly N] [--keep-monthly N] [--keep-yearly N] [--paused] [--json]` | creates a set. Without `--to`/`--all-friends` it prints that the set is home only. The first set also prints that a household key was created and that the sheet must be saved (`bwf recovery show`) |
@@ -6221,6 +6225,8 @@ the user check it. Plan §15 is unchanged. **For the owner.**
 
 ### 20.4 Request pipeline
 
+> **Superseded in part by §26.8.3:** `GET /signin` (the one-time sign-in link) creates a signed-in session, in memory only, as an exception to item 5, and its success page is sent with `Referrer-Policy: no-referrer` (item 1).
+
 Every request passes these layers in this order. Each refusal is a
 small HTML page with the headers of item 1, never a stack trace or a
 Go error string from the standard library.
@@ -6385,6 +6391,8 @@ library's lines name client addresses).
 
 > **Superseded in part by §25.1.2:** in a device's plain-HTTP mode the cookie is `bwf_session` without `Secure`; everything else here stays.
 
+> **Superseded in part by §26.8.3:** a one-time sign-in link makes a new signed-in session with `authAt` zero.
+
 All in memory (lost on restart: everyone signs in again). **No session
 activity ever writes `state.json`**; only a password change, the wizard
 markers and a re-hash do (the §18.2 lesson: a slow fsync must not
@@ -6451,6 +6459,8 @@ delay requests).
   the next GET (POST/redirect/GET), never in a query string.
 
 ### 20.7 Setup token and first-run state machine
+
+> **Superseded in part by §26.2.2:** W2 starts with nothing ticked ("every friend" unticked); both "every friend" and a friend ticked is `400`.
 
 **Setup token.**
 
@@ -6557,6 +6567,8 @@ when complete.
 
 ### 20.8 Routes
 
+> **Superseded in part by §26.8:** `GET /signin?token=` carries the one-time sign-in link, the one secret allowed in a URL. No web route calls `/v1/web/*` still holds.
+
 Auth column: **public** (no session needed), **first-run** (only in S0),
 **anon** (any session, for the CSRF token), **admin** (signed in;
 otherwise a GET is a 303 to `/login` and a POST is `403` "session
@@ -6657,6 +6669,8 @@ exist for the CLI over the socket; the UI reaches its own state
 in-process.
 
 ### 20.9 Pages, templates and visual design
+
+> **Superseded in part by §26.2.1:** the set form starts with nothing ticked on create, and `all_friends` with a ticked `dest` is `400` (no longer ignored).
 
 **Templates** (`internal/web/templates/`; each page is parsed with
 `layout.html` and `partials.html` into its own `*template.Template` at
@@ -6975,6 +6989,8 @@ e2e test substitutes only these two strings (§20.15). The `test -e`
 guard keeps a pasted block from overwriting an existing password.
 
 ### 20.11 Local API and CLI additions
+
+> **Superseded in part by §26.8:** `POST /v1/web/signin-link` and `bwf web open` are added.
 
 **Local API** (`internal/localapi` types, served by `internal/daemon`):
 
@@ -13260,6 +13276,8 @@ version 1. Enrolment has its own version list (`[1]`, §24.3.4).
 
 #### 24.2.2 What each role runs
 
+> **Superseded in part by §26.5.3:** `bwf-tray` (slice 2) shows the device's warnings.
+
 | Part | Box | Device |
 |---|---|---|
 | Tunnel, shared UDP socket, discovery (echo probes) | yes | yes (from the device link's rendezvous) |
@@ -14785,6 +14803,8 @@ set adds `arrived_at` and `consistent` to each entry. `Client` gains
 
 #### 24.11.3 Device role
 
+> **Superseded in part by §26.4:** `bwf-tray` uses `GET /v1/status`, `POST /v1/device/run`, `PUT /v1/device` (`paused`), `POST /v1/web/signin-link` and `GET /v1/web`.
+
 | Method and path | Request | Response |
 |---|---|---|
 | `POST /v1/enrol` | `{"code"}` | `DeviceEnrolment` (§24.3.6); `409`; `422` (code invalid, unknown, used or expired: the rendezvous's `404` and `410` become `422` with §24.3.6's texts); `502` |
@@ -14947,6 +14967,8 @@ routes.
   (which creates a household key) cannot be reached on a device.
 
 #### 24.13.2 Device role: first run and routes
+
+> **Superseded in part by §26.8:** the one-time sign-in link is the one secret allowed in a URL (`GET /signin?token=`).
 
 First run: S0 `/setup` (setup token and admin password, §20.7), then the
 device wizard, derived from the device's state:
@@ -15357,6 +15379,8 @@ which is the larger loss. It cannot use the device link to reach
 anything beyond the device set (same limits).
 
 #### 24.16.6 Other accounts on the same laptop
+
+> **Superseded in part by §26.9:** the one-time sign-in link and who can reach the socket per OS.
 
 They cannot read `state.json` or the socket (the data directory is
 0700 in the user's home, and on Windows the per-user `%LocalAppData%`
@@ -16527,6 +16551,8 @@ This section wins over earlier text; the in-place notes point here.
 
 ### 25.12 For the owner, known gaps
 
+> **Superseded in part by §26.2:** item 10 is decided: every set starts with no destination.
+
 **For the owner** (decisions taken here; each is a contract edit, none
 goes beyond the 2026-12-07 decisions):
 
@@ -16567,3 +16593,1341 @@ goes beyond the 2026-12-07 decisions):
   waits for the store lock, so a test holding the lock cannot place the
   upload between the read and the write. The control handler's order is
   tested (`TestHoldChangeRacesFirstUpload`).
+
+## 26. Every set's destinations chosen; laptop app slice 2: bwf-tray
+
+Owner decisions that bind this section: `DECISIONS.md` "Owner decisions
+after the laptop follow-ups (2026-12-07)": destinations are always
+chosen, never defaulted, for **every** backup set (laptop sets and the
+box's own sets, in the web UI, the first-run wizard and the CLI), with
+"Every friend" kept as an explicit choice; a system-tray library is
+approved for `bwf-tray`, which may need cgo on macOS while `bwfd` and
+`bwf` stay pure Go. "Owner decisions after M7 (2026-12-06)" item (a):
+`bwf-tray` is a separate manager that talks only to the local daemon.
+"Owner decisions after laptop app slice 1 (2026-12-07)": the laptop's
+web UI is plain HTTP on 127.0.0.1. This section answers §25.12 item 10.
+
+This section builds:
+
+1. **Part A, destinations always chosen** (§26.2): the box's new-set
+   form and the first-run wizard's folders step start with nothing
+   ticked; "Every friend" and a friend ticked together are refused;
+   `bwf set create` asks at a terminal, as `bwf device add` does; Home
+   and `bwf status` say which sets are kept on this box only.
+2. **Part B, `bwf-tray`** (§26.3 to §26.14): a tray icon with four
+   states, a tooltip and a menu, over the existing local API; a
+   **one-time sign-in link** so that "Open bwf" signs the user in
+   without the password (§26.8), also used by a new `bwf web open`;
+   "Start at login" per operating system (§26.10).
+
+**What changes in plan §15: nothing.** §15.9 (the web UI requires
+authentication, protects against cross-site request forgery and binds
+only where configured): the sign-in link is an authentication, minted
+only for a caller of the owner-only socket, who is already the web UI's
+administrator (`POST /v1/web/password` replaces the password over that
+socket, §20.11); it is single use, short-lived, bound to the UI's own
+loopback origin, refused for a cross-site request, and on Linux refused
+for another account's browser (§26.8, §26.9). CSRF protection of every
+POST is unchanged. `bwf-tray` listens on nothing; no listener is added.
+§15.10: nothing new is persisted; the link's token exists only in the
+daemon's memory (as a hash) and in the one answer that carries it, and is
+never logged. §15.1 to §15.8, §15.11 and §15.12 are not touched (no
+message to a friend, no key, no rendezvous use, no new primitive:
+`crypto/rand` and SHA-256 from the standard library).
+
+**Contract rules that change** (not plan items; §26.15 lists the
+texts): "no secret is ever put in a URL" (§20.8, §24.13.2) gains one
+exception, the sign-in link; "no state changes on GET" (§20.4 item 5)
+gains one memory-only exception, `GET /signin`; §20.7's "all friends
+checked by default" for the wizard's first set is reversed.
+
+**Owner of the work:** the builder: `internal/web` (Part A pages, the
+sign-in link and its route), `internal/daemon` (the link route),
+`internal/localapi` (socket resolution, the link type and call, error
+codes) and `internal/localapi/localapitest` (new, test helper),
+`internal/browser` (new), `internal/tray` with `internal/tray/icons` and
+`internal/tray/icongen` (new), `cmd/bwf-tray` (new), `cmd/bwf` (Part A
+question, `bwf web open`, socket resolution moved), the documentation of
+§26.16. End-to-end tests: `test/e2e/tray_*_test.go`,
+`test/e2e/destinations_*_test.go`.
+
+**Out of scope:** OS installers, packaging, `.app` bundles and Windows
+installers (M8); code signing and notarisation; desktop notifications
+(the library has none); the WireGuard netstack shutdown race (owner: not
+patched); a box-wide pause; starting or stopping `bwfd` from the tray.
+
+**Dependencies:** `fyne.io/systray` v1.12.2 (owner-approved) and its
+requirement `github.com/godbus/dbus/v5` v5.1.0, both linked into
+`bwf-tray` only (§26.13). `golang.org/x/sys` (already required, v0.50.0)
+becomes a direct requirement. **Wire:** additive local API only
+(§26.8.1). Control API, pairing, enrolment, endpoint blobs and the
+rendezvous API: unchanged. **State: schema v9, unchanged**: nothing new
+is persisted (links live in memory; the autostart entry is an OS file or
+registry value outside the data directory).
+
+### 26.1 Names
+
+| Name | Meaning |
+|---|---|
+| **tray** | `bwf-tray`, the manager in the system tray (macOS: the menu bar). One process per user and daemon socket |
+| **backend** | The part of the tray that draws the icon and the menu: `fyne.io/systray` in `cmd/bwf-tray`, a fake in tests (§26.12) |
+| **model** | Everything the tray shows at one moment: icon state, tooltip, menu items (§26.5); derived from the daemon's status by a pure function |
+| **sign-in link** | A URL of the web UI with a one-time token that the web UI exchanges for a signed-in session (§26.8) |
+| **home only** | A set with no destination and `all_friends` false: its backups stay on this box (§25.3) |
+
+### 26.2 Part A: destinations always chosen
+
+#### 26.2.1 The new-set form (`/sets/new`, `/sets/{id}/edit`)
+
+- `GET /sets/new` (`setNewPage`): "Every friend, including friends you
+  add later" **not ticked** and every friend not ticked (today
+  `AllFriends: true`, `pages_sets.go`). Under the choices, when nothing
+  is ticked (static text, shown always): "Nothing ticked: this set stays
+  on this box only until you choose friends (it is lost with the box).
+  You can add friends later on the set's page." The rest of the form's
+  defaults are unchanged (24h, retention 7/4/12/3).
+- `POST /sets/new` and `POST /sets/{id}/edit` with `all_friends` **and**
+  at least one `dest` ticked: `400`, the form again with "Tick either
+  "Every friend" or some friends, not both." and the user's input;
+  **no API call** (as `/devices/new`, §25.3). Today the friends are
+  silently dropped. Nothing ticked on create sends `destinations: []`
+  and `all_friends: false` (home only). Edit is unchanged otherwise
+  (every field sent; taking every friend off still needs
+  `confirm_local_only`, §20.8).
+- The edit form shows a set's real destinations, as now.
+
+#### 26.2.2 The first-run wizard's folders step (W2, `/welcome/folders`)
+
+- `GET /welcome/folders`: "Copy to every friend, including friends you
+  add later" (`all_friends`) **not ticked** (today `AllFriends: true`,
+  `pages_welcome.go`, both in the page and in the skip path's error
+  re-render). When the box already has friends (`Status.Partners` not
+  empty, for a box configured with the CLI), one `dest` checkbox per
+  friend follows, none ticked.
+- Text under the choice, always: "Not ticked: this backup stays on this
+  box only until you choose friends on its page (it is lost with the
+  box). Ticked: every friend you add, starting with the first one in the
+  next steps, gets an encrypted copy." The owner's decision is that the
+  choice is the owner's; the text states both outcomes and does not
+  pre-select one.
+- `POST /welcome/folders`: `all_friends` ticked → `AllFriends: true`;
+  friends ticked → `destinations` with their ids, `all_friends: false`;
+  nothing → `destinations: []`, `all_friends: false`; both → `400`, the
+  page again with the §26.2.1 sentence, no `CreateSet`. The first backup
+  still starts at once (§20.7).
+- W4 (`/welcome/friend`): when a box set is home only, the page adds
+  "Your backup "LABEL" is kept on this box only. After you add a
+  friend, choose it on the set's page (Backup sets, LABEL, Edit)." (the
+  first such set; "and N more" beyond one).
+
+#### 26.2.3 Saying which sets stay home
+
+- **Home** (`GET /{$}`, box role) gains a paragraph `#home-only-sets`
+  while the box has at least one active friend (`Partners[].status` is
+  `active`) and at least one set (box or device) is home only: "Kept on
+  this box only: LABEL, LABEL (choose friends on each set's page)." with
+  each label linking to `/sets/{id}/edit`. It is information, not a
+  warning: it raises no warning code, counts in no warning total (the
+  tray's included) and stays while the owner keeps such a set.
+- **`bwf status`** (box) prints, under the same condition, "Kept on this
+  box only (no friend): LABEL, LABEL. Choose friends with: bwf set edit
+  LABEL --to FRIEND".
+
+#### 26.2.4 CLI
+
+- **Verified:** `POST /v1/sets` without `destinations` and `all_friends`
+  makes a home-only set (`applyDestinations` leaves the new set's zero
+  value; §19.4.1 "Create defaults"), and `bwf set create` without
+  `--to`/`--all-friends` sends neither and prints "This set is home
+  only: …". There is **no interactive path** today.
+- **New:** `bwf set create` gains `--home-only` (today `set edit` only;
+  with `--to` or `--all-friends` a usage error, exit 2, "--home-only
+  cannot be combined with --to or --all-friends"). With none of `--to`,
+  `--all-friends` and `--home-only`, when stdin is a terminal, `--json`
+  is not given and the box has active friends, it lists them ("Your
+  friends: A, B.") and asks "Copy this set's backups to which friends?
+  Names separated by commas, "all" for every friend, or Enter for this
+  box only: ", exactly as `bwf device add` does (§25.3): an unknown name
+  says "No friend is called "X"." and asks again; end of input or Enter
+  is home only. Otherwise (a script, no friend) it stays home only with
+  the existing note. One helper serves both commands (today's
+  `askDestinations` takes the noun: "this laptop's backups", "this set's
+  backups").
+- `bwf set edit` and `bwf device add`: unchanged.
+
+#### 26.2.5 Unchanged
+
+The local API (no field, default or code changes), existing sets (no
+migration: un-assigning a friend would propagate deletes, §21.8),
+`/devices/new` (already §25.3), adopt and reattach (they keep the
+set's destinations).
+
+### 26.3 bwf-tray: shape and package layout
+
+`bwf-tray` is an ordinary user program. It talks to the local daemon
+over the local API socket and to nothing else: no network, no
+rendezvous, no files of the data directory. The daemon does not know it
+exists; quitting the tray, or never running it, changes nothing for
+`bwfd`. It works for both roles; it is designed for a device (a laptop),
+and on a box it shows the box's status (§26.5.4).
+
+```
+cmd/bwf-tray/
+  main.go             main: flags, logging, single instance, wiring; calls newBackend(), then Run on the main goroutine
+  systray.go          //go:build !darwin || cgo   newBackend(): the real backend over fyne.io/systray (§26.12.2)
+  desktop_linux.go    checkDesktop(): the D-Bus session bus probe (godbus), before the lock (§26.12.3, §26.19)
+  desktop_other.go    //go:build !linux   checkDesktop(): nil
+  nocgo_darwin.go     //go:build darwin && !cgo   newBackend(): prints how to build on a Mac and exits 1
+  escape.go           menu-title escaping per OS (pure, no build tag, tested on every OS)
+internal/tray/
+  doc.go              package comment: what the tray is, the trust boundary
+  model.go            Icon, ItemID, Item, Model; Derive (pure, §26.5)
+  text.go             time phrases, clean(), truncation (pure)
+  app.go              the loop: polling, back-off, clicks, actions (§26.6, §26.7)
+  signin.go           "Open bwf" (§26.8.5)
+  autostart.go        the Autostart interface; DesktopEntry, LaunchAgentPlist, RunValue (pure, §26.10)
+  autostart_linux.go, autostart_darwin.go, autostart_windows.go, autostart_other.go
+  lock.go, lock_unix.go, lock_windows.go, lock_other.go   single instance (§26.12.3)
+internal/tray/icons/
+  ok.svg busy.svg warning.svg error.svg     the source artwork (§26.11)
+  ok.png … error.png, ok.ico … error.ico     generated, committed
+  icons.go            type State (OK, Busy, Warning, Error); //go:embed; PNG(State) []byte, ICO(State) []byte
+  gen.go              //go:build ignore   go generate: renders the SVGs with icongen
+internal/tray/icongen/    the SVG subset renderer and the ICO encoder (only gen.go and tests import it)
+internal/browser/         Open(url) per OS (§26.8.6); used by bwf-tray and bwf web open
+internal/localapi/localapitest/   a fake local API on a unix socket for tests (§26.14.2)
+```
+
+**Import rules (§0.2) gain:**
+
+| Package | May import (internal) | Modules |
+|---|---|---|
+| `internal/browser` | none | stdlib; `golang.org/x/sys/windows` (Windows only) |
+| `internal/tray` | `internal/localapi`, `internal/browser`, `internal/tray/icons` | stdlib; `golang.org/x/sys/windows/registry` (Windows only) |
+| `internal/tray/icons` | none | stdlib |
+| `internal/tray/icongen` | none | stdlib |
+| `internal/localapi/localapitest` | `internal/localapi` | stdlib |
+| `cmd/bwf-tray` | `internal/tray`, `internal/tray/icons`, `internal/localapi`, `internal/version` | `fyne.io/systray`; `github.com/godbus/dbus/v5` (Linux only, the session bus probe, §26.19) |
+| `cmd/bwf` | adds `internal/browser` | |
+
+Only `cmd/bwf-tray` imports `fyne.io/systray` and `github.com/godbus/dbus/v5`. No package imports
+`internal/tray/icongen` or `internal/localapi/localapitest` except
+`_test.go` files, `gen.go` (ignored by builds) and `test/e2e`. `bwfd`
+and `bwf` link none of `fyne.io/systray`, `github.com/godbus/dbus/v5`,
+`internal/tray*` (tests in §26.14.2).
+
+### 26.4 Connecting to the daemon
+
+- **Socket resolution moves into `internal/localapi`:**
+  `localapi.ResolveSocket(socketFlag, dataFlag string, getenv
+  func(string) string) (string, error)`: `--socket`, else `BWF_SOCKET`,
+  else `<dir>/bwfd.sock` with `--data`, else `BWF_DATA`, else
+  `DefaultDataDir()` (§11.4, unchanged order). `cmd/bwf`'s `connect`
+  calls it (behaviour unchanged; its tests stay). `bwf-tray` calls it
+  with its own flags and `os.Getenv`, then `localapi.NewClient`. The
+  path is resolved once at start; an absolute path is kept as given, a
+  relative one is made absolute against the working directory at start
+  (as built: by `bwf-tray`'s `run`, with `filepath.Abs`;
+  `ResolveSocket` itself returns the path as found, as `bwf` used it).
+- **`bwf-tray` flags:** `--data DIR` (`BWF_DATA`), `--socket PATH`
+  (`BWF_SOCKET`), `--log-file PATH` (no variable; default standard
+  error, which a Windows GUI program does not have, so logs are dropped
+  there unless given), `--version`. Flags as `bwf`'s global flags
+  (`flag.ContinueOnError`); a bad flag prints the usage to standard
+  error and exits 2. No argument is accepted.
+- **Calls used** (all exist except the link): `GET /v1/status` (each
+  poll; on a box also `GET /v1/alerts`), `POST /v1/device/run` ("Back up now"), `PUT /v1/device`
+  `{"paused": bool}` ("Pause"/"Resume"), `POST /v1/web/signin-link`
+  (new, §26.8.1) and `GET /v1/web` (only for the fallback address,
+  §26.8.5). Timeouts per call: status 5 s on a device, 10 s on a box;
+  `GET /v1/alerts` (box only, §26.5.4) 5 s; actions 15 s; the link and
+  `GET /v1/web` 5 s each.
+- The tray never calls anything that changes the box's or the device's
+  configuration beyond `paused`, never a box-only route, and never any
+  route at exit.
+
+### 26.5 The model
+
+`tray.Derive(in Input) Model` is pure. `Input` holds the last status
+(`*localapi.Status`, nil before the first answer), on a box the last
+alert list (`*localapi.AlertList`, nil when unknown), the last poll's error
+(nil after a success), `now` and the time zone, the notice (§26.6), the
+autostart state and its error. The loop calls it after each poll and
+each action and gives the result to the backend **only when it differs**
+from the last one given (no redraw every few seconds).
+
+#### 26.5.1 Items, in order
+
+```go
+// The icon state is icons.State (package internal/tray/icons, which
+// imports nothing, so that tray and cmd/bwf-tray both use it without a
+// cycle): icons.OK, icons.Busy, icons.Warning, icons.Error.
+type ItemID int
+const (
+    ItemHeadline ItemID = iota // disabled label
+    ItemLast                   // disabled label
+    ItemNext                   // disabled label
+    ItemConn                   // disabled label
+    ItemWarnings               // disabled label
+    ItemNotice                 // disabled label, the last action's result
+    // separator
+    ItemBackupNow
+    ItemPause                  // "Pause backups" / "Resume backups"
+    ItemOpen                   // "Open bwf"
+    // separator
+    ItemAutostart              // checkbox "Start at login"
+    ItemQuit                   // "Quit tray"
+    NumItems
+)
+type Item struct{ Title string; Enabled, Visible, Checked bool }
+type Model struct {
+    Icon    icons.State
+    Tooltip string
+    Items   [NumItems]Item
+}
+```
+
+Labels are disabled items (shown, not clickable). The separators are
+fixed by the backend. `ItemOpen`'s title is "Open bwf", `ItemQuit`'s
+"Quit tray" (it does not stop `bwfd`), `ItemAutostart`'s "Start at
+login", `ItemBackupNow`'s "Back up now".
+
+#### 26.5.2 Text rules
+
+- **Times** (`when(t, now)`, local time, 24-hour clock): same day "today
+  at 15:04"; the day before "yesterday at 15:04"; the day after
+  "tomorrow at 15:04"; within 6 days either way "on Monday at 15:04";
+  the same year "on 3 Dec at 15:04"; else "on 3 Dec 2025". A zero time
+  is "never" (last backup) or hides the line (next run).
+- **Text from the daemon** (box name, labels, warning messages, errors)
+  passes `clean`: C0 and C1 control characters, U+2028/U+2029 and the
+  bidirectional controls U+202A–U+202E and U+2066–U+2069 are removed,
+  runs of white space become one space, and the text is cut to 60 runes
+  with "…" (names to 40). Warning messages can contain a friend's
+  display name.
+- **Menu-title escaping** is the backend's (`cmd/bwf-tray/escape.go`):
+  Windows `&` → `&&` (otherwise an access key), Linux `_` → `__`
+  (dbusmenu access key), macOS none.
+- **Tooltip:** "bwf: HEADLINE" plus "; last backup WHEN" and "; next
+  WHEN" when known, cut to 120 runes with "…" (Windows allows 127 UTF-16
+  units). Unreachable: "bwf: bwfd is not running".
+
+#### 26.5.3 Device role (`Status.Role == "device"`)
+
+Let `dv = Status.Device`, `L = dv.Link.State` (`none` when not
+enrolled), `R = dv.Run`, `B = dv.Box`, `W = dv.Warnings`, `BOX` =
+`clean(dv.Link.BoxName)` (or "your box" when empty). The first matching
+row gives the icon and the headline:
+
+| # | Condition | Icon | Headline |
+|---|---|---|---|
+| 1 | the last poll failed: `NotRunningError` / other error | error | "bwfd is not running" / "bwfd does not answer" |
+| 2 | `L == "none"` | error | "Not connected to a box yet" |
+| 3 | `L == "revoked"` | error | "Removed from BOX" |
+| 4 | `L` is `confirm_needed` or `waiting_box` | warning | "Connecting to BOX: finish in bwf" |
+| 5 | `R.State == "running"` | busy | "Backing up now" (a device's run is always a backup: `runDeviceBackup` sets `operation` `backup`) |
+| 6 | `R.State == "unavailable"` | error | "Cannot back up: " + `clean(R.LastError)` |
+| 7 | `R.LastError != ""` | error | "Last backup failed" (set only when a run that started failed, cleared by the next success; a box that is out of reach makes `waiting`, not an error: `runDeviceBackup`, `deviceRunnerLoop`) |
+| 8 | `dv.Paused` | warning | "Backups paused" |
+| 9 | `len(W) > 0` | warning | "1 warning" / "N warnings" |
+| 10 | `R.State == "waiting"` | ok | "Waiting for BOX" |
+| 11 | `R.LastSuccessAt` zero | ok | "No backup yet" |
+| 12 | otherwise | ok | "Backups are up to date" |
+
+Lines (hidden in row 1; in rows 2 and 3 only `ItemHeadline` and
+`ItemWarnings` show):
+
+- `ItemLast`: "Last backup: WHEN" (`R.LastSuccessAt`; "never").
+- `ItemNext`: paused: "Next backup: paused (Back up now still works)";
+  `waiting`: "Next backup: when BOX is reachable"; `R.NextRunAt` set:
+  "Next backup: WHEN"; else hidden.
+- `ItemConn`: `B.Connection` `connected`: "BOX: connected";
+  `connecting`: "BOX: connecting"; else "BOX: not connected", plus "
+  (last seen WHEN)" when `B.LastSeenAt` is set.
+- `ItemWarnings`: none: "No warnings"; one: "Warning: " +
+  `clean(W[0].Message)`; more: "N warnings: open bwf to see them".
+- `ItemBackupNow`: visible; enabled when reachable, `L == "active"` and
+  `R.State != "running"`.
+- `ItemPause`: visible; "Resume backups" when `dv.Paused`, else "Pause
+  backups"; enabled when reachable and `L == "active"`.
+- `ItemOpen`: enabled when reachable. `ItemAutostart`, `ItemQuit`:
+  always enabled.
+
+#### 26.5.4 Box role (`Status.Role` `"box"` or absent)
+
+Box sets are `Sets[]` with `source` `box` or `""` (an older daemon);
+device sets do not count for the icon, the last or the next backup (the
+box only runs their retention and checks). `N` (warnings) is
+`len(Status.Warnings)` + the `warnings` of every set, partner and device.
+`A` (alerts) is the number of active alert conditions: **a box's poll
+makes a second call, `GET /v1/alerts`**, after the status (alerts such
+as `device_backup_old` have no warning beside them, §24.15; Home reads
+the same two calls, `dashboardPage`). A failed `GET /v1/alerts` (an
+older daemon's `404`, a timeout) leaves `A` unknown and does not fail
+the poll; the line then says "alerts unknown".
+
+| # | Condition | Icon | Headline |
+|---|---|---|---|
+| 1 | the last poll failed | error | as the device |
+| 2 | a box set's `run.state` is `running` | busy | `run.operation` `backup` or empty: "Backing up now (LABEL)"; another (`forget`, `prune`, `check`, `restore`, …): "Working on LABEL (OPERATION)" (the first by label) |
+| 3 | a box set's `run.state` is `unavailable` or its `run.last_error` is set | error | "Backup of LABEL failed" (+ " and N more") |
+| 4 | `A > 0` | warning | "1 alert" / "N alerts" |
+| 5 | `N > 0` | warning | "1 warning" / "N warnings" |
+| 6 | no box set | ok | "No backup sets on this box" |
+| 7 | otherwise | ok | "Backups are up to date" |
+
+Lines: `ItemLast` "Last backup: WHEN" (the latest `last_success_at` of
+the box sets); `ItemNext` "Next backup: WHEN" (the earliest `next_run_at`
+of the box sets that are not paused; hidden if none); `ItemConn`
+"Friends: C of T connected" (T = partners with `status` `active`, C =
+those `connected`; hidden when T is 0); `ItemWarnings`: with `A > 0`
+"N alert(s), M warning(s): open bwf to see them" (one alert alone: "Alert:
+" + `clean(message)`), otherwise as the device.
+**`ItemBackupNow` and `ItemPause` are hidden on a box**: a box has many
+sets and no box-wide pause; "Open bwf" leads to them.
+
+### 26.6 Actions
+
+Clicks are handled one at a time by the loop (§26.7); a click on an
+item the current model shows disabled or hidden is ignored. Each
+action's result is shown as `ItemNotice` (visible, its text cleaned)
+until the first model derived 30 s after it, and the loop polls at once
+after the action.
+
+| Item | Call | Notice |
+|---|---|---|
+| Back up now (device) | `POST /v1/device/run` `{}` | `200`: "Backup started."; `202`: "BOX is not reachable now: the backup starts when it is."; `409`: the daemon's message; other: "Could not start the backup: MSG" |
+| Pause backups / Resume backups (device) | `PUT /v1/device` with exactly `{"paused": true}` / `{"paused": false}` | "Backups paused. Back up now still works." / "Backups resumed." / "Could not change it: MSG" |
+| Open bwf | §26.8.5 | as §26.8.5 |
+| Start at login | `Autostart.Enable` / `Disable` (§26.10), then `Enabled` again for the checkbox | "bwf-tray will start when you log in." / "bwf-tray will no longer start when you log in." / "Could not change it: MSG" |
+| Quit tray | none: `Backend.Quit`; the loop ends; nothing is sent to `bwfd` | — |
+
+`localapi.Client`'s calls report the daemon's messages; a transport
+error during an action is shown as "bwfd does not answer" and the next
+poll decides the icon.
+
+### 26.7 Polling and back-off
+
+- A poll is `GET /v1/status`, and on a box then `GET /v1/alerts`
+  (§26.5.4); its failure is the status call's.
+- **One goroutine** (`App.Loop`) owns the state. It waits on a single
+  `time.Timer` (an injected `Clock` in tests), the backend's click
+  channel and its context; there is no ticker, no busy loop and never
+  more than one request in flight.
+- **After a successful poll** the next one is due 5 s later on a device,
+  15 s later on a box (a box's status can be megabytes near the device
+  ceiling, §25.4); the time counts from the end of the poll.
+- **After a failed poll** (daemon not running, transport error, timeout,
+  or an answer that is not a status) the next one is due after 1 s, then
+  2, 4, 8, 16 and 30 s, and every 30 s after that. The first success
+  resets the delay. A failed poll keeps no stale status for display
+  (row 1 hides the lines).
+- After an action, the next poll is at once (then the normal interval).
+- The idle cost is one small request every 5 s over the unix socket with
+  a kept-alive connection; the model is redrawn only when it changes.
+
+### 26.8 The one-time sign-in link
+
+#### 26.8.1 Local API
+
+| Method and path | Request | Response |
+|---|---|---|
+| `POST /v1/web/signin-link` | `{}` (unknown keys `400`) | `200` `WebSignInLink`; `409 web_off`, `409 web_setup_needed`, `409 web_not_local`; `409 conflict` "the web UI is not listening now: ERR" while the server is configured but its listener is not up (as built, §26.18) |
+
+```go
+package localapi
+
+const (
+    CodeWebOff         = "web_off"          // the web UI is not served
+    CodeWebSetupNeeded = "web_setup_needed" // no admin password yet (first run, S0)
+    CodeWebNotLocal    = "web_not_local"    // the UI does not listen on a loopback address
+)
+
+// WebSignInLink is the answer to POST /v1/web/signin-link. URL is a
+// secret until it is used or expires (contracts §26.8): String, Format
+// and LogValue print "(sign-in link)"; the JSON encoding is the real
+// value, for this one answer.
+type WebSignInLink struct {
+    URL       string    `json:"url"`
+    ExpiresAt time.Time `json:"expires_at"`
+}
+
+// WebSignInLink calls POST /v1/web/signin-link.
+func (c *Client) WebSignInLink(ctx context.Context) (WebSignInLink, error)
+```
+
+Messages: `web_off` "the web UI is off (bwfd --web off, BWF_WEB=off or
+the setting); turn it on with: bwf settings --web-listen "", then
+restart bwfd" (today's `webOff` text; the existing `/v1/web/*` routes
+keep code `conflict`); `web_setup_needed` "the web UI has no admin
+password yet: open it and enter the setup token (bwf web token), or set
+one with bwf web password"; `web_not_local` "the web UI listens only on
+ADDR, not on this computer's loopback address; open it there and sign
+in with the password". Both roles serve the route. It is the only new
+route.
+
+#### 26.8.2 Minting, in `web.Server`
+
+The token store lives in the web server, in memory, like the setup token
+and the sessions (§20.7): no web route calls `/v1/web/*` (§20.8 holds),
+and the daemon's handler calls `srv.NewSignInLink()` as it calls
+`srv.SetupToken()`.
+
+- `func (s *Server) NewSignInLink() (url string, expires time.Time, err
+  error)`; errors `web.ErrSetupNeeded` (no password hash), `web.ErrNotLocal`
+  (no loopback origin); the daemon maps them to the codes above, and a
+  nil server (UI off or not started) to `web_off`.
+- **Token:** 32 bytes from `crypto/rand`, base64url without padding (43
+  characters). The store keeps **SHA-256 of the token** (as sessions,
+  §20.6), the origin, the expiry; never the token itself.
+- **Lifetime:** `web.SignInLinkLifetime = 60 * time.Second`, from
+  minting, by the server's clock (`Config.Now`).
+- **At most 4** unexpired links (`maxSignInLinks`); minting a fifth
+  drops the oldest. Expired ones are removed by the session janitor
+  (every minute) and at each lookup.
+- **Voided** by a password change (web or `bwf web password`), by `bwf
+  web logout-all`, and by stopping the web server (a restart of `bwfd`).
+- **Origin** (the URL's scheme, host and port): the scheme is the
+  server's (`http` in plain mode, §25.1; `https` otherwise). The host is
+  the listening address when it is a loopback literal (`127.0.0.1:8420`,
+  `[::1]:8420`); `127.0.0.1:PORT` when it is a wildcard (`:8420`,
+  `0.0.0.0:8420`, `[::]:8420`; the listener then accepts loopback); any
+  other address is `ErrNotLocal`. The URL is
+  `SCHEME://HOST:PORT/signin?token=TOKEN`. (The box's self-signed
+  certificate names `127.0.0.1` and `::1`, §20.2; it is still not
+  trusted by the browser, §26.9.)
+
+#### 26.8.3 The web route `GET /signin`
+
+| Method | Path | Auth | Calls | Result |
+|---|---|---|---|---|
+| GET | `/signin?token=…` | public (the checks below) | web only | success: a new signed-in session and `signin_done.html` (`200`, a meta refresh to `/welcome` while the wizard is not done, else `/`); refusal: `login.html` with the message below, `403` |
+
+In order, after the Host allow-list (§20.4 item 2, unchanged):
+
+1. **S0** (no password): `303` to `/setup`; the store is not consulted.
+2. **Navigation only:** the method is `GET` (a `HEAD` is refused, as
+   built) and `Sec-Fetch-Mode`, when present, must be `navigate`;
+   otherwise refused **without consuming the token**.
+   `Sec-Fetch-Site` is **not** checked: a launch from another program
+   should arrive as `none`, but no test here can show what each browser
+   sends, a refusal there would break every link, and the check would
+   buy nothing, since only a caller of the socket can hold a valid token
+   and `/signin` charges no bucket (§26.9.2).
+3. **Shape:** exactly one `token` parameter of 43 base64url characters,
+   else refused.
+4. **Origin:** the request's scheme (TLS or not) and `Host` (lowercased,
+   port included and compared here, unlike §20.4) equal the link's
+   origin, else refused without consuming. A `Host` without a port
+   means the scheme's default port (80 or 443): browsers leave the
+   default port out, so a UI on `:443` or `127.0.0.1:80` receives
+   `Host: 127.0.0.1` for its link `https://127.0.0.1:443/...`.
+5. **Peer (Linux only, §26.9.2):** the connection's remote and local
+   addresses are loopback, and the kernel's table of TCP sockets shows
+   the client socket owned by the same user id as `bwfd`; else refused
+   without consuming, and logged and recorded as below. On other
+   operating systems this step only checks that the remote address is
+   loopback. (As built: a remote or local address that is not loopback
+   is refused with the logged reason `not_loopback` on every system,
+   before the table is read.)
+6. **Consume:** under the store's lock, look up SHA-256 of the token;
+   missing or expired → refused; found → deleted (one of two concurrent
+   requests wins; the other is refused).
+7. **Session:** the request's existing session, if any, is deleted; a
+   new signed-in session is made as at sign-in (new cookie, new CSRF
+   token; `bwf_session` in plain mode, `__Host-bwf_session` over HTTPS),
+   **with `authAt` zero**: no password was entered, so every
+   `admin+pw` action and the wizard's sheet step (§20.6, the 5-minute
+   exemption) still ask for the password. `sessionStore.create` takes
+   the `authAt` to set.
+8. **Answer `200`**, not a redirect: `signin_done.html` ("You are
+   signed in." and a link "Continue to bwf" to `/welcome` or `/`) with
+   `<meta http-equiv="refresh" content="0; url=/">` (or `/welcome`),
+   `Cache-Control: no-store`, the §20.4 headers and, for this one
+   answer, `Referrer-Policy: no-referrer` (so the page's own URL, which
+   holds the spent token, is not sent as `Referer`). The refresh is a
+   navigation started by the page, so the new `SameSite=Strict` cookie
+   is sent with it in every browser; a `303` from a navigation that
+   another program started depends on how each browser classifies the
+   redirect, which no test here can check. The token leaves the address
+   bar with the refresh.
+
+A refused link on a request that already carries a valid signed-in
+session (the browser's back button, a second click) answers `303` to `/`
+instead of the refusal page: the user is signed in already. Otherwise the
+refusal message is one text for every reason (the reason is only
+logged): "This sign-in link has expired or was already used. Sign in
+with your password, or choose Open bwf in the tray again." The page is
+the sign-in page (an anonymous session for its form). **No rate-limit
+bucket of §20.5 is charged** by `/signin`: a 256-bit token cannot be
+guessed, and charging would let any page that makes the browser load the
+URL delay the owner's password sign-in. `GET /signin` is the one GET that
+creates a signed-in session (memory only; no state write), an addition
+to §20.4 item 5's list of memory-only effects.
+
+#### 26.8.4 `bwf web open`
+
+`bwf web open` (no arguments, no `--json`): `POST /v1/web/signin-link`,
+then `browser.Open(url)`, then prints "Opened bwf in your browser (the
+sign-in link works once, for 60 seconds)." **The link is never printed.**
+On `web_setup_needed`, `web_not_local` or an older daemon (`404
+unknown_api`) it opens the plain address (§26.8.5) and prints why ("sign
+in with your password" / the setup sentence); on `web_off` it prints the
+daemon's message and exits 1; when the browser cannot be opened it
+prints "Could not open a browser (ERR). Open ADDRESS and sign in with
+your password." (exit 1) with the plain address. The usage text gains
+the line. `bwf web` (status) is unchanged.
+
+#### 26.8.5 What the tray does for "Open bwf"
+
+1. `POST /v1/web/signin-link`. On `200`: `browser.Open(link.URL)`;
+   notice "Opening bwf in your browser." or, if opening fails, "Could not
+   open a browser: ERR".
+2. On `web_setup_needed`, `web_not_local` or `404 unknown_api`: `GET
+   /v1/web`, then open the **plain address** without a token: the
+   `scheme://127.0.0.1:PORT/` (or `[::1]`) form when the UI listens on a
+   loopback or wildcard address, else `urls[0]`; notice "Finish setting
+   up bwf in your browser: it asks for the setup token (bwf web token)."
+   / "Sign in with your password." / "Sign in with your password (bwfd
+   is an older version)."
+3. On `web_off`: nothing is opened; notice "bwf's web pages are off:
+   bwf settings --web-listen """.
+
+The URL is held in a local variable only for the call; it is never
+logged, put in a notice, a tooltip or an error.
+
+#### 26.8.6 `internal/browser`
+
+`browser.Open(url string) error` accepts only an absolute `http` or
+`https` URL (else an error, so nothing that starts with `-` reaches a
+command). Linux and other Unix: runs `xdg-open URL` (no shell), refused
+with "no desktop session (DISPLAY and WAYLAND_DISPLAY are not set)"
+when neither variable is set; macOS: `/usr/bin/open URL`; Windows:
+`windows.ShellExecute(0, "open", URL, "", "", SW_SHOWNORMAL)`. The child
+is started and reaped in a goroutine; `Open` waits at most 2 s for it
+to exit (as built, §26.18: `xdg-open` and `open` hand the address on and
+exit at once, so a quick failure such as "no browser configured" is
+reported with the exit status), then returns and leaves a still-running
+opener to be reaped in the background. **Errors never contain the URL** (the
+`exec` errors name the program only; the function builds its own
+texts).
+
+#### 26.8.7 Logging and events
+
+- Minting: Info "web UI: a one-time sign-in link was made" with
+  `expires_at`.
+- Success: Info "web UI sign-in with a one-time link" with `from` (as
+  the password sign-in, §20.5).
+- Refusal: at most one Warn line per reason per 10 minutes, "web UI: a
+  one-time sign-in link was refused" with `reason` (`expired_or_used`,
+  `not_navigation`, `origin`, `shape`, `not_loopback`, `other_account`)
+  and `from`.
+  `other_account` also records an event `web`: "A one-time sign-in link
+  was used by another account on this computer and refused." (at most
+  once per 10 minutes).
+- The token, the URL with it, the query string and the `Location` of a
+  refusal are never logged, in an event, an error or a page. The local
+  API's own handler logs no answer body (unchanged).
+
+### 26.9 Threat analysis (adds to §24.16.6 and §25.1.3)
+
+#### 26.9.1 Who can reach the socket
+
+The link is only as safe as the socket that mints it. As built
+(`internal/daemon` `listenSocket`, `internal/state` `LockDir`/`Open`):
+
+- **Linux and macOS:** the data directory is created `0700`; the socket
+  is `chmod 0600` right after `listen` (the directory covers the moment
+  between). Reaching the socket needs search permission on every
+  directory of its path, which the `0700` directory denies to other
+  accounts; Linux also requires write permission on the socket itself
+  to connect (`unix(7)`), which `0600` denies. A data directory that
+  already existed with wider modes is only warned about at start
+  (unchanged); on Linux the socket's own `0600` still holds there, and
+  macOS's check of the socket's own mode is not relied on.
+- **Windows:** `chmod` does not apply; the socket sits in
+  `%LocalAppData%\bwf`, whose ACL is inherited from the user profile
+  (the user, SYSTEM, Administrators), and is relied on to keep other
+  standard accounts from opening the socket file (as §24.16.6 already
+  does). Not verified on Windows in this work (known gap). A `--socket`
+  or `--data` outside the profile has whatever ACL that place has
+  (unchanged by this work).
+- Whoever can open the socket is already the web UI's administrator: it
+  can replace the admin password (`POST /v1/web/password`), and on a
+  device restore files. The link gives such a caller nothing new. The
+  new exposure is the token **after it leaves the socket**: in the
+  tray's memory, in the command line of the program that opens the
+  browser, in the browser.
+
+#### 26.9.2 The link after it leaves the socket
+
+| Threat | Answer |
+|---|---|
+| Another account reads the URL from a process's command line (`xdg-open URL`, the browser's own argv) and redeems it first | **Linux** shows every process's arguments to every account (`/proc/PID/cmdline`, unless `hidepid`). So on Linux the web UI checks the peer (§26.8.3 step 5): it reads `/proc/net/tcp` and `/proc/net/tcp6` (its own network namespace), finds the client socket whose local address is the request's remote address and whose remote address is the request's local address, in state `01` (established), IPv4-mapped forms included, addresses in the kernel's byte order, and compares its `uid` column with `os.Getuid()`. No match, another uid, or an unreadable table refuses the link (fail closed) **without consuming it**, so the owner's own browser still signs in. **macOS** refuses another account's process arguments to a non-root caller (`KERN_PROCARGS2`); **Windows** does not let a standard account open another account's processes to read their command line. Both are relied on, not verified on those systems in this work (known gap); an administrator or root can read them, and can read the data directory anyway |
+| Replay: the URL is in the browser's history, a crash-restore, a screenshot | Single use: the first successful exchange deletes it; 60 s lifetime; voided at restart, password change and logout-all |
+| A web page makes the browser load a link URL (an `<img>`, a redirect, a link) | A page cannot mint a link (only the socket can) and cannot learn one (it is in no page, log or `Referer`), so it can neither burn the owner's link nor sign a browser in to a session of its choosing. A subresource load (`Sec-Fetch-Mode` not `navigate`) is refused without consuming anyway |
+| Guessing | 256 bits; stored hashed; looked up by hash |
+| Leaks through `Referer` | The exchange's page is sent with `Referrer-Policy: no-referrer`, so its refresh and its link send no `Referer`; the next page's URL has no token |
+| Leaks through logs | Never logged (§26.8.7); the tray and `bwf` never print it; `browser.Open`'s errors omit it |
+| A LAN client (a box listens on every address) | The link's origin is loopback and its host:port is compared; the peer must be loopback (every OS); a LAN client cannot present a loopback `Host` that the check accepts from a non-loopback address |
+| The token's window in memory | The tray holds it for one call; the web server keeps only its hash |
+
+**Residuals (for the owner):** in a container or another network
+namespace (a box in Docker), the browser's connection is not loopback
+inside the server's namespace, and the link is refused: sign in with the
+password. On a box with HTTPS, the browser's certificate warning for
+`https://127.0.0.1:PORT` (the self-signed certificate is not trusted)
+may take longer than 60 s to click through; the link then expires and
+the page offers the password; the next "Open bwf" works once the browser
+remembers the exception. On a desktop where bwfd runs as another
+account than the user (a box run as a service), the tray cannot open the
+socket at all, by design.
+
+#### 26.9.3 The tray itself
+
+It runs as the user, listens nowhere, reads only the daemon's answers
+(cleaned before display, §26.5.2), writes only its autostart entry and
+its lock file, and sends no request that a person did not choose besides
+`GET /v1/status`. A malicious friend's display name reaches the tray only
+inside warning messages (cleaned and cut). The Windows backend of the
+library writes the icon to `%TEMP%` (`systray_temp_icon_HASH`, not
+secret).
+
+### 26.10 Start at login
+
+```go
+// Autostart is the "Start at login" entry for this user (§26.10).
+type Autostart interface {
+    Enabled() (bool, error)
+    Enable() error // writes the entry for the running executable and its arguments (--socket, --log-file)
+    Disable() error
+}
+func NewAutostart(exe string, args []string) Autostart // the OS's implementation
+```
+
+- The entry runs the **absolute path of the running executable**
+  (`os.Executable`, then `filepath.EvalSymlinks`) with `--socket ABS`,
+  the absolute socket the tray resolved (§26.4: from `--socket`,
+  `BWF_SOCKET`, `--data` or `BWF_DATA`), unless that is the default
+  socket (`DefaultSocketPath(DefaultDataDir())`), and `--log-file ABS`
+  when given, because a login session has neither the shell's `BWF_*`
+  variables nor its flags. (Review round, §26.19: the entry first
+  recorded only the flags given explicitly, so a tray configured
+  through `BWF_DATA` or `BWF_SOCKET` came back at login on the default
+  socket; `--data` is no longer written, since it only names the
+  socket.) A path or argument with a control character or a newline
+  is refused ("this program's path cannot be written to a start-at-login
+  entry").
+- **Checked** means the entry exists (Linux: and is not disabled, below).
+  Enabling overwrites an existing entry (written atomically: a
+  temporary file in the same directory, then rename); disabling removes
+  it (absent is not an error). Directories that do not exist are made
+  `0700`; files are `0644` (nothing in them is secret). Nothing is
+  enabled unless the user ticks it.
+- **Linux (XDG autostart):** `$XDG_CONFIG_HOME/autostart/bwf-tray.desktop`
+  (`$XDG_CONFIG_HOME` when absolute, else `~/.config`). Content, lines
+  ending `\n`:
+
+  ```
+  [Desktop Entry]
+  Type=Application
+  Name=bwf tray
+  Comment=Backup With Friends: backup status in the system tray
+  Exec="/opt/bwf/bwf-tray" "--socket" "/home/u/bwf data/bwfd.sock"
+  Terminal=false
+  X-GNOME-Autostart-enabled=true
+  ```
+
+  Every argument is quoted (Desktop Entry spec "Exec key"): inside the
+  quotes `"`, `` ` ``, `$` and `\` get a backslash, `%` becomes `%%`;
+  then the value is escaped as a desktop-file string (`\` becomes `\\`).
+  So `/a$b%c` is written `"/a\\$b%%c"` and `/a\b` as `"/a\\\\b"`. A file
+  with `Hidden=true` or `X-GNOME-Autostart-enabled=false` (a desktop's
+  own "disable") reads as not checked.
+- **macOS (LaunchAgent):**
+  `~/Library/LaunchAgents/com.backupwithfriends.bwf-tray.plist`:
+
+  ```xml
+  <?xml version="1.0" encoding="UTF-8"?>
+  <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+  <plist version="1.0">
+  <dict>
+  	<key>Label</key>
+  	<string>com.backupwithfriends.bwf-tray</string>
+  	<key>ProgramArguments</key>
+  	<array>
+  		<string>/Applications/bwf/bwf-tray</string>
+  	</array>
+  	<key>RunAtLoad</key>
+  	<true/>
+  	<key>ProcessType</key>
+  	<string>Interactive</string>
+  	<key>LimitLoadToSessionType</key>
+  	<string>Aqua</string>
+  </dict>
+  </plist>
+  ```
+
+  One `<string>` per argument, XML-escaped (`&`, `<`, `>`, `"`, `'`).
+  No `KeepAlive`, so "Quit tray" stays quit. launchd reads it at the
+  next login; `launchctl` is not called. (A user's switch in System
+  Settings, Login Items, is not read: known gap.)
+- **Windows (registry, decided):** value `bwf-tray` (`REG_SZ`) under
+  `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, through
+  `golang.org/x/sys/windows/registry` (a package of `golang.org/x/sys`,
+  already required: **no new module**, decided over a Startup-folder
+  shortcut, which needs a COM `.lnk` writer, and over a `.cmd` file,
+  which opens a console window). Data: each argument quoted by the
+  `CommandLineToArgvW` rules (as `syscall.EscapeArg`, reimplemented as
+  a pure function `windowsQuote` so that it is tested on every OS:
+  quotes when the argument is empty or has a space, tab or `"`;
+  backslashes doubled before a `"` and at the end), joined by spaces,
+  e.g. `"C:\Program Files\bwf\bwf-tray.exe" --socket "C:\bwf data\bwfd.sock"`. Task
+  Manager's own "disable" (`StartupApproved\Run`) is not read (known
+  gap).
+- **Other operating systems:** `Enabled` false, `Enable` "start at login
+  is not supported on this system"; the item stays visible and reports
+  that notice.
+
+### 26.11 Icons
+
+- **Artwork** (original, made for this work): a filled circle (centre
+  32,32, radius 28, on a 64×64 view box) in the state's colour with a
+  glyph, so that the states differ by shape as well as by colour:
+  ok `#2e7d32` with a white check (polyline 18,33 28,43 46,23, stroke 7,
+  round caps); busy `#1565c0` with a white upward arrow (polygon 32,14
+  47,30 37,30 37,48 27,48 27,30 17,30); warning `#f9a825` with a dark
+  `#1a1a1a` "!" (rectangle 28,14 8×24 and circle 32,47 r 4.5); error
+  `#c62828` with a white "×" (polylines 21,21 43,43 and 43,21 21,43,
+  stroke 7, round caps).
+- **Source:** `internal/tray/icons/{ok,busy,warning,error}.svg`, written
+  by hand in a subset: one `<svg viewBox="0 0 64 64">`, and only
+  `circle` (`cx cy r fill stroke stroke-width`), `rect` (`x y width
+  height fill`), `polygon` (`points fill`) and `polyline` (`points
+  stroke stroke-width stroke-linecap="round" fill="none"`), colours
+  `#rrggbb` or `none`, no transforms, groups, text or styles.
+- **Generated, committed:** `NAME.png` (64×64 RGBA, for Linux and
+  macOS) and `NAME.ico` (16, 24, 32 and 48 px frames, 32-bit BGRA DIBs
+  with an empty AND mask, for Windows, whose `LoadImage` the library
+  uses). `go generate ./internal/tray/icons` runs `gen.go`, which uses
+  `internal/tray/icongen`: it parses the subset with `encoding/xml`
+  (anything else is an error naming the element or attribute), fills
+  with the nonzero rule and strokes polylines as round-capped segments,
+  at 16×16 samples per pixel, and encodes with `image/png` and its own
+  ICO writer. Standard library only.
+- `icons.PNG(State)` and `icons.ICO(State)` return the embedded bytes.
+  macOS uses the colour PNGs through `SetIcon` (not template icons, so
+  the state colour shows; for the owner).
+
+### 26.12 The backend and `cmd/bwf-tray`
+
+#### 26.12.1 The interface
+
+```go
+package tray
+
+// Backend draws the tray. The real one wraps fyne.io/systray in
+// cmd/bwf-tray; tests use a fake that records the models it is given
+// and delivers clicks.
+type Backend interface {
+    // Run shows the tray and blocks until Quit. It calls ready, once,
+    // on another goroutine, when Apply may be called. It must be called
+    // from the main goroutine (macOS needs the main thread).
+    Run(ready func())
+    // Apply makes the tray show m. Calls come from one goroutine.
+    Apply(m Model)
+    // Clicks delivers the items the user chooses.
+    Clicks() <-chan ItemID
+    // Quit removes the tray; Run then returns.
+    Quit()
+}
+
+type Config struct {
+    API       *localapi.Client
+    Backend   Backend
+    Autostart Autostart
+    Open      func(url string) error // browser.Open
+    Clock     Clock                   // nil: the real clock
+    Location  *time.Location          // nil: time.Local
+    Logger    *slog.Logger            // nil: discard
+}
+
+func NewApp(cfg Config) *App
+// Loop runs until Quit is chosen or ctx ends; then it calls Backend.Quit.
+func (a *App) Loop(ctx context.Context) error
+```
+
+`Clock` has `Now() time.Time` and `NewTimer(d) Timer` (`C()`, `Stop()`,
+`Reset(d)`), so that tests drive time.
+
+#### 26.12.2 The systray backend (`cmd/bwf-tray/systray.go`)
+
+`Run(ready)` is `systray.Run(onReady, onExit)`; `onReady` sets the
+initial icon, creates the items in the §26.5.1 order (labels with
+`AddMenuItem` then `Disable`, two `AddSeparator`s, `ItemAutostart` with
+`AddMenuItemCheckbox`), starts one goroutine per clickable item that
+forwards its `ClickedCh` to `Clicks()`, then calls `ready`. `Apply`
+compares with the last model and calls only what changed: `SetIcon`
+(`icons.ICO` on Windows, `icons.PNG` elsewhere), `SetTooltip`,
+`SetTitle`, `Enable`/`Disable`, `Show`/`Hide`, `Check`/`Uncheck`, with
+titles escaped (§26.5.2). The tray's title (`systray.SetTitle`, text
+beside the icon on some desktops) stays empty. `Quit` is
+`systray.Quit`. The library's own `log.Printf` lines (D-Bus or Win32
+errors, never our texts) go to the tray's log.
+
+#### 26.12.3 `main`, single instance
+
+- Parse flags; open the log (`slog` text handler; Info by default);
+  resolve the socket (§26.4).
+- **Make the backend before the lock** (review round, §26.19). On Linux
+  it first connects to the D-Bus session bus (`dbus.ConnectSessionBus`,
+  the address resolution the library uses) and closes it; without one
+  it fails with "bwf-tray needs a desktop session (no D-Bus session
+  bus): ERR", logged at Error (and also written to standard error when
+  the log is a file), exit 1, no lock taken. fyne.io/systray itself does
+  not stop without a bus: it logs the error, calls `onReady`, runs an
+  invisible tray and panics on quit (it closes a nil connection).
+- **Single instance:** an exclusive lock on
+  `os.UserCacheDir()/bwf/tray-<first 16 hex of SHA-256 of the socket
+  path>.lock` (directory `0700`, file `0600`), taken without waiting,
+  with the technique of `internal/state`'s lock files (`flock` on Unix,
+  a share-mode-0 `CreateFile` on Windows), copied (≈20 lines per OS)
+  because `internal/tray` does not import `internal/state`. Held: "bwf-tray
+  is already running for this bwfd" is logged and the program exits 0.
+- Build `tray.App`, call `backend.Run(func() { go app.Loop(ctx) })`;
+  `SIGINT`/`SIGTERM` cancel the context, which ends the loop and quits
+  the tray. Exit 0.
+- Logged at Info: the start (software version, socket path), each
+  change between reachable and unreachable (once per change, with the
+  error's text), each action and its result (never a URL or a token).
+- **macOS without cgo** (`nocgo_darwin.go`): `main` prints "bwf-tray for
+  macOS needs cgo: build it on a Mac with CGO_ENABLED=1 (see
+  docs/laptops.md)" and exits 1. (As built: `newBackend` returns that
+  error and `run` logs it at Error (and prints "bwf-tray: …" to
+  standard error when the log is a file), after the flags and the log
+  and before the lock (§26.19), and exits 1.)
+
+### 26.13 The dependency (verified)
+
+Checked in a scratch module outside the repository (`go get
+fyne.io/systray@latest`, then the source in the module cache):
+
+- **`fyne.io/systray` v1.12.2** (2026-06-09, the latest release), the
+  approved library. **Licence: Apache-2.0** (the `LICENSE` file; copyright
+  2014 Brave New Software Project, Inc.), **not MIT**; it is compatible
+  with this MIT project, as gVisor already is. It has no `NOTICE` file;
+  a binary distribution of `bwf-tray` carries its licence text (M8
+  packaging). Its `go.mod` requires `github.com/godbus/dbus/v5 v5.1.0`
+  and `golang.org/x/sys v0.15.0` (this repository's v0.50.0 wins).
+- **cgo per OS, read from the source:** only `systray_darwin.go` has
+  `import "C"` (Objective-C, `-framework Cocoa`); Linux talks D-Bus
+  (StatusNotifierItem and dbusmenu) through godbus; Windows calls Win32
+  through `golang.org/x/sys/windows`. Built with `CGO_ENABLED=0`:
+  linux/amd64, linux/arm64, windows/amd64 and windows/arm64 succeed;
+  darwin/amd64 and darwin/arm64 fail ("undefined: setInternalLoop",
+  "undefined: nativeLoop"). The README's "requires cgo" is true only for
+  macOS.
+- **`github.com/godbus/dbus/v5` v5.1.0** (2022-02-27), **BSD-2-Clause**,
+  pinned at what systray requires (as gVisor is pinned at wireguard-go's
+  requirement; v5.2.4 exists). Needed for the Linux tray; it is **linked
+  into `bwf-tray` on every OS** (systray's `systray_notifier_unix.go`
+  has no build constraint, and `go list -deps` shows godbus for windows
+  and darwin too). No cgo. It is a second new module, so it gets its own
+  `DECISIONS.md` line (§26.17). Since the review round (§26.19)
+  `cmd/bwf-tray` also imports it directly on Linux, to probe the session
+  bus, so `go.mod` lists it as a direct requirement (same version).
+- `golang.org/x/sys` becomes a direct requirement (the registry and
+  `ShellExecute`), still v0.50.0; `x/sys/windows` is already linked into
+  `bwfd.exe`.
+- Desktop requirement (Linux): a StatusNotifierItem host (KDE Plasma;
+  GNOME with the "AppIndicator and KStatusNotifierItem Support"
+  extension, which Ubuntu enables; Xfce and others with their SNI
+  plugin). Without one the library registers nothing visible and logs
+  nothing fatal; the tray then runs without an icon (known gap; the
+  docs say so). Without a session bus at all `bwf-tray` refuses to
+  start (§26.12.3).
+
+### 26.14 Builds and tests
+
+#### 26.14.1 Builds
+
+| Target | `bwfd`, `bwf` | `bwf-tray` |
+|---|---|---|
+| linux/amd64, linux/arm64 | `CGO_ENABLED=0` | `CGO_ENABLED=0` |
+| windows/amd64, windows/arm64 | `CGO_ENABLED=0` | `CGO_ENABLED=0 go build -ldflags=-H=windowsgui` (no console window) |
+| darwin/amd64, darwin/arm64 | `CGO_ENABLED=0` | **on a Mac only:** `CGO_ENABLED=1 go build ./cmd/bwf-tray` with the Xcode command line tools (`xcode-select --install`); `GOARCH=amd64`/`arm64` and `lipo -create` for a universal binary. Not built here |
+
+On this Linux host for darwin: `CGO_ENABLED=0 GOOS=darwin GOARCH=amd64
+go vet ./...` and the same for arm64 pass (the systray backend is
+excluded by `!darwin || cgo`; `cmd/bwf-tray` builds the stub; every
+other package, `internal/tray` included, compiles for darwin), and
+`CGO_ENABLED=0 GOOS=darwin go build ./cmd/bwfd ./cmd/bwf` as before.
+`GOOS=windows go vet ./...` compiles the Windows autostart, lock and
+opener files. Gates otherwise as §24.19.3: `gofmt`, `go mod tidy -diff`
+empty, `go test -race -count=2 ./...`, the netsim suite (unchanged), the
+`git grep` for the development machine's names.
+
+#### 26.14.2 Tests (definition of done)
+
+Each unit test fails when the rule it names is broken (mutation check,
+as in earlier reviews). **The real tray cannot be driven headless**: the
+systray backend is compiled for Linux and Windows and vetted for darwin,
+not run; the builder says so in the report, and runs it by hand on a
+Linux desktop if one is available. **Manual checks** (in the report, done
+or not done, with the browser and version): on a desktop, "Open bwf" and
+`bwf web open` sign in to the device's pages in Firefox and in a
+Chromium-based browser started by `xdg-open`, both when the browser is
+already running and when it is not; the `webtest` browser sends no
+`Sec-Fetch-*` headers and does not apply `SameSite`, so the automated
+tests cannot show this.
+
+- **`internal/localapi/localapitest`** (new): `New(t) *Server` serves a
+  fake local API on a unix socket in a short temporary directory:
+  settable answers per `METHOD /path` (status, body, or a handler), the
+  calls received (method, path, body), `Down()` / `Up()` that close and
+  reopen the listener (a daemon that stops and starts). The web tests
+  keep their own `fakeAPI`: it is unexported in `package web`'s test
+  files and carries their hostile fixture data; `internal/tray` cannot
+  import it, and moving it is not needed for this work.
+- **`internal/localapi`:** `ResolveSocket` order (flag, variable, data
+  flag, data variable, default); `WebSignInLink`'s `String`, `Format`
+  (`%v %+v %s %q`) and `LogValue` print the placeholder; the client's
+  path and decoding.
+- **`internal/web`:** mint and redeem in plain mode and over HTTPS
+  (cookie name and attributes; `200` `signin_done.html` with the meta
+  refresh to `/`, and to `/welcome` in the wizard; `Referrer-Policy:
+  no-referrer` on it); the session's `authAt` is zero (the wizard's sheet step asks
+  for the password; an `admin+pw` POST asks); single use (a second GET
+  `403`); 60 s (fake clock: 59 s accepted, 61 s refused); the fifth mint
+  drops the oldest; a password change, `LogoutAll` and a new server void
+  links; S0 refuses minting and `GET /signin` is a `303` to `/setup`;
+  Host or port or scheme mismatch refused without consuming (the right
+  request then succeeds); `Sec-Fetch-Mode` `no-cors` refused without
+  consuming, `navigate` and absent accepted, any `Sec-Fetch-Site`
+  accepted; a refused link with a valid signed-in session is a `303` to
+  `/`; bad shapes refused; a flood of
+  refused `/signin` requests leaves the `/login` buckets untouched; the
+  peer check through a test hook (`Config.SignInPeerCheck`): a refusing
+  hook gives `403`, does not consume, logs one Warn and records one
+  event; the token appears in no log line, page, `Location` or error.
+  **Linux only:** the `/proc/net/tcp*` parser on fixture texts (IPv4,
+  IPv6, IPv4-mapped, both byte orders, only state `01`, no match), and a
+  real loopback connection from the test process is found with its own
+  uid. **Part A:** `/sets/new` shows nothing ticked; posting nothing
+  sends `destinations: []` and `all_friends: false`; both ticked
+  (create and edit) `400` with no API call; W2 shows nothing ticked,
+  lists friends when there are some, posts nothing as home only, both
+  ticked `400`; the skip path's error page has nothing ticked; W4's
+  sentence; Home's `#home-only-sets` with a friend and a home-only set,
+  absent without a friend, and listing a device set too.
+- **`internal/daemon`:** `POST /v1/web/signin-link` on a device
+  (`http://127.0.0.1:PORT/signin?token=` + 43 characters) and on a box
+  listening on `127.0.0.1:0` (`https://`); `web_off` with the UI off;
+  `web_setup_needed` before a password; `web_not_local` (the origin
+  function for a non-loopback address, unit-tested); unknown keys
+  `400`; in-process end to end: mint over the socket, GET the URL with a
+  cookie jar, follow the page's "Continue" link, Home answers `200`, a
+  second GET of the link is refused; the daemon's
+  log holds no token.
+- **`internal/tray`** (fake backend, `localapitest`, fake clock):
+  `Derive` for every row of §26.5.3 and §26.5.4 and every line rule;
+  `when` for each phrase; `clean` (controls, bidi controls, cut);
+  the tooltip's 120-rune cut; polling: 5 s and 15 s after success, back-off
+  1, 2, 4, 8, 16, 30, 30 s and the reset; ten simulated minutes of a
+  down daemon make at most 25 requests (no busy loop); one request at a
+  time; `Apply` is not called again when nothing changed; actions: the
+  exact request of each (`{}`, `{"paused":true}`, `{"paused":false}`),
+  the notices for `200`, `202`, `409` and errors, the notice's 30 s;
+  clicks on disabled or hidden items send nothing; on a box no run or
+  pause request is ever sent; "Open bwf": the link URL handed to `Open`
+  unchanged; each fallback opens the plain address and shows its
+  notice; `web_off` opens nothing; the log buffer holds neither the
+  token nor `token=`; Quit sends no request; autostart builders
+  (Linux vectors with spaces, `$`, `%`, `\`, `"`, the flags; plist
+  escaping; `windowsQuote` vectors including a trailing backslash and an
+  embedded quote; control characters refused); the Linux and macOS file
+  implementations in a temporary home (enable, read back, `Hidden=true`
+  reads as off, disable, modes, atomic replace); the lock (a second
+  lock fails while the first is held, and succeeds after); the
+  Windows registry file compiles (`GOOS=windows go vet`; run only on
+  Windows).
+- **`internal/tray/icons`, `icongen`:** the committed PNG and ICO files
+  equal (decoded pixels, not bytes, so a new zlib does not fail it) what
+  the SVGs render to; each ICO has the four frames; the renderer refuses
+  an unknown element and attribute; coverage of a circle and a polygon
+  within 1 % of the exact area.
+- **`internal/browser`:** a non-http URL and one starting with `-`
+  refused; the Linux path without `DISPLAY`/`WAYLAND_DISPLAY` refused;
+  error texts never contain the URL (with a fake `xdg-open` on `PATH`
+  that exits 3).
+- **`cmd/bwf`:** `set create` at a terminal (`stdinIsTerminal`
+  replaced): Enter home only, `all`, names, an unknown name asked again;
+  not a terminal, `--json` and no friends ask nothing; `--home-only` on
+  create, and with `--to` exit 2; `bwf status`'s home-only line; `bwf
+  web open` (opener replaced): opens the link, prints no token, each
+  fallback; `TestCLIImports` allows `internal/browser`.
+- **`cmd/bwf-tray`:** flags and variables, exit 2 on a bad flag,
+  `--version`; `escape` per OS (pure).
+- **Dependencies:** a test runs `go list -deps` for `./cmd/bwfd` and
+  `./cmd/bwf` (no `fyne.io/systray`, `github.com/godbus/dbus/v5`,
+  `internal/tray`, `internal/tray/icongen`,
+  `internal/localapi/localapitest`) and for `./internal/tray` (no
+  `fyne.io/systray`, no godbus).
+- **E2E:** `test/e2e/tray_device_test.go`: a real box and an enrolled
+  device (restic), `internal/tray` with the fake backend against the
+  device's socket: the model shows "BOX: connected" and "No backup yet";
+  "Back up now" runs a real backup (busy, then ok, "Last backup: today
+  at"); "Pause backups" sets `paused` (read back with `GET /v1/device`),
+  "Resume" clears it; "Open bwf" hands a URL to the fake opener, the
+  `webtest` browser opens it, follows "Continue" (the `webtest` browser
+  does not run meta refreshes) and is signed in on the device's Home;
+  the same URL again is refused; stopping the device's `bwfd` turns the
+  icon to error within the back-off, starting it again recovers.
+  `test/e2e/tray_box_test.go`: the box's model ("Friends: 1 of 1
+  connected"), no run or pause items. `test/e2e/destinations_web_test.go`:
+  the wizard with nothing ticked makes a home-only set; after pairing it
+  is still home only and Home shows `#home-only-sets`; ticking "every
+  friend" on the set page sends it to the friend. **Changed:**
+  `uiWizardFolders` (`webui_helpers_test.go`) now asserts that
+  `all_friends` is **not** checked and ticks it explicitly, so
+  `webui_donewhen` (which needs the set at the friend added later) keeps
+  its meaning; `TestSetFormFullRequest` is unchanged (the fixture set is
+  `all_friends`); any web test that posted `/sets/new` relying on the
+  ticked default passes `all_friends` explicitly.
+
+### 26.15 Superseded text
+
+This section wins over earlier text; the in-place notes point here.
+
+- **§20.4 item 5** ("No state changes on GET or HEAD"): `GET /signin`
+  creates a signed-in session (memory only, no state write). **§20.4
+  item 1:** its success page alone is sent with `Referrer-Policy:
+  no-referrer` instead of `same-origin`.
+- **§20.6 Rotation:** a sign-in link also rotates, with `authAt` zero.
+- **§20.7 W2** ("`all_friends`, **checked by default** …") and **§20.16
+  item 11** ("all friends checked by default for the first set"):
+  nothing ticked (§26.2.2).
+- **§20.8** ("No secret is ever put in a URL"): except the sign-in link
+  (`GET /signin?token=`, §26.8). The route table gains `GET /signin`.
+  "No web route calls a `/v1/web/*` endpoint" holds.
+- **§20.9** set form (`dest` "ignored when `all_friends` is checked"):
+  both ticked is `400` (§26.2.1).
+- **§20.11:** the local API gains `POST /v1/web/signin-link`; the CLI
+  gains `bwf web open`.
+- **§11.4** socket resolution: in `localapi.ResolveSocket` (behaviour
+  unchanged). **§19.4.2** `bwf set create`: `--home-only` and the
+  question at a terminal (§26.2.4).
+- **§24 "Out of scope"** (`bwf-tray`, "it will use only the local API of
+  §24.11") and **§24.11.3**'s last paragraph (the tray's calls): built
+  here; it also uses `PUT /v1/device` and the new link route.
+- **§24.2.2** (alerts on a device: "the tray of slice 2 will show
+  them"): the tray shows the device's warnings (§26.5.3).
+- **§24.13.2** ("No secret is ever in a URL"): except §26.8.
+- **§24.16.6:** add §26.9.
+- **§25.12 item 10:** decided: every set (§26.2).
+- `docs/design/product-model.md` §12 ("A tray icon needs cgo on
+  macOS") and `docs/laptops.md` ("There is no tray icon yet"): as built
+  (§26.16).
+
+### 26.16 Documentation (part of the work)
+
+- `docs/laptops.md`: a section "The tray icon (bwf-tray)": starting it
+  (`bwf-tray`, with `--data`/`--socket` as `bwf`), the four icon states,
+  the menu lines and items, "Open bwf" signs in without the password
+  (the link works once, for a minute, only in a browser of the same
+  account on this computer; otherwise the password page), "Quit tray"
+  does not stop `bwfd`, "Start at login" and where each OS keeps it, the
+  Linux tray host requirement, building on a Mac (cgo, Xcode command
+  line tools), Windows' `-H=windowsgui`; `bwf web open`. The bullet
+  "There is no tray icon yet" goes. "Adding Laptop A" is unchanged.
+- `docs/design/product-model.md` §11 item 4 and §12: "as built" notes
+  (every set's destinations chosen; the tray).
+- `docs/protocol.md`: section 12 (web UI security) gains the sign-in
+  link's rules and residuals.
+- `DECISIONS.md`: the milestone record "Every set's destinations
+  chosen; laptop app slice 2 (bwf-tray)", written by the builder, with
+  the dependency lines of §26.17.
+
+### 26.17 For the owner, DECISIONS lines, known gaps
+
+**DECISIONS lines (Dependencies):**
+
+- `fyne.io/systray` v1.12.2 — **Apache-2.0** (not MIT; compatible, as
+  gVisor; no NOTICE file); owner-approved 2026-12-07 for `bwf-tray`
+  only; pure Go on Linux (D-Bus) and Windows (Win32 through
+  `golang.org/x/sys/windows`), cgo only on macOS (Cocoa); `bwfd` and
+  `bwf` do not link it.
+- `github.com/godbus/dbus/v5` v5.1.0 — BSD-2-Clause; systray's
+  requirement for the Linux tray (StatusNotifierItem, dbusmenu), linked
+  into `bwf-tray` on every OS because one systray file has no build
+  constraint; pinned at systray's requirement; pure Go. The strong
+  reason: the approved library cannot be used without it.
+- `golang.org/x/sys` (already required) becomes direct for
+  `x/sys/windows/registry` and `ShellExecute`; no new module.
+
+**For the owner** (decisions taken here; each is a contract edit within
+the 2026-12-07 decisions):
+
+1. **The approved library is Apache-2.0, not MIT**, and brings a second
+   module (godbus, BSD-2-Clause) linked on every OS (§26.13).
+2. **The link is refused for another account's browser on Linux**, by
+   reading the kernel's socket table (§26.9.2); in a container or
+   another network namespace (a box in Docker) the link never works and
+   the tray opens the password page.
+3. **Two §20 rules gain exceptions:** a secret in a URL (the link) and
+   a GET that creates a session (§26.15).
+4. **No link before a password exists:** on a laptop's first run "Open
+   bwf" opens the setup page, which asks for the setup token (`bwf web
+   token`). Letting the first link stand in for the setup token would
+   make the first run token-free; not built.
+5. **A link session has no "password just entered" credit:** actions
+   that need the password still ask (§26.8.3 step 7).
+6. **`/signin` charges no rate-limit bucket** (§26.8.3).
+7. **On a box the tray shows status only**: no "Back up now" or pause
+   (§26.5.4).
+8. **The wizard's first set is home only unless the owner ticks "every
+   friend"**; after the first pairing it stays home only, which W4 and
+   Home say (§26.2.2, §26.2.3).
+9. **"Every friend" and a friend ticked together are refused** on the
+   set form (before: the friends were dropped silently) (§26.2.1).
+10. **`bwf set create` asks at a terminal** (new); scripts are
+    unchanged (§26.2.4).
+11. **Colour icons on macOS**, not monochrome template icons (§26.11).
+12. **Polling:** 5 s on a laptop, 15 s on a box, back-off to 30 s
+    (§26.7).
+13. **Start at login reads only its own entry:** a switch in macOS Login
+    Items or Task Manager's Startup tab is not reflected (GNOME's
+    `Hidden=true` is) (§26.10).
+14. **Windows uses the Run registry key** (decided over the Startup
+    folder) (§26.10).
+15. **Beyond the task text, Part A adds** the Home paragraph of sets kept
+    on this box only, W4's sentence and the `bwf status` line
+    (§26.2.2, §26.2.3), because the wizard's first set is now home only
+    after the first pairing unless ticked.
+16. **The tray's tests use a new fake** (`localapitest`), not the web
+    tests' `fakeAPI`, which is unexported test code of `package web`
+    (§26.14.2).
+17. **A box's tray polls `GET /v1/alerts` too** (every 15 s), because
+    some alerts have no warning beside them (§26.5.4).
+18. **The exchange answers `200` with a meta refresh, not a `303`**, and
+    does not check `Sec-Fetch-Site` (§26.8.3 steps 2 and 8): both choices
+    avoid depending on how each browser treats a navigation started by
+    another program, which no automated test here can observe.
+
+**Known gaps:**
+
+- The real tray is not driven by any test (no headless tray); the macOS
+  backend is neither built nor run on this host; the Windows registry,
+  opener and lock code are compiled, not run.
+- macOS and Windows hiding other accounts' process arguments, and the
+  Windows socket's ACL, are relied on and not verified on those systems
+  here (§26.9).
+- The sign-in link in real browsers is checked by hand only (§26.14.2
+  manual checks); the `webtest` browser has no `Sec-Fetch-*` headers and
+  no `SameSite` rules.
+- A Linux desktop without a StatusNotifierItem host shows no icon.
+- The tray has no notifications (the library has none); a failure shows
+  in the icon, the tooltip and the menu.
+- The WireGuard netstack shutdown race stays (owner: not patched).
+
+### 26.18 As built (builder's notes; this section wins over the text above where they differ)
+
+- **Local API:** `POST /v1/web/signin-link` answers `409 conflict` "the
+  web UI is not listening now: ERR" when the web server exists but has
+  no listener (`web.ErrNotListening`, between start and listen or after
+  a listen failure); the tray and `bwf web open` show the daemon's text.
+- **`GET /signin`:** `HEAD` is refused as `not_navigation`; a remote or
+  local address that is not loopback is refused as `not_loopback` (every
+  system); the origin's host is the first bound address (`Info()
+  .Addresses[0]`), so with `:0` the real port is used.
+- **Part A:** "no API call" on a refused form means no `POST /v1/sets`
+  or `PUT /v1/sets/…`; the re-rendered page still reads `GET
+  /v1/status` for the friend list. The set form's note is "Tick either
+  "Every friend" or some friends." followed by the §26.2.1 sentence;
+  its last sentence ("You can add friends later on the set's page.") is
+  shown on the new-set form only, not on the edit form. `bwf set
+  create`'s question lists **active** friends only (§26.2.4); `bwf
+  device add` keeps listing every friend (unchanged, §25.3). One helper
+  (`askFriends`, with the noun and the active-only choice) serves both.
+- **`internal/browser`:** `Open` waits up to 2 s for the opener's exit
+  (§26.8.6). Errors name the program and its exit status, never the
+  address.
+- **`internal/tray` model:** `Input` also has `Role`, the role of the
+  last status ever received: while `bwfd` does not answer, a device's
+  "Back up now" and "Pause backups" stay visible and disabled (they do
+  not jump in and out of the menu), and on a box or before any answer
+  they are hidden. `clean` turns ASCII white space (tab, newline,
+  vertical tab, form feed, carriage return) and the Unicode spaces into
+  one space and removes every other C0 and C1 control, U+2028, U+2029,
+  the bidirectional controls and also the marks U+200E, U+200F and
+  U+061C. The notice line is cleaned and cut to 120 runes. On a box,
+  `ItemLast` is hidden when there is no box set; with the alerts unknown
+  the warnings line ends with " (alerts unknown)". The status timeout is
+  5 s once the role is known to be a device, else 10 s.
+- **"Open bwf" notices beyond §26.8.5:** another daemon error is "Could
+  not open bwf: MSG"; a `GET /v1/web` without an address is "Could not
+  open bwf: the web UI is not listening now"; a transport error is
+  "bwfd does not answer". `bwf web open` exits 1 with the daemon's
+  message for any other error.
+- **Names:** `tray.LockPath(cacheDir, socket)`, `tray.Lock(path)
+  (release func(), error)`, `tray.ErrAlreadyRunning`;
+  `ItemID.IsLabel()`, `ItemID.IsCheckbox()`; `icons.States` and
+  `State.String()` ("ok", "busy", "warning", "error", the file names).
+  `Config.Autostart` nil means "not supported". `localapi.WebPlainAddress(WebStatus)`
+  computes §26.8.5's plain address for both the tray and `bwf web open`.
+- **`windowsQuote`** follows the rule stated in §26.10 (quoted when
+  empty or holding a space, tab or `"`); `syscall.EscapeArg` does not
+  quote an argument whose only special character is `"`. Both forms
+  parse back to the same argument under `CommandLineToArgvW` (tested
+  with a parser of those rules).
+- **The systray backend** starts with the busy icon, the tooltip "bwf"
+  and every item hidden and disabled; the first `Apply` (after the
+  first poll, which is immediate) shows them. The library's `log`
+  output is written to the tray's log at Warn ("tray library").
+- **`bwf-tray --help`** prints the usage and exits 0.
+- **`bwf status`'s line** quotes the first label in the command it
+  suggests (`bwf set edit "Docs" --to FRIEND`), so that a label with a
+  space can be pasted.
+- **`tray.Input`** has no autostart error: the loop logs a failure to
+  read the entry (Warn) and shows the checkbox off; a failure to change
+  it is the notice "Could not change it: MSG" (§26.6).
+- **`bwf web open` without a browser on a fallback** (§26.8.4): "Could
+  not open a browser (ERR). Open ADDRESS and sign in with your
+  password." and, before a password exists, "Could not open a browser
+  (ERR). Open ADDRESS and enter the setup token (bwf web token)."; exit 1.
+- **The Linux peer check** reads the expected uid through a variable
+  (`ownUID`, `os.Getuid`) that the test replaces to stand for another
+  account.
+
+### 26.19 Review round (adversarial review of slice 2)
+
+Findings confirmed and fixed (each with a regression test, mutation
+checked):
+
+1. **The link on a default port** (§26.8.3 step 4). The origin compared
+   the stored `scheme://host:port` with `scheme://` + `Host` as plain
+   strings; browsers and curl leave the default port out of `Host`, so
+   a UI on `:443` (a box with tls-alpn-01, §21.12.1) or `127.0.0.1:80`
+   refused every link as `origin`. Now `requestOrigin` adds the scheme's
+   default port to a `Host` without one before comparing. Minted URLs
+   still name the port. Tests: `TestRequestOrigin`,
+   `TestSignInLinkDefaultPort` (http on 80, https on `:443` and on
+   `[::1]:443`, a request with `Host: 127.0.0.1` accepted and another
+   port refused).
+2. **No D-Bus session bus** (§26.12.3): `bwf-tray` started from SSH or
+   a text console ran an invisible tray holding the lock, so a later
+   start in the desktop exited "already running", and it panicked on
+   quit. Now refused before the lock. Tests: `TestCheckDesktopNoBus`
+   (Linux), `TestRunNoBackendNoLock`; checked by hand with the built
+   program and an unreachable bus address (exit 1, no lock file).
+3. **The start-at-login entry and `BWF_*`** (§26.10): it now names the
+   resolved socket. Test: `TestRunAutostartFromEnv` (Linux: `BWF_DATA`,
+   `BWF_SOCKET`, `--data` with `--log-file`, and the default socket
+   without `--socket`, read back from the written `.desktop` file).
+4. **The user page's promise** (`docs/laptops.md`): "only in a browser
+   of the same account" holds on Linux only (§26.9.2); the page now
+   says so and names the reliance on macOS and Windows.
+5. **`internal/browser`'s test** reached the URL check only through
+   `Open`, which fails first on a host without a desktop, so a mutant
+   without the check survived there. The test now calls `check`
+   directly and requires `Open`'s error to be the check's own.
