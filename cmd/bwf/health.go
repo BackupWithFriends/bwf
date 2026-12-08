@@ -17,14 +17,6 @@ import (
 
 // Health and alert output and flags (contracts §18.4).
 
-// lastSeen prints the last liveness reply, or "never".
-func lastSeen(t time.Time) string {
-	if t.IsZero() {
-		return "never"
-	}
-	return formatTime(t)
-}
-
 // myDataCell is the "MY DATA THERE" cell: "used of quota", "?" before the
 // partner's first report, with " (stale)" when the report is old.
 func myDataCell(v localapi.DataView) string {

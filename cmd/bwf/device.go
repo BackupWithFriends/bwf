@@ -383,8 +383,8 @@ func (c *cli) deviceList(g globals, args []string) error {
 			if d.QuotaBytes > 0 {
 				limit = localapi.FormatQuota(d.QuotaBytes)
 			}
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", d.Name, d.Connection, timeOrNever(d.LastBackupAt),
-				timeOrNever(d.LastSeenAt), localapi.FormatQuota(d.SizeBytes), limit,
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", d.Name, d.Connection, formatTime(d.LastBackupAt),
+				formatTime(d.LastSeenAt), localapi.FormatQuota(d.SizeBytes), limit,
 				localapi.Copies(d.AllFriends, d.HomeOnly, d.Destinations), shortID(d.SetID))
 		}
 		tw.Flush()
@@ -434,8 +434,8 @@ func (c *cli) deviceShow(g globals, args []string) error {
 	w("public key", "%s", d.PublicKey)
 	w("tunnel address", "%s", d.TunnelAddress)
 	w("enrolled", "%s", formatTime(d.EnrolledAt))
-	w("last seen", "%s", timeOrNever(d.LastSeenAt))
-	w("last backup", "%s", timeOrNever(d.LastBackupAt))
+	w("last seen", "%s", formatTime(d.LastSeenAt))
+	w("last backup", "%s", formatTime(d.LastBackupAt))
 	w("set", "%s (%s)", d.SetID, localapi.FormatQuota(d.SizeBytes))
 	w("copies", "%s", localapi.Copies(d.AllFriends, d.HomeOnly, d.Destinations))
 	if d.QuotaBytes > 0 {
@@ -746,10 +746,8 @@ func (c *cli) printDeviceSelf(s localapi.DeviceSelf) {
 	}
 	w("schedule", "%s", deviceScheduleText(s.Schedule))
 	w("state", "%s", s.Run.State)
-	if !s.Run.NextRunAt.IsZero() {
-		w("next run", "%s", formatTime(s.Run.NextRunAt))
-	}
-	w("last success", "%s", timeOrNever(s.Run.LastSuccessAt))
+	w("next run", "%s", formatTimeOr(s.Run.NextRunAt, "not planned"))
+	w("last success", "%s", formatTime(s.Run.LastSuccessAt))
 	if s.Run.LastError != "" {
 		w("last error", "%s", s.Run.LastError)
 	}
@@ -1056,13 +1054,6 @@ func (c *cli) deviceRestore(snapshot, target string, includes []string, wait, as
 }
 
 // ---- helpers
-
-func timeOrNever(t time.Time) string {
-	if t.IsZero() {
-		return "never"
-	}
-	return formatTime(t)
-}
 
 func daysText(n int) string {
 	if n <= 0 {

@@ -521,7 +521,7 @@ func (c *cli) status(g globals, args []string) error {
 				}
 			}
 			if bad {
-				late = append(late, fmt.Sprintf("  %s: last backup %s, last seen %s", d.Name, timeOrNever(d.LastBackupAt), timeOrNever(d.LastSeenAt)))
+				late = append(late, fmt.Sprintf("  %s: last backup %s, last seen %s", d.Name, formatTime(d.LastBackupAt), formatTime(d.LastSeenAt)))
 			} else {
 				ok++
 			}
@@ -554,7 +554,7 @@ func (c *cli) status(g globals, args []string) error {
 		fmt.Fprintln(tw, "  NAME\tCONNECTION\tLAST SEEN\tMY DATA THERE\tTHEIR DATA HERE\tREPOSITORY")
 		for _, p := range s.Partners {
 			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\t%s\n", p.Name, p.Connection,
-				lastSeen(p.LastLivenessReplyAt), myDataCell(p.MyData), theirDataCell(p.TheirData), p.RepoURL)
+				formatTime(p.LastLivenessReplyAt), myDataCell(p.MyData), theirDataCell(p.TheirData), p.RepoURL)
 		}
 		tw.Flush()
 		for _, p := range s.Partners {
@@ -1247,7 +1247,7 @@ func (c *cli) diagnose(g globals, args []string) error {
 			if e.Partner != "" {
 				who = e.Partner + ": "
 			}
-			fmt.Fprintf(c.out, "  %s  %s%s\n", e.At.Local().Format("2006-01-02 15:04:05"), who, e.Message)
+			fmt.Fprintf(c.out, "  %s  %s%s\n", formatLayout(e.At, "2006-01-02 15:04:05"), who, e.Message)
 		}
 	}
 	return nil
@@ -1261,6 +1261,24 @@ func printJSON(w io.Writer, v any) error {
 	return enc.Encode(v)
 }
 
-func formatTime(t time.Time) string {
-	return t.Local().Format("2006-01-02 15:04 MST")
+// formatTime is a time for a person: "never" for a zero time, else local
+// time (contracts §28.1.1).
+func formatTime(t time.Time) string { return formatTimeOr(t, "never") }
+
+// formatTimeOr is formatTime with another word for a zero time.
+func formatTimeOr(t time.Time, word string) string {
+	return formatLayout(t, "2006-01-02 15:04 MST", word)
+}
+
+// formatLayout is the zero-safe form of t.Local().Format(layout): a zero
+// time gives "never". Other code must use the three helpers (a test
+// checks it).
+func formatLayout(t time.Time, layout string, zero ...string) string {
+	if t.IsZero() {
+		if len(zero) > 0 {
+			return zero[0]
+		}
+		return "never"
+	}
+	return t.Local().Format(layout)
 }

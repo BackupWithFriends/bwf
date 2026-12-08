@@ -377,9 +377,7 @@ func (c *cli) printRun(s localapi.Set) {
 	}
 	fmt.Fprintf(c.out, "  last run           %s\n", formatTime(r.LastRunAt))
 	fmt.Fprintf(c.out, "  last success       %s\n", formatTime(r.LastSuccessAt))
-	if !r.NextRunAt.IsZero() {
-		fmt.Fprintf(c.out, "  next run           %s\n", formatTime(r.NextRunAt))
-	}
+	fmt.Fprintf(c.out, "  next run           %s\n", formatTimeOr(r.NextRunAt, "not planned"))
 	fmt.Fprintf(c.out, "  snapshots          %d (%s on disk)\n", r.Snapshots, localapi.FormatQuota(r.SizeBytes))
 	if r.LastError != "" {
 		fmt.Fprintf(c.out, "  last error         %s\n", r.LastError)

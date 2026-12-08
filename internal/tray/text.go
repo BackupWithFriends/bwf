@@ -22,6 +22,9 @@ const (
 // 15:04" within 6 days either way, "on 3 Dec at 15:04" in the same year,
 // else "on 3 Dec 2025".
 func when(t, now time.Time, loc *time.Location) string {
+	if t.IsZero() {
+		return "never"
+	}
 	t, now = t.In(loc), now.In(loc)
 	clock := t.Format("15:04")
 	days := dayNumber(t) - dayNumber(now)

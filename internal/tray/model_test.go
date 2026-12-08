@@ -351,3 +351,10 @@ func TestModelComparable(t *testing.T) {
 		t.Error("different models compare equal")
 	}
 }
+
+// TestWhenZero: a time that was never set reads "never" (contracts §28.1.1).
+func TestWhenZero(t *testing.T) {
+	if got := when(time.Time{}, now, zone); got != "never" {
+		t.Errorf("when(zero) = %q", got)
+	}
+}

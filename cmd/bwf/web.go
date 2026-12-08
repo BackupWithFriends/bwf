@@ -265,7 +265,7 @@ func (c *cli) printACME(a *localapi.ACMEStatus) {
 		fmt.Fprintf(w, "  problem        %s\n", a.Error)
 		fmt.Fprintln(w, "                 (the web UI uses its self-signed certificate meanwhile)")
 		if !a.NextAttemptAt.IsZero() {
-			fmt.Fprintf(w, "  next try       %s\n", formatTime(a.NextAttemptAt))
+			fmt.Fprintf(w, "  next try       %s\n", formatTimeOr(a.NextAttemptAt, "not planned"))
 		}
 	case localapi.ACMEStateObtaining:
 		fmt.Fprintln(w, "  state          asking Let's Encrypt for a certificate")

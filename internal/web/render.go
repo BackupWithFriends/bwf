@@ -140,9 +140,24 @@ func (s *Server) funcs() template.FuncMap {
 			}
 			return t.Local().Format("2006-01-02 15:04 MST")
 		},
-		"rfc3339": func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
-		"ago":     func(t time.Time) string { return relTime(s.now().Sub(t), "ago") },
-		"until":   func(t time.Time) string { return relTime(t.Sub(s.now()), "from now") },
+		"rfc3339": func(t time.Time) string {
+			if t.IsZero() {
+				return ""
+			}
+			return t.UTC().Format(time.RFC3339)
+		},
+		"ago": func(t time.Time) string {
+			if t.IsZero() {
+				return "never"
+			}
+			return relTime(s.now().Sub(t), "ago")
+		},
+		"until": func(t time.Time) string {
+			if t.IsZero() {
+				return "not planned"
+			}
+			return relTime(t.Sub(s.now()), "from now")
+		},
 		"short": func(id string) string {
 			if len(id) > 8 {
 				return id[:8]

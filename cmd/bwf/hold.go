@@ -91,7 +91,7 @@ func heldText(a localapi.HoldArea) string {
 	switch {
 	case a.Frozen():
 	case !a.NextPurgeAt.IsZero():
-		s += ", next deletion " + formatTime(a.NextPurgeAt)
+		s += ", next deletion " + formatTimeOr(a.NextPurgeAt, "not planned")
 	case a.WaitingApproval:
 		s += ", waiting for approval"
 	}
@@ -122,7 +122,7 @@ func firstDataText(a localapi.HoldArea) string {
 	case a.ChangesAtOnce:
 		return "none yet: a change of either setting applies at once"
 	case !a.FirstDataAt.IsZero():
-		return a.FirstDataAt.Local().Format("2006-01-02 15:04") + "; a shorter setting waits for the old period"
+		return formatLayout(a.FirstDataAt, "2006-01-02 15:04") + "; a shorter setting waits for the old period"
 	}
 	return ""
 }
@@ -405,7 +405,7 @@ func (c *cli) printPurges(ps []localapi.SetPurge) {
 		case localapi.PurgeHeld:
 			line += fmt.Sprintf(" (gone there; %s held", localapi.FormatQuota(uint64(p.HeldBytes)))
 			if !p.NextPurgeAt.IsZero() {
-				line += " until " + formatTime(p.NextPurgeAt)
+				line += " until " + formatTimeOr(p.NextPurgeAt, "not planned")
 			}
 			line += ")"
 		case localapi.PurgeUnsupported:
@@ -499,7 +499,7 @@ func holdLine(name string, h localapi.HoldView) string {
 			switch {
 			case a.Frozen():
 			case !a.NextPurgeAt.IsZero():
-				s += " until " + a.NextPurgeAt.Local().Format("2006-01-02")
+				s += " until " + formatLayout(a.NextPurgeAt, "2006-01-02")
 			case a.WaitingApproval:
 				s += " until approved"
 			}
