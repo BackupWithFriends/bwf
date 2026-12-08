@@ -1,0 +1,366 @@
+package tray
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/bwf/bwf/internal/browser"
+	"github.com/bwf/bwf/internal/localapi"
+)
+
+// Backend draws the tray (contracts §26.12.1). The real one wraps
+// fyne.io/systray in cmd/bwf-tray; tests use a fake that records the
+// models it is given and delivers clicks.
+type Backend interface {
+	// Run shows the tray and blocks until Quit. It calls ready, once,
+	// on another goroutine, when Apply may be called. It must be called
+	// from the main goroutine (macOS needs the main thread).
+	Run(ready func())
+	// Apply makes the tray show m. Calls come from one goroutine.
+	Apply(m Model)
+	// Clicks delivers the items the user chooses.
+	Clicks() <-chan ItemID
+	// Quit removes the tray; Run then returns.
+	Quit()
+}
+
+// Clock is the time source of the loop; tests drive a fake one.
+type Clock interface {
+	Now() time.Time
+	NewTimer(d time.Duration) Timer
+}
+
+// Timer is the part of time.Timer the loop uses.
+type Timer interface {
+	C() <-chan time.Time
+	Stop() bool
+	Reset(d time.Duration) bool
+}
+
+// realClock is the system clock.
+type realClock struct{}
+
+func (realClock) Now() time.Time { return time.Now() }
+func (realClock) NewTimer(d time.Duration) Timer {
+	return realTimer{time.NewTimer(d)}
+}
+
+type realTimer struct{ t *time.Timer }
+
+func (r realTimer) C() <-chan time.Time        { return r.t.C }
+func (r realTimer) Stop() bool                 { return r.t.Stop() }
+func (r realTimer) Reset(d time.Duration) bool { return r.t.Reset(d) }
+
+// Config is what an App needs.
+type Config struct {
+	API       *localapi.Client
+	Backend   Backend
+	Autostart Autostart              // nil: not supported
+	Open      func(url string) error // nil: browser.Open
+	Clock     Clock                  // nil: the real clock
+	Location  *time.Location         // nil: time.Local
+	Logger    *slog.Logger           // nil: discard
+}
+
+// Intervals (contracts §26.6, §26.7) and call timeouts (§26.4).
+const (
+	devicePoll     = 5 * time.Second
+	boxPoll        = 15 * time.Second
+	noticeLifetime = 30 * time.Second
+
+	deviceStatusTimeout = 5 * time.Second
+	boxStatusTimeout    = 10 * time.Second
+	alertsTimeout       = 5 * time.Second
+	actionTimeout       = 15 * time.Second
+	webTimeout          = 5 * time.Second
+)
+
+// backoff is the wait after the 1st, 2nd, … failed poll in a row; the
+// last value repeats.
+var backoff = []time.Duration{1 * time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, 30 * time.Second}
+
+// App is the tray's logic. Its state belongs to the goroutine running
+// Loop; nothing else reads or writes it.
+type App struct {
+	api   *localapi.Client
+	be    Backend
+	auto  Autostart
+	open  func(string) error
+	clock Clock
+	loc   *time.Location
+	log   *slog.Logger
+
+	status   *localapi.Status    // nil after a failed poll
+	alerts   *localapi.AlertList // a box's; nil when unknown
+	err      error               // the last poll's
+	role     string              // of the last status ever received
+	failures int                 // failed polls in a row
+	notice   string
+	noticeAt time.Time
+	autoOn   bool
+
+	shown    Model // the last model given to the backend
+	hasShown bool
+	wasUp    *bool // for logging changes of reachability
+}
+
+// NewApp makes an App; Loop runs it.
+func NewApp(cfg Config) *App {
+	a := &App{api: cfg.API, be: cfg.Backend, auto: cfg.Autostart, open: cfg.Open,
+		clock: cfg.Clock, loc: cfg.Location, log: cfg.Logger}
+	if a.auto == nil {
+		a.auto = unsupportedAutostart{}
+	}
+	if a.open == nil {
+		a.open = browser.Open
+	}
+	if a.clock == nil {
+		a.clock = realClock{}
+	}
+	if a.loc == nil {
+		a.loc = time.Local
+	}
+	if a.log == nil {
+		a.log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	return a
+}
+
+// Loop runs until Quit is chosen or ctx ends; then it calls
+// Backend.Quit. One goroutine, one timer, one request at a time
+// (contracts §26.7).
+func (a *App) Loop(ctx context.Context) error {
+	defer a.be.Quit()
+	on, err := a.auto.Enabled()
+	if err != nil {
+		a.log.Warn("tray: cannot read the start-at-login entry", "err", err)
+	}
+	a.autoOn = on
+
+	timer := a.clock.NewTimer(0) // the first poll at once
+	defer timer.Stop()
+	clicks := a.be.Clicks()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-timer.C():
+			next := a.poll(ctx)
+			a.apply()
+			timer.Reset(next)
+		case id, ok := <-clicks:
+			if !ok {
+				return nil
+			}
+			if !a.clickable(id) {
+				continue // disabled or hidden: nothing is sent
+			}
+			if id == ItemQuit {
+				a.log.Info("tray: quit chosen")
+				return nil
+			}
+			a.act(ctx, id)
+			a.apply()
+			// Poll at once after an action, then the normal interval.
+			timer.Stop()
+			timer.Reset(0)
+		}
+	}
+}
+
+// clickable: the item is shown and enabled in the model last applied.
+func (a *App) clickable(id ItemID) bool {
+	if !a.hasShown || id < 0 || id >= NumItems || id.IsLabel() {
+		return false
+	}
+	it := a.shown.Items[id]
+	return it.Visible && it.Enabled
+}
+
+// apply derives the model and gives it to the backend if it changed.
+func (a *App) apply() {
+	now := a.clock.Now()
+	if a.notice != "" && now.Sub(a.noticeAt) >= noticeLifetime {
+		a.notice = ""
+	}
+	m := Derive(Input{Status: a.status, Alerts: a.alerts, Err: a.err, Role: a.role,
+		Now: now, Loc: a.loc, Notice: a.notice, Autostart: a.autoOn})
+	if a.hasShown && m == a.shown {
+		return
+	}
+	a.shown, a.hasShown = m, true
+	a.be.Apply(m)
+}
+
+// poll asks for the status (and a box's alerts) and returns the wait
+// until the next poll.
+func (a *App) poll(ctx context.Context) time.Duration {
+	timeout := boxStatusTimeout
+	if a.role == roleDevice {
+		timeout = deviceStatusTimeout
+	}
+	cx, cancel := context.WithTimeout(ctx, timeout)
+	st, err := a.api.Status(cx)
+	cancel()
+	if err != nil {
+		a.status, a.alerts, a.err = nil, nil, err
+		a.failures++
+		a.noteReachable(false, err)
+		return backoff[min(a.failures, len(backoff))-1]
+	}
+	a.status, a.err, a.failures = &st, nil, 0
+	a.role = st.Role
+	if a.role == "" {
+		a.role = "box" // an older daemon: a box
+	}
+	a.noteReachable(true, nil)
+	if a.role == roleDevice {
+		a.alerts = nil
+		return devicePoll
+	}
+	// A box: the alerts too; a failure leaves them unknown (§26.5.4).
+	cx, cancel = context.WithTimeout(ctx, alertsTimeout)
+	al, err := a.api.Alerts(cx)
+	cancel()
+	a.alerts = nil
+	if err == nil {
+		a.alerts = &al
+	}
+	return boxPoll
+}
+
+// noteReachable logs each change between reachable and unreachable.
+func (a *App) noteReachable(up bool, err error) {
+	if a.wasUp != nil && *a.wasUp == up {
+		return
+	}
+	a.wasUp = &up
+	if up {
+		a.log.Info("tray: bwfd answers", "role", a.role)
+	} else {
+		a.log.Info("tray: bwfd does not answer", "err", err)
+	}
+}
+
+// act runs a clicked item's action and sets the notice (§26.6).
+func (a *App) act(ctx context.Context, id ItemID) {
+	var notice string
+	switch id {
+	case ItemBackupNow:
+		notice = a.backupNow(ctx)
+	case ItemPause:
+		notice = a.togglePause(ctx)
+	case ItemOpen:
+		notice = a.openBWF(ctx)
+	case ItemAutostart:
+		notice = a.toggleAutostart()
+	default:
+		return
+	}
+	a.log.Info("tray: action", "item", itemName(id), "result", notice)
+	a.notice, a.noticeAt = notice, a.clock.Now()
+}
+
+func itemName(id ItemID) string {
+	switch id {
+	case ItemBackupNow:
+		return "back up now"
+	case ItemPause:
+		return "pause or resume"
+	case ItemOpen:
+		return "open bwf"
+	case ItemAutostart:
+		return "start at login"
+	}
+	return "other"
+}
+
+// boxName is the device's box as the menu names it.
+func (a *App) boxName() string {
+	if a.status != nil && a.status.Device != nil {
+		if n := clean(a.status.Device.Link.BoxName, maxName); n != "" {
+			return n
+		}
+		if n := clean(a.status.Device.Box.Name, maxName); n != "" {
+			return n
+		}
+	}
+	return "your box"
+}
+
+// failed is the notice for an action's error: the daemon's message
+// after prefix, or "bwfd does not answer" for a transport error.
+func failed(err error, prefix string) string {
+	var ae *localapi.APIError
+	if errors.As(err, &ae) {
+		return prefix + ae.Error()
+	}
+	return "bwfd does not answer"
+}
+
+// backupNow is "Back up now": POST /v1/device/run {}.
+func (a *App) backupNow(ctx context.Context) string {
+	if a.role != roleDevice {
+		return "" // not reached: the item is hidden on a box
+	}
+	cx, cancel := context.WithTimeout(ctx, actionTimeout)
+	run, err := a.api.DeviceRunNow(cx)
+	cancel()
+	if err != nil {
+		var ae *localapi.APIError
+		if errors.As(err, &ae) && ae.Status == http.StatusConflict {
+			return ae.Error()
+		}
+		return failed(err, "Could not start the backup: ")
+	}
+	if run.State == "waiting" { // 202: the box is out of reach
+		return a.boxName() + " is not reachable now: the backup starts when it is."
+	}
+	return "Backup started."
+}
+
+// togglePause is "Pause backups" / "Resume backups": PUT /v1/device with
+// exactly {"paused": bool}.
+func (a *App) togglePause(ctx context.Context) string {
+	if a.role != roleDevice || a.status == nil || a.status.Device == nil {
+		return ""
+	}
+	pause := !a.status.Device.Paused
+	cx, cancel := context.WithTimeout(ctx, actionTimeout)
+	_, err := a.api.UpdateDeviceSettings(cx, localapi.DeviceSettingsRequest{Paused: &pause})
+	cancel()
+	switch {
+	case err != nil:
+		return failed(err, "Could not change it: ")
+	case pause:
+		return "Backups paused. Back up now still works."
+	}
+	return "Backups resumed."
+}
+
+// toggleAutostart is "Start at login".
+func (a *App) toggleAutostart() string {
+	var err error
+	if a.autoOn {
+		err = a.auto.Disable()
+	} else {
+		err = a.auto.Enable()
+	}
+	on, rerr := a.auto.Enabled()
+	if rerr == nil {
+		a.autoOn = on
+	}
+	switch {
+	case err != nil:
+		return "Could not change it: " + err.Error()
+	case rerr != nil:
+		return "Could not change it: " + rerr.Error()
+	case on:
+		return "bwf-tray will start when you log in."
+	}
+	return "bwf-tray will no longer start when you log in."
+}

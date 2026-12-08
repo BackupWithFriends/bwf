@@ -1,0 +1,344 @@
+package tray
+
+import (
+	"errors"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/bwf/bwf/internal/localapi"
+	"github.com/bwf/bwf/internal/tray/icons"
+)
+
+// ItemID names a menu item; the order is the menu's (contracts §26.5.1).
+// The backend puts a separator before ItemBackupNow and before
+// ItemAutostart.
+type ItemID int
+
+const (
+	ItemHeadline  ItemID = iota // disabled label
+	ItemLast                    // disabled label
+	ItemNext                    // disabled label
+	ItemConn                    // disabled label
+	ItemWarnings                // disabled label
+	ItemNotice                  // disabled label, the last action's result
+	ItemBackupNow               // device only
+	ItemPause                   // "Pause backups" / "Resume backups", device only
+	ItemOpen                    // "Open bwf"
+	ItemAutostart               // checkbox "Start at login"
+	ItemQuit                    // "Quit tray"
+	NumItems
+)
+
+// IsLabel reports whether id is a label (shown disabled, never clicked).
+func (id ItemID) IsLabel() bool { return id <= ItemNotice }
+
+// IsCheckbox reports whether id is drawn as a checkbox.
+func (id ItemID) IsCheckbox() bool { return id == ItemAutostart }
+
+// Item is one menu item as shown.
+type Item struct {
+	Title                     string
+	Enabled, Visible, Checked bool
+}
+
+// Model is everything the tray shows. It is comparable, so that the loop
+// gives the backend a model only when it differs from the last one.
+type Model struct {
+	Icon    icons.State
+	Tooltip string
+	Items   [NumItems]Item
+}
+
+// Input is what Derive reads.
+type Input struct {
+	// Status is the last status; nil before the first answer and after
+	// a failed poll (no stale status is shown).
+	Status *localapi.Status
+	// Alerts is a box's last alert list; nil when unknown.
+	Alerts *localapi.AlertList
+	// Err is the last poll's error; nil after a success.
+	Err error
+	// Role is the role of the last status ever received ("" if none),
+	// so that a device's items do not vanish while bwfd is down.
+	Role string
+	Now  time.Time
+	Loc  *time.Location // nil: time.Local
+	// Notice is the last action's result, "" for none (§26.6).
+	Notice string
+	// Autostart is whether "Start at login" is on.
+	Autostart bool
+}
+
+// Fixed titles.
+const (
+	roleDevice     = "device" // Status.Role of a laptop (contracts §24.11.1)
+	titleBackupNow = "Back up now"
+	titlePause     = "Pause backups"
+	titleResume    = "Resume backups"
+	titleOpen      = "Open bwf"
+	titleAutostart = "Start at login"
+	titleQuit      = "Quit tray"
+	maxNotice      = 120
+)
+
+// Derive computes the model (contracts §26.5). It is pure.
+func Derive(in Input) Model {
+	if in.Loc == nil {
+		in.Loc = time.Local
+	}
+	var m Model
+	var last, next time.Time // for the tooltip
+	device := in.Role == roleDevice
+	reachable := in.Err == nil && in.Status != nil
+	switch {
+	case !reachable:
+		m.Icon = icons.Error
+		m.Items[ItemHeadline] = label(unreachable(in.Err))
+		if device {
+			m.Items[ItemBackupNow] = Item{Title: titleBackupNow, Visible: true}
+			m.Items[ItemPause] = Item{Title: titlePause, Visible: true}
+		}
+	case in.Status.Role == roleDevice && in.Status.Device != nil:
+		last, next = deriveDevice(&m, in)
+	default:
+		last, next = deriveBox(&m, in)
+	}
+	if in.Notice != "" {
+		m.Items[ItemNotice] = label(clean(in.Notice, maxNotice))
+	}
+	m.Items[ItemOpen] = Item{Title: titleOpen, Visible: true, Enabled: reachable}
+	m.Items[ItemAutostart] = Item{Title: titleAutostart, Visible: true, Enabled: true, Checked: in.Autostart}
+	m.Items[ItemQuit] = Item{Title: titleQuit, Visible: true, Enabled: true}
+
+	tip := "bwf: " + m.Items[ItemHeadline].Title
+	if !last.IsZero() {
+		tip += "; last backup " + when(last, in.Now, in.Loc)
+	}
+	if !next.IsZero() {
+		tip += "; next " + when(next, in.Now, in.Loc)
+	}
+	m.Tooltip = cut(tip, maxTooltip)
+	return m
+}
+
+// label is a shown, disabled item.
+func label(title string) Item { return Item{Title: title, Visible: true} }
+
+// unreachable is row 1's headline.
+func unreachable(err error) string {
+	var nr *localapi.NotRunningError
+	if errors.As(err, &nr) {
+		return "bwfd is not running"
+	}
+	return "bwfd does not answer"
+}
+
+// deriveDevice fills a device's model (§26.5.3) and returns the times
+// for the tooltip.
+func deriveDevice(m *Model, in Input) (last, next time.Time) {
+	dv := in.Status.Device
+	L, R, B, W := dv.Link.State, dv.Run, dv.Box, dv.Warnings
+	if L == "" {
+		L = "none"
+	}
+	box := clean(dv.Link.BoxName, maxName)
+	if box == "" {
+		box = clean(B.Name, maxName)
+	}
+	if box == "" {
+		box = "your box"
+	}
+	var head string
+	m.Icon = icons.OK
+	switch {
+	case L == "none":
+		m.Icon, head = icons.Error, "Not connected to a box yet"
+	case L == "revoked":
+		m.Icon, head = icons.Error, "Removed from "+box
+	case L == "confirm_needed" || L == "waiting_box":
+		m.Icon, head = icons.Warning, "Connecting to "+box+": finish in bwf"
+	case R.State == "running":
+		m.Icon, head = icons.Busy, "Backing up now"
+	case R.State == "unavailable":
+		m.Icon, head = icons.Error, "Cannot back up: "+clean(R.LastError, maxText)
+	case R.LastError != "":
+		m.Icon, head = icons.Error, "Last backup failed"
+	case dv.Paused:
+		m.Icon, head = icons.Warning, "Backups paused"
+	case len(W) > 0:
+		m.Icon, head = icons.Warning, plural(len(W), "warning")
+	case R.State == "waiting":
+		head = "Waiting for " + box
+	case R.LastSuccessAt.IsZero():
+		head = "No backup yet"
+	default:
+		head = "Backups are up to date"
+	}
+	m.Items[ItemHeadline] = label(head)
+	m.Items[ItemWarnings] = label(warningsLine(W))
+
+	active := L == "active"
+	pause := titlePause
+	if dv.Paused {
+		pause = titleResume
+	}
+	m.Items[ItemBackupNow] = Item{Title: titleBackupNow, Visible: true, Enabled: active && R.State != "running"}
+	m.Items[ItemPause] = Item{Title: pause, Visible: true, Enabled: active}
+	if L == "none" || L == "revoked" {
+		return time.Time{}, time.Time{}
+	}
+
+	lastText := "never"
+	if !R.LastSuccessAt.IsZero() {
+		last = R.LastSuccessAt
+		lastText = when(last, in.Now, in.Loc)
+	}
+	m.Items[ItemLast] = label("Last backup: " + lastText)
+	switch {
+	case dv.Paused:
+		m.Items[ItemNext] = label("Next backup: paused (Back up now still works)")
+	case R.State == "waiting":
+		m.Items[ItemNext] = label("Next backup: when " + box + " is reachable")
+	case !R.NextRunAt.IsZero():
+		next = R.NextRunAt
+		m.Items[ItemNext] = label("Next backup: " + when(next, in.Now, in.Loc))
+	}
+	conn := box + ": not connected"
+	switch B.Connection {
+	case "connected":
+		conn = box + ": connected"
+	case "connecting":
+		conn = box + ": connecting"
+	default:
+		if !B.LastSeenAt.IsZero() {
+			conn += " (last seen " + when(B.LastSeenAt, in.Now, in.Loc) + ")"
+		}
+	}
+	m.Items[ItemConn] = label(conn)
+	return last, next
+}
+
+// warningsLine is ItemWarnings for warnings alone.
+func warningsLine(w []localapi.Warning) string {
+	switch len(w) {
+	case 0:
+		return "No warnings"
+	case 1:
+		return "Warning: " + clean(w[0].Message, maxText)
+	}
+	return plural(len(w), "warning") + ": open bwf to see them"
+}
+
+// isBoxSet: a box's own set (source "box", or "" from an older daemon).
+func isBoxSet(s localapi.Set) bool { return s.Source == "box" || s.Source == "" }
+
+// deriveBox fills a box's model (§26.5.4).
+func deriveBox(m *Model, in Input) (last, next time.Time) {
+	st := in.Status
+	var sets []localapi.Set
+	for _, s := range st.Sets {
+		if isBoxSet(s) {
+			sets = append(sets, s)
+		}
+	}
+	slices.SortStableFunc(sets, func(a, b localapi.Set) int { return strings.Compare(a.Label, b.Label) })
+
+	warnings := slices.Clone(st.Warnings)
+	for _, s := range st.Sets {
+		warnings = append(warnings, s.Warnings...)
+	}
+	for _, p := range st.Partners {
+		warnings = append(warnings, p.Warnings...)
+	}
+	for _, d := range st.Devices {
+		warnings = append(warnings, d.Warnings...)
+	}
+	alerts := -1 // unknown
+	if in.Alerts != nil {
+		alerts = len(in.Alerts.Active)
+	}
+
+	var running, failed []localapi.Set
+	for _, s := range sets {
+		if s.Run.State == "running" {
+			running = append(running, s)
+		}
+		if s.Run.State == "unavailable" || s.Run.LastError != "" {
+			failed = append(failed, s)
+		}
+		if s.Run.LastSuccessAt.After(last) {
+			last = s.Run.LastSuccessAt
+		}
+		if !s.Paused && !s.Run.NextRunAt.IsZero() && (next.IsZero() || s.Run.NextRunAt.Before(next)) {
+			next = s.Run.NextRunAt
+		}
+	}
+
+	var head string
+	m.Icon = icons.OK
+	switch {
+	case len(running) > 0:
+		s := running[0]
+		m.Icon = icons.Busy
+		if op := s.Run.Operation; op == "" || op == "backup" {
+			head = "Backing up now (" + clean(s.Label, maxName) + ")"
+		} else {
+			head = "Working on " + clean(s.Label, maxName) + " (" + clean(op, maxName) + ")"
+		}
+	case len(failed) > 0:
+		m.Icon, head = icons.Error, "Backup of "+clean(failed[0].Label, maxName)+" failed"
+		if len(failed) > 1 {
+			head += " and " + strconv.Itoa(len(failed)-1) + " more"
+		}
+	case alerts > 0:
+		m.Icon, head = icons.Warning, plural(alerts, "alert")
+	case len(warnings) > 0:
+		m.Icon, head = icons.Warning, plural(len(warnings), "warning")
+	case len(sets) == 0:
+		head = "No backup sets on this box"
+	default:
+		head = "Backups are up to date"
+	}
+	m.Items[ItemHeadline] = label(head)
+
+	if len(sets) > 0 {
+		lastText := "never"
+		if !last.IsZero() {
+			lastText = when(last, in.Now, in.Loc)
+		}
+		m.Items[ItemLast] = label("Last backup: " + lastText)
+	}
+	if !next.IsZero() {
+		m.Items[ItemNext] = label("Next backup: " + when(next, in.Now, in.Loc))
+	}
+	total, connected := 0, 0
+	for _, p := range st.Partners {
+		if p.Status == localapi.StatusActive {
+			total++
+			if p.Connection == "connected" {
+				connected++
+			}
+		}
+	}
+	if total > 0 {
+		m.Items[ItemConn] = label("Friends: " + strconv.Itoa(connected) + " of " + strconv.Itoa(total) + " connected")
+	}
+
+	var line string
+	switch {
+	case alerts == 1 && len(warnings) == 0:
+		line = "Alert: " + clean(in.Alerts.Active[0].Message, maxText)
+	case alerts > 0:
+		line = plural(alerts, "alert") + ", " + plural(len(warnings), "warning") + ": open bwf to see them"
+	default:
+		line = warningsLine(warnings)
+		if alerts < 0 {
+			line += " (alerts unknown)"
+		}
+	}
+	m.Items[ItemWarnings] = label(line)
+	// No "Back up now" or pause on a box (§26.5.4): hidden.
+	return last, next
+}
