@@ -257,12 +257,35 @@ ad   = "bwf-endpoint-blob" || 0x00 || 0x01 || writer slot || pair_id (32 bytes)
 - Candidate sources:
   - `manual`: an address or DNS name the user entered for a port forward;
   - `observed`: the address the rendezvous echo saw (section 8);
+  - `local`: an address of one of the writer's own network interfaces on
+    its LAN (or its `local_endpoint` setting); only to a partner on the
+    same network, below, and to the box's own devices (section 11A.3);
   - `portmap`: from automatic port mapping, a later feature.
 
   A box publishes its manual endpoint, if any, and then its observed
-  addresses, IPv6 first. It never publishes the addresses of its own
+  addresses, IPv6 first. It does not publish the addresses of its own
   network interfaces or LAN, so a partner learns nothing about the inside
-  of the network beyond what the rendezvous saw. Observed addresses that
+  of the network beyond what the rendezvous saw, with one exception:
+  **two boxes on the same network.** When the rendezvous saw both boxes
+  at the same IPv4 address (an observed address of this box equals an
+  observed address in the partner's latest blob; ports are ignored),
+  they are behind the same router. Each then also publishes up to three
+  `local` addresses (after at most four observed ones), and the
+  receiver tries them first. Without that, two such boxes could reach
+  each other only if their router sends traffic for its own public
+  address back inside (hairpin NAT), which many routers do not.
+  Loopback, link-local and other unusable addresses never count as a
+  match, and IPv6 is not compared: it has no NAT, so boxes on one IPv6
+  network already reach each other at their observed IPv6 addresses.
+  The receiver applies the same test, with its own current observed
+  addresses and the observed addresses in the same blob, before it uses
+  `local` candidates, so once the public addresses differ (either box
+  moved) they are ignored even in an old blob. Both boxes first publish
+  observed addresses only; each sees the match in the other's blob and
+  publishes again with its `local` addresses. Two homes behind one
+  carrier-grade NAT address also match; each then learns the other's
+  private LAN addresses and sends a few handshake packets to them on its
+  own LAN. Observed addresses that
   are loopback, link-local or unspecified are left out; private and
   unique-local ones are kept, because a partner on the same side of the
   rendezvous can use them. Behind a NAT that gives a new port for each
@@ -271,7 +294,7 @@ ad   = "bwf-endpoint-blob" || 0x00 || 0x01 || writer slot || pair_id (32 bytes)
   explanations. The blob carries no other description of the network.
 
   There are at most 8 candidates. A sealed blob is at most 1024 bytes.
-  `observed` and `portmap` addresses must be IP literals; IPv4-mapped IPv6
+  `observed`, `local` and `portmap` addresses must be IP literals; IPv4-mapped IPv6
   addresses (`::ffff:a.b.c.d`) are rejected, so senders unmap them. A
   `manual` DNS name is resolved by the receiver, after lowercasing it.
   `timestamp` is required. A counter of 0 is invalid.
@@ -913,13 +936,14 @@ only keeps strangers out of the mailbox.
 
 A device link is a pair of endpoint-blob slots at the rendezvous, as in
 section 7, under the link's `pair_id` (box slot a, device slot b). Two
-additions apply **to device links only**:
+things differ from a pairing:
 
-- the candidate source `local`: the box publishes up to three LAN
-  addresses (or its `local_endpoint` setting) so that a laptop at home
-  connects without the internet; a device publishes its own. A box never
-  publishes local addresses in a pairing's blob;
-- the retired value `revoked`: the box's last blob when it removes the
+- the candidate source `local` is always published: the box publishes up
+  to three LAN addresses (or its `local_endpoint` setting) so that a
+  laptop at home connects without the internet; a device publishes its
+  own. (A pairing carries them only between boxes on the same network,
+  section 7.) Devices try them first, without the same-network test;
+- the retired value `revoked` (device links only): the box's last blob when it removes the
   device, so the device stops trying and tells its user.
 
 The device keeps the box's last candidates in its state, so it can find
@@ -1255,7 +1279,7 @@ directory anyway.
 |---|---|---|
 | Invite string | prefix `bwf1:` | `bwf<N>:` gives "this invite uses invite format N, but this version of bwf understands format 1; update bwf on this box" |
 | Pairing message and endpoint blob envelope | leading format byte `0x01`, bound in the AD | an unknown byte is rejected with a message naming it |
-| Pair protocol (key schedule after pairing, blob format) | `proto_versions` in the pairing message | highest common version; a clear error naming both lists. Additions within version 1 (the replace fields, the retired blob) are optional fields older readers ignore |
+| Pair protocol (key schedule after pairing, blob format) | `proto_versions` in the pairing message | highest common version; a clear error naming both lists. Additions within version 1 (the replace fields, the retired blob) are optional fields older readers ignore; the `local` source in a pairing's blob (boxes on the same network, section 7) is refused by builds older than it, none of which was released |
 | Control API | `control_versions` in `POST /v1/hello` | highest common version; 409 naming both lists. Features within version 1 are announced in the status answer (`hold`, `lifecycle`) |
 | Rendezvous API | path prefix `/v1/`; `api_versions` from `/v1/info` (kept at that path forever) | the box checks for 1 and otherwise names both lists |
 | Enrolment protocol (devices, section 11A) | `proto_versions` in the enrolment message | highest common version (this version sends `[1]`); the device that finds none still posts its reply, so the box shows the same error |

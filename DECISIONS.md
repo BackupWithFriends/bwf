@@ -123,6 +123,17 @@ Builder's notes: the §23.8.3 fixture recipe used `--udp-port 0`, which cannot c
   - The Windows and macOS installers turn on start at login for the installing user.
 - **Signing waits** until the owner has the accounts.
 
+### Same-network partners, as built (2026-12-08)
+
+The first owner decision above (contracts §13.3.1, `internal/daemon/samenet.go`).
+
+- **Match rule:** some usable IPv4 address the rendezvous observed for this box equals an observed candidate in the partner's latest blob; ports ignored. Loopback, link-local and reserved addresses never match (so single-host tests never do); private ones do (a lab NAT), but two different private addresses do not. **IPv6 is not compared** (neither exactly nor by /64): it has no NAT, so boxes on one IPv6 network already reach each other at their published observed IPv6 addresses.
+- **Both sides apply it:** the writer adds its local candidates (what a device gets: manual, at most 4 observed, then the LAN ones) only on a match; the reader uses a blob's `local` candidates, first, only when its own current observed addresses match that blob's observed ones. The reader's check drops the LAN candidates of an out-of-date blob once either box has moved.
+- **The existing source `local` is reused** (same meaning as on device links) instead of a new value. Pairing blobs now admit it; a build before this one refuses such a blob, which is acceptable because nothing has been released. `TestDeviceLinkBlobs`' refusal checks for `local` in a pairing blob became checks that it opens intact (a named `local` candidate is still refused); the `revoked` checks are unchanged.
+- **Reconsidered** when the partner's observed addresses change (republish), when this box's observed or local addresses or `local_endpoint` change (republish), and on the reading side whenever the match result differs from the last install.
+- **Tests:** unit tests of the rule, the published list and the installed set; netsim `TestSameNetwork`: `same_router` (a second box behind alice's router, no hairpin NAT, no IPv6: connects in about 7 s at the LAN addresses; fails with the rule forced off) and `different_routers` (no LAN address is ever published; fails with the rule forced on).
+- **Known cost:** two homes behind one carrier-grade NAT address match too; each learns the other's private LAN addresses and sends a few stray handshakes on its own LAN.
+
 ## Public deployment (2026-12-04)
 
 - **Host:** the owner's server at `backupwithfriends.com` (Ubuntu 24.04, 1 vCPU, 1 GB RAM), which already runs nginx and certbot for other sites. The website (apex, `www` redirect) and the rendezvous (`rv`) share it. Files and steps are in `deploy/`.

@@ -638,7 +638,7 @@ The agreed version is stored per pairing (`ProtoVersion`).
 |---|---|---|
 | `candidates` | array | 0 to 8 (`MaxCandidates`) entries |
 | `candidates[].addr` | string | `host:port` (IPv6 hosts bracketed). For `observed` and `portmap` the host MUST be an IP literal (`netip.ParseAddrPort`; not unspecified, not multicast, port not 0, no zone). IPv4-mapped IPv6 is **rejected** for every source, so the writer MUST `Unmap()` addresses from dual-stack sockets. For `manual` it may be a DNS name (plan §7.2, dynamic DNS), in any letter case with one optional trailing dot; it is returned as written, and the receiver lowercases it before resolving |
-| `candidates[].source` | string | `"manual"`, `"observed"` or `"portmap"` |
+| `candidates[].source` | string | `"manual"`, `"observed"` or `"portmap"`; also `"local"` (an IP literal, like `observed`): on device links since §24.5.3, and in pairings since the 2026-12-08 amendment (§13.3.1) |
 | `timestamp` | number | Unix seconds when sealed; informational only, but **required**: `Validate` rejects values before 1970 or above 2^53-1, including a zero `time.Time`, so the writer always sets it |
 | `counter` | number | integer from 1 to 2^53-1; see §5.3 |
 
@@ -2455,7 +2455,8 @@ M2 builds this whole loop. M3 changes only the parts marked.
   - **Candidates published** (`localCandidates`): the manual endpoint,
     then the observed addresses from the discovery loop (§11.2 item 8),
     IPv6 first, at most 8 in all. Never LAN or interface addresses. See
-    §13.3.
+    §13.3. *(Amended 2026-12-08: to a partner behind the same router,
+    also the LAN candidates; §13.3.1.)*
   - **First publish** waits for the daemon's first discovery round, at
     most `FirstPublishWait` (6 s), so the first blob carries the observed
     addresses. If no echo has answered yet in this run (the echo is
@@ -2751,7 +2752,9 @@ use exactly such addresses as their "internet". A box **never publishes
 its LAN or interface addresses**: they would describe the inside of the
 user's network to the partner, and they help only when both boxes share a
 LAN, where the router's hairpin NAT or a manual endpoint with the LAN
-address does the job. Behind a NAT whose mapping varies, both echo
+address does the job. *(Amended 2026-12-08, owner decision: a box now
+publishes them to a partner behind the same router, and only to it;
+§13.3.1. Many routers do no hairpin NAT.)* Behind a NAT whose mapping varies, both echo
 answers are published (two IPv4 addresses): useless for punching from
 this side, but harmless, they still help with NATs that filter by address
 only, and they tell the partner that this side is restrictive (§13.4
@@ -2768,6 +2771,69 @@ change on both sides: the tunnel is "down" at the last handshake's 180 s
 mark, both boxes probe (and republish), and the 2 s check fetches install
 the new addresses. Expect a reconnection 3 to 3.5 minutes after the last
 handshake before the change, whatever the timing schedule.
+
+#### 13.3.1 Partners on the same network (amendment, 2026-12-08)
+
+Owner decision after M8 (DECISIONS.md): two boxes on the same network
+connect over that network. This replaces, for that case only, the rule
+above that a box never publishes its LAN or interface addresses to a
+partner. Code: `internal/daemon/samenet.go`.
+
+- **The match rule** (`sameNetwork`): the two boxes are behind the same
+  router when some IPv4 address the rendezvous observed for this box (its
+  published observed addresses, `netSnapshot`) equals an observed
+  candidate in the partner's latest blob. Ports are ignored (the NAT
+  gives each box its own). Both sides are filtered by `discovery.Usable`
+  first, so loopback (every box of a single-host test), link-local,
+  unspecified and reserved addresses never match. Private and shared
+  addresses do count: two boxes behind one NAT in a lab or company
+  network whose "internet" is private share its address; two boxes there
+  that observe different private addresses do not match. **IPv6 is not
+  compared**, neither exactly nor by /64: it has no NAT, so boxes on one
+  IPv6 network already reach each other directly at their observed IPv6
+  addresses, which are always published (and privacy addresses would
+  rarely match exactly).
+- **Writer:** with a match, the pairing publishes what a device would get
+  (`boxDeviceCandidates`, §24.5.3): the manual endpoint, at most 4
+  observed addresses, then the local candidates (`local_endpoint`, or up
+  to two private IPv4 and one IPv6 interface address), at most 8. The
+  observed addresses come first so that the partner can still check the
+  match. Without a match the list is unchanged (manual, observed).
+- **Reader:** `apply` uses the partner's `local` candidates only when the
+  same rule holds between its own current observed addresses and the
+  observed candidates **in the same blob**; then they head the set
+  (`partnerCandidateSet`), before §13.3's order (confirmed endpoint in
+  its family, IPv6, IPv4), filtered like every other address
+  (`peerAddrOK`), at most 8 in all. Otherwise they are dropped. This
+  check is what drops the LAN candidates of an out-of-date blob: when
+  this box moved (its observed address changed), or the partner moved
+  and its new blob shows a different public address. A confirmed
+  endpoint that was a LAN address keeps its usual place (one stray
+  initiation per attempt, like any old address).
+- **When it is reconsidered:** each partner blob with different observed
+  addresses (new or, after a restart, the stored one) asks for a
+  republish (`notePartner`); this box's observed addresses changing
+  republishes every pairing (§11.2 item 8); so do a change of the local
+  candidates (`localAddrLoop`) and of `local_endpoint`. A republish whose
+  candidates did not change sends nothing. On the reading side, a blob
+  already accepted is applied again (while the tunnel is down) when the
+  match result differs from the one of the last install.
+- **Chicken and egg:** both boxes first publish observed addresses only;
+  each sees the match in the other's blob and republishes with its LAN
+  candidates. One side's LAN candidates are enough: WireGuard answers an
+  initiation at the address it came from. Measured in netsim
+  (`TestSameNetwork/same_router`, no hairpin NAT): connected about 7 s
+  after pairing, each box at the other's LAN address.
+- **Compatibility:** a box built before this amendment refuses a
+  pairing's blob that carries a `local` candidate (as `ErrInvalidMessage`,
+  §24.5.3's old rule), so it cannot read the blob of a newer partner on
+  the same network. Nothing had been released.
+- **Known cost:** two homes behind one carrier-grade NAT address also
+  match. Each then learns the other's LAN addresses (private addresses,
+  under the pair's own encryption) and sends a few handshake initiations
+  to them on its own LAN, where WireGuard authentication makes them
+  harmless.
+- **Logs:** the publish debug line lists the published candidates.
 
 ### 13.4 `internal/discovery` (E6)
 
@@ -3301,7 +3367,9 @@ Added after the M1/M2 review:
 Added in M3:
 
 27. **Observed addresses only, never LAN addresses**, and private or
-    unique-local observed addresses are kept (§13.3).
+    unique-local observed addresses are kept (§13.3). *(Amended
+    2026-12-08: LAN addresses go to a partner behind the same router,
+    §13.3.1.)*
 28. **The crossed-handshake yield applies to every install** (§12.5), and
     the fast test schedule keeps the 2 s check fetch for it.
 29. **No NAT class in the blob**; the partner's class is inferred from its
@@ -13830,7 +13898,12 @@ At revoke the box publishes a retired blob `{"retired": "revoked",
   own interfaces (or the box's `local_endpoint` setting), as an IP
   literal `host:port`, unmapped, passing `discovery.Usable`, not
   loopback (a test hook admits loopback, §24.18).
-- **Only on device links.** `pairing.OpenEndpointBlob` gains an options
+- **Only on device links.** *(Amended 2026-12-08, §13.3.1: `local` is
+  now valid in pairing blobs too, and a box publishes it to a partner
+  behind the same router; `revoked` stays device-link only. The test
+  that refused a pairing blob with a `local` candidate now checks that
+  it opens intact, and that a named `local` candidate is still
+  refused.)* `pairing.OpenEndpointBlob` gains an options
   argument (`pairing.BlobOptions{DeviceLink bool}`); with `DeviceLink`
   false, `local` and the retired value `revoked` stay `ErrInvalidMessage`
   exactly as today. The daemon passes `DeviceLink: true` only for device
@@ -13859,7 +13932,8 @@ At revoke the box publishes a retired blob `{"retired": "revoked",
   ask for a new device code and run bwf enrol --forget, then bwf enrol
   CODE." Event `device`.
 - §13.3's rule "a box never publishes its LAN or interface addresses"
-  stays for pairings. A device link's blob is read only by the
+  stays for pairings *(amended 2026-12-08: except to a partner behind the
+  same router, §13.3.1)*. A device link's blob is read only by the
   household's own device, and the rendezvous sees ciphertext only.
 
 #### 24.5.4 Candidates on the device, and the LAN without a rendezvous
@@ -15756,10 +15830,12 @@ the same change.
   accounting and an optional overall cap": built as §24.7.5. §12's open
   questions: answered by DECISIONS 2026-12-06 (a) and this section.
 - **§5.1** candidate sources: `local` is added **for device links only**
-  (§24.5.3). **§22.7.2** retired values: `revoked` is added **for device
+  (§24.5.3) *(amended 2026-12-08: and for pairings, §13.3.1)*. **§22.7.2** retired values: `revoked` is added **for device
   links only**.
 - **§13.3** "A box never publishes its LAN or interface addresses":
   stays for pairings; device-link blobs carry local candidates (§24.5.3).
+  *(Amended 2026-12-08: a partner behind the same router gets them too,
+  §13.3.1.)*
   "Install candidates only while the tunnel is down": a device also
   installs at every network event (§24.5.4).
 - **§12.5** schedules: device links use §24.4's fetch intervals on the
@@ -18713,7 +18789,12 @@ LABEL org.opencontainers.image.title="bwf" \
     `--local-endpoint` go to the box's own devices). Two boxes behind
     one router connect through the router's hairpin NAT, or one sets
     `--manual-endpoint LAN_IP:41820` (published to every partner). The
-    guide says so.
+    guide says so. *(Amended 2026-12-08, §13.3.1: a box now publishes
+    its local candidates to a partner behind the same router, so two
+    boxes on one LAN connect over it by themselves. With bridge
+    networking the local candidates are the container's addresses, so
+    such a box sets `--local-endpoint LAN_IP:41820`; the manual endpoint
+    stays the fallback. The guide says so.)*
 - **Sign-in link:** always refused in a container (owner, 2026-12-08);
   the guide uses the setup token from `docker logs` or `docker exec bwf
   bwf web token`, then the password.

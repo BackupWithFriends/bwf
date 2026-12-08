@@ -201,9 +201,9 @@
 <h2 id="h-devices">Devices</h2>
 <form id="devices-settings-form" method="post" action="/settings/devices">
 {{template "csrf" $}}
-<p><label for="local_endpoint">Address of this box on your home network, for laptops at home (IP:PORT; empty: found by itself)</label><br>
+<p><label for="local_endpoint">Address of this box on your home network, for laptops at home and for friends' boxes on the same network (IP:PORT; empty: found by itself)</label><br>
 <input id="local_endpoint" name="local_endpoint" type="text" value="{{.LocalEndpoint}}" autocapitalize="none" spellcheck="false" aria-describedby="local-help"></p>
-<p id="local-help" class="muted">Set it when bwfd runs in a container, whose own addresses the laptops cannot reach.</p>
+<p id="local-help" class="muted">Set it when bwfd runs in a container, whose own addresses the laptops and those boxes cannot reach.</p>
 <p><label for="device_cap">Space for all devices' backups together (for example 1T; 0: no limit)</label><br>
 <input id="device_cap" name="device_cap" type="text" value="{{.DeviceCap}}" autocapitalize="none" spellcheck="false"></p>
 <p><label for="device_default_quota">Storage limit for each new device (for example 200G; empty: no limit). It is copied when you add a device; change one device's limit on its page.</label><br>

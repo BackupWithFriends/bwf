@@ -83,6 +83,8 @@ address it was asked on.
 | `TestRows/cgnat_cgnat` | CGNAT / CGNAT | cgnat, cgnat | never connect within the window, and both boxes give up with the "not supported ... carrier-grade NAT" explanation that also says to forward a port |
 | `TestAddressChange/one_side` | | cone/cone no v6 | after alice's router changes WAN IPv4 (and conntrack is flushed), a new handshake occurs, and bob reaches alice at exactly her new address |
 | `TestAddressChange/both_sides` | | cone/cone no v6 | same, both routers change at once, and each reaches the other at its new address |
+| `TestSameNetwork/same_router` | | cone no v6, and a second box (carol, `bwf-bc`, 10.99.3.10 on router A's `eth2`, routed to alice's LAN without NAT) | connect, each box reaching the other at exactly its LAN address. The router does no hairpin NAT, so only the LAN candidates published between boxes behind the same public address (contracts §13.3.1) work |
+| `TestSameNetwork/different_routers` | | cone/cone no v6 | connect at the routers' WAN addresses, and no box ever publishes a `10.99.` address (checked in the debug log) |
 | `TestNATSanity` | | | harness self-check (cone keeps port 41820, symmetric does not, forward forwards, v6 firewall is stateful); a failure here is a harness bug |
 
 On failure each test logs `bwf status` and `bwf diagnose` of both boxes, the

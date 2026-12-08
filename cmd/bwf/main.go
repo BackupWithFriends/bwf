@@ -981,7 +981,7 @@ func (c *cli) settings(g globals, args []string) error {
 		return nil
 	})
 	// Devices (contracts §24.12).
-	fs.Func("local-endpoint", "this box's LAN address for its devices, IP:PORT, or none", func(v string) error {
+	fs.Func("local-endpoint", "this box's LAN address for its devices and for friends' boxes on the same network, IP:PORT, or none", func(v string) error {
 		if v == "none" {
 			v = ""
 		}
@@ -1080,7 +1080,7 @@ func (c *cli) settings(g globals, args []string) error {
 		fmt.Fprintf(c.out, "unpair grace     %d days\n", *cur.UnpairGraceDays)
 	}
 	if le := deref(cur.LocalEndpoint); le != "" {
-		fmt.Fprintf(c.out, "local endpoint   %s (for devices)\n", le)
+		fmt.Fprintf(c.out, "local endpoint   %s (for devices and same-network friends)\n", le)
 	}
 	if cur.DeviceStoreCapBytes != nil && *cur.DeviceStoreCapBytes > 0 {
 		fmt.Fprintf(c.out, "device cap       %s\n", localapi.FormatQuota(*cur.DeviceStoreCapBytes))

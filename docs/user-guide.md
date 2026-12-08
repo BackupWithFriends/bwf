@@ -101,16 +101,21 @@ network. Tell it once your box is running (use your box's LAN address):
 docker exec bwf bwf settings --local-endpoint 192.168.1.20:41820
 ```
 
-That address is given only to your own laptops, never to friends.
+That address is given to your own laptops, and to a friend's box only
+when it is on the same network as yours (below), never to friends
+elsewhere.
 
 **A friend's box on the same network as yours** (the same home, behind
-the same router) is different. A box never tells its friends its LAN
-addresses, with either kind of networking: friends get only the address
-the rendezvous sees (your router's public address) and a manual endpoint
-if you set one. Most home routers pass traffic from inside to their own
-public address back in (this is called hairpin NAT), and then the two
-boxes connect without anything more. If yours does not, one of the two
-boxes sets its LAN address as its manual endpoint, for example
+the same router) connects over that network by itself. When the
+rendezvous sees both boxes at the same public address, each box also
+tells the other its LAN addresses, and they are tried first. Friends
+elsewhere get only the address the rendezvous sees (your router's public
+address) and a manual endpoint if you set one. With bridge networking,
+set `--local-endpoint` as above, or the box can only offer the
+container's own address. If the two boxes still do not connect (for
+example one of them reaches the internet through a VPN, so the
+rendezvous sees two different addresses), one of the two boxes sets its
+LAN address as its manual endpoint, for example
 `docker exec bwf bwf settings --manual-endpoint 192.168.1.20:41820`
 (with the package: `bwf settings --manual-endpoint ...`). A box has one
 manual endpoint and gives it to every friend; friends elsewhere cannot use
@@ -778,10 +783,12 @@ recent connection events. In Docker: `docker exec bwf bwf diagnose`.
   ordinary home routers it works by itself. Forward UDP 41820 (or the port
   in `bwf status`) from the router to your box. If both homes are behind
   carrier-grade NAT with no IPv6 it cannot work (a deliberate limit: there
-  is no relay). A friend's box on your own network connects through the
-  router (hairpin NAT) or through a manual endpoint with your box's LAN
-  address (section 2.2); `--local-endpoint` and host networking help only
-  your own laptops, not friends.
+  is no relay). A friend's box on your own network connects over that
+  network by itself: when the rendezvous sees both boxes at the same
+  public address, they tell each other their LAN addresses (in Docker
+  with bridge networking, set `--local-endpoint`, section 2.2). If it
+  still does not connect, set a manual endpoint with your box's LAN
+  address (section 2.2).
 - **"permission denied on ... your account may not use this bwfd".** You
   are not in the group `bwf` on a package box: `sudo usermod -aG bwf
   YOUR-LOGIN`, then log out and in. Also check that `ls -l

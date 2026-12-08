@@ -291,7 +291,7 @@ seconds. A port forward on the home router (UDP port 41820, or the one in
 `bwf settings`, to Box A) makes it a matter of seconds.
 
 If Box A runs in Docker with bridge networking, tell it its LAN address
-for laptops: `bwf settings --local-endpoint 192.168.1.20:41820`.
+for laptops (and for friends' boxes on the same network): `bwf settings --local-endpoint 192.168.1.20:41820`.
 
 ## Restoring files
 
