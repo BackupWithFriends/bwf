@@ -35,3 +35,7 @@ func lockFile(path string) (*os.File, error) {
 	}
 	return os.NewFile(uintptr(h), path), nil
 }
+
+// unlockFile is a no-op here: closing the file releases the lock, and
+// child processes do not inherit it.
+func unlockFile(f *os.File) error { return nil }

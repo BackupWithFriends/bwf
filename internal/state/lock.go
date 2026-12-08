@@ -45,7 +45,8 @@ func (l *DirLock) Unlock() error {
 	if l == nil || l.f == nil {
 		return nil
 	}
-	err := l.f.Close() // closing the file releases the lock
+	// Release explicitly, then close (see unlockFile).
+	err := errors.Join(unlockFile(l.f), l.f.Close())
 	l.f = nil
 	return err
 }

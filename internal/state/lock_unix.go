@@ -26,3 +26,12 @@ func lockFile(path string) (*os.File, error) {
 	}
 	return f, nil
 }
+
+// unlockFile releases the flock before the file is closed. Closing alone
+// is not enough: a child process forked at that moment by another
+// goroutine (os/exec, for restic) holds a duplicate of the descriptor
+// until it execs, and the lock stays with it until then. LOCK_UN releases
+// it for every duplicate at once.
+func unlockFile(f *os.File) error {
+	return syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+}
