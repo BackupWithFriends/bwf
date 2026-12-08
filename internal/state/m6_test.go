@@ -21,7 +21,9 @@ import (
 // running two backups with restic 0.18.0 (so run and run.mirrors are
 // written), setting an alert webhook and an SMTP password on A (both from
 // standard input), then stopping everything and copying A's state.json.
-// Its keys are throwaway test keys.
+// Its keys are throwaway test keys. The set's source path was later
+// replaced by a neutral one (/tmp/bwf-fixture/docs); nothing reads it but
+// this test.
 func TestV3StateFileMigrates(t *testing.T) {
 	fixture, err := os.ReadFile(filepath.Join("testdata", "state-v3-m5b.json"))
 	if err != nil {
@@ -96,7 +98,7 @@ func TestV3StateFileMigrates(t *testing.T) {
 	}
 	set := s.Sets[0]
 	if set.ID != "345aa069120b072a1427d1982fff4821" || set.Label != "Docs" || !set.AllFriends ||
-		len(set.Sources) != 1 || set.Sources[0] != "/tmp/claude-1000/bwf-fixture/docs" ||
+		len(set.Sources) != 1 || set.Sources[0] != "/tmp/bwf-fixture/docs" ||
 		set.Schedule.Interval != 24*time.Hour || set.Schedule.At != "04:04" || set.Schedule.Jitter != 30*time.Minute ||
 		set.Retention.KeepDaily != 7 || set.Retention.KeepYearly != 3 {
 		t.Errorf("set changed: %+v", set)

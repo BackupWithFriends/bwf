@@ -62,7 +62,7 @@
       "id": "345aa069120b072a1427d1982fff4821",
       "label": "Docs",
       "sources": [
-        "/tmp/claude-1000/bwf-fixture/docs"
+        "/tmp/bwf-fixture/docs"
       ],
       "excludes": [],
       "destinations": [],
