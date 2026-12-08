@@ -38,7 +38,7 @@ func TestBindSplitsProbes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { b.Close() })
+	t.Cleanup(func() { b.Shutdown() })
 	if port == 0 || b.LocalPort() != port {
 		t.Fatalf("port = %d, LocalPort = %d", port, b.LocalPort())
 	}
@@ -60,7 +60,7 @@ func TestBindSplitsProbesIPv6(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { b.Close() })
+	t.Cleanup(func() { b.Shutdown() })
 	if len(fns) != 2 {
 		t.Fatalf("Open returned %d receive funcs, want 2 (IPv4 and IPv6)", len(fns))
 	}
@@ -171,7 +171,7 @@ func TestBindCloseReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { b.Close() })
+	t.Cleanup(func() { b.Shutdown() })
 
 	if _, _, err := b.Open(0); !errors.Is(err, conn.ErrBindAlreadyOpen) {
 		t.Fatalf("second Open: %v", err)
@@ -235,5 +235,116 @@ func TestBindParseEndpoint(t *testing.T) {
 	}
 	if _, err := b.ParseEndpoint("not an endpoint"); err == nil {
 		t.Error("bad endpoint accepted")
+	}
+}
+
+// TestBindKeepsPortAcrossReopen: wireguard-go closes and reopens the bind
+// with the same port on every BindUpdate (device up, interface up). The
+// port must stay held in between, or another program can take it and
+// leave the device with no socket ("Unable to update bind"). An old
+// generation's receive func must stop, the reopened bind must receive,
+// and Shutdown must release the port.
+func TestBindKeepsPortAcrossReopen(t *testing.T) {
+	b := NewSharedBind()
+	fns, port, err := b.Open(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { b.Shutdown() })
+
+	// A receive func blocked in a read when Close runs must return
+	// net.ErrClosed.
+	stale := make(chan error, 1)
+	go func() {
+		_, _, err := recvOne(fns[0])
+		stale <- err
+	}()
+	time.Sleep(50 * time.Millisecond) // let it block in the read
+	if err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-stale:
+		if !errors.Is(err, net.ErrClosed) {
+			t.Fatalf("old receive func after Close: %v, want net.ErrClosed", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("old receive func still blocked after Close")
+	}
+	if b.LocalPort() != 0 {
+		t.Fatalf("LocalPort after Close = %d, want 0", b.LocalPort())
+	}
+
+	// Between Close and Open the port is still held.
+	addr := net.UDPAddrFromAddrPort(netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), port))
+	if c, err := net.ListenUDP("udp4", addr); err == nil {
+		c.Close()
+		t.Fatalf("port %d was free between Close and Open", port)
+	}
+
+	fns2, port2, err := b.Open(port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if port2 != port {
+		t.Fatalf("reopen got port %d, want %d", port2, port)
+	}
+	// The old receive func stays retired even though its socket is back.
+	if _, _, err := recvOne(fns[0]); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("old receive func after reopen: %v, want net.ErrClosed", err)
+	}
+	// The new one receives.
+	client, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	want := []byte{4, 0, 0, 0, 'h', 'i'} // not a probe
+	if _, err := client.WriteToUDP(want, addr); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := recvOne(fns2[0])
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("reopened bind received %q, %v; want %q", got, err, want)
+	}
+
+	// Shutdown releases the port.
+	if err := b.Shutdown(); err != nil {
+		t.Fatal(err)
+	}
+	c, err := net.ListenUDP("udp4", addr)
+	if err != nil {
+		t.Fatalf("port %d still held after Shutdown: %v", port, err)
+	}
+	c.Close()
+}
+
+// TestBindReopenNewRandomPort: an Open for port 0 after Close is a request
+// for a new random port (roaming), so the parked sockets are closed.
+func TestBindReopenNewRandomPort(t *testing.T) {
+	b := NewSharedBind()
+	_, port, err := b.Open(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { b.Shutdown() })
+	b.Close()
+	if _, _, err := b.Open(0); err != nil {
+		t.Fatal(err)
+	}
+	b.mu.RLock()
+	parked := b.parkedV4 != nil || b.parkedV6 != nil
+	b.mu.RUnlock()
+	if parked {
+		t.Fatal("sockets still parked after Open(0)")
+	}
+	// The old port is free again (unless the new random port is the same).
+	if b.LocalPort() != port {
+		addr := net.UDPAddrFromAddrPort(netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), port))
+		c, err := net.ListenUDP("udp4", addr)
+		if err != nil {
+			t.Fatalf("old port %d still held after Open(0): %v", port, err)
+		}
+		c.Close()
 	}
 }

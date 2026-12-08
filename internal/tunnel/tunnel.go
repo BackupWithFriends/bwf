@@ -157,14 +157,17 @@ func New(cfg Config) (*Tunnel, error) {
 	// could in principle echo the input, is never wrapped into our error.
 	if err := dev.IpcSet("private_key=" + cfg.PrivateKey.hex() + "\n"); err != nil {
 		dev.Close()
+		bind.Shutdown()
 		return nil, errors.New("tunnel: setting device private key failed")
 	}
 	if err := dev.IpcSet(fmt.Sprintf("listen_port=%d\n", cfg.ListenPort)); err != nil {
 		dev.Close()
+		bind.Shutdown()
 		return nil, fmt.Errorf("tunnel: listen on UDP port %d: %w", cfg.ListenPort, err)
 	}
 	if err := dev.Up(); err != nil {
 		dev.Close()
+		bind.Shutdown()
 		return nil, fmt.Errorf("tunnel: bring device up: %w", err)
 	}
 
@@ -175,6 +178,7 @@ func New(cfg Config) (*Tunnel, error) {
 	// promise to the user and the rendezvous, so check that we got it.
 	if got := bind.LocalPort(); got == 0 || (cfg.ListenPort != 0 && got != cfg.ListenPort) {
 		dev.Close()
+		bind.Shutdown()
 		return nil, fmt.Errorf("tunnel: could not listen on UDP port %d (got %d)", cfg.ListenPort, got)
 	}
 
@@ -480,6 +484,9 @@ func (t *Tunnel) Close() error {
 	t.closeOnce.Do(func() {
 		t.watch.close()
 		t.dev.Close()
+		// dev.Close closed the bind, which parks its sockets (bind.go);
+		// release them and the port.
+		t.bind.Shutdown()
 	})
 	return nil
 }

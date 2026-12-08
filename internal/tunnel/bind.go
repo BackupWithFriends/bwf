@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"golang.zx2c4.com/wireguard/conn"
 
@@ -39,8 +40,17 @@ type ProbeHandler func(src netip.AddrPort, payload []byte)
 // packet. Throughput for backup traffic over home links does not need the
 // GSO/GRO and recvmmsg optimisations of wireguard-go's StdNetBind.
 //
-// wireguard-go calls Close and then Open again whenever the listen port
-// changes (BindUpdate), so a SharedBind can be reopened after Close.
+// wireguard-go calls Close and then Open again on every BindUpdate: when
+// the listen port changes, but also when the device comes up and when the
+// netstack reports the interface up, with the same port. Closing the
+// sockets there would release the port for a moment, and another program
+// that takes it in that gap leaves the device with no socket at all
+// (wireguard-go only logs "Unable to update bind"). So Close parks the
+// sockets instead: it wakes and retires every receive func of the old
+// generation, and an Open for the same port
+// takes the parked sockets back. An Open for another port, or for port 0
+// (a new random port), closes them and opens new ones. Shutdown closes parked sockets for good; the Tunnel
+// calls it after the device is closed.
 //
 // All methods are safe for concurrent use.
 type SharedBind struct {
@@ -50,6 +60,14 @@ type SharedBind struct {
 	v4   *net.UDPConn // nil if closed or if IPv4 is unavailable
 	v6   *net.UDPConn // nil if closed or if IPv6 is unavailable
 	port uint16       // actual local port while open, 0 when closed
+
+	// gen counts Close calls. A receive func belongs to the generation of
+	// the Open that made it and returns net.ErrClosed once gen moves on.
+	gen uint64
+	// parkedV4, parkedV6 and parkedPort hold the sockets of the last
+	// Close until the next Open takes them back or Shutdown closes them.
+	parkedV4, parkedV6 *net.UDPConn
+	parkedPort         uint16
 
 	handlerMu sync.RWMutex
 	handler   ProbeHandler
@@ -92,21 +110,40 @@ func (b *SharedBind) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
 		return nil, 0, conn.ErrBindAlreadyOpen
 	}
 
-	v4, v6, actual, err := openSockets(port)
-	if err != nil {
-		return nil, 0, err
+	var v4, v6 *net.UDPConn
+	var actual uint16
+	if port != 0 && port == b.parkedPort {
+		// Same port as before the last Close: reuse the sockets, so the
+		// port is never released (see the SharedBind comment). Port 0
+		// asks for a new random port (roaming, listen_port=0), so it
+		// does not reuse them.
+		v4, v6, actual = b.parkedV4, b.parkedV6, b.parkedPort
+		b.parkedV4, b.parkedV6, b.parkedPort = nil, nil, 0
+		for _, c := range []*net.UDPConn{v4, v6} {
+			if c != nil {
+				c.SetReadDeadline(time.Time{}) // undo the wake-up of Close
+			}
+		}
+	} else {
+		b.closeParkedLocked()
+		var err error
+		v4, v6, actual, err = openSockets(port)
+		if err != nil {
+			return nil, 0, err
+		}
 	}
 	b.v4, b.v6, b.port = v4, v6, actual
 
-	// Each receive func captures the socket of this Open call. After Close
-	// those sockets are closed, so a stale receive func can only ever
-	// return net.ErrClosed; it can never read from a later generation.
+	// Each receive func captures the socket and the generation of this
+	// Open call. After Close the generation has moved on, so a stale
+	// receive func only ever returns net.ErrClosed, even when a later Open
+	// reuses its socket.
 	var fns []conn.ReceiveFunc
 	if v4 != nil {
-		fns = append(fns, b.makeReceiveFunc(v4))
+		fns = append(fns, b.makeReceiveFunc(v4, b.gen))
 	}
 	if v6 != nil {
-		fns = append(fns, b.makeReceiveFunc(v6))
+		fns = append(fns, b.makeReceiveFunc(v6, b.gen))
 	}
 	return fns, actual, nil
 }
@@ -208,11 +245,21 @@ func familyAvailable(network string) bool {
 // WireGuard packet sets sizes[0] and eps[0] and returns 1. Probe packets are
 // handled internally and the func keeps reading, so it never returns 0
 // packets with a nil error. When the socket is closed it returns
-// net.ErrClosed, which tells wireguard-go to stop the receive goroutine.
-func (b *SharedBind) makeReceiveFunc(c *net.UDPConn) conn.ReceiveFunc {
+// net.ErrClosed, which tells wireguard-go to stop the receive goroutine;
+// so it does once the bind was closed after this func's Open (gen), even
+// though the socket itself may be parked and reused (see SharedBind).
+func (b *SharedBind) makeReceiveFunc(c *net.UDPConn, gen uint64) conn.ReceiveFunc {
 	return func(packets [][]byte, sizes []int, eps []conn.Endpoint) (int, error) {
 		for {
+			if b.stale(gen) {
+				return 0, net.ErrClosed
+			}
 			n, src, err := c.ReadFromUDPAddrPort(packets[0])
+			if b.stale(gen) {
+				// Woken by Close, or a packet read during it: this
+				// generation is over and the packet is dropped.
+				return 0, net.ErrClosed
+			}
 			if err != nil {
 				if errors.Is(err, net.ErrClosed) {
 					return 0, net.ErrClosed
@@ -249,23 +296,57 @@ func (b *SharedBind) deliverProbe(src netip.AddrPort, payload []byte) {
 	h(src, append([]byte(nil), payload...))
 }
 
-// Close implements conn.Bind. It closes both sockets, which makes every
-// outstanding receive func return net.ErrClosed. Closing a closed bind is
-// not an error. The bind may be opened again afterwards.
+// stale reports whether the bind was closed since generation gen opened.
+func (b *SharedBind) stale(gen uint64) bool {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return b.gen != gen
+}
+
+// Close implements conn.Bind. Every outstanding receive func returns
+// net.ErrClosed, and sends fail with net.ErrClosed until the next Open.
+// The sockets are parked, not closed, so that an Open for the same port
+// gets them back (see SharedBind); Shutdown closes them. Closing a closed
+// bind is not an error.
 func (b *SharedBind) Close() error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
+	if b.v4 == nil && b.v6 == nil {
+		return nil
+	}
+	b.gen++
+	b.closeParkedLocked() // an older park, if any (cannot normally happen)
+	b.parkedV4, b.parkedV6, b.parkedPort = b.v4, b.v6, b.port
+	// Wake every receive func blocked in a read; it sees the new gen.
 	var errs []error
-	if b.v4 != nil {
-		errs = append(errs, b.v4.Close())
-		b.v4 = nil
+	for _, c := range []*net.UDPConn{b.v4, b.v6} {
+		if c != nil {
+			errs = append(errs, c.SetReadDeadline(time.Now()))
+		}
 	}
-	if b.v6 != nil {
-		errs = append(errs, b.v6.Close())
-		b.v6 = nil
+	b.v4, b.v6, b.port = nil, nil, 0
+	return errors.Join(errs...)
+}
+
+// Shutdown closes the bind and its parked sockets for good, releasing the
+// port. The bind may still be opened again afterwards (with new sockets).
+func (b *SharedBind) Shutdown() error {
+	err := b.Close()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return errors.Join(err, b.closeParkedLocked())
+}
+
+// closeParkedLocked closes parked sockets, if any. b.mu must be held.
+func (b *SharedBind) closeParkedLocked() error {
+	var errs []error
+	for _, c := range []*net.UDPConn{b.parkedV4, b.parkedV6} {
+		if c != nil {
+			errs = append(errs, c.Close())
+		}
 	}
-	b.port = 0
+	b.parkedV4, b.parkedV6, b.parkedPort = nil, nil, 0
 	return errors.Join(errs...)
 }
 
