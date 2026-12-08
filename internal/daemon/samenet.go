@@ -18,8 +18,15 @@ import (
 // address, which reaches the other box only if the router sends traffic
 // from inside back in (hairpin NAT), and many routers do not. So when both
 // boxes appear at the same public IPv4 address, each also publishes its
-// LAN candidates to the other (the ones it gives its own devices,
+// IPv4 LAN candidates to the other (the ones it gives its own devices,
 // localAddrs), and each tries the other's LAN candidates first.
+//
+// The match is only as good as the partner's word: its blob is its own,
+// and it knows this box's public address, so a partner that wants this
+// box's LAN addresses can claim to share it. What it gets is the private
+// IPv4 addresses (or an IPv4 local_endpoint setting) and nothing else; a
+// partner can already make this box send handshakes to private addresses
+// of its own choosing (protocol.md §12.3), so that part is not new.
 //
 // Both sides apply the same rule (sameNetwork) to the same data: the
 // writer before it publishes, with its own observed addresses and those
@@ -61,6 +68,19 @@ func sameNetwork(own, partner []netip.AddrPort) bool {
 		}
 	}
 	return false
+}
+
+// lanForPartner drops the IPv6 local candidates from a device's
+// candidate list before it goes to a partner. The match is IPv4, and so is
+// the LAN path it opens; on IPv6 the observed addresses already work
+// between boxes on one network. An IPv6 interface address can also be a
+// stable global address, which says more about this box than the
+// observed (often temporary) one, so it stays with the box's own devices.
+func lanForPartner(cands []pairing.Candidate) []pairing.Candidate {
+	return slices.DeleteFunc(cands, func(c pairing.Candidate) bool {
+		ap, err := netip.ParseAddrPort(c.Addr)
+		return c.Source == pairing.SourceLocal && err == nil && !ap.Addr().Unmap().Is4()
+	})
 }
 
 // observedOf returns the observed addresses among a partner's candidates.

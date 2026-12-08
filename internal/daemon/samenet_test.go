@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"net"
 	"net/netip"
 	"slices"
 	"testing"
@@ -60,10 +61,13 @@ func TestSameNetwork(t *testing.T) {
 // them.
 func TestPublishedCandidatesSameNetwork(t *testing.T) {
 	t.Parallel()
-	ifs := &fakeInterfaces{}
-	ifs.set("192.168.1.20/24")
 	cfg := roleConfig(t, t.TempDir(), state.RoleBox)
-	cfg.hooks.interfaces = ifs.list
+	// One interface with a private IPv4 and a global IPv6 address: the
+	// IPv6 one is a device's local candidate, never a partner's.
+	cfg.hooks.interfaces = func() ([]net.Interface, map[string][]netip.Prefix, error) {
+		return []net.Interface{{Index: 1, Name: "eth0", Flags: net.FlagUp}},
+			map[string][]netip.Prefix{"eth0": {netip.MustParsePrefix("192.168.1.20/24"), netip.MustParsePrefix("2001:db8:1::20/64")}}, nil
+	}
 	d, err := newRoleDaemon(t, cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -99,6 +103,11 @@ func TestPublishedCandidatesSameNetwork(t *testing.T) {
 		if got := d.localCandidates(c.partner); !slices.Equal(got, c.want) {
 			t.Errorf("%s: localCandidates = %v, want %v", c.name, got, c.want)
 		}
+	}
+
+	lan6 := pairing.Candidate{Addr: netip.AddrPortFrom(netip.MustParseAddr("2001:db8:1::20"), port).String(), Source: pairing.SourceLocal}
+	if got := d.boxDeviceCandidates(); !slices.Contains(got, lan6) {
+		t.Errorf("boxDeviceCandidates = %v, want the IPv6 local candidate %v for devices", got, lan6)
 	}
 
 	// This box moves: its observed address changes, and the partner's

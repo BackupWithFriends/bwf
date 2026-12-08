@@ -532,8 +532,9 @@ func (m *manager) previousObserved(ctx context.Context, cands []pairing.Candidat
 // This box's LAN and interface addresses are published only to a partner
 // behind the same router (sameNetwork, samenet.go): then the candidates
 // are those a device gets (boxDeviceCandidates: the manual endpoint, at
-// most 4 observed addresses, then the LAN candidates). Otherwise they
-// would only tell the partner about the inside of this network. Loopback,
+// most 4 observed addresses, then the LAN candidates), without the IPv6
+// local ones (lanForPartner). Otherwise they would only tell the partner
+// about the inside of this network. Loopback,
 // link-local and unspecified observed addresses are dropped
 // (discovery.Usable); private and unique-local ones are kept, because
 // when the rendezvous sees them a partner can use them too (labs, company
@@ -541,7 +542,7 @@ func (m *manager) previousObserved(ctx context.Context, cands []pairing.Candidat
 func (d *Daemon) localCandidates(partnerObserved []netip.AddrPort) []pairing.Candidate {
 	_, _, observed := d.netSnapshot()
 	if sameNetwork(observed, partnerObserved) {
-		return d.boxDeviceCandidates()
+		return lanForPartner(d.boxDeviceCandidates())
 	}
 	var cands []pairing.Candidate
 	if ep := d.store.Get().Settings.ManualEndpoint; ep != "" {
@@ -854,7 +855,6 @@ func (m *manager) apply(ctx context.Context, cands []pairing.Candidate) {
 	sameNet := m.d.sameNetworkAs(cands)
 	m.mu.Lock()
 	confirmed := m.confirmed
-	m.installedSameNet = sameNet
 	m.mu.Unlock()
 
 	set := partnerCandidateSet(ctx, confirmed, cands, sameNet, m.d.cfg.AcceptLoopbackPeers)
@@ -863,6 +863,9 @@ func (m *manager) apply(ctx context.Context, cands []pairing.Candidate) {
 	}
 	m.mu.Lock()
 	same := slices.Equal(set, m.installed)
+	if same {
+		m.installedSameNet = sameNet
+	}
 	m.mu.Unlock()
 	if same {
 		return
@@ -893,6 +896,7 @@ func (m *manager) apply(ctx context.Context, cands []pairing.Candidate) {
 	}
 	m.mu.Lock()
 	m.installed = set
+	m.installedSameNet = sameNet
 	m.mu.Unlock()
 	m.d.log.Info("installed the partner's addresses", "partner", m.partnerName(), "addresses", set)
 	m.d.event(evInstalled, m.id, m.partnerName(), "Trying the partner at %s.", joinAddrs(set, ""))
