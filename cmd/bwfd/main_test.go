@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/bwf/bwf/internal/daemon"
+	"github.com/bwf/bwf/internal/state"
 )
 
 func env(m map[string]string) func(string) string {
@@ -276,5 +277,31 @@ func TestResticHelp(t *testing.T) {
 	h = h[:strings.Index(h, "\n  -")]
 	if b, p := strings.Index(h, "bundled"), strings.Index(h, "PATH"); b < 0 || p < 0 || b > p {
 		t.Errorf("--restic help does not name the bundled copy before PATH: %q", h)
+	}
+}
+
+// TestRunRoleMismatchExit3: a data directory of the other role ends bwfd
+// with status 3, a "bwfd: " line and indented lines (contracts §28.1.2).
+func TestRunRoleMismatchExit3(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := state.Open(dir, state.Options{Role: state.RoleDevice}); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	code := run([]string{"--data", dir, "--mode", "box", "--web", "off"}, env(nil), &out)
+	if code != 3 {
+		t.Fatalf("status %d, output %q", code, out.String())
+	}
+	lines := strings.Split(strings.TrimRight(out.String(), "\n"), "\n")
+	for len(lines) > 0 && !strings.HasPrefix(lines[0], "bwfd: ") {
+		lines = lines[1:] // log lines of the start
+	}
+	if len(lines) == 0 || !strings.HasPrefix(lines[0], "bwfd: this data directory belongs to a laptop, not a box:") || len(lines) < 4 {
+		t.Fatalf("output %q", out.String())
+	}
+	for _, l := range lines[1:] {
+		if !strings.HasPrefix(l, "  ") || strings.HasPrefix(l, "   ") {
+			t.Errorf("line %q is not indented by two spaces", l)
+		}
 	}
 }

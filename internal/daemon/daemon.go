@@ -205,6 +205,9 @@ type Config struct {
 	// refused, except --mode device on an empty box state, which converts
 	// it.
 	Mode string
+	// ModeSource is how Mode was asked for, "flag" or "env" (for the
+	// message of a data directory of the other role, contracts §28.1.2).
+	ModeSource string
 	// EnrolKDF replaces the enrolment code's Argon2id parameters (tests
 	// only; both ends must set the same; never set by a flag).
 	EnrolKDF *pairing.EnrolKDFParams

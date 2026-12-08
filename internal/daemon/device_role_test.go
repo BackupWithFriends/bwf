@@ -4,6 +4,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/netip"
@@ -49,7 +50,7 @@ func TestRoleAtStart(t *testing.T) {
 		t.Fatalf("convert: %v", err)
 	}
 	// A device never goes back.
-	if _, err := newRoleDaemon(t, roleConfig(t, dir, state.RoleBox)); err == nil || !strings.Contains(err.Error(), "belongs to a device") {
+	if _, err := newRoleDaemon(t, roleConfig(t, dir, state.RoleBox)); err == nil || !strings.Contains(err.Error(), "belongs to a laptop") {
 		t.Fatalf("box on a device: %v", err)
 	}
 	// No mode: the state decides.
@@ -134,5 +135,57 @@ func TestDeviceServesItsOwnWebUI(t *testing.T) {
 	boxSt := &state.State{}
 	if addr, _ := noFlag.webListen(boxSt); addr != ":8420" {
 		t.Errorf("a box without a stored listen address resolves %q, want :8420", addr)
+	}
+}
+
+// TestRoleMismatchMessage: a data directory of the other role says what
+// it holds and how to start over, in both directions, without a name
+// (contracts §28.1.2).
+func TestRoleMismatchMessage(t *testing.T) {
+	t.Parallel()
+	w := newTestWorld(t)
+	box := w.newBox("Bob", nil)
+	if _, err := box.api.CreateSet(context.Background(), localapi.SetRequest{Label: ptr("Photos"), Sources: &[]string{t.TempDir()}}); err != nil {
+		t.Fatal(err)
+	}
+	box.stop()
+	dir := box.cfg.DataDir
+	cfg := roleConfig(t, dir, state.RoleDevice)
+	cfg.ModeSource = "flag"
+	_, err := newRoleDaemon(t, cfg)
+	var rm *RoleMismatchError
+	if !errors.As(err, &rm) {
+		t.Fatalf("device on a box: %v", err)
+	}
+	for _, want := range []string{"belongs to a box, not a laptop: " + rm.Dir + " holds 1 backup set", "(--mode device)",
+		"start bwfd without --mode device", "sudo systemctl start bwfd", "rename the folder " + rm.Dir, rm.Dir + "-box-old", "old folder stays"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("box message lacks %q:\n%s", want, err)
+		}
+	}
+	for _, name := range []string{"Bob", "Photos"} {
+		if strings.Contains(err.Error(), name) {
+			t.Errorf("box message names %q:\n%s", name, err)
+		}
+	}
+	if !filepath.IsAbs(rm.Dir) {
+		t.Errorf("Dir %q is not absolute", rm.Dir)
+	}
+
+	ddir := t.TempDir()
+	if _, err := newRoleDaemon(t, roleConfig(t, ddir, state.RoleDevice)); err != nil {
+		t.Fatal(err)
+	}
+	cfg = roleConfig(t, ddir, state.RoleBox)
+	cfg.ModeSource = "env"
+	_, err = newRoleDaemon(t, cfg)
+	if !errors.As(err, &rm) {
+		t.Fatalf("box on a device: %v", err)
+	}
+	for _, want := range []string{"belongs to a laptop, not a box", "a laptop not connected to a box yet", "(BWF_MODE=box)",
+		"start bwfd with --mode device", "rename the folder " + rm.Dir, rm.Dir + "-laptop-old"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("laptop message lacks %q:\n%s", want, err)
+		}
 	}
 }

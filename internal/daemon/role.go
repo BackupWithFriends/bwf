@@ -7,6 +7,7 @@ package daemon
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -68,11 +69,49 @@ func (d *Daemon) checkRole(store *state.Store, existed bool) error {
 			return nil
 		}
 	}
-	other := "a box"
-	if role == state.RoleDevice {
-		other = "a device"
+	return &RoleMismatchError{Dir: d.cfg.DataDir, Summary: (state.Summary{}).FromState(st), Started: d.modeStarted()}
+}
+
+// modeStarted says how the mode was asked for: "--mode device",
+// "BWF_MODE=device".
+func (d *Daemon) modeStarted() string {
+	if d.cfg.ModeSource == "env" {
+		return "BWF_MODE=" + d.cfg.Mode
 	}
-	return errors.New("this data directory belongs to " + other + "; use another --data directory")
+	return "--mode " + d.cfg.Mode
+}
+
+// RoleMismatchError is a data directory of the other role (contracts
+// §28.1.2). Error is the whole text, several lines; bwfd prints the first
+// after "bwfd: " and the rest indented, and exits with status 3.
+type RoleMismatchError struct {
+	Dir     string        // the data directory, absolute
+	Summary state.Summary // what it holds
+	Started string        // the mode asked for, and how: "--mode device" or "BWF_MODE=device"
+}
+
+// ExitStatusRoleMismatch is bwfd's exit status for this error: starting
+// again will not help.
+const ExitStatusRoleMismatch = 3
+
+func (e *RoleMismatchError) Error() string {
+	var b strings.Builder
+	if e.Summary.Role == state.RoleDevice {
+		to := "a laptop not connected to a box yet"
+		if e.Summary.BoxName != "" {
+			to = "a laptop backed up to " + e.Summary.BoxName
+		}
+		fmt.Fprintf(&b, "this data directory belongs to a laptop, not a box: %s is %s.\n", e.Dir, to)
+		fmt.Fprintf(&b, "bwfd was started as a box (%s).\n", e.Started)
+		b.WriteString("If this computer is that laptop, start bwfd with --mode device (bwf-tray and the bwfd user service do), or without --mode.\n")
+		fmt.Fprintf(&b, "If this computer should be a box: stop bwfd, rename the folder %s (for example to %s-laptop-old), then start bwfd again.", e.Dir, e.Dir)
+		return b.String()
+	}
+	fmt.Fprintf(&b, "this data directory belongs to a box, not a laptop: %s holds %s.\n", e.Dir, e.Summary.Holds())
+	fmt.Fprintf(&b, "bwfd was started as a laptop (%s).\n", e.Started)
+	b.WriteString("If this computer is that box, start bwfd without --mode device (on a box installed from a package: sudo systemctl start bwfd).\n")
+	fmt.Fprintf(&b, "If this computer is a laptop and you do not need that box: stop bwf, rename the folder %s (for example to %s-box-old), then start bwf again. bwf makes a new, empty folder for the laptop; the old folder stays until you delete it.", e.Dir, e.Dir)
+	return b.String()
 }
 
 // isDevice reports whether this daemon runs in device role.

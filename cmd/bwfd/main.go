@@ -123,6 +123,11 @@ func run(args []string, getenv func(string) string, stderr io.Writer) int {
 
 	d, err := daemon.New(cfg)
 	if err != nil {
+		var rm *daemon.RoleMismatchError
+		if errors.As(err, &rm) {
+			printFatal(stderr, err)
+			return daemon.ExitStatusRoleMismatch
+		}
 		fmt.Fprintln(stderr, "bwfd:", err)
 		return 1
 	}
@@ -133,6 +138,17 @@ func run(args []string, getenv func(string) string, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// printFatal prints an error that ends the process: its first line after
+// "bwfd: ", every other line indented by two spaces (contracts §28.1.2;
+// internal/bwfdlog reads this form).
+func printFatal(w io.Writer, err error) {
+	lines := strings.Split(err.Error(), "\n")
+	fmt.Fprintln(w, "bwfd: "+lines[0])
+	for _, l := range lines[1:] {
+		fmt.Fprintln(w, "  "+l)
+	}
 }
 
 // parseConfig reads flags and environment variables into a daemon config.
@@ -202,7 +218,7 @@ func parseConfig(args []string, getenv func(string) string, stderr io.Writer) (d
 		if m != "box" && m != "device" {
 			return cfg, 0, fmt.Errorf("invalid mode %q (%s): use box or device", m, src)
 		}
-		cfg.Mode = m
+		cfg.Mode, cfg.ModeSource = m, src
 	}
 	cfg.SocketPath, _ = pick("socket", "BWF_SOCKET", *socket)
 	// The socket group (contracts §27.4.1): checked here, before the
