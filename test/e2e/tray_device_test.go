@@ -10,6 +10,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -250,4 +251,62 @@ func TestTrayDevice(t *testing.T) {
 		}
 		return ""
 	})
+}
+
+// TestTrayFirstRunLink: a new device's daemon, no admin password yet. The
+// tray's "Open bwf" opens a setup link (contracts §28.2); a browser that
+// sends Sec-Fetch-Mode: navigate redeems it, chooses only a password (no
+// setup token), lands on the wizard, and bwfd then reports a password.
+func TestTrayFirstRunLink(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	d := w.startDevice("device-fr", true, nil)
+	base, _ := d.webInfo()
+	r := startTray(t, d)
+	r.wait(60*time.Second, "Open bwf enabled", func(m tray.Model) string {
+		if !m.Items[tray.ItemOpen].Enabled {
+			return "Open bwf disabled"
+		}
+		return ""
+	})
+	r.click(tray.ItemOpen)
+	r.wait(30*time.Second, "the setup link opened", func(m tray.Model) string {
+		if len(r.openedURLs()) != 1 {
+			return "nothing opened"
+		}
+		if n := title(m, tray.ItemNotice); n != "Choose a password for bwf in your browser." {
+			return "notice " + n
+		}
+		return ""
+	})
+	link := r.openedURLs()[0]
+	u, err := url.Parse(link)
+	if err != nil || u.Scheme+"://"+u.Host != base || u.Path != "/signin" || len(u.Query()) != 1 {
+		t.Fatalf("the setup link is not the device's /signin with one parameter (base %s)", base)
+	}
+	br := d.browser()
+	p := br.send(http.MethodGet, u.RequestURI(), nil, reqOpt{noFollow: true, hdr: http.Header{"Sec-Fetch-Mode": {"navigate"}}})
+	if p.Status != 200 || p.attrOf("signin-continue", "href") != "/setup" || br.cookie() == "" || br.signedIn() {
+		t.Fatalf("the setup link: %d %s", p.Status, p.notice())
+	}
+	setup := br.get("/setup")
+	f := setup.formOf("setup-form")
+	if f == nil || f.has("token") {
+		t.Fatalf("the setup page after the link asks for the token: %s", setup.URL)
+	}
+	done := setup.submit("setup-form", url.Values{"password": {webTestPassword}, "password2": {webTestPassword}})
+	if done.Status != 200 || !strings.Contains(done.URL, "/welcome") || !br.signedIn() {
+		t.Fatalf("after the password: %s (%d) %s", done.URL, done.Status, done.notice())
+	}
+	if code, m := d.call(http.MethodGet, "/v1/web", nil); code != 200 || m["password_set"] != true {
+		t.Fatalf("GET /v1/web after the setup link: %d %v", code, m["password_set"])
+	}
+	tok := u.Query().Get("token")
+	if strings.Contains(r.logs.String(), tok) || strings.Contains(w.logs.String(), tok) || strings.Contains(w.logs.String(), webTestPassword) {
+		t.Error("the link's token or the password is in a log")
+	}
+	// The link is spent.
+	if again := d.browser().getNoFollow(u.RequestURI()); again.Status != 403 {
+		t.Errorf("the setup link a second time: %d", again.Status)
+	}
 }
