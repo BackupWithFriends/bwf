@@ -541,3 +541,75 @@ func TestRealRESTFullQuotaRead(t *testing.T) {
 		t.Errorf("no-lock restore from a full area: %v", err)
 	}
 }
+
+// TestLocateBundled: the bundled copy comes after --restic and
+// BWF_RESTIC and before PATH; ../libexec/bwf/restic first, then a restic
+// next to the program; the program's links are resolved first; a
+// directory named restic is skipped (contracts §27.4.4).
+func TestLocateBundled(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fakes")
+	}
+	root := t.TempDir()
+	bin := filepath.Join(root, "usr", "bin")
+	libexec := filepath.Join(root, "usr", "libexec", "bwf")
+	for _, d := range []string{bin, libexec} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bwfd := filepath.Join(bin, "bwfd")
+	write := func(p string) {
+		t.Helper()
+		if err := os.WriteFile(p, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(bwfd)
+	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+	exe := func() (string, error) { return bwfd, nil }
+	onPath := filepath.Join(t.TempDir(), "restic")
+	write(onPath)
+	lookPath := func(string) (string, error) { return onPath, nil }
+	check := func(name string, exe func() (string, error), e map[string]string, wantPath, wantSrc string) {
+		t.Helper()
+		p, src, err := locate("", env(e), exe, lookPath)
+		if err != nil || p != wantPath || src != wantSrc {
+			t.Errorf("%s: %q %q %v; want %q %q", name, p, src, err, wantPath, wantSrc)
+		}
+	}
+
+	check("nothing bundled: PATH", exe, nil, onPath, "path")
+
+	// A directory named restic next to bwfd is not a program.
+	if err := os.Mkdir(filepath.Join(bin, "restic"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	check("a directory is skipped", exe, nil, onPath, "path")
+	os.Remove(filepath.Join(bin, "restic"))
+
+	same := filepath.Join(bin, "restic")
+	write(same)
+	check("next to bwfd", exe, nil, same, "bundled")
+
+	lib := filepath.Join(libexec, "restic")
+	write(lib)
+	check("libexec first", exe, nil, lib, "bundled")
+
+	// BWF_RESTIC and --restic still win.
+	check("env wins", exe, map[string]string{"BWF_RESTIC": onPath}, onPath, "env")
+	if p, src, err := locate(onPath, env(nil), exe, lookPath); err != nil || p != onPath || src != "flag" {
+		t.Errorf("flag wins: %q %q %v", p, src, err)
+	}
+
+	// A link to bwfd elsewhere (as /usr/local/bin/bwfd on a Mac) finds
+	// the copy next to the real program.
+	link := filepath.Join(t.TempDir(), "bwfd")
+	if err := os.Symlink(bwfd, link); err != nil {
+		t.Fatal(err)
+	}
+	check("links resolved", func() (string, error) { return link, nil }, nil, lib, "bundled")
+
+	// A program path that cannot be found falls through to PATH.
+	check("no executable", func() (string, error) { return "", errors.New("unknown") }, nil, onPath, "path")
+}

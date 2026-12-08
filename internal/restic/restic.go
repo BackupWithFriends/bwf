@@ -109,18 +109,44 @@ func ParseVersion(out string) (Version, error) {
 	return v, nil
 }
 
-// Locate finds the restic binary (contracts §19.9): explicit (bwfd's
-// --restic flag) if set, else the BWF_RESTIC environment variable, else
-// "restic" on PATH. It returns the path and where it came from ("flag",
-// "env" or "path").
+// Locate finds the restic binary (contracts §19.9, §27.4.4): explicit
+// (bwfd's --restic flag) if set, else the BWF_RESTIC environment
+// variable, else the copy bundled with bwf next to the running program,
+// else "restic" on PATH. It returns the path and where it came from
+// ("flag", "env", "bundled" or "path").
 func Locate(explicit string, getenv func(string) string) (path, source string, err error) {
+	return locate(explicit, getenv, os.Executable, exec.LookPath)
+}
+
+// BundledNames are where the bundled restic is looked for, relative to
+// the directory of the running program (links resolved), in this order
+// (contracts §27.4.4): the Linux packages and the image install bwfd in
+// /usr/bin and restic in /usr/libexec/bwf; the MSI and the macOS app put
+// restic next to bwfd. ../libexec comes first so that /usr/bin/bwfd never
+// picks a distribution's older /usr/bin/restic over the bundled copy.
+func BundledNames(goos string) []string {
+	exe := "restic"
+	if goos == "windows" {
+		exe = "restic.exe"
+	}
+	return []string{filepath.Join("..", "libexec", "bwf", "restic"), exe}
+}
+
+// locate is Locate with the running program and the PATH lookup given,
+// for tests.
+func locate(explicit string, getenv func(string) string, executable func() (string, error),
+	lookPath func(string) (string, error)) (path, source string, err error) {
 	switch {
 	case explicit != "":
 		path, source = explicit, "flag"
 	case getenv != nil && getenv("BWF_RESTIC") != "":
 		path, source = getenv("BWF_RESTIC"), "env"
 	default:
-		p, err := exec.LookPath("restic")
+		if p := bundled(executable); p != "" {
+			path, source = p, "bundled"
+			break
+		}
+		p, err := lookPath("restic")
 		if err != nil {
 			return "", "path", errors.New("restic was not found on PATH; install restic " + MinVersion.String() + " or newer, or point bwfd at it with --restic or BWF_RESTIC")
 		}
@@ -141,12 +167,34 @@ func Locate(explicit string, getenv func(string) string) (path, source string, e
 	return path, source, nil
 }
 
+// bundled is the first bundled restic that exists as a regular file
+// next to the running program, or "".
+func bundled(executable func() (string, error)) string {
+	exe, err := executable()
+	if err != nil {
+		return ""
+	}
+	if real, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = real
+	}
+	dir := filepath.Dir(exe)
+	for _, name := range BundledNames(runtime.GOOS) {
+		p := filepath.Join(dir, name)
+		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
+			return p
+		}
+	}
+	return ""
+}
+
 func sourceName(source string) string {
 	switch source {
 	case "flag":
 		return "--restic"
 	case "env":
 		return "BWF_RESTIC"
+	case "bundled":
+		return "the copy bundled with bwfd"
 	}
 	return "PATH"
 }
