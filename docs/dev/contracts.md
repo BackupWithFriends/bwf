@@ -12,6 +12,17 @@ Reference documents: `backup-with-friends-plan.md` (cited as "plan §N"),
 The user- and auditor-facing description is `docs/protocol.md`. It is derived
 from this file, and this file wins where the two differ.
 
+**Status (M8, packaging):** §27 adds the owner's 2026-12-08 packaging
+decisions: the box as a systemd service under a static account `bwf`
+with a group socket (`bwfd --socket-group`, `/run/bwf/bwfd.sock`, mode
+0660), the laptop's per-user start (a systemd user unit on Linux, the
+tray with `--start-bwfd` on Windows and macOS), restic 0.18.1 bundled
+and found next to `bwfd`, Docker images on distroless for amd64 and
+arm64 (box and rendezvous), static archives, one `.deb` and one `.rpm`,
+a per-user MSI, macOS packaging scripts, `scripts/release.sh` with
+pinned build containers, and the M8 acceptance test (`-tags container`)
+that runs the user guide's commands; state schema v9, unchanged.
+
 **Status (owner follow-ups after laptop app slice 1):** §25 adds the
 owner's 2026-12-07 decisions: a device's web UI over plain HTTP on
 loopback (`bwf_session` cookie; HTTPS only for a device forced onto the
@@ -17931,3 +17942,1611 @@ checked):
    `Open`, which fails first on a host without a desktop, so a mutant
    without the check survived there. The test now calls `check`
    directly and requires `Open`'s error to be the check's own.
+
+## 27. M8: packaging
+
+Owner decisions that bind this section: `DECISIONS.md` "Owner decisions
+for M8 packaging (2026-12-08)" (authoritative): on a box or NAS `bwfd`
+is a system service under its own account with a socket of mode 0660,
+group `bwf`, and the installer creates the group; on a laptop `bwfd` runs
+per user, as the logged-in person, started together with the tray, with
+the socket kept 0600, backing up that person's files only (a shared
+laptop enrols each person as a separate device); a Docker image for
+amd64 and arm64 with restic bundled; static binaries with checksums;
+`.deb` and `.rpm` packages with systemd units and the `bwf` group; an
+unsigned Windows MSI; unsigned macOS packaging scripts to run on a Mac;
+signing and notarisation as documented steps for the owner; **no
+publishing**: reproducible build scripts and local artifacts only.
+Also binding: "Owner decision on the sign-in link's account check
+(2026-12-08)" (the link is bound to the account that asked; a box in
+Docker always refuses it; which accounts may use the socket is decided
+here), "Owner decisions after M7" (restic minimum 0.18.0; the laptop app
+is `bwfd` in device mode, `bwf`, and a separate `bwf-tray`; only the tray
+may need cgo, on macOS), "Owner decisions after the laptop follow-ups"
+(the netstack report stays out of the repository), `DECISIONS.md`
+"Project setup" (MIT; binary distributions carry the dependencies'
+notices), "Public deployment" (the rendezvous Docker image is still
+planned for self-hosters), "Test environment" (the test routine), and
+plan §13 ("Docker image: small, non-root user, one volume at `/data`.
+Document two network setups and test both"; "Rendezvous: its own small
+image and binary") and plan §17 M8 ("*Done when:* a fresh machine can go
+from `docker run` to a completed backup by following the guide alone").
+
+This section builds:
+
+1. **Product changes** (§27.4): `bwfd --socket-group` (the box's group
+   socket), the clients' fallback to the system socket, a clear error
+   for a socket the caller may not open, restic found next to `bwfd`
+   (the bundled copy), `bwf-tray --start-bwfd` (Windows and macOS), and
+   the commit in `--version`.
+2. **The box as a Linux system service** (§27.5) and **the laptop's
+   per-user start on each OS** (§27.6).
+3. **Artifacts** (§27.2, §27.7 to §27.12): Docker images `bwf` and
+   `bwf-rendezvous`, static archives, one `.deb` and one `.rpm` package
+   per architecture, a per-user Windows MSI, macOS packaging scripts.
+4. **Build tooling** (§27.13, §27.14): `scripts/release.sh`, pinned
+   build containers, a small `tools/` Go module (standard library only),
+   third-party notices.
+5. **Tests** (§27.15): unit tests in the normal gate, and two container
+   suites behind the build tag `container`: the plan's M8 acceptance
+   test (two boxes and a rendezvous in containers, following the user
+   guide's commands, a backup that lands encrypted on the other box and
+   restores byte-identical) and a package test (the `.deb` and the
+   `.rpm` installed in systemd containers).
+6. **Documentation** (§27.16): `README.md`, `docs/user-guide.md`,
+   `docs/threat-model.md`, `docs/building.md`, additions to
+   `docs/self-hosting.md`, `docs/laptops.md` and `docs/protocol.md`.
+
+**What changes in plan §15: nothing.** §15.10 ("the state file is
+readable only by the daemon's user"): unchanged; `state.json` stays
+`0600` in a `0700` data directory owned by the service account, and the
+units set `UMask=0077`. The socket group widens **who may use the local
+API**, not who may read the state file: on a box installed from a
+package, every member of group `bwf` is the box's administrator (as
+every member of `docker` is root on a Docker host), which is the owner's
+decision of 2026-12-08; the default without `--socket-group` stays `0600`
+for `bwfd`'s own account, so laptops, Docker and every existing setup
+are unchanged. §15.9 (the web UI requires authentication and binds
+only where configured): unchanged; the sign-in link stays bound to the
+account that asked (§26.8), now a group member's. §15.1 to §15.8,
+§15.11 and §15.12: not touched (no wire change, no key, no new
+primitive; checksums are SHA-256 from the standard library and
+`sha256sum`).
+
+**Contract rules that change** (not plan items; §27.17 lists the texts):
+"the socket's file mode (0600) is the only authentication" gains the
+group mode; socket resolution (§11.4, §26.4) gains a last fallback;
+restic discovery (§19.9) gains the bundled copy between `BWF_RESTIC` and
+`PATH`; restic is shipped in the image and the packages (the
+`DECISIONS.md` Dependencies line said "not shipped with bwf"); §26's
+"Out of scope: starting or stopping `bwfd` from the tray" is replaced
+by `--start-bwfd` (start only, never stop).
+
+**Owner of the work:** the builder: the product changes of §27.4 in
+`cmd/bwfd`, `internal/daemon`, `internal/localapi`, `internal/restic`,
+`internal/version`, `cmd/bwf`, `cmd/bwf-tray` and `internal/tray`; new
+files under `packaging/` (§27.3), `scripts/release.sh`, `tools/`,
+`test/packaging` and `test/container`; the documentation of §27.16;
+the `DECISIONS.md` lines of §27.18. Product code first, with its unit
+tests; then the release script and artifacts; then the container
+tests; the documents last, because the acceptance test runs the user
+guide's own command lines.
+
+**Out of scope:** publishing anything (no registry push, no upload, no
+package repository, no website change); signing (documented only,
+§27.11.3, §27.16); building or running anything on macOS or Windows
+(no machine here); macOS and Windows account checks for the sign-in
+link (deferred again, §27.18 item 3); a box as a system service on
+macOS or Windows (a box there runs in Docker or by hand); a laptop in a
+system-service mode (the owner: "may come later"); armv7 and other
+architectures; `deploy/` and the live rendezvous (not touched);
+automatic updates; the WireGuard netstack shutdown race (owner: not
+patched).
+
+**Dependencies.** **The product `go.mod` does not change** (no module
+added, removed or upgraded; `go mod tidy -diff` empty). Build-time only,
+never linked into a product binary: the pinned base images and the
+distribution tools inside them (§27.14), and a separate Go module
+`tools/` that imports the standard library only. Runtime, shipped:
+restic 0.18.1 (BSD-2-Clause, official release binaries, checksums
+pinned in the repository, §27.12). **Wire:** none (local API answers
+gain nothing; the software string format is unchanged). **State:
+schema v9, unchanged**: `--socket-group` is a flag and variable only,
+never stored; nothing else is persisted.
+
+### 27.1 Names
+
+| Name | Meaning |
+|---|---|
+| **box service** | `bwfd` as a systemd system service on Linux, under the static account `bwf` (§27.5) |
+| **per-user start** | how a laptop's `bwfd` starts at login as the logged-in person: a systemd user unit on Linux, the tray with `--start-bwfd` on Windows and macOS (§27.6) |
+| **socket group** | the group that may open the local API socket when `--socket-group` is given; the packages use `bwf` |
+| **system socket** | `/run/bwf/bwfd.sock`, the box service's socket on Linux (§27.4.2) |
+| **bundled restic** | the restic binary shipped with bwf: `<dir of bwfd>/../libexec/bwf/restic` or `<dir of bwfd>/restic[.exe]` (§27.4.4) |
+| **VERSION** | the release version string stamped into every artifact (§27.13.1) |
+| **dist** | the release output directory, `dist/VERSION/` (git-ignored already) |
+| **guide command** | a command line written in a fenced code block of `docs/user-guide.md` that the acceptance test runs (§27.15.3) |
+
+### 27.2 Artifacts
+
+Everything below is produced by `scripts/release.sh` into `dist/VERSION/`
+(§27.14). Nothing is uploaded. `OS-ARCH` are Go's names.
+
+| Artifact | File(s) | Targets | Contents |
+|---|---|---|---|
+| Source | `bwf-VERSION-src.tar.gz` | | `git archive` of the commit (the exact input of every other artifact) |
+| Archives | `bwf-VERSION-OS-ARCH.tar.gz` (`.zip` for windows) | linux, darwin and windows on amd64 and arm64 | top directory `bwf-VERSION-OS-ARCH/`: `bwfd`, `bwf`, `bwf-tray` (linux and windows only; `.exe` on windows), `LICENSE`, `README.md`, `THIRD_PARTY_LICENSES.txt` (§27.13.3). No restic (archives are for people who bring their own, at least 0.18.0) |
+| Rendezvous archives | `bwf-rendezvous-VERSION-linux-ARCH.tar.gz` | linux amd64, arm64 | `bwf-rendezvous`, `LICENSE`, `README.md` (pointing at `docs/self-hosting.md`), `THIRD_PARTY_LICENSES.txt` |
+| Box image | `images/bwf-VERSION-linux-ARCH.docker.tar` per arch; `images/bwf-VERSION.oci.tar` (both arches, one index) | linux amd64, arm64 | §27.8 |
+| Rendezvous image | `images/bwf-rendezvous-VERSION-linux-ARCH.docker.tar`, `images/bwf-rendezvous-VERSION.oci.tar` | linux amd64, arm64 | §27.8.2 |
+| Debian package | `bwf_DEBVERSION_ARCH.deb` | amd64, arm64 | §27.7 |
+| RPM package | `bwf-RPMVERSION-1.ARCH.rpm` | x86_64, aarch64 | §27.7 |
+| Windows MSI | `bwf-VERSION-windows-amd64.msi` | windows amd64 only (restic publishes no windows/arm64 binary; Windows on Arm runs it emulated) | §27.10 |
+| macOS inputs | `macos/bwf-VERSION-macos-inputs.tar.gz` | darwin amd64, arm64 | `bwfd`, `bwf` (built here, `CGO_ENABLED=0`), the verified restic binaries, the `packaging/macos` scripts: everything a Mac needs except `bwf-tray`, which it builds itself (§27.11) |
+| Checksums | `SHA256SUMS` | | `sha256sum` format (two spaces, file name relative to `dist/VERSION/`, sorted by name) over every file above |
+| Build record | `BUILDINFO.txt` | | VERSION, commit, `SOURCE_DATE_EPOCH`, each base image reference with digest, each tool's version as reported inside its container, the restic version and checksums, the result of the reproducibility check. No host name, user name or host path |
+
+### 27.3 Repository layout (new files)
+
+```
+packaging/
+  restic/restic-0.18.1.sha256          pinned checksums (§27.12)
+  docker/bwf.Containerfile             box image (§27.8.1)
+  docker/bwf-rendezvous.Containerfile  rendezvous image (§27.8.2)
+  linux/bwfd.service                   box service, system unit (§27.5.2)
+  linux/bwfd.user.service              laptop, user unit; installed as user/bwfd.service (§27.6.1)
+  linux/bwf.sysusers                   installed as /usr/lib/sysusers.d/bwf.conf (§27.5.1)
+  linux/bwf-tray.desktop               the menu entry (§27.7.2)
+  linux/bwfd-read-all.conf             example drop-in (§27.5.4); shipped as a doc example
+  deb/control.in, deb/postinst, deb/prerm, deb/postrm, deb/lintian-overrides
+  rpm/bwf.spec.in
+  windows/bwf.wxs                      the MSI source (§27.10)
+  macos/build-pkg.sh, macos/Info.plist.in, macos/distribution.xml.in,
+  macos/postinstall, macos/com.backupwithfriends.bwf-tray.plist.in,
+  macos/sign-and-notarize.sh, macos/uninstall.sh, macos/README.md
+scripts/release.sh                     the release script (§27.14)
+tools/go.mod                           module github.com/bwf/bwf/tools (go 1.27.4, no require lines)
+tools/cmd/bwf-licenses/                THIRD_PARTY_LICENSES.txt generator (§27.13.3)
+tools/cmd/bwf-archive/                 deterministic tar.gz and zip writer (§27.9)
+test/packaging/                        file checks in the normal gate (§27.15.2)
+test/container/                        build tag "container": acceptance and package tests (§27.15.3, §27.15.4)
+README.md, docs/user-guide.md, docs/threat-model.md, docs/building.md
+```
+
+Every script starts with a comment saying what it does, what it needs,
+and what it never does (push, upload, sudo); `set -euo pipefail`
+(`set -eu` for POSIX `sh` maintainer scripts); passes `shellcheck` with
+no exclusions except ones commented at the line. Shell scripts are
+`bash` on the host and `sh` (POSIX) inside packages.
+
+### 27.4 Product changes
+
+#### 27.4.1 `bwfd --socket-group` (box service)
+
+| Flag | Env | Default | Meaning |
+|---|---|---|---|
+| `--socket-group GROUP` | `BWF_SOCKET_GROUP` | none | the socket is mode `0660`, group `GROUP` (a name from `/etc/group` or a numeric id); none: `0600` as today |
+
+- Flag over variable; **never stored** (state stays v9). Empty means
+  none. `bwf settings` does not show it; the start log line does
+  (below).
+- **Checked at start, before the data directory is locked** (exit 2,
+  naming `--socket-group` or `BWF_SOCKET_GROUP (env)`):
+  - Windows: "--socket-group is not supported on Windows".
+  - The group is looked up with `os/user.LookupGroup` (a name) or
+    `LookupGroupId` (all digits). With `CGO_ENABLED=0` Go reads
+    `/etc/group` only (no NSS, LDAP or SSSD): an unknown name is "group
+    GROUP not found in /etc/group: give its numeric id instead". The
+    package's group is a local system group, so this holds there.
+  - The socket must not be inside the data directory: the data
+    directory is `0700`, so a group member could never reach it. "a
+    group-readable socket must be outside the data directory (which is
+    private); give --socket too, for example /run/bwf/bwfd.sock". The
+    check compares cleaned absolute paths (`filepath.Rel` without `..`).
+- **Making the socket** (`listenSocket`, Unix): the requirement is that
+  no process outside the final owner and group can ever connect, also
+  in the moment between `listen` and `chmod`, whatever the umask and the
+  directory. Technique (MUST): listen on a temporary name in the
+  socket's directory (`.bwfd-<16 hex from crypto/rand>.sock`), then
+  `Chown(-1, gid)` (only with a group, and only when the new file's
+  group is not already `gid`: under the box unit's `Group=bwf` it
+  already is, so no chown call is made there), then `Chmod(0660)` (`0600`
+  without a group), then `os.Rename` to the final path; the listener's
+  automatic unlink is turned off (`(*net.UnixListener).SetUnlinkOnClose(false)`)
+  and the final path is removed at shutdown as today. Any failure
+  closes the listener, removes the temporary name, and fails the start
+  with the step's error ("cannot give the socket to group bwf: ERR: is
+  bwfd a member of that group?"). Without `--socket-group` this
+  technique is used too (one code path; the mode stays `0600`); the
+  existing tests of the socket mode keep passing unchanged. Windows:
+  unchanged (no chmod, the directory's ACL).
+- The temporary-name length counts against `localapi.MaxSocketPath`:
+  `checkSocket` refuses a directory whose temporary name would be too
+  long, with the same message. As built (M8 review): the socket is made
+  as `DIR/.XXXXXX/s` (a private `0700` directory with 6 random
+  characters, made with `os.Mkdir`, then the socket `s` in it), exactly
+  as long as `DIR/bwfd.sock`, so every path with the default name that
+  was accepted before M8 (up to 99 bytes) still is; only a shorter
+  custom name can make the temporary path the longer one. On Windows no
+  temporary name is used and only the path itself counts.
+- **Logged at Info at start:** "local API socket PATH (mode 0660, group
+  bwf)" or "(mode 0600)".
+- **`localapi` package comment** (`types.go`) becomes: "The socket's
+  file mode is the only authentication: whoever can open the socket is
+  the box's administrator. It is 0600 for bwfd's own account, or 0660
+  for a group given with --socket-group (§27.4.1)."
+- The sign-in link needs no change: `SO_PEERCRED` gives the group
+  member's uid and the link is bound to it (§26.8); the box's web UI
+  listens on every address by default (`:8420`), loopback included. The
+  box service must not hide `/proc/net` (no `ProcSubset=pid`, §27.5.2):
+  verified here in a systemd container, where `/proc/net/tcp` was
+  readable under the unit's options and missing with `ProcSubset=pid`
+  (also `/proc/self/net/tcp`).
+
+#### 27.4.2 Socket resolution: the system socket
+
+`localapi.ResolveSocket` (§26.4) gains one last step, on Linux only:
+
+1. `--socket`; 2. `BWF_SOCKET`; 3. `--data` or `BWF_DATA` →
+   `<dir>/bwfd.sock` (unchanged).
+4. **New:** with none of those given, the per-user default
+   `DefaultSocketPath(DefaultDataDir())` **if a file exists there**
+   (`os.Lstat`, any type); else **`SystemSocketPath =
+   "/run/bwf/bwfd.sock"` if a file exists there**; else the per-user
+   default (so error messages name it, as today).
+
+`DefaultDataDir()` failing (no home) falls through to the system
+socket check before the error. Other systems: unchanged (no system
+service is packaged there). `bwf`, `bwf-tray` and `bwf web open` all
+use it. A machine with both a per-user `bwfd` and the box service is not
+supported (documented); the per-user one wins, by this order. The
+tray's start-at-login entry (§26.10) writes `--socket /run/bwf/bwfd.sock`
+when that is what it resolved (it is not the per-user default), so its
+behaviour at login does not depend on this fallback.
+
+#### 27.4.3 A socket the caller may not open
+
+`localapi.Client`: when dialing the socket fails with `EACCES`
+(`errors.Is(err, fs.ErrPermission)`), the error text is "permission
+denied on PATH: your account may not use this bwfd. On a box installed
+from a package, ask its administrator to add you to the group bwf
+(sudo usermod -aG bwf USER), then log in again." (`USER` is the literal
+word, not the account name, so no name is ever printed from here.)
+`bwf` exits 1 with it; the tray shows "bwfd does not answer" as for
+every transport error and logs the text once.
+
+#### 27.4.4 restic: the bundled copy
+
+`restic.Locate` (§19.9) gains a step and a source:
+
+1. `--restic` (source `flag`); 2. `BWF_RESTIC` (`env`);
+3. **new, source `bundled`:** the first of, relative to the running
+   `bwfd`'s executable after `filepath.EvalSymlinks(os.Executable())`:
+   `../libexec/bwf/restic` (the Linux packages and the image), then
+   `./restic` (`./restic.exe` on Windows; the MSI and the macOS app),
+   that exists and is a regular file; 4. `restic` on `PATH` (`path`).
+
+`../libexec/bwf/restic` comes first so that `/usr/bin/bwfd` never picks
+a distribution's older `/usr/bin/restic` over the bundled copy. `bwfd
+--help` and its doc comment name this order for `--restic`'s default
+(M8 review; they said "restic on PATH"). The
+version check (minimum 0.18.0) applies to every source. `bwf status`
+and `GET /v1/status`'s `restic` show the source and path as today
+(`localapi.ResticStatus`); the new source string is `bundled`. A test
+builds a fake tree (`bin/bwfd`-like path through an injectable
+executable function, `libexec/bwf/restic`, a same-directory `restic`)
+and checks the order, the symlink resolution and that a directory named
+`restic` is skipped.
+
+#### 27.4.5 `bwf-tray --start-bwfd` (Windows and macOS)
+
+The tray can start the laptop's `bwfd` when none answers. Used by the
+MSI and the macOS app; available on Linux, where the packages use a
+systemd user unit instead (§27.6).
+
+- **Flag `--start-bwfd`** (bool), variable `BWF_TRAY_START_BWFD=1`
+  (`0` or empty: off; anything else: exit 2). Refused at start (exit 2,
+  "--start-bwfd starts the per-user bwfd and needs the default socket:
+  do not combine it with --socket, --data, BWF_SOCKET or BWF_DATA")
+  unless the resolved socket is `DefaultSocketPath(DefaultDataDir())`
+  (step 4 of §27.4.2 without a system-socket fallback).
+- **The program:** `bwfd` (`bwfd.exe`) in the same directory as the
+  tray's executable (after `EvalSymlinks`); not there: logged at Error
+  once, the tray keeps running as a client, and the notice is "Cannot
+  start bwfd: it is not installed next to bwf-tray".
+- **Arguments:** exactly `--mode device`. Nothing else: the data
+  directory, socket, ports and restic come from the defaults, the state
+  and the bundled-restic rule (§27.4.4). Environment: the tray's own
+  (it contains no `BWF_SOCKET`/`BWF_DATA` by the rule above). Standard
+  input: the null device.
+- **Log:** standard output and error go, appended, to
+  `<DefaultDataDir()>/bwfd.log` (directory made `0700` if missing, file
+  `0600`); a file of 10 MiB or more is renamed to `bwfd.log.1`
+  (replacing it) before the start. `bwfd` logs no secret (§20.14), so
+  the file holds none.
+- **Detached:** Unix: `SysProcAttr{Setsid: true}`; Windows:
+  `CreationFlags: CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP` and
+  `HideWindow: true` (no console window). The tray never stops `bwfd`:
+  "Quit tray" leaves it running, as today.
+- **When:** only after a status poll failed with a transport error
+  (socket missing or refused; not an HTTP error answer). First start: at
+  the first such failure. While the tray runs, if the child it started
+  has exited (it `Wait`s in a goroutine) or no `bwfd` answers, it starts
+  again after a back-off of 10 s, 60 s, then 5 min (and 5 min after
+  that), reset when `bwfd` has answered for 10 minutes. Never while the
+  socket answers. Each start, and each exit with its status, is logged
+  at Info ("bwfd exited with status 1; see LOGPATH"); the notice line
+  shows "Starting bwfd." once per start and "bwfd stopped (status N);
+  see LOGPATH" after an exit. Two starts racing (two trays are
+  prevented by the single-instance lock) are harmless: `bwfd`'s
+  data-directory lock refuses the second, which exits 1.
+- **Start at login:** with `--start-bwfd` on, `Enable` (§26.10) writes
+  `--start-bwfd` into the entry, as it writes `--socket` and
+  `--log-file` today.
+- Package: the launcher is `internal/tray` (`Launcher` with an
+  injectable start function, a fake clock, and per-OS `SysProcAttr`
+  files), so the back-off, the refusal rules and the log handling are
+  tested on Linux with a fake `bwfd` (a test binary built from
+  `internal/tray/testdata`, or the test executable re-invoked with an
+  environment switch).
+
+#### 27.4.6 Version and commit
+
+- `internal/version` gains `var Commit = ""` (40 hex, set with `-X`
+  like `Version`). `Software()` is unchanged ("bwf/" + `Version`): it is
+  what partners and the rendezvous see, and it never includes the
+  commit.
+- `bwfd --version`, `bwf version`, `bwf-rendezvous --version` and
+  `bwf-tray --version` print `version.Software()` (the tray: as today,
+  "bwf-tray VERSION"), followed by ` (commit ABCDEF123456)` (the first
+  12 hex) when `Commit` is set.
+- `VERSION` must be 1 to 60 bytes of `[0-9A-Za-z.+-]` so that
+  `Software()` stays within the 64 printable bytes the pairing and
+  control validators accept (`pairing.validSoftware`,
+  `control.validSoftware`); `scripts/release.sh` refuses others.
+
+### 27.5 The box on Linux: a system service
+
+#### 27.5.1 The account (decided: a static system user, not `DynamicUser`)
+
+`packaging/linux/bwf.sysusers` → `/usr/lib/sysusers.d/bwf.conf`:
+
+```
+# Backup With Friends: the box service's account and the group whose
+# members may use bwf and bwf-tray without sudo (docs/user-guide.md).
+u bwf - "Backup With Friends" /var/lib/bwf /usr/sbin/nologin
+```
+
+(`u` creates the group `bwf` with the same id.) Why not `DynamicUser`
+(as `deploy/` uses for the rendezvous, which stores nothing):
+
+- `/var/lib/bwf` holds friends' repositories, possibly terabytes and
+  millions of files. A static uid never changes, so systemd never has to
+  re-own the tree, and the data keeps a meaningful owner in the
+  administrator's own backups and after a reinstall.
+- Administrators grant the box read access to backup sources by naming
+  the account (`setfacl -R -m u:bwf:rX /srv/photos`, group
+  memberships); a dynamic user cannot be named in an ACL that outlives
+  it.
+- The socket's group is the service's own primary group: no
+  `SupplementaryGroups=`, no static group named like a dynamic user
+  (which systemd refuses).
+
+Members of `bwf` share the service's group; nothing of the data
+directory is group-readable (`0700`, `UMask=0077`), so membership grants
+the socket only.
+
+#### 27.5.2 The unit (`packaging/linux/bwfd.service` → `/usr/lib/systemd/system/bwfd.service`)
+
+```ini
+# bwfd as a box: a system service under the account bwf (contracts §27.5).
+# Data: /var/lib/bwf (0700). Socket: /run/bwf/bwfd.sock, mode 0660, group
+# bwf: members of bwf administer the box with bwf and bwf-tray.
+# Enable with: sudo systemctl enable --now bwfd
+[Unit]
+Description=Backup With Friends box (bwfd)
+Documentation=file:///usr/share/doc/bwf/user-guide.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=bwf
+Group=bwf
+Environment=BWF_DATA=/var/lib/bwf
+Environment=BWF_SOCKET=/run/bwf/bwfd.sock
+Environment=BWF_SOCKET_GROUP=bwf
+ExecStart=/usr/bin/bwfd --mode box
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=90s
+StateDirectory=bwf
+StateDirectoryMode=0700
+RuntimeDirectory=bwf
+RuntimeDirectoryMode=0750
+UMask=0077
+
+# Sandboxing. Not ProcSubset=pid: the sign-in link reads /proc/net/tcp.
+# AF_NETLINK: Go lists network interfaces through netlink.
+# ProtectSystem=full, not strict: restores write where the administrator
+# allows the account bwf to write (docs/user-guide.md).
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=full
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+# @privileged contains @chown; allow it back: bwfd may give its socket to
+# a group (when the group differs), and restic restores file groups. An
+# unprivileged process can only chgrp its own files to its own groups.
+SystemCallFilter=@chown
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target
+```
+
+- **Verified here, with `sleep`, `sh`, `head`, `touch`, `chgrp` and
+  `chmod` in transient units** (Fedora 45, systemd 262, in a rootless
+  podman container with `--cap-add SYS_ADMIN`, which systemd needs for
+  its namespaces inside an unprivileged container), not with `bwfd`:
+  the service runs as the account; `/run/<name>` is `0750`
+  owner:group and `/var/lib/<name>` `0700`; `/proc/net/tcp` is readable
+  under these options and missing with `ProcSubset=pid`; `/home` is
+  read-only; `chgrp` fails with `EPERM` under `~@privileged` alone and
+  succeeds with `@chown` allowed back; `CAP_DAC_READ_SEARCH` from the
+  drop-in shows in the process's ambient set. Everything with `bwfd`
+  itself is the package test's job (§27.15.4).
+- `systemd-analyze verify` needs `/usr/bin/bwfd` to exist (it reports a
+  missing executable), so it runs inside the package test's container
+  after installing the package, not on the host.
+- `AF_NETLINK` is required: `net.Interfaces`/`InterfaceAddrs` (used by
+  `internal/discovery`, `internal/web` and the device's local
+  candidates) read the kernel's interface list over netlink on Linux.
+- No `ProcSubset=pid` (it hides `/proc/net`, so the link would always be
+  refused); `ProtectProc=invisible` is fine (verified).
+- `TimeoutStopSec=90s`: the daemon's shutdown waits for running work
+  (§11.2); restic children are stopped with it.
+- The builder runs `systemd-analyze verify` on both units (host) and
+  records `systemd-analyze security bwfd.service`'s exposure score from
+  the package test (§27.15.4) in `docs/building.md`.
+- Ports: UDP 41820 and TCP 8420 are above 1024; no capability. A web UI
+  on 443 (Let's Encrypt with tls-alpn-01) needs the router to forward
+  443 to 8420 (as documented for M5b) or a drop-in adding
+  `AmbientCapabilities=CAP_NET_BIND_SERVICE` and
+  `CapabilityBoundingSet=CAP_NET_BIND_SERVICE`; the guide shows the
+  port forward.
+
+#### 27.5.3 Installing, upgrading, removing
+
+- **Install** (Debian `postinst configure`, RPM `%post`): create the
+  account from the sysusers file (Debian: `systemd-sysusers
+  /usr/lib/sysusers.d/bwf.conf`; RPM: rpm 4.19 and later process
+  sysusers files themselves, and the spec also carries
+  `%sysusers_create_compat` so that older rpm (RHEL 9) creates it);
+  `systemctl daemon-reload`. **The service is not enabled or started**:
+  the same package serves laptops (§27.7.1); the guide's first box step
+  is `sudo systemctl enable --now bwfd`, then `sudo usermod -aG bwf
+  USER`.
+- **Upgrade:** `systemctl try-restart bwfd.service` (restarts it only if
+  it runs). Per-user `bwfd`s keep the old binary until their next start
+  (documented).
+- **Remove** (`prerm remove`, `%preun` on erase): `systemctl disable
+  --now bwfd.service`. **Never removed, also on purge:** `/var/lib/bwf`
+  (friends' backups live there), the account and the group. `postrm
+  purge` (rpm: `%postun` on erase) prints: "bwf: /var/lib/bwf was kept;
+  it holds your friends' backups. Remove it yourself when you are sure."
+  only when `/var/lib/bwf` exists (M8 review). Lintian may report
+  the kept account; the override is commented.
+- Not used: `deb-systemd-helper`, debhelper, `%systemd_post` presets
+  (they would enable the unit on Debian); the maintainer scripts are a
+  few readable lines each.
+
+#### 27.5.4 Reading sources and writing restores
+
+The account `bwf` reads only what its permissions allow, like any user.
+**No extra capability by default** (decided here; for the owner, §27.18
+item 4). The guide offers, in this order:
+
+1. Make the folders readable: `sudo setfacl -R -m u:bwf:rX -m
+   d:u:bwf:rX /srv/photos` (or a group the folders already use:
+   `sudo usermod -aG photos bwf`).
+2. For a whole-system backup: the shipped example drop-in
+   `/usr/share/doc/bwf/examples/bwfd-read-all.conf`:
+
+   ```ini
+   # Let bwfd (and the restic it runs) read every file on this machine,
+   # whatever its permissions. Members of the group bwf then control a
+   # process that can read everything: give the group only to people
+   # who may.
+   [Service]
+   AmbientCapabilities=CAP_DAC_READ_SEARCH
+   CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+   ```
+
+   installed with `sudo systemctl edit bwfd` (or copied to
+   `/etc/systemd/system/bwfd.service.d/`). Ambient capabilities pass to
+   the restic child (`execve` of a non-set-uid program keeps them;
+   verified only in the package test, §27.15.4).
+- `ProtectHome=read-only`: `/home`, `/root` and `/run/user` can be read
+  (subject to permissions) but never written. **Restores:** into a
+  directory the account may write outside those, e.g. `sudo install -d
+  -o bwf -g bwf -m 0750 /srv/restore` then `bwf restore SET --target
+  /srv/restore/photos`; the administrator moves the files afterwards.
+  `PrivateTmp=yes`: a target under `/tmp` would be invisible to others;
+  the guide says not to use it.
+
+### 27.6 The laptop: per-user start, and the tray
+
+Decided per OS (the owner's list names a systemd user service, a
+LaunchAgent and a Windows logon task):
+
+| OS | What starts `bwfd` at login | Started as | Logs | Restarted after a crash |
+|---|---|---|---|---|
+| Linux (deb, rpm) | systemd user unit `bwfd.service`, enabled by the user: `systemctl --user enable --now bwfd` | the user | the user journal (`journalctl --user -u bwfd`) | by systemd (`Restart=on-failure`) |
+| Windows (MSI) | `bwf-tray --start-bwfd`, from the HKCU `Run` value `bwf-tray` that the MSI writes (Start at login ticked by the install) | the user | `%LocalAppData%\bwf\bwfd.log` | by the tray (§27.4.5) |
+| macOS (pkg) | `bwf-tray --start-bwfd`, from the tray's LaunchAgent `~/Library/LaunchAgents/com.backupwithfriends.bwf-tray.plist`, which the package's postinstall writes for the user who installs (others tick Start at login) | the user | `~/Library/Application Support/bwf/bwfd.log` | by the tray |
+
+Why not one mechanism everywhere:
+
+- **Linux:** a user unit runs `bwfd` also when no tray runs (a desktop
+  without a StatusNotifierItem host, a laptop used over SSH), restarts
+  it on failure and logs to the journal. The tray stays a pure client
+  there.
+- **Windows:** `bwfd.exe` is a console program (it must print to a
+  terminal when run by hand). Started from a `Run` value or a logon
+  task it opens a console window; a scheduled task cannot hide a
+  console program's window without a password-stored "run whether
+  logged on or not" task. The tray is a GUI program (`-H=windowsgui`)
+  and can start `bwfd.exe` with `CREATE_NO_WINDOW`. The `Run` value is
+  the tray's own entry (§26.10), so "Start at login" in the tray's menu
+  shows the truth.
+- **macOS (a choice, not forced; owner item 8):** a per-user LaunchAgent
+  for `bwfd` itself would work too (the postinstall could write it as it
+  writes the tray's, with `KeepAlive`), and it would run `bwfd` without
+  the tray. The tray is chosen because (1) one mechanism then serves
+  Windows and macOS and the tray's own "Start at login" entry is the
+  only per-user file; (2) another account on the Mac gets `bwfd` by
+  ticking "Start at login" in the tray, with no second agent to write;
+  (3) privacy grants (Full Disk Access) are expected to follow the app
+  that starts `bwfd` and restic. Reason (3) is **not verified** (no Mac
+  here; §27.18 known gaps); if it proves wrong, the LaunchAgent for
+  `bwfd` is the fallback, and the owner may prefer it anyway.
+
+#### 27.6.1 The Linux user unit (`packaging/linux/bwfd.user.service` → `/usr/lib/systemd/user/bwfd.service`)
+
+```ini
+# bwfd on a laptop: runs as you, backs up your files to your home box
+# (docs/laptops.md). Enable with: systemctl --user enable --now bwfd
+[Unit]
+Description=Backup With Friends on this computer (bwfd, device mode)
+Documentation=file:///usr/share/doc/bwf/laptops.md
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/bwfd --mode device
+Restart=on-failure
+RestartSec=10s
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
+```
+
+- `--mode device`: a new data directory becomes a device; an empty box
+  directory is converted (§24.2.1); a non-empty box directory is refused
+  ("this data directory belongs to a box"), the unit fails and the
+  journal says why: the guide says to use the box service instead.
+- No sandboxing beyond these two lines: most options need privileges a
+  user manager does not have, and the device must read the user's
+  files.
+- Never enabled globally by the package (`systemctl --global enable`
+  would start a device for every account, also on a box).
+
+#### 27.6.2 A shared laptop
+
+Each person runs their own `bwfd` with their own data directory and
+enrols as a separate device (owner). Two `bwfd`s on one machine collide
+on the confirmed defaults UDP 41820 and web `127.0.0.1:8420`: the second
+fails to start (UDP) or has no web UI (TCP, retried quietly). This
+section does **not** change those defaults (they are owner-confirmed,
+`DECISIONS.md` "Owner decisions after M7"); the guide gives the second
+person on Linux a drop-in (`systemctl --user edit bwfd`:
+`Environment=BWF_UDP_PORT=0` and `Environment=BWF_WEB=127.0.0.1:8421`).
+Windows and macOS have no such override for a tray-started `bwfd`:
+known gap and owner question (§27.18 item 5).
+
+### 27.7 Linux packages (`.deb`, `.rpm`)
+
+#### 27.7.1 One package, both roles (decided)
+
+One package `bwf` per format and architecture holds the box service,
+the per-user unit, the CLI and the tray. Nothing is enabled at install;
+the guide enables the role the machine has. Why one: `bwf-tray` on Linux
+is pure Go with no shared-library dependency, so a NAS that installs it
+gains a 10 MB file and a menu entry, not a desktop stack; one package
+means one spec to audit, lint and test, and no conflict between two
+packages shipping `/usr/bin/bwfd`.
+
+#### 27.7.2 Contents
+
+| Path | Mode | From |
+|---|---|---|
+| `/usr/bin/bwfd`, `/usr/bin/bwf`, `/usr/bin/bwf-tray` | 0755 | the linux/ARCH builds (§27.13) |
+| `/usr/libexec/bwf/restic` | 0755 | restic 0.18.1 linux/ARCH (§27.12) |
+| `/usr/lib/systemd/system/bwfd.service` | 0644 | §27.5.2 |
+| `/usr/lib/systemd/user/bwfd.service` | 0644 | §27.6.1 |
+| `/usr/lib/sysusers.d/bwf.conf` | 0644 | §27.5.1 |
+| `/usr/share/applications/bwf-tray.desktop` | 0644 | menu entry: `Name=bwf`, `Comment=Backup With Friends: backup status`, `Exec=bwf-tray`, `Icon=bwf-tray`, `Terminal=false`, `Categories=Utility;Archiving;` |
+| `/usr/share/icons/hicolor/SIZExSIZE/apps/bwf-tray.png` | 0644 | `internal/tray/icons/ok.png` (its own pixel size names the directory) |
+| `/usr/share/doc/bwf/` | 0644 | `README.md`, `user-guide.md`, `laptops.md`, `THIRD_PARTY_LICENSES.txt` (Go modules of the three binaries, plus restic's licence), `examples/bwfd-read-all.conf`; Debian: `copyright` (machine-readable format: bwf MIT, restic BSD-2-Clause, each linked module with its licence); RPM: `%license LICENSE THIRD_PARTY_LICENSES.txt` |
+
+- **Metadata:** Name `bwf`; summary "Backup With Friends: back up to
+  your friends' computers"; licence field `MIT AND BSD-2-Clause AND
+  BSD-3-Clause AND Apache-2.0` (SPDX; RPM `License:`, Debian in
+  `copyright`); architecture `amd64`/`arm64` (deb), `x86_64`/`aarch64`
+  (rpm). **Maintainer** (Debian requires one): `Backup With Friends
+  <packages@backupwithfriends.com>`, a placeholder for the owner
+  (§27.18 item 6). Homepage: `https://backupwithfriends.com/`.
+- **Dependencies:** none for the binaries (static). Debian: `Depends:
+  systemd | systemd-standalone-sysusers` (for `systemd-sysusers`); RPM:
+  what `%sysusers_create_compat` needs (`Requires(pre): shadow-utils`
+  is generated by the macro on older rpm; check with rpmlint). No
+  dependency on a distribution's restic (Debian 12 has 0.14.0, Ubuntu
+  22.04 0.12.1, Ubuntu 24.04 0.16.4: below the 0.18.0 minimum; Fedora
+  45 has 0.19.1, a version not verified with bwf; checked 2026-12-08
+  on repology.org).
+- **Versions:** deb `DEBVERSION` and rpm `RPMVERSION` from VERSION
+  (§27.13.1); RPM `Release: 1`.
+- **Format:** RPM v4 (rpmbuild 6.1's default, `%_rpmformat 4`, checked
+  in the Fedora 45 container), payload compression the build image's
+  default (zstd), which rpm 4.14 and later read. Debian: `dpkg-deb
+  --root-owner-group -Zxz --build`.
+- **Reproducibility:** `SOURCE_DATE_EPOCH` for both; RPM also
+  `%_buildhost reproducible`, `%clamp_mtime_to_source_date_epoch 1`,
+  `%use_source_date_epoch_as_buildtime 1`, `%source_date_epoch_from_changelog 0`.
+  Best effort: the reproducibility check (§27.14.3) reports whether two
+  builds were identical; it fails the release only for binaries and
+  archives.
+- **Built:** deb with `dpkg-deb` in the pinned Debian container, rpm with
+  `rpmbuild -bb` in the pinned Fedora container, from a staged file
+  tree (no compiling inside rpmbuild: the spec's `%install` copies the
+  already built, already checked binaries; `%build` is empty; debug
+  packages off: `%global debug_package %{nil}`, the binaries are
+  stripped Go binaries).
+- **Lint:** `lintian --fail-on error --display-info` on the `.deb` and
+  `rpmlint` on the `.rpm` inside their containers. Zero errors. Every
+  remaining warning is either fixed or overridden with a comment
+  (`packaging/deb/lintian-overrides`, an rpmlint `--config` file
+  `packaging/rpm/rpmlint.toml`) and listed in `docs/building.md`.
+  Expected and acceptable, with the reason written next to the
+  override: statically linked binaries; no man pages; the account not
+  removed on purge; a binary in `/usr/libexec` (restic).
+
+### 27.8 Docker images
+
+#### 27.8.1 The box image `bwf` (`packaging/docker/bwf.Containerfile`)
+
+**Base (decided): `gcr.io/distroless/static-debian13:nonroot`, pinned by
+its multi-arch index digest** (§27.14.2). Why not Alpine: no shell, no
+package manager and no libc in the image (3.4 MB; CA certificates,
+`/etc/passwd` with `nonroot` 65532, tzdata, `/tmp` mode 1777, Debian's
+copyright files in `/usr/share/doc`), and with no `RUN` step every
+architecture is built without emulation.
+
+```
+# The bwf box image: bwfd, bwf and restic on distroless (contracts §27.8).
+# No RUN step: built for amd64 and arm64 without emulation.
+ARG BASE
+FROM ${BASE}
+ARG TARGETARCH
+ARG VERSION
+ARG COMMIT
+COPY --chmod=0755 linux-${TARGETARCH}/bwfd linux-${TARGETARCH}/bwf /usr/bin/
+COPY --chmod=0755 restic/linux-${TARGETARCH}/restic /usr/libexec/bwf/restic
+COPY licenses/ /usr/share/doc/bwf/
+COPY --chown=65532:65532 --chmod=0700 empty/ /data/
+ENV BWF_DATA=/data
+USER 65532:65532
+VOLUME ["/data"]
+EXPOSE 41820/udp 8420/tcp
+ENTRYPOINT ["/usr/bin/bwfd"]
+LABEL org.opencontainers.image.title="bwf" \
+      org.opencontainers.image.description="Backup With Friends box (bwfd)" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.revision="${COMMIT}" \
+      org.opencontainers.image.licenses="MIT AND BSD-2-Clause AND BSD-3-Clause AND Apache-2.0"
+```
+
+- `BASE` is passed by the release script as `NAME@sha256:INDEX`; buildah
+  resolves the platform's image from the index. The context directory
+  is staged by the script (binaries, restic, licences, an empty
+  directory); nothing from the repository is copied wholesale.
+- restic is found by the bundled rule (`/usr/bin/bwfd` →
+  `/usr/libexec/bwf/restic`, §27.4.4); `BWF_RESTIC` is not set, so a
+  user can still set it to their own.
+- `bwf` is on `PATH`, `BWF_DATA=/data` and the user is the same, so
+  `docker exec bwf bwf status`, `bwf web token` and every guide command
+  work without flags.
+- **Another user:** the image works with `--user UID:GID` when `/data`
+  is writable by that id (a bind mount owned by it); `HOME` then falls
+  back to `/` for restic (restic's cache is `RESTIC_CACHE_DIR` in the
+  data directory, §19.9, so this is harmless). The guide explains when to
+  use it: sources the container must read are often readable by their
+  owner only, and uid 65532 cannot read them through a bind mount.
+- **Time zone:** `TZ` (tzdata is in the base) for schedule times; the
+  guide's command includes `-e TZ=Europe/Berlin` as an example to
+  change.
+- **No `HEALTHCHECK`** (OCI image format, which has none; the guide
+  shows `docker exec bwf bwf status`).
+- **Size:** about 70 MB per architecture (base 3.4 MB, `bwfd`, `bwf`,
+  restic); `BUILDINFO.txt` records the real sizes.
+- **Networking** (plan §13; both documented and tested, §27.15.3):
+  - **Host networking (recommended on Linux):** `--network host`; the box
+    sees the real LAN addresses, so devices at home connect directly.
+  - **Bridge networking:** `-p 41820:41820/udp -p 8420:8420`; local
+    candidates are the container's own addresses, so a device on the
+    LAN needs `bwf settings --local-endpoint LAN_IP:41820` (§24) or
+    reaches the box through the router's port forward.
+  - **Partners on the same LAN** (corrected in the M8 review): a box
+    never publishes LAN or interface addresses to partners, with either
+    networking (`localCandidates`, §7.2 of the plan: the manual endpoint
+    and the observed addresses only; local candidates and
+    `--local-endpoint` go to the box's own devices). Two boxes behind
+    one router connect through the router's hairpin NAT, or one sets
+    `--manual-endpoint LAN_IP:41820` (published to every partner). The
+    guide says so.
+- **Sign-in link:** always refused in a container (owner, 2026-12-08);
+  the guide uses the setup token from `docker logs` or `docker exec bwf
+  bwf web token`, then the password.
+- **Device mode in Docker:** not supported or documented (a laptop runs
+  `bwfd` per user, §27.6).
+
+#### 27.8.2 The rendezvous image `bwf-rendezvous` (`packaging/docker/bwf-rendezvous.Containerfile`)
+
+Same base and rules. `COPY --chmod=0755 linux-${TARGETARCH}/bwf-rendezvous
+/usr/bin/`, licences, `COPY --chown=65532:65532 --chmod=0700 empty/
+/data/`, `ENV BWF_RV_ACME_CACHE=/data/acme`, `USER 65532:65532`,
+`VOLUME ["/data"]` (only the ACME cache uses it), `EXPOSE 8080/tcp
+41821/udp 41822/udp`, `ENTRYPOINT ["/usr/bin/bwf-rendezvous"]`, `CMD
+["--http", ":8080"]` (behind a TLS proxy; for built-in certificates the
+user replaces the command with `--acme-domain … --https :8443` and
+publishes 443 to 8443). `docs/self-hosting.md` gains a section "Option C:
+the Docker image" recommending `--network host` (the UDP echo must see
+each box's real source address and port; a userland port proxy
+rewrites them) and naming `--advertise-echo-ports` for mapped ports.
+Nothing the live deployment relies on changes (`deploy/` keeps its
+systemd unit).
+
+#### 27.8.3 Building the images
+
+- `buildah build --platform linux/amd64,linux/arm64 --manifest
+  localhost/bwf:TAG --timestamp $SOURCE_DATE_EPOCH --build-arg
+  BASE=… --build-arg VERSION=… --build-arg COMMIT=… -f
+  packaging/docker/bwf.Containerfile CONTEXT` (podman's `build` takes the
+  same options; `docker buildx build` is the documented equivalent on a
+  machine with Docker only). `TAG` is VERSION with `+` replaced by `-`.
+- Export (local files only): per architecture `podman save --format
+  docker-archive -o images/bwf-VERSION-linux-ARCH.docker.tar` of that
+  architecture's image in the manifest (by its digest, tagged
+  `localhost/bwf:TAG` inside the archive so that `docker load` gives
+  the guide's name; loadable by `docker load` and `podman load`),
+  and the index with `podman manifest push --all localhost/bwf:TAG
+  oci-archive:images/bwf-VERSION.oci.tar`. **Only the `docker-archive:`
+  and `oci-archive:` transports are ever used**; the script refuses any
+  other destination, and a test greps the script for `docker://`,
+  `push` without `oci-archive:`, `upload` and `curl -T`/`--upload-file`.
+- **Smoke test** after the build: `podman run --rm IMAGE --version` for
+  the host architecture; for the other architecture only if a
+  `qemu-aarch64` (or `qemu-x86_64`) binfmt handler with the `F` flag is
+  registered (it is on this host: `/proc/sys/fs/binfmt_misc/qemu-aarch64`,
+  interpreter `/usr/bin/qemu-aarch64-static`, flags `F`); otherwise
+  `BUILDINFO.txt` says "arm64 image not run (no binfmt handler)".
+  Building needs no emulation either way.
+- Containers, images and manifests the script creates are named
+  `bwf-rel-…`/`localhost/bwf…:TAG` and removed at exit except the
+  final local images, which `--keep-images` keeps (default: removed
+  after export).
+
+### 27.9 Static archives
+
+- Built by `tools/cmd/bwf-archive` (§27.13.2), not by the host's `tar`
+  or `zip`, so that the bytes do not depend on GNU or BSD tools.
+- Entries sorted by name; directories `0755`, executables `0755`, other
+  files `0644`; owner and group 0, names empty; modification time
+  `SOURCE_DATE_EPOCH`; tar in USTAR (PAX only when a name needs it),
+  gzip with no name and no time (`gzip.Header{}` zero, `ModTime` zero,
+  OS 255), compression level 9; zip with `Store` for nothing, `Deflate`
+  for every file, the "extended timestamp" field absent, external
+  attributes carrying the Unix mode.
+- Windows archive executables: `bwfd.exe`, `bwf.exe`, `bwf-tray.exe`
+  (the tray built with `-H=windowsgui`, §26.14.1).
+
+### 27.10 Windows MSI (`packaging/windows/bwf.wxs`, built with wixl)
+
+- **Per-user, no elevation:** `Package InstallScope="perUser"`,
+  `Property ALLUSERS=2` and `MSIINSTALLPERUSER=1`; files in
+  `[LocalAppDataFolder]Programs\bwf\` (`bwf.exe`, `bwfd.exe`,
+  `bwf-tray.exe`, `restic.exe`, `LICENSE.txt`,
+  `THIRD_PARTY_LICENSES.txt`, `README.txt`). Checked with wixl 0.106.73
+  in the Fedora 45 container on a sample source: a per-user package with
+  an HKCU value and a `LocalAppDataFolder` directory tree builds and
+  `msiinfo export` shows the Registry, Property and Directory rows. wixl
+  warned that `InstallPrivileges` and `Platform` on `Package` and
+  `Directory` on `RemoveFolder` are unknown to it: the builder uses
+  only elements and attributes wixl knows (`-a x64` sets the platform),
+  and checks with `msiinfo suminfo` that the Word Count marks the
+  package as not needing elevation (bit 8); if wixl cannot set it,
+  stop and say so.
+- **Start at login:** HKCU
+  `Software\Microsoft\Windows\CurrentVersion\Run`, value `bwf-tray`
+  (the tray's own entry, §26.10): `"[INSTALLDIR]bwf-tray.exe"
+  --start-bwfd`. The tray reads it as ticked; unticking removes it;
+  uninstall removes it.
+- **Start menu:** a per-user shortcut "bwf" to `bwf-tray.exe
+  --start-bwfd`.
+- **`PATH`:** the install directory is added to the user's `PATH`
+  (HKCU `Environment`) if wixl supports the `Environment` element;
+  otherwise the guide gives the full path. Say which in the report.
+- **Upgrades:** a fixed `UpgradeCode` (a new random GUID, committed);
+  a newer version replaces an older one (major upgrade). As built (M8
+  review): `MajorUpgrade AllowSameVersionUpgrades="yes"` (wixl writes
+  the same-version row, attributes 0x301, property
+  `WIX_SAME_VERSION_UPGRADE_DETECTED`), so an installer of the same
+  version replaces the installed one; an older version is refused
+  (`WIX_DOWNGRADE_DETECTED` launch condition). `msi-build.sh` checks
+  the built ProductVersion and the three Upgrade rows.
+- **Version:** ProductVersion `MAJOR.MINOR.PATCH` of VERSION; a
+  development build (§27.13.1) uses `MAJOR.MINOR.PATCH` of its base, and
+  a build with no tag in its history (base `0.0.0`) uses `0.0.N` (`N`
+  commits, at most 65535), so development MSIs before the first tag
+  order by commit count; development MSIs of one base replace each other
+  (same version, in any order).
+- **Running programs:** the installer does not stop the tray or the
+  `bwfd` it started (no custom actions; nothing of it can be run here).
+  The guide's upgrade and removal steps quit the tray and stop `bwfd`
+  (`taskkill /F /T /IM bwfd.exe`) first.
+- **Data:** `%LocalAppData%\bwf` is never removed by uninstall.
+- **Unsigned:** SmartScreen warns; the guide says how to proceed and
+  `docs/building.md` how the owner signs (§27.16).
+- **Not reproducible** unless wixl allows a fixed package code and
+  fixed timestamps; the reproducibility check reports it and does not
+  fail.
+- No custom actions, no service installation, no scheduled task.
+
+### 27.11 macOS packaging scripts (run on a Mac; not run here)
+
+#### 27.11.1 What `packaging/macos/build-pkg.sh` does
+
+Input: the `macos-inputs` tarball (§27.2) unpacked, a Mac with Xcode
+command line tools and Go 1.27.4 (the script checks `go version` and
+refuses another). Steps, each commented in the script:
+
+1. Build `bwf-tray` for arm64 and amd64 with `CGO_ENABLED=1` and the
+   same flags as §27.13 (`-trimpath -buildvcs=false`, the same
+   `-ldflags`), then `lipo -create` into a universal binary; `lipo` the
+   provided `bwfd`, `bwf` and restic pairs too.
+2. Assemble `bwf.app`: `Contents/Info.plist` from `Info.plist.in`
+   (`CFBundleIdentifier com.backupwithfriends.bwf`,
+   `CFBundleExecutable bwf-tray`, `CFBundleShortVersionString`
+   MAJOR.MINOR.PATCH, `CFBundleVersion` VERSION, `LSUIElement true` (a
+   menu bar app without a Dock icon), `LSMinimumSystemVersion 12.0`,
+   `LSEnvironment` `BWF_TRAY_START_BWFD=1`), `Contents/MacOS/`
+   `bwf-tray`, `bwfd`, `bwf`, `restic` (the bundled rule finds
+   `./restic`), `Contents/Resources/bwf.icns` (made with `iconutil` from
+   the tray's ok icon), `Contents/Resources/` licences.
+3. `pkgbuild --root` with `/Applications/bwf.app` and the symlinks
+   `/usr/local/bin/bwf` and `/usr/local/bin/bwfd` into the app;
+   `--scripts` with `postinstall`; `--identifier
+   com.backupwithfriends.bwf`; `--version` MAJOR.MINOR.PATCH.
+4. `productbuild --distribution distribution.xml` →
+   `bwf-VERSION-macos.pkg` (unsigned).
+
+`postinstall` (POSIX `sh`): for the console user (`stat -f %Su
+/dev/console`, skipped when it is `root` or empty), writes
+`~/Library/LaunchAgents/com.backupwithfriends.bwf-tray.plist` from
+`com.backupwithfriends.bwf-tray.plist.in` (owned by the user, `0644`),
+then `launchctl bootstrap gui/UID` it so the tray (and with it `bwfd`)
+starts now. Before that (an upgrade; added in the M8 review) it boots
+out the running tray and sends SIGTERM to that user's
+`/Applications/bwf.app/Contents/MacOS/bwfd` (`pkill -U UID -f`), waiting
+up to 60 s for it to exit, so the new tray starts the new `bwfd`. The template **must equal** `tray.LaunchAgentPlist(
+"/Applications/bwf.app/Contents/MacOS/bwf-tray", []string{"--start-bwfd"})`
+byte for byte (a test in `test/packaging`, §27.15.2), so "Start at
+login" in the tray reads it as its own.
+
+`uninstall.sh`: boots out and removes the user's tray agent, stops that
+user's `bwfd` from the app as `postinstall` does, removes
+`/Applications/bwf.app` and the two symlinks, and `pkgutil --forget
+com.backupwithfriends.bwf`; keeps `~/Library/Application Support/bwf`.
+It is also installed as `bwf.app/Contents/Resources/uninstall.sh`, where
+the guide points.
+
+#### 27.11.2 Privacy permissions
+
+The guide (macOS part) tells the user to grant **Full Disk Access** to
+`bwf.app` (System Settings › Privacy & Security), because macOS blocks
+reading Documents, Desktop, Downloads, Mail and Photos otherwise, and
+that an unsigned app's grant may need repeating after each update.
+Whether a grant to the app covers `bwfd` and restic started by the tray
+is **not verified** (known gap; the guide says to also add `bwfd` if
+backups report "operation not permitted").
+
+#### 27.11.3 `sign-and-notarize.sh` (documented, not run)
+
+For the owner once an Apple Developer ID exists; every step is a
+commented command with placeholders `DEVELOPER_ID_APP`,
+`DEVELOPER_ID_INSTALLER`, `NOTARY_PROFILE`: `codesign --force
+--options runtime --timestamp --sign "$DEVELOPER_ID_APP"` on restic,
+`bwfd`, `bwf`, `bwf-tray`, then the app (inside out, no `--deep`);
+`codesign --verify --strict`; `productsign --sign
+"$DEVELOPER_ID_INSTALLER"`; `xcrun notarytool submit --keychain-profile
+"$NOTARY_PROFILE" --wait`; `xcrun stapler staple`; `spctl -a -vv -t
+install`. No entitlements file (no JIT, no camera; the hardened runtime
+works with Go binaries). Re-signing restic is allowed by its licence.
+
+### 27.12 restic (bundled)
+
+- **Version: 0.18.1** (2025-09-21; fixes a crash when a directory is
+  removed during a backup and `--stdin-filename` with directories; no
+  change to options, output or exit codes). Not 0.19 or 0.20: 0.19.0
+  changed exit codes (a missing source path and a failed `forget` now
+  exit 3; SIGINT exits 130), which bwf interprets (§19.9), and no
+  version after 0.18 has been verified. The minimum stays 0.18.0.
+- **Both versions are exercised:** the gate keeps running with the
+  minimum, 0.18.0, at `.cache/restic/restic` (unchanged, so concurrent
+  runs are not disturbed). The bundled 0.18.1 runs in every container
+  test (§27.15.3, §27.15.4, the images and packages use it), and the
+  builder runs the restic tests once with it (`BWF_RESTIC` pointing at a
+  verified copy in `.cache/restic-0.18.1/restic`, git-ignored, never
+  replacing the gate's copy: `scripts/test.sh quick -run
+  'Restic|Backup|Restore|Mirror|Device' ./test/e2e ./internal/daemon
+  ./internal/restic`), and records the result; `DECISIONS.md` then
+  says "verified with 0.18.0 and 0.18.1".
+- **Source:** the official release files
+  `https://github.com/restic/restic/releases/download/v0.18.1/restic_0.18.1_OS_ARCH.bz2`
+  (`.zip` for windows). **Pinned checksums, committed** in
+  `packaging/restic/restic-0.18.1.sha256` (copied from the release's
+  `SHA256SUMS`, whose signature was verified on 2026-12-08 with gpg
+  against restic's release key, fingerprint
+  `CF8F18F2844575973F79D4E191A6868BD3F7A907`, fetched from restic.net):
+
+  ```
+  680838f19d67151adba227e1570cdd8af12c19cf1735783ed1ba928bc41f363d  restic_0.18.1_linux_amd64.bz2
+  87f53fddde38764095e9c058a3b31834052c37e5826d2acf34e18923c006bd45  restic_0.18.1_linux_arm64.bz2
+  eb8543ed92ff1ddb67762daebf09f7bea4b0c37d21edb6a910bee3d4f514015f  restic_0.18.1_darwin_amd64.bz2
+  193fccc8bb4567b498923bc70261e104ff22be88016f0f108b035dad372ab711  restic_0.18.1_darwin_arm64.bz2
+  0c1a713440578cb400d2e76208feb24f1b339426b075a21f73b6b2132692515d  restic_0.18.1_windows_amd64.zip
+  ```
+
+  The release script downloads each file it needs into
+  `.cache/release/restic/` (kept between runs), checks it against this
+  file (`sha256sum -c` semantics; any mismatch stops the release),
+  unpacks it (`bunzip2`/`unzip` inside the build container), and checks
+  that `restic version` (the host architecture's binary) prints
+  `restic 0.18.1`. It never trusts a downloaded `SHA256SUMS`. A
+  `--restic-dir DIR` option takes the five files from a directory
+  instead (offline builds); the same checksums apply.
+- **Licence:** BSD-2-Clause; its `LICENSE` text goes into every
+  artifact that bundles restic (image, deb, rpm, MSI, macOS inputs),
+  inside `THIRD_PARTY_LICENSES.txt` and the deb `copyright`.
+- **Upgrading restic** later is a decision with its own verification run
+  (the restic tests of the gate with the new version) and a new
+  `DECISIONS.md` line. A test in `test/packaging` checks that the pinned
+  file lists exactly the five names above for the version in its file
+  name, and that the release script names the same version.
+
+### 27.13 Builds
+
+#### 27.13.1 VERSION
+
+Computed by `scripts/release.sh` from git (no `VERSION` file):
+
+- **Release:** HEAD carries a tag `vX.Y.Z` (`git describe --tags
+  --exact-match --match 'v[0-9]*.[0-9]*.[0-9]*'`) and the tree is clean →
+  `VERSION=X.Y.Z`.
+- **Development build:** otherwise, with `B` the newest such tag
+  reachable from HEAD (or `0.0.0` when there is none), `N` the number of
+  commits since it (`git rev-list --count`), `H` the first 12 hex of
+  HEAD → `VERSION=B+dev.N.gH` (SemVer build metadata: it sorts equal to
+  `B`; package versions below sort after `B`).
+- **Dirty tree:** refused, unless `--allow-dirty`, which appends
+  `.dirty` (`B+dev.N.gH.dirty`) and builds from the working tree's
+  tracked files (`git stash create` or `git ls-files` → staged copy;
+  untracked files are never included). A tagged release is never built
+  dirty.
+- Package mappings: `DEBVERSION` = VERSION with `+dev` kept
+  (`0.0.0+dev.12.g0123456789ab`; Debian sorts `+` after the end);
+  `RPMVERSION` = VERSION with `+` replaced by `^`
+  (`0.0.0^dev.12.g0123456789ab`, rpm's post-release separator); image
+  `TAG` = `+` replaced by `-`; MSI as §27.10.
+- `COMMIT` = full 40-hex HEAD; `SOURCE_DATE_EPOCH` = HEAD's committer
+  time (`git log -1 --format=%ct`).
+
+#### 27.13.2 Go builds (inside the pinned Go container)
+
+- Input: the `git archive` of HEAD (§27.2 Source), unpacked into the
+  container's `/src`; never the working tree (an untracked file such as
+  a local note can never enter an artifact).
+- Environment: `CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=readonly
+  GOPROXY=https://proxy.golang.org,direct GOSUMDB=sum.golang.org`
+  (defaults written out), `GOOS`/`GOARCH` per target; a named podman
+  volume `bwf-rel-gomod` as module cache (kept between runs; modules are
+  verified against `go.sum` on download).
+- Command per binary: `go build -trimpath -buildvcs=false -ldflags "-s
+  -w -buildid= -X github.com/bwf/bwf/internal/version.Version=$VERSION
+  -X github.com/bwf/bwf/internal/version.Commit=$COMMIT" -o OUT ./cmd/NAME`;
+  `bwf-tray` for windows adds `-H=windowsgui`.
+- Matrix: `bwfd`, `bwf`: linux, darwin, windows × amd64, arm64;
+  `bwf-tray`: linux, windows × amd64, arm64; `bwf-rendezvous`: linux ×
+  amd64, arm64. `bwf-spike` is not released.
+- Why in a container: the pinned image's toolchain is the reference.
+  The host's distribution Go reports `go1.27.4-X:nodwarf5` (a
+  distribution `GOEXPERIMENT` default) and would stamp a different
+  `runtime.Version()` into the binaries; `docs/building.md` says that a
+  reproducible build needs the same toolchain, and how to compare.
+- **No host paths or names in any artifact:** after the build the
+  script searches every produced file (binaries, archives unpacked,
+  packages unpacked, the MSI's cabinet unpacked with `msiextract` in the
+  rpm tool image, the layers of the `docker.tar` and `.oci.tar` images
+  unpacked) for the values of `$HOME`, `$USER` and `id -un`, the full
+  host name, each of its domain suffixes with a dot, each domain label
+  of 5 or more characters that is not generic (`lan`, `local`, `home`,
+  ...), the short host name when it has 8 or more characters, and the
+  repository's absolute path, all taken from the environment at run
+  time (never written into the script), without regard to case, and
+  fails on a match. Values shorter than 4 bytes are skipped (they would
+  match by chance). Every unpacked artifact except the source archive
+  must contain the commit (a positive control: a scan that unpacked no
+  program fails). Extended in the M8 review (before: no MSI cabinet,
+  no OCI layers, the full host name only).
+
+#### 27.13.3 Third-party notices (`tools/cmd/bwf-licenses`)
+
+- Input: `go list -deps -json ./cmd/NAME` for a given `GOOS`/`GOARCH`
+  (run in the Go container), and the module cache. Output: one text file
+  per binary set, `THIRD_PARTY_LICENSES.txt`: the Go toolchain's
+  `LICENSE` (the runtime and standard library are in every binary),
+  then for each module linked (sorted by path): path, version, the full
+  text of each `LICENSE*`, `LICENCE*`, `COPYING*` and `NOTICE*` file at
+  the module root. bwf's own `LICENSE` is a separate file.
+- **Allowlist (fails otherwise):** a table in the tool maps each linked
+  module path to its expected SPDX licence: `golang.zx2c4.com/wireguard`
+  MIT, `gvisor.dev/gvisor` Apache-2.0, `github.com/google/btree`
+  Apache-2.0 (linked through gVisor; it has no line of its own in
+  `DECISIONS.md` yet: the builder adds one, §27.18), `golang.org/x/*`
+  BSD-3-Clause, `github.com/restic/rest-server` BSD-2-Clause,
+  `github.com/minio/sha256-simd` Apache-2.0, `github.com/klauspost/cpuid/v2`
+  MIT, `github.com/miolini/datacounter` MIT, `fyne.io/systray`
+  Apache-2.0, `github.com/godbus/dbus/v5` BSD-2-Clause. A module not in
+  the table, or one without a licence file, fails the release with its
+  name. Recognising the text is not attempted (the table is the
+  reviewed record).
+- Where restic is bundled, its `LICENSE` (from the restic source tag
+  `v0.18.1`, fetched once and committed as
+  `packaging/restic/LICENSE-restic`) is appended under "restic 0.18.1".
+- Apache-2.0 §4(d): none of the Apache-2.0 modules has a `NOTICE` file
+  today (checked for gVisor, sha256-simd, btree, systray); the tool
+  copies any that appears.
+
+#### 27.13.4 The `tools/` module
+
+- `tools/go.mod`: `module github.com/bwf/bwf/tools`, `go 1.27.4`, no
+  `require`. Standard library only (a test in `test/packaging` reads
+  `tools/go.mod` and fails on any `require`). Never imported by product
+  code (a nested module cannot be, and `go list -deps` of every command
+  is checked anyway).
+- Not part of `go test ./...` at the root (a nested module); the full
+  gate gains a step (§27.15.5).
+
+### 27.14 The release script (`scripts/release.sh`)
+
+#### 27.14.1 Interface
+
+```
+scripts/release.sh [--only STEP[,STEP...]] [--arch amd64|arm64|all]
+                   [--allow-dirty] [--skip-lint] [--keep-images]
+                   [--restic-dir DIR] [--verify-reproducible] [--out DIR]
+STEP: source binaries archives images deb rpm msi macos checksums
+      (default: all of them, in this order)
+```
+
+- Output: `dist/VERSION/` (`--out` replaces `dist`); an existing
+  `dist/VERSION/` is removed first (only that directory). The script
+  prints each step with its time and a final summary, as
+  `scripts/test.sh` does, and exits non-zero if a step failed
+  (`checksums` and `BUILDINFO.txt` are still written, marking the
+  failure).
+- **Engine:** `BWF_CONTAINER_ENGINE` (`podman` default, or `docker`);
+  `buildah` is used through `podman build` so one engine suffices.
+- **Never:** `sudo`; a registry push or any upload; writing outside
+  `dist/`, `.cache/release/` and the engine's own storage; touching
+  `deploy/`. Network: pulls of the pinned images, Go modules, the five
+  restic files, and distribution packages inside the lint and package
+  containers.
+- **Cleanup:** every container it starts runs with `--rm` and a name
+  `bwf-rel-STEP-RANDOM`; a `trap` removes any left on exit or
+  interrupt; temporary images are removed unless `--keep-images`.
+- `--arch` limits images and packages (the acceptance test uses the
+  host's architecture to save time); binaries and archives are always
+  built for the whole matrix unless `--only` says otherwise.
+
+#### 27.14.2 Pinned images and tools (each gets a `DECISIONS.md` line, §27.18)
+
+| Use | Image (pinned by multi-arch index digest) | Tools inside, checked by version at run time | Licence | Why |
+|---|---|---|---|---|
+| Go builds, licences, archives | `docker.io/library/golang:1.27.4-trixie@sha256:0265811751813d84b20ece57dc7af6c2f9832595c5e8dc3d138f05aca9f9bf28` | Go 1.27.4 (no `GOEXPERIMENT`, `GOTOOLCHAIN=local`) | Go: BSD-3-Clause (image: Debian packages, build only) | the project's Go version, the same for everyone |
+| Image base (shipped) | `gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5` | none (no shell) | distroless: Apache-2.0; contents: Debian `base-files`, `netbase`, `tzdata`, `ca-certificates`, `media-types`, each with its copyright file in the image | §27.8.1 |
+| `.deb` build and lint | `docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0` | `dpkg-deb` 1.22.22, `lintian` 2.122.0+deb13u1 (installed with `apt-get install lintian=2.122.0+deb13u1`) | GPL-2.0-or-later (build only) | no `dpkg-deb` on the host |
+| `.rpm` build and lint, MSI | `registry.fedoraproject.org/fedora:45@sha256:e47224dc2e5474e008d24ee460bd85cc94ff0c1d746504b9e55fa5de5c34767b` | `rpm-build` 6.1.0-1.fc45, `rpmlint` 2.9.0-3.fc45, `systemd-rpm-macros` 262.2-1.fc45, `msitools` (wixl) 0.106.73-1.fc45 (installed by exact version-release) | rpm and rpmlint GPL-2.0-or-later; msitools LGPL-2.1-or-later AND GPL-2.0-or-later AND MS-RL (build only, nothing of it ships) | the same tool everyone gets; the host's rpmbuild would make the result depend on the host |
+| restic | official release binaries 0.18.1 | | BSD-2-Clause | §27.12 |
+
+- The digests above were read on 2026-12-08 with `skopeo inspect --raw`
+  (the index, so one pin covers amd64 and arm64). Tool versions are the
+  candidates in the distributions' repositories that day. The script
+  **asserts** each tool's version after installing it (the digest pins
+  the image, not the repository) and stops with "TOOL is VERSION_FOUND,
+  pinned VERSION_PINNED: update the pin in scripts/release.sh and
+  DECISIONS.md after a lint run" when a repository has moved on.
+- Packages are installed in a per-run container (`--rm`); the script
+  may cache a built tool image locally as `localhost/bwf-rel-tools-
+  deb:PINHASH` (and `-rpm`), where `PINHASH` is a hash of the base
+  digest and the tool versions, to avoid repeated downloads.
+- Not used: Alpine (§27.8.1); nfpm or other Go packaging libraries
+  (native tools are the reference implementations and need no new code
+  to audit); WiX on Windows (no Windows here); `qemu` for building.
+
+#### 27.14.3 Reproducibility check (`--verify-reproducible`)
+
+Builds the `source`, `binaries` and `archives` steps a second time into
+a separate temporary directory (a fresh container, the same inputs) and
+compares the files byte for byte; any difference fails the release and
+names the file. Images, deb, rpm and MSI are built twice and compared
+too, but a difference is reported in `BUILDINFO.txt` and the summary
+without failing (best effort; `docs/building.md` lists what is known to
+differ and why).
+
+The second build uses an empty Go build cache of its own (M8 review;
+before, it reused the warm `bwf-rel-gocache` volume, so its programs
+could come from the first build's cache): `BWF_REL_GOCACHE_DIR`, a
+directory under the first build's work directory, mounted instead of the
+volume in the `binaries` and `licenses` containers and removed with the
+work directory. The check fails if the second build left that directory
+empty. The Go module cache is shared (`go.sum` checks it).
+
+### 27.15 Tests
+
+#### 27.15.1 Unit tests (normal gate)
+
+Each fails when the rule it names is broken (mutation check, as in
+earlier reviews):
+
+- `cmd/bwfd`: `--socket-group`/`BWF_SOCKET_GROUP` parsing; Windows
+  refusal (pure function of `GOOS`); unknown group; numeric gid;
+  socket inside the data directory refused; flag over variable.
+- `internal/daemon`: with a group the test process belongs to (its
+  primary group, `os.Getgid()`), the socket is `0660` with that group;
+  without, `0600`; the final path never exists with another mode (a
+  watcher goroutine `Lstat`s the path in a loop during start and
+  records every mode seen); a failure after listen leaves neither the
+  temporary nor the final name; shutdown removes the final path; the
+  start log line.
+- `internal/localapi`: `ResolveSocket`'s new step with an injectable
+  system path (per-user socket present wins; only the system one
+  present; neither: the per-user path); `EACCES` gives the §27.4.3 text
+  (a socket file with mode `0000` in a temporary directory, skipped when
+  running as root).
+- `internal/restic`: `Locate`'s order with the bundled step (§27.4.4).
+- `internal/tray`: the launcher (§27.4.5): refusal rules, the program
+  next to the executable, the exact arguments, the log file and its
+  rotation, the back-off sequence and reset, never starting while the
+  socket answers, the notices, `Enable` writing `--start-bwfd`;
+  `SysProcAttr` files compile for linux, darwin and windows (`go vet`).
+- `cmd/bwf`, `cmd/bwf-tray`, `cmd/bwf-rendezvous`: `--version` output
+  with and without `Commit`.
+
+#### 27.15.2 `test/packaging` (normal gate, no containers)
+
+Reads the files under `packaging/` and checks the facts the rest of the
+system depends on, each with a comment naming the reason:
+
+- `bwfd.service`: `User=bwf`, `Group=bwf`, the three `BWF_*` lines,
+  `StateDirectoryMode=0700`, `RuntimeDirectoryMode=0750`, `UMask=0077`,
+  `AF_NETLINK` present, `ProcSubset` absent, `PrivateNetwork` absent,
+  `ProtectHome=read-only`, `SystemCallFilter=@chown` after the
+  `~@privileged` line; `bwfd.user.service`: `--mode device`, no
+  `[Install]` target other than `default.target`. (`systemd-analyze
+  verify` runs in the package test, §27.15.4.)
+- `bwf.sysusers` names `bwf` and the unit's `User=`/`Group=` and
+  `BWF_SOCKET_GROUP` agree with it; `BWF_SOCKET` equals
+  `localapi.SystemSocketPath`.
+- The macOS LaunchAgent template equals `tray.LaunchAgentPlist(...)`
+  (§27.11.1); the MSI's `Run` value name equals the tray's `runName`
+  (`bwf-tray`) and its data names `--start-bwfd`.
+- `restic-0.18.1.sha256`: five lines, 64 hex each, the five names.
+- `tools/go.mod` has no `require`.
+- `scripts/release.sh`, ignoring comment lines (its header says what it
+  never does), contains no `docker://`, no `sudo`, no `push` outside
+  `oci-archive:`, no `--upload-file`/`curl -T`.
+- No file under `packaging/`, `scripts/`, `tools/` or `test/container`
+  contains an absolute path under `/home/` or `/Users/` (examples use
+  `/srv/…` and `~`).
+
+#### 27.15.3 Acceptance test (`test/container/acceptance_test.go`, `//go:build container`)
+
+The plan's M8 "done when", run here: from `docker run` to a completed
+backup by following the guide alone.
+
+- **Engine:** `BWF_CONTAINER_ENGINE` (default `podman`); missing →
+  the test fails (the tag means "run them"). Every container, network
+  and volume is named `${BWF_CT_PREFIX:-bwf-ct-}NAME-RANDOM` and removed
+  in `t.Cleanup` even on failure (the builder runs with
+  `BWF_CT_PREFIX=bwf-m8-` in this workflow). Images: built once in
+  `TestMain` with `scripts/release.sh --only source,binaries,images
+  --arch HOST --keep-images --out TMP` unless `BWF_TEST_IMAGE_DIR`
+  names a `dist/VERSION/images` directory; the per-arch docker
+  archives are then loaded **with the guide's `docker load` command**.
+  Images loaded are removed at the end.
+- **The guide is the script.** The test holds an ordered list of
+  steps; each step's command is a guide command: a line that appears,
+  after the substitutions below, **verbatim** in a fenced `sh` block of
+  `docs/user-guide.md` (the test parses the file and fails, naming the
+  line, when the guide no longer contains it). The test runs commands
+  with `exec` (argv split by a small quote-aware splitter; no shell),
+  `docker` replaced by the engine. **Allowed substitutions** (a fixed
+  table in the test, each commented): the placeholders the guide itself
+  uses and explains (`IMAGE` → the loaded tag; `INVITE` → the string
+  captured from the invite step; `FRIEND` → the other box's display
+  name; `/srv/photos` on the host side of the guide's `-v` mount → the
+  test's source directory (the path inside the container stays
+  `/srv/photos`); `bwf` as container
+  name → `PREFIX-a`/`PREFIX-b`; `bwf-data` → their volumes; the host
+  side of `-p 41820:41820/udp` and `-p 8420:8420` → `127.0.0.1::41820/udp`
+  and `127.0.0.1::8420` (the engine picks a free host port, `podman
+  port` reports it; no probe-then-release)), and **additions** to
+  `docker run` only: `--network NET` (the test network, `--internal`, so
+  no box can reach the public rendezvous; checked here with rootless
+  podman 6 and netavark: on an `--internal` network a published port is
+  reachable from the host's loopback, containers resolve each other by
+  name, and the internet is not reachable) and `-e
+  BWF_RENDEZVOUS=http://RV:8080` (the local rendezvous). Nothing else:
+  no `BWF_TEST_*` variable, production timers, no extra command
+  between guide steps except reading state (`bwf status --json`, `set
+  show --json`) to wait and check, and the one command the
+  host-networking test names below.
+- **Setup:** a rendezvous container from the rendezvous image with the
+  self-hosting guide's Docker command (same substitution rules) on the
+  test network; a source tree on the host (nested directories, a file
+  with spaces in its name, an empty file, 8 MiB of random bytes, a
+  unique random marker string inside several text files; files `0644`,
+  directories `0755`, so that uid 65532 reads them in a rootless
+  container).
+- **Steps** (both boxes run the same guide commands with their own
+  names): start the box (`docker run -d … IMAGE`); the web UI answers
+  HTTPS on the published port (a Go client without verification:
+  status `200` or `303`; the self-signed certificate's fingerprint
+  equals the one `docker exec bwf bwf web` prints, the guide's
+  instruction for checking it); the setup token is in `docker logs bwf`
+  as the guide says; set the display name; A: `bwf invite --quota 10G`
+  (capture the invite); B: `docker exec -i bwf bwf accept --quota 10G`
+  with the invite on standard input; wait (at most 5 minutes) until both
+  `bwf status --json` show the partner connected; A: `bwf set create
+  --label Photos --source /srv/photos --to FRIEND`; A: `bwf set run
+  Photos`; wait (at most 10 minutes) until `set show --json` shows the
+  run succeeded and the mirror on B is up to date; A: `bwf recovery
+  show` prints 42 words (the guide's "print the recovery sheet" step).
+- **Checks:** B's volume (`podman volume export` into a temporary
+  directory) holds a restic repository for A's set under
+  `repos/PAIRING/sets/SET/` (`config`, `keys/`, `data/`,
+  `snapshots/`); **no file anywhere in B's volume contains the marker
+  string or any source file name** (encrypted). Then A: the guide's
+  restore command from the friend (`bwf restore Photos --from FRIEND
+  --target /tmp/restore/photos --wait`, a target in the container's own
+  file system: §19.12 refuses a target inside the data directory, so
+  not `/data/...`) and the guide's `docker cp` that copies it out; every file is
+  byte-identical to the source (same set of relative paths, same
+  contents by SHA-256, same file modes).
+- **Host networking** (`TestAcceptanceHostNetwork`): the guide's Linux
+  host-networking command (`--network host`) for both boxes and the
+  rendezvous's host-network command. Two boxes and a rendezvous share
+  the host's network here, so, following `docs/dev/testing.md` (no
+  probe-then-release port picking): each box and the rendezvous get a
+  loopback address of their own from `internal/testnet` (claimed by the
+  test process for the test's life); the boxes get the added variables
+  `-e BWF_UDP_PORT=0` (random) and `-e BWF_WEB=ADDR:8420`, and one added
+  command before pairing, `docker exec bwf bwf settings --forwarder-bind
+  ADDR` (there is no variable for the forwarder's address); the
+  rendezvous gets `--http ADDR:8080 --echo-ports 0,0` (random echo
+  ports, which it advertises in `/v1/info`), and the boxes
+  `BWF_RENDEZVOUS=http://ADDR:8080`. A box on its own machine needs none
+  of these; the substitution table says so. Steps: pair, create the
+  set, run it, the mirror on B up to date (no restore: the bridge test
+  covers it). The test's log scan for "address already in use" applies
+  (`docs/dev/testing.md`).
+- **Another user** (`TestImageArbitraryUser`): `docker run --user
+  12345:12345 --tmpfs /data:rw,mode=0700,uid=12345,gid=12345 IMAGE`
+  starts, and `docker exec --user 12345:12345 … bwf status` answers.
+- **Timing and logs:** each wait polls every 2 s and fails with both
+  boxes' `docker logs` attached (the logs hold no secret by §20.14; the
+  test also checks that no captured log contains the invite string or
+  `token=`).
+- **Parallel:** the three tests may run at once and with other test
+  runs (random names, free ports, own network).
+
+#### 27.15.4 Package test (`test/container/packages_test.go`, `//go:build container`)
+
+For the `.deb` (on the pinned `debian:trixie-slim`) and the `.rpm` (on
+the pinned `fedora:45`), each in a test image built from the base plus
+`systemd`, `curl`, `acl` and the package (`apt-get`/`dnf` with network),
+run with `--systemd=always --cap-add SYS_ADMIN --cap-add
+DAC_READ_SEARCH` (rootless: the capabilities exist only inside the
+container's user namespace; `SYS_ADMIN` lets systemd set up the unit's
+namespaces, `DAC_READ_SEARCH` lets the read-all drop-in be tested):
+
+1. After install: account and group `bwf` exist (system ids), the files
+   of §27.7.2 with their modes, `/usr/libexec/bwf/restic version` is
+   0.18.1, the unit is disabled and not running.
+2. `systemctl enable --now bwfd`: active; `/var/lib/bwf` `0700`
+   `bwf:bwf`; `state.json` `0600`; `/run/bwf` `0750` `bwf:bwf`; socket
+   `0660` `bwf:bwf`; the log line of §27.4.1 in the journal.
+3. Accounts `alice` and `bob` in group `bwf`, `mallory` not: `runuser
+   -u alice -- bwf status` answers (system socket fallback);
+   `runuser -u mallory -- bwf status` exits 1 with the §27.4.3 text.
+4. **Sign-in link through the box service:** set the web password over
+   the socket (`bwf web password` as alice); as alice, mint a link with
+   `curl --unix-socket /run/bwf/bwfd.sock -X POST -d '{}'
+   http://bwfd/v1/web/signin-link`; `runuser -u alice -- curl -sk` of
+   the URL answers `200` with the session cookie; a second link minted
+   by alice and fetched by bob is refused (`403`, account check), and
+   one fetched by root likewise.
+5. A home-only set over `/srv/data` (files `0644`) runs with the bundled
+   restic; status shows restic source `bundled`. A file `0600 root` in
+   `/srv/secret` makes a run over `/srv/secret` report the read error;
+   after installing the read-all drop-in and restarting, the same run
+   succeeds. Restore into `/srv/restore` (made with `install -d -o bwf
+   -g bwf`) is byte-identical; a restore target under `/home` fails
+   with a read-only file system error (the guide's warning).
+6. `systemd-analyze verify` passes for `/usr/lib/systemd/system/bwfd.service`
+   and `/usr/lib/systemd/user/bwfd.service`; `systemd-analyze security
+   bwfd.service` runs and its exposure score is logged (recorded in
+   `docs/building.md`, not asserted).
+7. Upgrade path: reinstalling the same package keeps the service
+   running (`try-restart`) and the data; removing the package stops and
+   disables the service and keeps `/var/lib/bwf`, the account and the
+   group. The removal (rpm) or purge (deb) prints the note that
+   `/var/lib/bwf` was kept while it exists, and not when it does not
+   (installed again, `/var/lib/bwf` deleted, removed again; added in the
+   M8 review).
+8. The user unit: as alice with a user manager (`loginctl
+   enable-linger alice`, then `systemctl --user -M alice@ enable --now
+   bwfd`), a device-mode `bwfd` starts with alice's data directory and
+   its socket `0600` (skipped with the reason if the container's systemd
+   cannot start a user manager).
+
+#### 27.15.5 Gate changes (`scripts/test.sh`, `docs/dev/testing.md`)
+
+- `full` gains: `gofmt -l tools`, `(cd tools && go vet ./... && go test
+  ./...)`, `shellcheck` on `scripts/*.sh` and `packaging/**/*.sh` and
+  the maintainer scripts (skipped with a message if `shellcheck` is
+  missing; it is present here), the builds of `bwfd`/`bwf` for
+  windows/arm64 and `bwf-tray` for linux/arm64 and windows/arm64 (the
+  release matrix), and `test/packaging` (part of `./...` already).
+- New mode `scripts/test.sh container [-run REGEX]`: `go test -tags
+  container -count=1 -timeout 90m ./test/container`. **Not part of
+  `full`** (it needs podman and network); run once at the end of M8
+  next to `full`, and documented in `docs/dev/testing.md`.
+- `quick` and `full` keep defaulting `BWF_RESTIC` to
+  `.cache/restic/restic` (0.18.0, the minimum); 0.18.1 is exercised as
+  §27.12 says.
+
+### 27.16 Documentation (part of the work)
+
+- **`README.md`** (new, for users): what bwf is in one paragraph, the
+  three ways to run a box (Docker, deb/rpm, by hand) and a laptop, links
+  to the user guide, laptops, self-hosting, threat model, protocol and
+  building; the licence; "no binaries are published yet: build them with
+  `scripts/release.sh`" until the owner publishes.
+- **`docs/user-guide.md`** (new): 1. Before you start (what you need: a
+  friend, an always-on machine, ports; the public rendezvous). 2. A box
+  with Docker: get the image (`docker load -i …`), the `docker run`
+  command for host networking (Linux) and for bridge networking (with
+  `-p`), every documented variable (table: `BWF_DATA` preset, `TZ`,
+  `BWF_UDP_PORT`, `BWF_WEB`, `BWF_RENDEZVOUS`, `BWF_LOG_LEVEL`,
+  `BWF_RESTIC`, `BWF_FORWARDER_PORT`, the `BWF_ALERT_*` and
+  `BWF_WEB_ACME*` ones), volumes and which user reads the sources
+  (`--user`), opening the web UI (the self-signed certificate and how to
+  compare its fingerprint, the setup token), `docker exec bwf bwf …` for
+  every CLI step, upgrading (stop, load the new image, start with the
+  same volume). 3. A box with the deb or rpm: install, `sudo systemctl
+  enable --now bwfd`, `sudo usermod -aG bwf USER` (what membership
+  means: administrator of the box), firewall ports, reading sources
+  (§27.5.4, with the warning), restores (§27.5.4), logs (`journalctl -u
+  bwfd`). 4. A laptop on Linux, Windows and macOS (short; details stay
+  in `docs/laptops.md`): install, how `bwfd` starts (§27.6), the tray,
+  enrolling, a shared computer (§27.6.2), macOS Full Disk Access,
+  Windows SmartScreen for an unsigned MSI. 5. Pairing with a friend
+  (invite, accept, comparing the verification phrase, what the friend
+  can and cannot see). 6. Backup sets (create, choose friends, schedule,
+  retention, run now, status). 7. Restore (from this box, from a
+  friend). 8. The recovery sheet (print, store, confirm; recovering onto
+  a new box, pointing at the replace flow). 9. Troubleshooting (`bwf
+  diagnose`, ports and NAT, "permission denied on the socket", restic
+  missing or too old, the sign-in link refused in Docker, the web UI
+  certificate warning, where the logs are on each platform). The Docker
+  and pairing commands are written exactly as the acceptance test runs
+  them (§27.15.3), with the placeholders `IMAGE`, `INVITE`, `FRIEND`,
+  `/srv/photos`, explained once at the top. Neutral names (Box A,
+  Laptop A, "your friend").
+- **`docs/threat-model.md`** (new; plan §15's request): for each of a
+  curious partner, a compromised partner box, a compromised user
+  machine (ransomware) on the box and on a laptop, a malicious or
+  compromised rendezvous, a network observer, a lost or stolen laptop,
+  another account on the box (members and non-members of `bwf`),
+  someone on the LAN reaching the web UI, and the supply chain (unsigned
+  packages, the pinned restic, the pinned base images): what they can
+  and cannot do, and the residual risks. Consolidated from plan §15,
+  `docs/protocol.md` §12, contracts §20 (web UI), §21 and §23.13
+  (holds, storer removals), §22.6, §24.16, §25.1.3, §25.6.4, §26.9 and
+  this section; each claim cites its source section, and nothing new is
+  claimed that those do not establish.
+- **`docs/building.md`** (new): prerequisites (podman or Docker, git,
+  network for pulls); `scripts/release.sh` and its options; the
+  artifacts; VERSION; the pinned images and tools and how to update a
+  pin; reproducibility (what is bit-identical, what is not and why; how
+  to compare two builds); lint results and overrides; building on a Mac
+  (§27.11); **signing steps for the owner**: macOS (§27.11.3), Windows
+  (Authenticode for the `.exe` files and the MSI with `osslsigncode` in
+  a container or `signtool` on Windows, with a timestamp server), Linux
+  packages (`rpm --addsign`, `debsigs`, or a signed repository later),
+  images (`cosign` or the registry's signing later), and where each
+  key must never be (not in the repository, not in CI logs).
+- **`docs/self-hosting.md`:** add "Option C: the Docker image" (§27.8.2)
+  and a "Release archives" note; no existing sentence changes.
+- **`docs/laptops.md`:** "Installing on the laptop" is rewritten for the
+  packages and how `bwfd` starts on each OS (§27.6), keeping the
+  by-hand instructions as "Without a package"; the shared-computer
+  note; restic is bundled with the packages.
+- **`docs/protocol.md`:** completeness check against contracts §1 to
+  §26: every message, route and constant a third party needs to
+  interoperate or audit is there (invite, pairing, endpoint blobs, the
+  echo, the in-tunnel services and control routes including holds,
+  removals and set limits, devices and enrolment, the sign-in link,
+  versioning); missing items are added; nothing is changed that the code
+  does not do. The builder lists what was added in the report.
+  Packaging adds nothing to the protocol.
+- **`docs/dev/testing.md`:** the `container` mode (§27.15.5).
+- **`DECISIONS.md`:** the lines of §27.18 and the milestone record "M8
+  packaging", written by the builder.
+
+### 27.17 Superseded text
+
+- **§11.1:** the table gains `--socket-group` / `BWF_SOCKET_GROUP`
+  (§27.4.1); `--version` prints the commit too (§27.4.6).
+- **§11.3 and `internal/localapi`'s package comment** ("The socket's
+  file mode (0600 …) is the only authentication"): 0600, or 0660 for
+  the socket group (§27.4.1).
+- **§11.4 and §26.4** (socket resolution): the system-socket fallback
+  (§27.4.2).
+- **§19.9** (finding restic: `--restic`, `BWF_RESTIC`, `PATH`): the
+  bundled step (§27.4.4); "the M8 image bundles it": also the deb, rpm,
+  MSI and macOS app.
+- **`DECISIONS.md` Dependencies, restic line** ("never imported … and
+  not shipped with bwf"): shipped, unmodified, in the image and the
+  packages (still never imported).
+- **§24.2.1** ("running it as a service is M8"): §27.6.
+- **§26 "Out of scope"** ("starting or stopping `bwfd` from the tray"):
+  the tray starts `bwfd` with `--start-bwfd` (§27.4.5); it never stops
+  it.
+- **§26.10:** the entry also records `--start-bwfd`; the MSI and the
+  macOS postinstall write the entry (§27.10, §27.11.1).
+- **`docs/laptops.md`** ("Until installers exist, start `bwfd` by
+  hand"): §27.16.
+
+### 27.18 For the owner, DECISIONS lines, known gaps
+
+**DECISIONS lines** (the builder adds them, with versions as built):
+
+- Under "Dependencies": **restic 0.18.1 bundled** (BSD-2-Clause, the
+  official release binaries for linux amd64/arm64, darwin amd64/arm64
+  and windows amd64, SHA-256 pinned in `packaging/restic/`, verified
+  against the release's signed `SHA256SUMS`, key
+  `CF8F18F2844575973F79D4E191A6868BD3F7A907`); why: distributions ship
+  older versions (Debian 12, Ubuntu 22.04 and 24.04) or unverified newer
+  ones (Fedora 45: 0.19.1), and the bundled copy is the tested one.
+- **`github.com/google/btree` v1.1.2** (Apache-2.0), linked into `bwfd`
+  through gVisor since M0 and missing from the list; no `NOTICE` file.
+- **Build tooling** (not linked into any product): one line each for
+  the four pinned images of §27.14.2 with digest, the tool versions,
+  licences and why; the `tools/` module (standard library only, why: a
+  deterministic archive writer and the licence collector that behave
+  the same on Linux and macOS).
+- Under a new "Owner decisions for M8 packaging (built)" or the
+  milestone record: the decisions marked "decided" in this section
+  (static account `bwf`; one package; per-user start per OS; distroless;
+  restic 0.18.1; VERSION from git tags).
+
+**For the owner** (decisions taken here within the 2026-12-08 decisions;
+each can be changed):
+
+1. **A static system account `bwf`, not `DynamicUser`** (§27.5.1), and
+   the unit's sandbox (§27.5.2): `ProtectSystem=full`, not `strict`, so
+   that restores can write outside `/var/lib/bwf`.
+2. **One Linux package for both roles**, nothing enabled at install
+   (§27.7.1): a box needs `sudo systemctl enable --now bwfd`; a Linux
+   laptop `systemctl --user enable --now bwfd`.
+3. **macOS and Windows account checks for the sign-in link stay
+   deferred:** the 2026-12-08 decision deferred them "to M8, where they
+   can be tested on real machines"; there is no Mac or Windows machine
+   here, so M8 does not build them. Until then those systems rely on
+   hiding other accounts' process arguments (unchanged).
+4. **No read-everything capability by default** (§27.5.4): the box
+   reads what the account `bwf` may read; whole-system backups need the
+   documented drop-in, which also makes every `bwf` group member able to
+   read every file through backups and restores. Alternative: ship the
+   capability on by default.
+5. **Shared laptops collide on the default ports** (§27.6.2): the second
+   person's `bwfd` cannot bind UDP 41820 (and has no web UI on 8420).
+   The defaults are owner-confirmed, so they are not changed here.
+   Proposal: a new **device** data directory gets UDP port 0 (random;
+   a device needs no fixed port) and the web UI's port chosen from
+   8420 up to the first free one at creation, stored in its state. Until
+   decided, Linux users have a drop-in; Windows and macOS users have no
+   workaround.
+6. **Package maintainer address:** `Backup With Friends
+   <packages@backupwithfriends.com>` is a placeholder (Debian requires
+   a maintainer with an address). Confirm or give another.
+7. **restic 0.18.1, not the newest 0.20.0** (§27.12): newer versions
+   change exit codes bwf interprets and are not verified.
+8. **On Windows and macOS `bwfd` runs only after the tray started it**
+   (§27.6): turning off "Start at login" in the tray means backups run
+   only after the user opens bwf. On Linux `bwfd` is a user service,
+   independent of the tray. `DECISIONS.md` lists "a LaunchAgent" for
+   macOS: here the LaunchAgent starts the tray, which starts `bwfd`;
+   a LaunchAgent for `bwfd` itself (independent of the tray) is the
+   alternative, at the cost of a second per-user file. On Windows the
+   tray is forced (a console `bwfd.exe` started at login opens a
+   window); the `Run` value is used instead of a logon task.
+9. **The MSI and the macOS package tick "Start at login" for the
+   installing user** (the tray's own rule, §26.10, is "nothing enabled
+   unless the user ticks it"; installing is taken as that choice).
+10. **Development builds' MSIs do not upgrade each other** (§27.10).
+    Superseded in the M8 review: they replace each other (same-version
+    upgrades), and builds before the first tag are `0.0.N`.
+11. **The Docker image's default user is 65532** and cannot read files
+    that only their owner may read; the guide explains `--user`.
+
+**Known gaps:**
+
+- Nothing is built, signed or run on macOS or Windows here: the macOS
+  scripts are written, not run; the MSI is built and inspected with
+  `msiinfo`, not installed; the Windows launcher code is compiled, not
+  run. Privacy grants on macOS (Full Disk Access for a tray-started
+  `bwfd`) are unverified.
+- Packages are tested on Debian 13 and Fedora 45 only (in containers);
+  other distributions and versions (Ubuntu, RHEL 9, openSUSE) are
+  expected to work and are not tested.
+- MSI, deb, rpm and image builds are reproducible only as far as
+  §27.14.3 reports.
+- A tool pin breaks when a distribution drops the pinned package
+  version; the script says so and the pin is updated by hand.
+- The rendezvous image's built-in certificates are as untested against a
+  real CA as the binary's (`docs/self-hosting.md`).
+- The WireGuard netstack shutdown race stays (owner: not patched).
