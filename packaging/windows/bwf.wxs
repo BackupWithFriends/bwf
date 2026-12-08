@@ -35,8 +35,9 @@
     bwf-tray.exe with the flag stop-bwfd and the data directory
     (LocalAppDataFolder\bwf, named because a custom action may not see
     the user's environment), which asks this user's bwfd to stop over its
-    socket and ends it after 30 seconds if it has not stopped, then ends any bwfd.exe still running (taskkill with the
-    flags F and T: an installed version older than the flag stop-bwfd,
+    socket and ends it after 30 seconds if it has not stopped, then ends
+    any bwfd.exe still running (taskkill with the flags F and T: an
+    installed version older than the flag stop-bwfd,
     whose tray refuses it). The trays go first, so that none starts bwfd
     again. All three are immediate custom actions of type 50 (an EXE
     named by a property; wixl supports neither the Directory attribute

@@ -19589,7 +19589,9 @@ namespaces, `DAC_READ_SEARCH` lets the read-all drop-in be tested):
   new device chooses its ports; the Docker restore to `/tmp/restore` with
   `docker cp` (§27.15.3, `DECISIONS.md` integration notes) → `/restore`
   mounted from the host; plan §13 "one volume at `/data`" → two volumes,
-  `/data` and `/restore`.
+  `/data` and `/restore`; the local API (§11, §26.4's list of the calls
+  `bwf-tray` uses) gains `POST /v1/shutdown`, and `bwf-tray`'s flags
+  (§26) gain `--stop-bwfd` (§27.19.2).
 
 ### 27.18 For the owner, DECISIONS lines, known gaps
 
@@ -19790,7 +19792,9 @@ ports of §27.19.4 were stored already).
   sequence numbers with `msiinfo export`; `test/packaging` checks the
   source. **Not run on Windows:** whether the console of taskkill
   flashes, whether the actions run with the user's rights in every UI
-  level, and whether a missing `bwf-tray.exe` is ignored are unverified.
+  level, whether a missing `bwf-tray.exe` is ignored, and whether a type
+  50 action quotes `[INSTALLDIR]` correctly when it holds a space (a
+  user name with a space) are unverified.
 - **macOS** (`postinstall`, `uninstall.sh`): first `sudo -H -u USER
   /Applications/bwf.app/Contents/MacOS/bwf-tray --stop-bwfd` (ignored if
   it fails), then as before SIGTERM to that user's app `bwfd` and up to
