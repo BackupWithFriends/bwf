@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bwf/bwf/internal/bwfdlog"
 	"github.com/bwf/bwf/internal/localapi"
 	"github.com/bwf/bwf/internal/state"
 )
@@ -92,7 +93,7 @@ type RoleMismatchError struct {
 
 // ExitStatusRoleMismatch is bwfd's exit status for this error: starting
 // again will not help.
-const ExitStatusRoleMismatch = 3
+const ExitStatusRoleMismatch = bwfdlog.ExitRoleMismatch
 
 func (e *RoleMismatchError) Error() string {
 	var b strings.Builder

@@ -13,6 +13,7 @@ import (
 // Lengths, in runes, of text from the daemon and of the tooltip.
 const (
 	maxText    = 60
+	maxDetail  = 120 // the detail and help lines (contracts §28.1.4)
 	maxName    = 40
 	maxTooltip = 120
 )
@@ -96,4 +97,24 @@ func plural(n int, word string) string {
 		return "1 " + word
 	}
 	return strconv.Itoa(n) + " " + word + "s"
+}
+
+// cutStart shortens s to at most max runes by cutting its start, with "…"
+// first (a path keeps its end, where the file is).
+func cutStart(s string, max int) string {
+	if utf8.RuneCountInString(s) <= max {
+		return s
+	}
+	r := []rune(s)
+	return "…" + string(r[len(r)-(max-1):])
+}
+
+// cleanBytes is clean, cut to at most max bytes as well.
+func cleanBytes(s string, max int) string {
+	s = clean(s, max)
+	for len(s) > max {
+		r := []rune(s)
+		s = string(r[:len(r)-2]) + "…"
+	}
+	return s
 }

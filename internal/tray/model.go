@@ -1,7 +1,6 @@
 package tray
 
 import (
-	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -12,16 +11,17 @@ import (
 )
 
 // ItemID names a menu item; the order is the menu's (contracts §26.5.1).
-// The backend puts a separator before ItemBackupNow and before
-// ItemAutostart.
+// The backend puts a separator before the items SeparatorBefore names.
 type ItemID int
 
 const (
 	ItemHeadline  ItemID = iota // disabled label
+	ItemDetail                  // disabled label: why bwfd does not answer (contracts §28.1.4)
 	ItemLast                    // disabled label
 	ItemNext                    // disabled label
 	ItemConn                    // disabled label
 	ItemWarnings                // disabled label
+	ItemHelp                    // disabled label: where the log is (contracts §28.1.4)
 	ItemNotice                  // disabled label, the last action's result
 	ItemBackupNow               // device only
 	ItemPause                   // "Pause backups" / "Resume backups", device only
@@ -37,6 +37,10 @@ func (id ItemID) IsLabel() bool { return id <= ItemNotice }
 
 // IsCheckbox reports whether id is drawn as a checkbox.
 func (id ItemID) IsCheckbox() bool { return id == ItemAutostart }
+
+// SeparatorBefore reports whether the backend draws a separator before id:
+// the first action item and the first checkbox (contracts §28.0.1).
+func (id ItemID) SeparatorBefore() bool { return id == ItemBackupNow || id == ItemAutostart }
 
 // Item is one menu item as shown.
 type Item struct {
@@ -72,6 +76,11 @@ type Input struct {
 	Autostart bool
 	// Control is the state of "Stop bwf" / "Start bwf".
 	Control Control
+	// Launch is what the launcher or the unit knows of why bwfd is not
+	// running (contracts §28.1.2); the zero value without either.
+	Launch LaunchState
+	// LogHint says where to look: "Log: PATH" and so on (§28.1.4).
+	LogHint string
 }
 
 // Control is what the menu shows of the bwfd the tray manages (owner
@@ -85,6 +94,8 @@ type Control struct {
 	// Stopped: the user stopped bwfd with the tray (until it answers
 	// again or is started).
 	Stopped bool
+	// ByUnit: bwfd is run by the systemd user unit, not by the launcher.
+	ByUnit bool
 }
 
 // Fixed titles.
@@ -123,7 +134,14 @@ func Derive(in Input) Model {
 		}
 	case !reachable:
 		m.Icon = icons.Error
-		m.Items[ItemHeadline] = label(unreachable(in.Err))
+		head, detail := unreachableRows(in)
+		m.Items[ItemHeadline] = label(head)
+		if detail != "" {
+			m.Items[ItemDetail] = label(detail)
+		}
+		if in.LogHint != "" {
+			m.Items[ItemHelp] = label(cutStart(in.LogHint, maxDetail))
+		}
 		if device {
 			m.Items[ItemBackupNow] = Item{Title: titleBackupNow, Visible: true}
 			m.Items[ItemPause] = Item{Title: titlePause, Visible: true}
@@ -166,13 +184,37 @@ func Derive(in Input) Model {
 // label is a shown, disabled item.
 func label(title string) Item { return Item{Title: title, Visible: true} }
 
-// unreachable is row 1's headline.
-func unreachable(err error) string {
-	var nr *localapi.NotRunningError
-	if errors.As(err, &nr) {
-		return "bwfd is not running"
+// unreachableRows are rows 1b to 1i of §26.5.3 and §26.5.4 (contracts
+// §28.1.4): the headline and the detail line ("" hides it).
+func unreachableRows(in Input) (head, detail string) {
+	L := in.Launch
+	reason := Classify(in.Err)
+	switch {
+	case L.Missing:
+		return "bwf cannot start", "bwfd is not installed next to bwf-tray: install bwf again"
+	case L.Fatal:
+		return "bwf cannot start", clean(L.Failure, maxDetail)
+	case reason == NotRunning && L.Failure != "":
+		return "bwfd stopped", clean(L.Failure, maxDetail)
+	case reason == NotRunning && in.Control.Shown:
+		if in.Control.ByUnit {
+			return "bwfd is not running", "Choose Start bwf to start it"
+		}
+		return "bwfd is not running", "Starting it again…"
+	case reason == NotRunning:
+		return "bwfd is not running", "Start bwfd; this menu updates when it runs"
+	case reason == NoPermission:
+		return "bwf may not use this bwfd", "Permission denied on its socket: run bwf doctor in a terminal"
+	case reason == NotAnswering:
+		if in.Control.Shown {
+			return "bwfd runs but does not answer", "It may be busy or stuck: choose Stop bwf, then Start bwf"
+		}
+		return "bwfd runs but does not answer", "It may be busy or stuck: restart bwfd"
 	}
-	return "bwfd does not answer"
+	if in.Err == nil {
+		return "bwfd does not answer", ""
+	}
+	return "bwfd does not answer", clean(in.Err.Error(), maxDetail)
 }
 
 // deriveDevice fills a device's model (§26.5.3) and returns the times

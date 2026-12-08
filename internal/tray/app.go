@@ -116,6 +116,14 @@ type App struct {
 	userStopped bool           // Control.Stopped
 	ctlDone     chan ctlResult // a stop or start finished
 
+	// Why a unit's bwfd is not running (contracts §28.1.2), asked at most
+	// once a minute while it does not answer.
+	unitFail   UnitFailure
+	unitAsked  time.Time
+	unitAsking bool
+	unitDone   chan UnitFailure
+	logHint    string
+
 	status   *localapi.Status    // nil after a failed poll
 	alerts   *localapi.AlertList // a box's; nil when unknown
 	err      error               // the last poll's
@@ -134,7 +142,7 @@ type App struct {
 func NewApp(cfg Config) *App {
 	a := &App{api: cfg.API, be: cfg.Backend, auto: cfg.Autostart, open: cfg.Open,
 		clock: cfg.Clock, loc: cfg.Location, log: cfg.Logger, launch: cfg.Launcher,
-		unit: cfg.Unit, ctlDone: make(chan ctlResult, 1)}
+		unit: cfg.Unit, ctlDone: make(chan ctlResult, 1), unitDone: make(chan UnitFailure, 1)}
 	if a.launch != nil {
 		a.unit = nil // the tray starts bwfd itself
 	}
@@ -152,6 +160,14 @@ func NewApp(cfg Config) *App {
 	}
 	if a.log == nil {
 		a.log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	switch {
+	case a.launch != nil:
+		a.logHint = "Log: " + a.launch.LogPath()
+	case a.unit != nil:
+		a.logHint = "Log: journalctl --user -u bwfd"
+	default:
+		a.logHint = "Details: run bwf doctor in a terminal"
 	}
 	a.stop = func(ctx context.Context) (StopResult, error) { return StopBwfd(ctx, a.api, StopGrace, a.log) }
 	return a
@@ -185,6 +201,10 @@ func (a *App) Loop(ctx context.Context) error {
 			return nil
 		case status := <-exits:
 			a.setNotice(a.launch.Exited(a.clock.Now(), status))
+			a.apply()
+		case f := <-a.unitDone:
+			a.unitAsking = false
+			a.unitFail = f
 			a.apply()
 		case r := <-a.ctlDone:
 			// A stop or start finished: show it, and poll at once.
@@ -242,12 +262,41 @@ func (a *App) apply() {
 	}
 	m := Derive(Input{Status: a.status, Alerts: a.alerts, Err: a.err, Role: a.role,
 		Now: now, Loc: a.loc, Notice: a.notice, Autostart: a.autoOn,
-		Control: Control{Shown: a.manages(), Busy: a.ctlBusy, Stopped: a.userStopped}})
+		Control: Control{Shown: a.manages(), Busy: a.ctlBusy, Stopped: a.userStopped, ByUnit: a.launch == nil && a.unit != nil},
+		Launch:  a.launchState(), LogHint: a.logHint})
 	if a.hasShown && m == a.shown {
 		return
 	}
 	a.shown, a.hasShown = m, true
 	a.be.Apply(m)
+}
+
+// launchState is why bwfd is not running, from the launcher or the unit.
+func (a *App) launchState() LaunchState {
+	switch {
+	case a.launch != nil:
+		return a.launch.State()
+	case a.unit != nil:
+		return LaunchState{Failure: a.unitFail.Text, Fatal: a.unitFail.Fatal}
+	}
+	return LaunchState{}
+}
+
+// askUnit asks the unit why bwfd is not running, at most once a minute.
+func (a *App) askUnit(ctx context.Context) {
+	now := a.clock.Now()
+	if a.unit == nil || a.unitAsking || (!a.unitAsked.IsZero() && now.Sub(a.unitAsked) < time.Minute) {
+		return
+	}
+	a.unitAsked, a.unitAsking = now, true
+	unit := a.unit
+	go func() {
+		f, err := unit.Failure(ctx)
+		if err != nil {
+			f = UnitFailure{}
+		}
+		a.unitDone <- f
+	}()
 }
 
 // poll asks for the status (and a box's alerts) and returns the wait
@@ -270,9 +319,13 @@ func (a *App) poll(ctx context.Context) time.Duration {
 		if a.launch != nil && errors.As(err, &nr) {
 			a.setNotice(a.launch.Unreachable(a.clock.Now()))
 		}
+		if a.launch == nil && errors.As(err, &nr) && a.ctlBusy == "" && !a.userStopped {
+			a.askUnit(ctx)
+		}
 		return backoff[min(a.failures, len(backoff))-1]
 	}
 	a.status, a.err, a.failures = &st, nil, 0
+	a.unitFail, a.unitAsked = UnitFailure{}, time.Time{}
 	if a.ctlBusy == "" {
 		a.userStopped = false // it runs again, however it was started
 	}

@@ -8,6 +8,7 @@ Documentation=file:///usr/share/doc/bwf/laptops.md
 Type=simple
 ExecStart=/usr/bin/bwfd --mode device
 Restart=on-failure
+RestartPreventExitStatus=3
 RestartSec=10s
 UMask=0077
 NoNewPrivileges=yes

@@ -49,7 +49,7 @@ func (b *systrayBackend) Run(ready func()) {
 }
 
 // build makes the menu in the order of tray.ItemID, with separators
-// before "Back up now" and "Start at login". Every item starts hidden
+// before the items SeparatorBefore names. Every item starts hidden
 // and disabled; the first Apply (after the first poll) shows them.
 func (b *systrayBackend) build() {
 	systray.SetIcon(iconBytes(icons.Busy))
@@ -57,7 +57,7 @@ func (b *systrayBackend) build() {
 	b.last.Icon = icons.Busy
 	b.last.Tooltip = "bwf"
 	for id := tray.ItemID(0); id < tray.NumItems; id++ {
-		if id == tray.ItemBackupNow || id == tray.ItemAutostart {
+		if id.SeparatorBefore() {
 			systray.AddSeparator()
 		}
 		var it *systray.MenuItem

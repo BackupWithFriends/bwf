@@ -156,6 +156,8 @@ func (u *fakeUnit) Start(context.Context) error {
 	return u.startErr
 }
 
+func (u *fakeUnit) Failure(context.Context) (UnitFailure, error) { return UnitFailure{}, nil }
+
 func (u *fakeUnit) called() string {
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -251,4 +253,34 @@ func TestSystemdUserUnit(t *testing.T) {
 	if NewSystemdUserUnit(UserUnitName).run == nil {
 		t.Error("no runner")
 	}
+}
+
+// failUnit is a unit that reports a failed start.
+type failUnit struct {
+	fakeUnit
+	f UnitFailure
+}
+
+func (u *failUnit) Failure(context.Context) (UnitFailure, error) { return u.f, nil }
+
+// TestUnitFailureShown: bwfd is down, the unit failed with status 3: the
+// menu says it cannot start, why, and where the log is (contracts §28.1.4).
+func TestUnitFailureShown(t *testing.T) {
+	api := deviceAPI(t)
+	api.Down()
+	u := &failUnit{f: UnitFailure{Text: "this data directory belongs to a box, not a laptop", Fatal: true}}
+	u.api = api
+	h := startWith(t, api, func(c *Config) { c.Unit = u }, nil)
+	m := h.waitModel("the reason", func(m Model) bool { return m.Items[ItemHeadline].Title == "bwf cannot start" })
+	if m.Items[ItemDetail].Title != "this data directory belongs to a box, not a laptop" ||
+		m.Items[ItemHelp].Title != "Log: journalctl --user -u bwfd" || m.Icon != icons.Error {
+		t.Errorf("model %+v", m)
+	}
+	// bwfd answers again: the reason goes.
+	api.Up()
+	h.settle()
+	h.tick(time.Minute)
+	h.waitModel("answers", func(m Model) bool {
+		return m.Items[ItemHeadline].Title != "bwf cannot start" && !m.Items[ItemDetail].Visible
+	})
 }

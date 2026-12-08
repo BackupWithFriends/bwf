@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"time"
+
+	"github.com/bwf/bwf/internal/bwfdlog"
 )
 
 // The launcher: bwf-tray --start-bwfd starts the laptop's bwfd when none
@@ -67,6 +69,26 @@ type Launcher struct {
 	upSince    time.Time // bwfd has answered since then; zero: it does not answer
 	missingLog bool      // the missing program was logged
 	held       bool      // "Stop bwf" was chosen: start nothing until Release
+	// What the last start failure was (contracts §28.1.2).
+	offset  int64  // the log's size before the child started
+	failure string // bwfd's last fatal line, cleaned; "" none
+	fatal   bool   // exit status 3: start nothing until Release
+}
+
+// maxFailure is the longest failure text kept, in bytes.
+const maxFailure = 400
+
+// LaunchState is what the launcher knows of why bwfd is not running.
+type LaunchState struct {
+	Failure string // the last start failure, cleaned ("" none or after bwfd answered)
+	Fatal   bool   // exit status 3: not started again until Start bwf
+	Missing bool   // bwfd is not installed next to bwf-tray
+	LogPath string
+}
+
+// State is the launcher's state for the menu.
+func (l *Launcher) State() LaunchState {
+	return LaunchState{Failure: l.failure, Fatal: l.fatal, Missing: l.program == "", LogPath: l.logPath}
 }
 
 // LauncherConfig is what NewLauncher needs.
@@ -134,6 +156,7 @@ func (l *Launcher) Answered(now time.Time) {
 	if l.upSince.IsZero() {
 		l.upSince = now
 	}
+	l.failure, l.fatal = "", false
 	if now.Sub(l.upSince) >= launcherReset {
 		l.starts = 0
 	}
@@ -144,8 +167,8 @@ func (l *Launcher) Answered(now time.Time) {
 // bwfd when it is due and returns the notice to show, "" for none.
 func (l *Launcher) Unreachable(now time.Time) string {
 	l.upSince = time.Time{}
-	if l.held {
-		return "" // stopped with "Stop bwf": not started again
+	if l.held || l.fatal {
+		return "" // stopped with "Stop bwf", or the data directory is the other role's
 	}
 	if l.running {
 		return "" // ours is still starting up (or stuck): no second one
@@ -167,6 +190,10 @@ func (l *Launcher) Unreachable(now time.Time) string {
 		l.log.Error("tray: cannot start bwfd: its log file", "path", l.logPath, "err", err)
 		return "Cannot start bwfd: " + err.Error()
 	}
+	l.offset = 0
+	if fi, err := f.Stat(); err == nil {
+		l.offset = fi.Size()
+	}
 	p, err := l.start(l.program, LauncherArgs, f)
 	f.Close() // the child has its own copy
 	if err != nil {
@@ -186,6 +213,15 @@ func (l *Launcher) Exited(now time.Time, status int) string {
 	l.waitFrom = now
 	msg := fmt.Sprintf("bwfd exited with status %d; see %s", status, l.logPath)
 	l.log.Info("tray: " + msg)
+	// Why: bwfd's own last line, when it wrote one after we started it.
+	l.failure = ""
+	if first, _, err := bwfdlog.LastFatal(l.logPath, l.offset); err == nil && first != "" {
+		l.failure = cleanBytes(first, maxFailure)
+	}
+	if status == bwfdlog.ExitRoleMismatch {
+		l.fatal = true
+		l.log.Info("tray: bwfd's data directory belongs to the other role; not starting it again until Start bwf")
+	}
 	if l.held {
 		return ""
 	}
@@ -199,6 +235,7 @@ func (l *Launcher) Hold() { l.held = true }
 // starts it at once (the back-off starts over).
 func (l *Launcher) Release() {
 	l.held = false
+	l.fatal = false
 	l.starts = 0
 }
 
