@@ -1199,7 +1199,10 @@ socket.
   the opener's command line. The web UI therefore looks up the
   browser's connection in the kernel's TCP table (`/proc/net/tcp`,
   `/proc/net/tcp6`) and accepts the link only when that socket belongs
-  to `bwfd`'s own user id; anything else (another uid, no match, an
+  to the account that asked for the link: the user id of the local API
+  caller, read from its socket (`SO_PEERCRED`). That is right also when
+  `bwfd` runs as a service account of its own while the person's tray
+  and browser run as theirs. Anything else (another uid, no match, an
   unreadable table) refuses it. macOS and Windows hide another account's
   process arguments from a standard account; that is relied on, not
   verified here.

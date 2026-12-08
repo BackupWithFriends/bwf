@@ -159,7 +159,8 @@ warnings, then:
 - **Open bwf** opens the laptop's web page **already signed in**: the
   tray asks `bwfd` for a one-time sign-in link and opens it in your
   default browser. The link works once, for one minute, and only from
-  this computer; on Linux also only in a browser of your own account.
+  this computer; on Linux also only in a browser of the account that
+  asked for it (yours, when you click Open bwf).
   (On macOS and Windows another account on the computer could use the
   link if it got hold of it: those systems are relied on to hide one
   account's programs and their arguments from another, which has not

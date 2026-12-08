@@ -91,6 +91,11 @@ Builder's notes: the §23.8.3 fixture recipe used `--udp-port 0`, which cannot c
 - **The WireGuard netstack investigation report stays out of the repository.** It is kept locally as an uncommitted file.
 - **New dependency approved for the tray app (`bwf-tray`):** a system-tray library, for example `fyne.io/systray`. On macOS it needs cgo; `bwfd` and `bwf` stay pure Go.
 
+## Owner decision on the sign-in link's account check (2026-12-08)
+
+- **On Linux, the one-time sign-in link is bound to the account that asked for it, not to `bwfd`'s own account.** `bwfd` reads the local API caller's user id from its socket (`SO_PEERCRED`) when the link is made, and the browser's connection must belong to that user id. The old check compared it with `bwfd`'s own account. That refused every link wherever `bwfd` runs as a service account: on a box under systemd `DynamicUser`, and on laptops if M8 installs `bwfd` as a service. Off Linux nothing changes (no account check). Which accounts may use the socket at all, today mode 0600 for `bwfd`'s own account, is for M8 packaging to decide.
+- **macOS and Windows account checks are deferred to M8,** where they can be tested on real machines. Until then those systems rely on hiding other accounts' process arguments.
+
 ## Public deployment (2026-12-04)
 
 - **Host:** the owner's server at `backupwithfriends.com` (Ubuntu 24.04, 1 vCPU, 1 GB RAM), which already runs nginx and certbot for other sites. The website (apex, `www` redirect) and the rendezvous (`rv`) share it. Files and steps are in `deploy/`.
