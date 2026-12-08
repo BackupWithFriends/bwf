@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"syscall"
 )
 
@@ -95,7 +96,7 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 	}
 	resp, err := c.hc.Do(req)
 	if err != nil {
-		if isNotRunning(err) {
+		if isNotRunning(err) || dialFailedWithoutSocket(err, c.socket) {
 			return &NotRunningError{SocketPath: c.socket}
 		}
 		if errors.Is(err, fs.ErrPermission) {
@@ -133,9 +134,24 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 }
 
 // isNotRunning reports whether a dial error means "no daemon on the socket".
+// connRefusedOS adds the system's own code where it differs from
+// syscall.ECONNREFUSED: on Windows a unix socket nobody listens on answers
+// WSAECONNREFUSED, which syscall.ECONNREFUSED does not match there.
 func isNotRunning(err error) bool {
 	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOENT) ||
-		errors.Is(err, syscall.ECONNREFUSED)
+		errors.Is(err, syscall.ECONNREFUSED) || connRefusedOS(err)
+}
+
+// dialFailedWithoutSocket: the connection could not be made and there is
+// no file at the socket path, so no bwfd can be listening, whatever code
+// the system gave for the failed dial.
+func dialFailedWithoutSocket(err error, socket string) bool {
+	var oe *net.OpError
+	if !errors.As(err, &oe) || oe.Op != "dial" {
+		return false
+	}
+	_, serr := os.Lstat(socket)
+	return errors.Is(serr, fs.ErrNotExist)
 }
 
 // Status calls GET /v1/status.
