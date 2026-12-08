@@ -76,7 +76,7 @@ func (s *Server) ensureAnon(w http.ResponseWriter, c *reqCtx) *reqCtx {
 // and CSRF token: no session fixation).
 func (s *Server) signIn(w http.ResponseWriter, c *reqCtx) *reqCtx {
 	s.sessions.delete(c.sess)
-	sess, cookie := s.sessions.create()
+	sess, cookie := s.sessions.create(s.now())
 	s.setCookie(w, cookie)
 	return &reqCtx{sess: sess}
 }
@@ -171,11 +171,17 @@ func (s *Server) loginPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 	s.limits.succeeded(src)
 	s.log.Info("web UI sign-in", "from", src)
 	s.signIn(w, c)
+	s.redirect(w, r, s.afterSignIn())
+}
+
+// afterSignIn is where a new signed-in session goes first: the wizard
+// while it is not done, else Home (the password sign-in and the one-time
+// link, contracts §26.8.3).
+func (s *Server) afterSignIn() string {
 	if s.admin.Admin().WizardDoneAt.IsZero() {
-		s.redirect(w, r, "/welcome")
-		return
+		return "/welcome"
 	}
-	s.redirect(w, r, "/")
+	return "/"
 }
 
 func (s *Server) logoutPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {

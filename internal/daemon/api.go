@@ -127,6 +127,7 @@ func (d *Daemon) apiHandler() http.Handler {
 	handle("POST /v1/web/setup-token", d.handleWebSetupToken)
 	handle("POST /v1/web/password", d.handleWebPassword)
 	handle("POST /v1/web/logout-all", d.handleWebLogoutAll)
+	handle("POST /v1/web/signin-link", d.handleWebSignInLink)
 	// Devices (contracts §24.11): the box's and the device's routes;
 	// roleGate answers 409 wrong_role for the other role's.
 	d.deviceBoxRoutes(handle)

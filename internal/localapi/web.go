@@ -2,7 +2,11 @@ package localapi
 
 import (
 	"context"
+	"fmt"
+	"log/slog"
+	"net"
 	"net/http"
+	"net/netip"
 	"time"
 )
 
@@ -174,4 +178,68 @@ func (c *Client) WebLogoutAll(ctx context.Context) (int, error) {
 	var out WebLogoutAllAnswer
 	err := c.do(ctx, http.MethodPost, "/v1/web/logout-all", struct{}{}, &out)
 	return out.SignedOut, err
+}
+
+// The error codes of POST /v1/web/signin-link (contracts §26.8.1). The
+// older /v1/web/* routes keep code "conflict".
+const (
+	CodeWebOff         = "web_off"          // the web UI is not served
+	CodeWebSetupNeeded = "web_setup_needed" // no admin password yet (first run, S0)
+	CodeWebNotLocal    = "web_not_local"    // the UI does not listen on a loopback address
+)
+
+// signInLinkHidden is what WebSignInLink prints instead of its URL.
+const signInLinkHidden = "(sign-in link)"
+
+// WebSignInLink is the answer to POST /v1/web/signin-link: a web UI
+// address with a one-time token that signs a browser in (contracts
+// §26.8). URL is a secret until it is used or expires: String, Format and
+// LogValue print "(sign-in link)", so that a stray log line or %v never
+// shows it. The JSON encoding is the real value, for this one answer.
+type WebSignInLink struct {
+	URL       string    `json:"url"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// String hides the URL.
+func (WebSignInLink) String() string { return signInLinkHidden }
+
+// Format hides the URL for every verb (%v, %+v, %s, %q, ...).
+func (WebSignInLink) Format(f fmt.State, _ rune) { fmt.Fprint(f, signInLinkHidden) }
+
+// LogValue hides the URL in slog output.
+func (WebSignInLink) LogValue() slog.Value { return slog.StringValue(signInLinkHidden) }
+
+// WebSignInLink calls POST /v1/web/signin-link. The answer's URL is a
+// secret: open it, never print or log it.
+func (c *Client) WebSignInLink(ctx context.Context) (WebSignInLink, error) {
+	var out WebSignInLink
+	err := c.do(ctx, http.MethodPost, "/v1/web/signin-link", struct{}{}, &out)
+	return out, err
+}
+
+// WebPlainAddress is the web UI's address without any token, for a
+// browser on this computer (contracts §26.8.5): SCHEME://127.0.0.1:PORT/
+// (or [::1]) when the UI listens on a loopback or wildcard address, else
+// the first suggested URL; "" when the UI does not listen.
+func WebPlainAddress(ws WebStatus) string {
+	scheme := ws.Scheme
+	if scheme == "" {
+		scheme = "https" // an older daemon always serves HTTPS
+	}
+	if len(ws.Addresses) > 0 {
+		if host, port, err := net.SplitHostPort(ws.Addresses[0]); err == nil {
+			ip, perr := netip.ParseAddr(host)
+			switch {
+			case host == "" || (perr == nil && ip.Unmap().IsUnspecified()):
+				return scheme + "://" + net.JoinHostPort("127.0.0.1", port) + "/"
+			case perr == nil && ip.Zone() == "" && ip.Unmap().IsLoopback():
+				return scheme + "://" + net.JoinHostPort(ip.Unmap().String(), port) + "/"
+			}
+		}
+	}
+	if len(ws.URLs) > 0 {
+		return ws.URLs[0]
+	}
+	return ""
 }

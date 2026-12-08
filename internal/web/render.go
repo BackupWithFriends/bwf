@@ -39,6 +39,9 @@ type page struct {
 	Software string
 	Flash    string
 	Refresh  int // meta refresh seconds; 0: none (set with autoRefresh)
+	// RefreshTo: go to this page at once ("/" or "/welcome"; the sign-in
+	// link's answer, contracts §26.8.3).
+	RefreshTo string
 	// RefreshOff: the page would reload by itself but the user turned it
 	// off (?refresh=0); Path is the page's path, to turn it on again.
 	RefreshOff bool
@@ -76,7 +79,7 @@ type errorData struct {
 // pageTemplates are the page files, each parsed with layout.html and
 // partials.html into its own template.
 var pageTemplates = []string{
-	"error.html", "setup.html", "login.html",
+	"error.html", "setup.html", "login.html", "signin_done.html",
 	"welcome_name.html", "welcome_folders.html", "welcome_sheet.html", "welcome_friend.html",
 	"dashboard.html", "friends.html", "friend.html",
 	"invite_new.html", "invite_created.html", "invite.html", "accept.html",

@@ -331,10 +331,10 @@ func TestSessionExpiry(t *testing.T) {
 	}
 	// The signed-in cap, with eviction of the least recently used.
 	st = newSessionStore(e.clock.Now)
-	_, first := st.create()
+	_, first := st.create(e.clock.Now())
 	for i := 0; i < maxAuth; i++ {
 		e.clock.Advance(time.Second)
-		st.create()
+		st.create(e.clock.Now())
 	}
 	if st.get(first) != nil || st.signedIn() != maxAuth {
 		t.Errorf("signed-in cap: %d", st.signedIn())

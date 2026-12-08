@@ -71,6 +71,9 @@ type sessionStore struct {
 	byID map[[32]byte]*session // signed-in sessions only
 	// anonKey signs anonymous cookies and derives their CSRF tokens.
 	anonKey [32]byte
+	// links are the unexpired one-time sign-in links, oldest first
+	// (contracts §26.8.2; signin.go). Only their SHA-256 is kept.
+	links []signInLink
 }
 
 func newSessionStore(now func() time.Time) *sessionStore {
@@ -180,8 +183,11 @@ func (st *sessionStore) get(cookie string) *session {
 }
 
 // create makes a signed-in session and returns it with its cookie value.
-// The least recently used one is evicted beyond the cap.
-func (st *sessionStore) create() (*session, string) {
+// authAt is when a password or the setup token was entered for it; zero
+// for a session opened by a one-time sign-in link, in which no password
+// was typed (contracts §26.8.3 step 7). The least recently used session
+// is evicted beyond the cap.
+func (st *sessionStore) create(authAt time.Time) (*session, string) {
 	cookie := randomToken()
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -200,7 +206,7 @@ func (st *sessionStore) create() (*session, string) {
 		authenticated: true,
 		createdAt:     now,
 		lastSeenAt:    now,
-		authAt:        now,
+		authAt:        authAt,
 		csrf:          randomToken(),
 	}
 	st.byID[sess.key] = sess
@@ -344,7 +350,7 @@ func (st *sessionStore) update(sess *session, fn func(*session)) {
 	}
 }
 
-// sweep removes expired sessions.
+// sweep removes expired sessions and expired sign-in links.
 func (st *sessionStore) sweep() {
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -354,6 +360,7 @@ func (st *sessionStore) sweep() {
 			delete(st.byID, k)
 		}
 	}
+	st.dropExpiredLinks(now)
 }
 
 // startJanitor sweeps every minute until the returned stop is called.

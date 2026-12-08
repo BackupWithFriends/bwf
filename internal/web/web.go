@@ -110,6 +110,10 @@ type Config struct {
 	// ACMERetry, ACMERetryMax and ACMERecheck replace the obtainer's 30
 	// min, 24 h and 12 h; ACMERenewBefore is autocert's RenewBefore.
 	ACMERetry, ACMERetryMax, ACMERecheck, ACMERenewBefore time.Duration
+	// SignInPeerCheck replaces the system's check that a sign-in link's
+	// browser runs as bwfd's own account (contracts §26.8.3 step 5); a
+	// non-nil error refuses the link. The loopback check is always done.
+	SignInPeerCheck func(remote, local netip.AddrPort) error
 }
 
 // AdminRecord is the web UI's persistent record (state's web_admin).
@@ -189,8 +193,9 @@ type Server struct {
 	setupToken string // "" once a password exists (setup.go)
 	tokenShown bool   // the token's one log line was written
 
-	failMu   sync.Mutex
-	failLogs map[string]failLog // failed sign-in log throttle, by source
+	failMu     sync.Mutex
+	failLogs   map[string]failLog   // failed sign-in log throttle, by source
+	signInLogs map[string]time.Time // refused sign-in link log throttle, by reason (signin.go)
 
 	listenMu  sync.Mutex
 	addresses []string
@@ -331,6 +336,8 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 	stopJanitor := s.sessions.startJanitor()
 	defer stopJanitor()
+	// A link is for this run of the server only (contracts §26.8.2).
+	defer s.sessions.voidLinks()
 
 	var wg sync.WaitGroup
 	if !s.plain {
@@ -537,12 +544,17 @@ func (s *Server) SetPassword(pw string) error {
 	}
 	s.voidSetupToken()
 	s.sessions.revokeAll()
+	s.sessions.voidLinks()
 	s.limits.refillAll()
 	return nil
 }
 
-// LogoutAll signs every session out and returns how many were signed in.
-func (s *Server) LogoutAll() int { return s.sessions.revokeAll() }
+// LogoutAll signs every session out, voids the sign-in links (contracts
+// §26.8.2) and returns how many sessions were signed in.
+func (s *Server) LogoutAll() int {
+	s.sessions.voidLinks()
+	return s.sessions.revokeAll()
+}
 
 // event records an event of kind "web", if configured.
 func (s *Server) event(msg string) {

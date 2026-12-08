@@ -318,6 +318,40 @@ func (d *Daemon) handleWebLogoutAll(_ http.ResponseWriter, r *http.Request) (any
 	return localapi.WebLogoutAllAnswer{SignedOut: n}, nil
 }
 
+// handleWebSignInLink is POST /v1/web/signin-link (contracts §26.8.1): a
+// one-time link that signs a browser on this computer in to the web UI.
+// The socket is the trust boundary: its caller can already replace the
+// admin password. The answer's URL is never logged.
+func (d *Daemon) handleWebSignInLink(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var req struct{}
+	if err := decodeStrict(r, &req); err != nil {
+		return nil, err
+	}
+	srv := d.webServer()
+	if srv == nil {
+		return nil, &apiError{http.StatusConflict, localapi.CodeWebOff, d.webOff().Error()}
+	}
+	url, expires, err := srv.NewSignInLink()
+	switch {
+	case errors.Is(err, web.ErrSetupNeeded):
+		return nil, &apiError{http.StatusConflict, localapi.CodeWebSetupNeeded,
+			"the web UI has no admin password yet: open it and enter the setup token (bwf web token), or set one with bwf web password"}
+	case errors.Is(err, web.ErrNotLocal):
+		listen := strings.Join(srv.Info().Addresses, ", ")
+		return nil, &apiError{http.StatusConflict, localapi.CodeWebNotLocal,
+			"the web UI listens only on " + listen + ", not on this computer's loopback address; open it there and sign in with the password"}
+	case errors.Is(err, web.ErrNotListening):
+		msg := "the web UI is not listening now"
+		if e := srv.Info().Error; e != "" {
+			msg += ": " + e
+		}
+		return nil, conflict(msg)
+	case err != nil:
+		return nil, err
+	}
+	return localapi.WebSignInLink{URL: url, ExpiresAt: expires}, nil
+}
+
 // checkWebSettings validates and normalises the web part of PUT
 // /v1/settings before anything changes.
 func checkWebSettings(w *localapi.WebSettings) (listen *string, hosts *[]string, err error) {

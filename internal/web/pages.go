@@ -51,6 +51,9 @@ func (s *Server) routes(mux *http.ServeMux) {
 	h("GET /login", accessLogin, s.loginPage)
 	h("POST /login", accessLogin, s.loginPost)
 	h("POST /logout", accessAdmin, s.logoutPost)
+	// The one-time sign-in link (contracts §26.8.3): public, its own
+	// checks are its authentication.
+	h("GET /signin", accessPublic, s.signinPage)
 
 	h("GET /restores/{id}", accessAdmin, s.restoreJobPage)
 	h("POST /restores/{id}/cancel", accessAdmin, s.restoreCancelPost)
