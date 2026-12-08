@@ -17,17 +17,18 @@ const (
 	SourceObserved CandidateSource = "observed" // seen by a rendezvous echo server
 	SourcePortmap  CandidateSource = "portmap"  // mapped on the router (M3+)
 	// SourceLocal is an address of one of the writer's own interfaces (or
-	// the box's local_endpoint setting). It is valid only in the blobs of
-	// a device link (contracts §24.5.3): a pairing's blob that carries it
-	// is refused, exactly as before.
+	// the box's local_endpoint setting). A box publishes it to its own
+	// devices (contracts §24.5.3) and, since the same-network rule
+	// (contracts §13.3.1), to a partner box behind the same router; the
+	// reader uses it only when that rule holds for it too.
 	SourceLocal CandidateSource = "local"
 )
 
 // BlobOptions say what kind of link a blob belongs to (contracts §24.5.3).
 // The zero value is a pairing between two boxes.
 type BlobOptions struct {
-	// DeviceLink admits the candidate source "local" and the retired value
-	// "revoked", which only a box and its own device exchange.
+	// DeviceLink admits the retired value "revoked", which only a box and
+	// its own device exchange.
 	DeviceLink bool
 }
 
@@ -88,14 +89,14 @@ type wireBlob struct {
 func (b EndpointBlob) Validate() error { return b.ValidateFor(BlobOptions{}) }
 
 // ValidateFor is Validate for a blob of the given kind of link: with
-// DeviceLink, "local" candidates and the retired value "revoked" are valid
-// too (contracts §24.5.3).
+// DeviceLink, the retired value "revoked" is valid too (contracts
+// §24.5.3).
 func (b EndpointBlob) ValidateFor(o BlobOptions) error {
 	if len(b.Candidates) > MaxCandidates {
 		return invalidField(whatBlob, "candidates (too many)")
 	}
 	for i, c := range b.Candidates {
-		if err := c.validate(o); err != nil {
+		if err := c.validate(); err != nil {
 			return invalidField(whatBlob, fmt.Sprintf("candidates[%d].%s", i, err.Error()))
 		}
 	}
@@ -123,16 +124,9 @@ func (b EndpointBlob) ValidateFor(o BlobOptions) error {
 
 // validate checks one candidate. The error text is only the failing field
 // name ("addr" or "source"), never the value.
-func (c Candidate) validate(o BlobOptions) error {
+func (c Candidate) validate() error {
 	switch c.Source {
-	case SourceLocal:
-		if !o.DeviceLink {
-			return errors.New("source")
-		}
-		if !validIPCandidate(c.Addr) {
-			return errors.New("addr")
-		}
-	case SourceObserved, SourcePortmap:
+	case SourceObserved, SourcePortmap, SourceLocal:
 		if !validIPCandidate(c.Addr) {
 			return errors.New("addr")
 		}
@@ -221,8 +215,8 @@ func marshalBlob(b EndpointBlob) ([]byte, error) {
 // validates it. key must be PairKeys.SealKey(writer). It does not check the
 // counter; call CheckCounter with the last accepted value. opts (at most
 // one) says whether the blob belongs to a device link: without
-// DeviceLink, "local" candidates and the retired value "revoked" are
-// ErrInvalidMessage exactly as before (contracts §24.5.3).
+// DeviceLink, the retired value "revoked" is ErrInvalidMessage (contracts
+// §24.5.3).
 //
 // Errors: ErrTooLarge, ErrMalformed, ErrUnsupportedFormat, ErrDecrypt and
 // ErrInvalidMessage (test with errors.Is).

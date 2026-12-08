@@ -385,7 +385,24 @@ func TestDeviceLinkBlobs(t *testing.T) {
 	local := EndpointBlob{Candidates: []Candidate{{Addr: "192.168.1.10:41820", Source: SourceLocal}}, Timestamp: now, Counter: 1}
 	revoked := EndpointBlob{Retired: RetiredRevoked, Candidates: []Candidate{}, Timestamp: now, Counter: 2}
 	dev := BlobOptions{DeviceLink: true}
-	for name, b := range map[string]EndpointBlob{"local": local, "revoked": revoked} {
+	// "local" candidates are valid for both kinds of link since the
+	// same-network rule (contracts §13.3.1): sealed and opened either way,
+	// raw too, with the candidate intact.
+	for _, o := range []BlobOptions{{}, dev} {
+		body, err := SealEndpointBlob(k.SealKey(SlotA), k.PairID, SlotA, local, o)
+		if err != nil {
+			t.Fatalf("local sealed (device link %v): %v", o.DeviceLink, err)
+		}
+		pt, _ := marshalBlob(local)
+		raw, _ := sealRandom(k.SealKey(SlotA), blobAD(k.PairID, SlotA), pt, MaxBlobSize)
+		for _, b := range [][]byte{body, raw} {
+			got, err := OpenEndpointBlob(k.SealKey(SlotA), k.PairID, SlotA, b, o)
+			if err != nil || len(got.Candidates) != 1 || got.Candidates[0] != local.Candidates[0] {
+				t.Errorf("local opened (device link %v): %+v %v", o.DeviceLink, got, err)
+			}
+		}
+	}
+	for name, b := range map[string]EndpointBlob{"revoked": revoked} {
 		if _, err := SealEndpointBlob(k.SealKey(SlotA), k.PairID, SlotA, b); !errors.Is(err, ErrInvalidMessage) {
 			t.Errorf("%s sealed for a pairing: %v", name, err)
 		}
@@ -408,10 +425,18 @@ func TestDeviceLinkBlobs(t *testing.T) {
 			t.Errorf("%s raw opened for a pairing: %v", name, err)
 		}
 	}
-	// A local candidate still needs a valid IP address.
+	// A local candidate still needs a valid IP address, for either kind
+	// of link.
 	bad := EndpointBlob{Candidates: []Candidate{{Addr: "box.example.org:41820", Source: SourceLocal}}, Timestamp: now, Counter: 1}
-	if _, err := SealEndpointBlob(k.SealKey(SlotA), k.PairID, SlotA, bad, dev); !errors.Is(err, ErrInvalidMessage) {
-		t.Fatalf("named local candidate: %v", err)
+	for _, o := range []BlobOptions{{}, dev} {
+		if _, err := SealEndpointBlob(k.SealKey(SlotA), k.PairID, SlotA, bad, o); !errors.Is(err, ErrInvalidMessage) {
+			t.Fatalf("named local candidate (device link %v): %v", o.DeviceLink, err)
+		}
+		pt, _ := marshalBlob(bad)
+		raw, _ := sealRandom(k.SealKey(SlotA), blobAD(k.PairID, SlotA), pt, MaxBlobSize)
+		if _, err := OpenEndpointBlob(k.SealKey(SlotA), k.PairID, SlotA, raw, o); !errors.Is(err, ErrInvalidMessage) {
+			t.Fatalf("named local candidate opened (device link %v): %v", o.DeviceLink, err)
+		}
 	}
 	// Revoked with candidates is invalid.
 	rc := revoked
