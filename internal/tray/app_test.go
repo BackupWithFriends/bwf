@@ -183,15 +183,29 @@ func deviceAPI(t *testing.T) *localapitest.Server {
 // start runs the loop and waits for its first poll.
 func start(t *testing.T, api *localapitest.Server) *harness {
 	t.Helper()
+	return startWith(t, api, nil, nil)
+}
+
+// startWith is start with changes to the Config (cfgMod) and to the App
+// before its loop runs (appMod); either may be nil.
+func startWith(t *testing.T, api *localapitest.Server, cfgMod func(*Config), appMod func(*App)) *harness {
+	t.Helper()
 	h := &harness{t: t, api: api, clk: newFakeClock(), be: newFakeBackend(), auto: &fakeAutostart{},
 		logs: &bytes.Buffer{}, done: make(chan struct{})}
 	var logMu sync.Mutex
-	app := NewApp(Config{API: api.Client(), Backend: h.be, Autostart: h.auto, Clock: h.clk, Location: zone,
+	cfg := Config{API: api.Client(), Backend: h.be, Autostart: h.auto, Clock: h.clk, Location: zone,
 		Logger: slog.New(slog.NewTextHandler(lockedWriter{&logMu, h.logs}, nil)),
 		Open: func(u string) error {
 			h.opened = append(h.opened, u)
 			return h.openErr
-		}})
+		}}
+	if cfgMod != nil {
+		cfgMod(&cfg)
+	}
+	app := NewApp(cfg)
+	if appMod != nil {
+		appMod(app)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	h.cancel = cancel
 	go func() { app.Loop(ctx); close(h.done) }()

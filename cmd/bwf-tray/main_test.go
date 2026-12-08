@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -114,6 +115,9 @@ func TestRun(t *testing.T) {
 	}
 	be := &quitBackend{clicks: make(chan tray.ItemID), quit: make(chan struct{})}
 	sys, _, errb := testSystem(t, map[string]string{"BWF_SOCKET": rel}, be)
+	// Another socket than the per-user default: no "Stop bwf" through
+	// the user unit (it runs the default one only).
+	sys.userUnit = func() tray.Unit { t.Error("the user unit was looked up for another socket"); return nil }
 	done := make(chan int)
 	go func() { done <- run(nil, sys) }()
 	select {
@@ -249,4 +253,63 @@ func TestStartBwfd(t *testing.T) {
 	if got := autostartArgs(filepath.Join(def, "bwfd.sock"), "", false); len(got) != 0 {
 		t.Errorf("entry args without --start-bwfd %q", got)
 	}
+}
+
+// TestStopBwfdFlag: bwf-tray --stop-bwfd stops the bwfd its socket
+// options name and exits without a tray: 0 when nothing runs, 0 after a
+// stop, 1 when bwfd refuses (a box); refused (2) with --start-bwfd.
+// Serial: it sets XDG_DATA_HOME for the default data directory.
+func TestStopBwfdFlag(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	for _, c := range []struct {
+		args []string
+		env  map[string]string
+		code int
+		err  string
+	}{
+		{[]string{"--stop-bwfd"}, nil, 0, ""},
+		{[]string{"--stop-bwfd", "--data", t.TempDir()}, nil, 0, ""},
+		{[]string{"--stop-bwfd"}, map[string]string{"BWF_SOCKET": filepath.Join(t.TempDir(), "s.sock")}, 0, ""},
+		{[]string{"--stop-bwfd", "--start-bwfd"}, nil, 2, "--stop-bwfd and --start-bwfd cannot be combined"},
+	} {
+		be := &quitBackend{clicks: make(chan tray.ItemID), quit: make(chan struct{})}
+		sys, _, errb := testSystem(t, c.env, be)
+		if code := run(c.args, sys); code != c.code || !strings.Contains(errb.String(), c.err) {
+			t.Errorf("%v %v: %d %q", c.args, c.env, code, errb)
+		}
+		if len(be.models) != 0 {
+			t.Errorf("%v: a tray was shown", c.args)
+		}
+		if c.code == 0 && !strings.Contains(errb.String(), "bwfd is not running") {
+			t.Errorf("%v: log %q", c.args, errb)
+		}
+	}
+}
+
+// TestStopBwfdFlagAnswers: --stop-bwfd against a fake bwfd: a box's
+// refusal exits 1 and is logged; a device's answer with a process id that
+// is gone at once is a clean stop.
+func TestStopBwfdFlagAnswers(t *testing.T) {
+	box := localapitest.New(t)
+	box.SetError("POST /v1/shutdown", 409, localapi.CodeWrongRole, "This is a box: stop it with what started it")
+	sys, _, errb := testSystem(t, nil, nil)
+	if code := run([]string{"--stop-bwfd", "--socket", box.Socket}, sys); code != 1 || !strings.Contains(errb.String(), "This is a box") {
+		t.Errorf("box: %d %q", code, errb)
+	}
+	dev := localapitest.New(t)
+	dev.Set("POST /v1/shutdown", 200, localapi.ShutdownResponse{PID: deadPID(t)})
+	sys, _, errb = testSystem(t, nil, nil)
+	if code := run([]string{"--stop-bwfd", "--socket", dev.Socket}, sys); code != 0 || !strings.Contains(errb.String(), "bwfd stopped") {
+		t.Errorf("device: %d %q", code, errb)
+	}
+}
+
+// deadPID is the id of a process that has exited (and been reaped).
+func deadPID(t *testing.T) int {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "-test.run=^$")
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	return cmd.Process.Pid
 }

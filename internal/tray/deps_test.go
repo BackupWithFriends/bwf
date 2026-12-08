@@ -58,7 +58,7 @@ func TestImportRules(t *testing.T) {
 	const m = "github.com/bwf/bwf/"
 	allowed := map[string][]string{
 		"internal/browser":               {"golang.org/x/sys/windows"},
-		"internal/tray":                  {m + "internal/localapi", m + "internal/browser", m + "internal/tray/icons", "golang.org/x/sys/windows/registry"},
+		"internal/tray":                  {m + "internal/localapi", m + "internal/browser", m + "internal/tray/icons", "golang.org/x/sys/windows/registry", "golang.org/x/sys/windows"},
 		"internal/tray/icons":            nil,
 		"internal/tray/icongen":          nil,
 		"internal/localapi/localapitest": {m + "internal/localapi"},

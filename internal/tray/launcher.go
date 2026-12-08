@@ -17,9 +17,11 @@ import (
 // which have no service manager entry for bwfd; the Linux packages use a
 // systemd user unit instead.
 //
-// The tray never stops the bwfd it started: "Quit" leaves it running, and
-// the child is detached (its own session on Unix, no console on Windows),
-// so it outlives the tray.
+// "Quit tray" leaves the bwfd it started running: the child is detached
+// (its own session on Unix, no console on Windows), so it outlives the
+// tray. "Stop bwf" stops it (stop.go; owner decision after M8, which
+// replaced "the tray never stops bwfd") and holds the launcher until
+// "Start bwf".
 
 // LauncherArgs are the arguments bwfd gets, and the only ones: the data
 // directory, socket, ports and restic come from the defaults, the state
@@ -64,6 +66,7 @@ type Launcher struct {
 	waitFrom   time.Time // the back-off counts from here: the last exit or failed start
 	upSince    time.Time // bwfd has answered since then; zero: it does not answer
 	missingLog bool      // the missing program was logged
+	held       bool      // "Stop bwf" was chosen: start nothing until Release
 }
 
 // LauncherConfig is what NewLauncher needs.
@@ -141,6 +144,9 @@ func (l *Launcher) Answered(now time.Time) {
 // bwfd when it is due and returns the notice to show, "" for none.
 func (l *Launcher) Unreachable(now time.Time) string {
 	l.upSince = time.Time{}
+	if l.held {
+		return "" // stopped with "Stop bwf": not started again
+	}
 	if l.running {
 		return "" // ours is still starting up (or stuck): no second one
 	}
@@ -173,13 +179,27 @@ func (l *Launcher) Unreachable(now time.Time) string {
 	return "Starting bwfd."
 }
 
-// Exited: the child exited with status at now; returns the notice.
+// Exited: the child exited with status at now; returns the notice ("" when
+// it was stopped with "Stop bwf", which has its own).
 func (l *Launcher) Exited(now time.Time, status int) string {
 	l.running = false
 	l.waitFrom = now
 	msg := fmt.Sprintf("bwfd exited with status %d; see %s", status, l.logPath)
 	l.log.Info("tray: " + msg)
+	if l.held {
+		return ""
+	}
 	return fmt.Sprintf("bwfd stopped (status %d); see %s", status, l.logPath)
+}
+
+// Hold: "Stop bwf" was chosen; bwfd is not started again until Release.
+func (l *Launcher) Hold() { l.held = true }
+
+// Release: "Start bwf" was chosen; the next poll that finds no bwfd
+// starts it at once (the back-off starts over).
+func (l *Launcher) Release() {
+	l.held = false
+	l.starts = 0
 }
 
 // openLauncherLog opens the log for appending: the directory is made

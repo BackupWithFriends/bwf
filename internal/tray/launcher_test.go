@@ -25,6 +25,9 @@ import (
 const fakeBwfdEnv = "BWF_TRAY_TEST_FAKE_BWFD"
 
 func TestMain(m *testing.M) {
+	if v := os.Getenv(sleeperEnv); v != "" {
+		sleeper(v) // stop_test.go; never returns
+	}
 	if os.Getenv(fakeBwfdEnv) == "1" {
 		in, _ := io.ReadAll(os.Stdin)
 		leader := "unknown"

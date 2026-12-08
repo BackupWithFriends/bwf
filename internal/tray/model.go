@@ -26,6 +26,7 @@ const (
 	ItemBackupNow               // device only
 	ItemPause                   // "Pause backups" / "Resume backups", device only
 	ItemOpen                    // "Open bwf"
+	ItemStartStop               // "Stop bwf" / "Start bwf", where the tray manages bwfd
 	ItemAutostart               // checkbox "Start at login"
 	ItemQuit                    // "Quit tray"
 	NumItems
@@ -69,6 +70,21 @@ type Input struct {
 	Notice string
 	// Autostart is whether "Start at login" is on.
 	Autostart bool
+	// Control is the state of "Stop bwf" / "Start bwf".
+	Control Control
+}
+
+// Control is what the menu shows of the bwfd the tray manages (owner
+// decision after M8): the one it starts (bwf-tray --start-bwfd) or the
+// systemd user unit's.
+type Control struct {
+	// Shown: the tray manages bwfd, so the item is in the menu.
+	Shown bool
+	// Busy is "stopping" or "starting" while that runs, else "".
+	Busy string
+	// Stopped: the user stopped bwfd with the tray (until it answers
+	// again or is started).
+	Stopped bool
 }
 
 // Fixed titles.
@@ -78,6 +94,11 @@ const (
 	titlePause     = "Pause backups"
 	titleResume    = "Resume backups"
 	titleOpen      = "Open bwf"
+	titleStop      = "Stop bwf"
+	titleStart     = "Start bwf"
+	titleStopping  = "Stopping bwf…"
+	titleStarting  = "Starting bwf…"
+	headStopped    = "bwf is stopped: no backups run"
 	titleAutostart = "Start at login"
 	titleQuit      = "Quit tray"
 	maxNotice      = 120
@@ -93,6 +114,13 @@ func Derive(in Input) Model {
 	device := in.Role == roleDevice
 	reachable := in.Err == nil && in.Status != nil
 	switch {
+	case !reachable && in.Control.Shown && in.Control.Stopped:
+		m.Icon = icons.Warning
+		m.Items[ItemHeadline] = label(headStopped)
+		if device {
+			m.Items[ItemBackupNow] = Item{Title: titleBackupNow, Visible: true}
+			m.Items[ItemPause] = Item{Title: titlePause, Visible: true}
+		}
 	case !reachable:
 		m.Icon = icons.Error
 		m.Items[ItemHeadline] = label(unreachable(in.Err))
@@ -109,6 +137,18 @@ func Derive(in Input) Model {
 		m.Items[ItemNotice] = label(clean(in.Notice, maxNotice))
 	}
 	m.Items[ItemOpen] = Item{Title: titleOpen, Visible: true, Enabled: reachable}
+	if c := in.Control; c.Shown {
+		switch {
+		case c.Busy == busyStopping:
+			m.Items[ItemStartStop] = Item{Title: titleStopping, Visible: true}
+		case c.Busy == busyStarting:
+			m.Items[ItemStartStop] = Item{Title: titleStarting, Visible: true}
+		case reachable:
+			m.Items[ItemStartStop] = Item{Title: titleStop, Visible: true, Enabled: true}
+		default:
+			m.Items[ItemStartStop] = Item{Title: titleStart, Visible: true, Enabled: true}
+		}
+	}
 	m.Items[ItemAutostart] = Item{Title: titleAutostart, Visible: true, Enabled: true, Checked: in.Autostart}
 	m.Items[ItemQuit] = Item{Title: titleQuit, Visible: true, Enabled: true}
 

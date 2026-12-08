@@ -67,7 +67,17 @@ type Config struct {
 	// Launcher starts bwfd when none answers (bwf-tray --start-bwfd,
 	// contracts §27.4.5); nil: the tray only watches.
 	Launcher *Launcher
+	// Unit is the service manager entry that runs bwfd (Linux: the
+	// systemd user unit), used by "Stop bwf" and "Start bwf" when there
+	// is no Launcher; nil: none.
+	Unit Unit
 }
+
+// Values of Control.Busy.
+const (
+	busyStopping = "stopping"
+	busyStarting = "starting"
+)
 
 // Intervals (contracts §26.6, §26.7) and call timeouts (§26.4).
 const (
@@ -97,6 +107,14 @@ type App struct {
 	loc    *time.Location
 	log    *slog.Logger
 	launch *Launcher // nil: none
+	unit   Unit      // nil: none (or a launcher, which wins)
+	// stop stops bwfd for "Stop bwf" without a unit (StopBwfd; tests
+	// replace it).
+	stop func(ctx context.Context) (StopResult, error)
+
+	ctlBusy     string         // Control.Busy
+	userStopped bool           // Control.Stopped
+	ctlDone     chan ctlResult // a stop or start finished
 
 	status   *localapi.Status    // nil after a failed poll
 	alerts   *localapi.AlertList // a box's; nil when unknown
@@ -115,7 +133,11 @@ type App struct {
 // NewApp makes an App; Loop runs it.
 func NewApp(cfg Config) *App {
 	a := &App{api: cfg.API, be: cfg.Backend, auto: cfg.Autostart, open: cfg.Open,
-		clock: cfg.Clock, loc: cfg.Location, log: cfg.Logger, launch: cfg.Launcher}
+		clock: cfg.Clock, loc: cfg.Location, log: cfg.Logger, launch: cfg.Launcher,
+		unit: cfg.Unit, ctlDone: make(chan ctlResult, 1)}
+	if a.launch != nil {
+		a.unit = nil // the tray starts bwfd itself
+	}
 	if a.auto == nil {
 		a.auto = unsupportedAutostart{}
 	}
@@ -131,8 +153,13 @@ func NewApp(cfg Config) *App {
 	if a.log == nil {
 		a.log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
+	a.stop = func(ctx context.Context) (StopResult, error) { return StopBwfd(ctx, a.api, StopGrace, a.log) }
 	return a
 }
+
+// manages: the tray starts and stops bwfd (a launcher or a unit), so the
+// menu has "Stop bwf" / "Start bwf".
+func (a *App) manages() bool { return a.launch != nil || a.unit != nil }
 
 // Loop runs until Quit is chosen or ctx ends; then it calls
 // Backend.Quit. One goroutine, one timer, one request at a time
@@ -159,6 +186,21 @@ func (a *App) Loop(ctx context.Context) error {
 		case status := <-exits:
 			a.setNotice(a.launch.Exited(a.clock.Now(), status))
 			a.apply()
+		case r := <-a.ctlDone:
+			// A stop or start finished: show it, and poll at once.
+			a.ctlBusy = ""
+			if r.stopFailed {
+				// bwfd may still run: the tray watches (and starts) it
+				// as before.
+				a.userStopped = false
+				if a.launch != nil {
+					a.launch.Release()
+				}
+			}
+			a.setNotice(r.notice)
+			a.apply()
+			timer.Stop()
+			timer.Reset(0)
 		case <-timer.C():
 			next := a.poll(ctx)
 			a.apply()
@@ -199,7 +241,8 @@ func (a *App) apply() {
 		a.notice = ""
 	}
 	m := Derive(Input{Status: a.status, Alerts: a.alerts, Err: a.err, Role: a.role,
-		Now: now, Loc: a.loc, Notice: a.notice, Autostart: a.autoOn})
+		Now: now, Loc: a.loc, Notice: a.notice, Autostart: a.autoOn,
+		Control: Control{Shown: a.manages(), Busy: a.ctlBusy, Stopped: a.userStopped}})
 	if a.hasShown && m == a.shown {
 		return
 	}
@@ -230,6 +273,9 @@ func (a *App) poll(ctx context.Context) time.Duration {
 		return backoff[min(a.failures, len(backoff))-1]
 	}
 	a.status, a.err, a.failures = &st, nil, 0
+	if a.ctlBusy == "" {
+		a.userStopped = false // it runs again, however it was started
+	}
 	a.role = st.Role
 	if a.role == "" {
 		a.role = "box" // an older daemon: a box
@@ -278,6 +324,8 @@ func (a *App) act(ctx context.Context, id ItemID) {
 		notice = a.openBWF(ctx)
 	case ItemAutostart:
 		notice = a.toggleAutostart()
+	case ItemStartStop:
+		notice = a.startStop(ctx)
 	default:
 		return
 	}
@@ -302,8 +350,91 @@ func itemName(id ItemID) string {
 		return "open bwf"
 	case ItemAutostart:
 		return "start at login"
+	case ItemStartStop:
+		return "stop or start bwf"
 	}
 	return "other"
+}
+
+// startStop is "Stop bwf" (bwfd answers) or "Start bwf" (it does not).
+// A stop, and a start through the unit, run on a goroutine of their own
+// (a stop may take StopGrace); their notice comes back on ctlDone. Only
+// the loop's goroutine touches the launcher.
+func (a *App) startStop(ctx context.Context) string {
+	if !a.manages() || a.ctlBusy != "" {
+		return ""
+	}
+	if a.status == nil { // not answering: "Start bwf"
+		a.userStopped = false
+		if a.launch != nil {
+			// The poll right after this action starts it.
+			a.launch.Release()
+			return ""
+		}
+		a.ctlBusy = busyStarting
+		unit := a.unit
+		go func() {
+			if err := unit.Start(ctx); err != nil {
+				a.ctlDone <- ctlResult{notice: "Could not start bwf: " + err.Error()}
+				return
+			}
+			a.ctlDone <- ctlResult{notice: "Starting bwf."}
+		}()
+		return ""
+	}
+	// "Stop bwf".
+	a.ctlBusy = busyStopping
+	a.userStopped = true
+	if a.launch != nil {
+		a.launch.Hold()
+	}
+	unit, stop, api := a.unit, a.stop, a.api
+	go func() { a.ctlDone <- stopBwfd(ctx, unit, stop, api) }()
+	return ""
+}
+
+// ctlResult is a finished stop or start: its notice, and whether a stop
+// failed (bwfd may still run).
+type ctlResult struct {
+	notice     string
+	stopFailed bool
+}
+
+// Notices of "Stop bwf".
+const (
+	noticeStopped    = "bwf is stopped."
+	noticeNotByUnit  = "bwfd still runs: it was not started by systemctl --user; stop it where it was started."
+	stopFailedPrefix = "Could not stop bwf: "
+)
+
+// stopBwfd stops bwfd (through unit when there is one) and says how it
+// went. Run off the loop's goroutine.
+func stopBwfd(ctx context.Context, unit Unit, stop func(context.Context) (StopResult, error), api *localapi.Client) ctlResult {
+	if unit != nil {
+		if err := unit.Stop(ctx); err != nil {
+			return ctlResult{stopFailedPrefix + err.Error(), true}
+		}
+		// The unit stopped, yet bwfd answers: it was started some other
+		// way (by hand), and the tray does not stop that one.
+		cx, cancel := context.WithTimeout(ctx, deviceStatusTimeout)
+		_, err := api.Status(cx)
+		cancel()
+		if err == nil {
+			return ctlResult{noticeNotByUnit, true}
+		}
+		return ctlResult{notice: noticeStopped}
+	}
+	res, err := stop(ctx)
+	var ae *localapi.APIError
+	switch {
+	case errors.As(err, &ae):
+		return ctlResult{stopFailedPrefix + ae.Error(), true}
+	case err != nil:
+		return ctlResult{stopFailedPrefix + err.Error(), true}
+	case res == StopKilled:
+		return ctlResult{notice: "bwf did not stop within " + StopGrace.String() + " and was ended."}
+	}
+	return ctlResult{notice: noticeStopped}
 }
 
 // boxName is the device's box as the menu names it.

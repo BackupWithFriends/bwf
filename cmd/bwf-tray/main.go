@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"syscall"
 
 	"github.com/bwf/bwf/internal/localapi"
@@ -31,8 +32,22 @@ func main() {
 		cacheDir:   os.UserCacheDir,
 		executable: executable,
 		newBackend: newBackend,
+		userUnit:   userUnit,
 		signals:    true,
 	}))
+}
+
+// userUnit is the packages' systemd user unit for bwfd, when the user
+// manager has it (Linux only); nil otherwise.
+func userUnit() tray.Unit {
+	if runtime.GOOS != "linux" {
+		return nil
+	}
+	u := tray.NewSystemdUserUnit(tray.UserUnitName)
+	if !u.Loaded(context.Background()) {
+		return nil
+	}
+	return u
 }
 
 // system is what run needs from the outside, so that tests replace it
@@ -45,7 +60,11 @@ type system struct {
 	executable func() (string, error)
 	newBackend func(*slog.Logger) (tray.Backend, error)
 	startBwfd  tray.StartFunc // nil: tray.StartDetached
-	signals    bool           // SIGINT and SIGTERM end the tray
+	// userUnit is the service manager entry that runs this user's bwfd
+	// (Linux: the systemd user unit), for "Stop bwf"; nil, or nil
+	// returned: none.
+	userUnit func() tray.Unit
+	signals  bool // SIGINT and SIGTERM end the tray
 }
 
 // executable is the absolute path of the running program, links
@@ -59,9 +78,11 @@ func executable() (string, error) {
 }
 
 const usage = `usage: bwf-tray [--data DIR] [--socket PATH] [--log-file PATH] [--start-bwfd] [--version]
+       bwf-tray --stop-bwfd [--data DIR] [--socket PATH] [--log-file PATH]
 
 bwf-tray shows bwfd's backup status in the system tray. Quitting it does
-not stop bwfd.
+not stop bwfd; "Stop bwf" in its menu does, where the tray starts bwfd
+(--start-bwfd) or a systemd user unit runs it.
 
   --data DIR        bwfd's data directory (default BWF_DATA, else the
                     system's); the socket is DIR/bwfd.sock
@@ -71,6 +92,11 @@ not stop bwfd.
                     --mode device) when none answers; its output goes to
                     bwfd.log in the default data directory (default
                     BWF_TRAY_START_BWFD=1). Needs the default socket.
+  --stop-bwfd       stop this user's bwfd (a laptop's; a box refuses) and
+                    exit, without a tray: asks it to stop and ends it if
+                    it has not after 30 seconds. Exit status 0 when it is
+                    stopped or was not running. The Windows installer runs
+                    this.
   --version         print the version and exit
 `
 
@@ -78,6 +104,7 @@ not stop bwfd.
 type options struct {
 	data, socket, logFile string
 	version               bool
+	stopBwfd              bool
 	startBwfd             bool
 	startBwfdSet          bool // --start-bwfd was given (it wins over the variable)
 }
@@ -92,6 +119,7 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	fs.StringVar(&o.logFile, "log-file", "", "")
 	fs.BoolVar(&o.version, "version", false, "")
 	fs.BoolVar(&o.startBwfd, "start-bwfd", false, "")
+	fs.BoolVar(&o.stopBwfd, "stop-bwfd", false, "")
 	err := fs.Parse(args)
 	fs.Visit(func(f *flag.Flag) { o.startBwfdSet = o.startBwfdSet || f.Name == "start-bwfd" })
 	if err == nil && fs.NArg() > 0 {
@@ -138,6 +166,10 @@ func run(args []string, sys system) int {
 	// the tray's log.
 	log.SetFlags(0)
 	log.SetOutput(libraryLog{logger})
+
+	if o.stopBwfd {
+		return stopOnly(o, sys, logger)
+	}
 
 	start, err := startBwfd(o, sys.getenv)
 	if err != nil {
@@ -204,12 +236,25 @@ func run(args []string, sys system) int {
 		}
 		launcher = tray.NewLauncher(tray.LauncherConfig{Executable: exe, DataDir: dataDir, Start: sys.startBwfd, Logger: logger})
 	}
+	// Without --start-bwfd, "Stop bwf" works through the user unit that
+	// runs this user's bwfd (Linux packages), and only for the per-user
+	// default socket: never for a box's system service.
+	var unit tray.Unit
+	if !start && sys.userUnit != nil {
+		if def, err := localapi.DefaultDataDir(); err == nil && socket == localapi.DefaultSocketPath(def) {
+			unit = sys.userUnit()
+		}
+	}
+	if unit != nil {
+		logger.Info("bwf-tray: Stop bwf uses the systemd user unit", "unit", tray.UserUnitName)
+	}
 	app := tray.NewApp(tray.Config{
 		API:       localapi.NewClient(socket),
 		Backend:   be,
 		Autostart: autostart(sys, socket, o.logFile, start, logger),
 		Logger:    logger,
 		Launcher:  launcher,
+		Unit:      unit,
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -310,6 +355,46 @@ func startSocket(o options, getenv func(string) string) (dataDir, socket string,
 		return "", "", errNotDefault
 	}
 	return def, want, nil
+}
+
+// stopOnly is bwf-tray --stop-bwfd: it stops this user's bwfd (the socket
+// that --socket, --data and their variables resolve to, as without the
+// flag) and exits, without a tray or the single-instance lock. The Windows installer runs it before it upgrades
+// or removes bwf (packaging/windows/bwf.wxs). Exit status: 0 stopped or
+// not running, 1 not stopped, 2 a usage error.
+func stopOnly(o options, sys system, logger *slog.Logger) int {
+	if o.startBwfdSet && o.startBwfd {
+		fmt.Fprintln(sys.stderr, "bwf-tray: --stop-bwfd and --start-bwfd cannot be combined")
+		return 2
+	}
+	// Any socket: a box refuses to be stopped this way (409 wrong_role),
+	// so only a device stops. The installer names the data directory
+	// with --data, because its custom actions may not see the user's
+	// environment.
+	socket, err := localapi.ResolveSocket(o.socket, o.data, sys.getenv)
+	if err == nil {
+		socket, err = filepath.Abs(socket)
+	}
+	if err != nil {
+		logger.Error("bwf-tray: cannot find bwfd's socket", "err", err)
+		return 1
+	}
+	res, err := tray.StopBwfd(context.Background(), localapi.NewClient(socket), tray.StopGrace, logger)
+	switch {
+	case err != nil:
+		logger.Error("bwf-tray: could not stop bwfd", "socket", socket, "err", err)
+		if o.logFile != "" { // the log went to the file
+			fmt.Fprintln(sys.stderr, "bwf-tray: could not stop bwfd:", err)
+		}
+		return 1
+	case res == tray.StopNotRunning:
+		logger.Info("bwf-tray: bwfd is not running", "socket", socket)
+	case res == tray.StopKilled:
+		logger.Warn("bwf-tray: bwfd did not stop in time and was ended", "socket", socket)
+	default:
+		logger.Info("bwf-tray: bwfd stopped", "socket", socket)
+	}
+	return 0
 }
 
 // libraryLog writes the tray library's log lines to the tray's log.
