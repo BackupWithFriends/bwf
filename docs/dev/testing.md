@@ -1,12 +1,13 @@
 # Running the tests
 
-`scripts/test.sh` is the routine. It has three modes:
+`scripts/test.sh` is the routine. It has four modes:
 
 | mode | what it runs | when |
 |---|---|---|
-| `scripts/test.sh quick [-run REGEX] [PACKAGE...]` | no `-race`: `go test ./internal/... ./cmd/...` and, at the same time, `./test/e2e` (whose tests run in parallel); with packages, only those | between changes, for the affected tests |
-| `scripts/test.sh full` | `gofmt -l`; `go vet` for linux, darwin (every package but `cmd/bwf-tray`, which needs cgo there) and windows; `go mod tidy -diff`; `CGO_ENABLED=0` builds of `bwfd` and `bwf` for linux amd64/arm64, darwin amd64/arm64 and windows amd64 and of `bwf-tray` for linux and windows; `go list -deps` showing that `bwfd` and `bwf` link no systray, godbus or `internal/tray`; `go test -race` on every package (e2e at the same time as the rest); then the netsim suite with `-race` | once, as the final gate |
+| `scripts/test.sh quick [-run REGEX] [PACKAGE...]` | no `-race`: `go test ./internal/... ./cmd/... ./test/packaging` and, at the same time, `./test/e2e` (whose tests run in parallel); with packages, only those | between changes, for the affected tests |
+| `scripts/test.sh full` | `gofmt -l` (also `tools`); `go vet` for linux, darwin (every package but `cmd/bwf-tray`, which needs cgo there) and windows, and of `test/container` with its tag; `go mod tidy -diff`; the `tools` module's `go vet` and `go test`; `shellcheck` on `scripts/*.sh`, `packaging/build/*.sh`, the macOS scripts and the Debian maintainer scripts (skipped with a message when `shellcheck` is missing); `CGO_ENABLED=0` builds of `bwfd` and `bwf` for linux amd64/arm64, darwin amd64/arm64 and windows amd64/arm64 and of `bwf-tray` for linux and windows amd64/arm64 (the release matrix); `go list -deps` showing that `bwfd` and `bwf` link no systray, godbus or `internal/tray`; `go test -race` on every package (e2e at the same time as the rest); then the netsim suite with `-race` | once, as the final gate |
 | `scripts/test.sh netsim [-run REGEX]` | `go test -tags netsim ./test/netsim` | when the network code changed |
+| `scripts/test.sh container [-run REGEX]` | `go test -tags container -count=1 -timeout 90m ./test/container`: the M8 acceptance test and the package test (below) | when packaging, the images or the user guide's commands changed; once at the end of a release, next to `full`. Not part of `full`: it needs podman and the network |
 
 Every run uses `-count=1`. `full` runs all its steps even after a failure
 and ends with a summary of each step and its time.
@@ -26,6 +27,42 @@ The routine (also in `DECISIONS.md`, "Test environment"): run without
 `-race`, and only the affected tests, between changes; run the full gate
 with `-race` once at the end. A flaky test is investigated to its cause:
 never weaken an assertion or lengthen a product timeout to make it pass.
+
+## Container tests
+
+`test/container` (build tag `container`) holds the tests that need a
+container engine (contracts §27.15.3, §27.15.4):
+
+- **The acceptance test** follows the user guide's own commands: every
+  command it runs is a line of a fenced `sh` block of
+  `docs/user-guide.md` (or `docs/self-hosting.md` for the rendezvous),
+  after a fixed table of substitutions (unique names, engine-chosen host
+  ports, the test's network and rendezvous). A guide that no longer
+  contains such a line fails the test, naming the line.
+  `TestAcceptance` runs two boxes and a rendezvous on an `--internal`
+  network: pairing, a backup set, its mirror, a check that the friend's
+  volume holds nothing readable, and a byte-identical restore.
+  `TestAcceptanceHostNetwork` runs the host-networking commands (each box
+  with a loopback address of its own from `internal/testnet` for its web
+  UI and forwarder; the rendezvous on the machine's outbound address,
+  because a box never installs a partner address on loopback).
+  `TestImageArbitraryUser` runs the image as another user.
+- **The package test** installs the `.deb` and the `.rpm` in systemd
+  containers made from the pinned release base images and checks the box
+  service, the system socket and its group, the sign-in link's account
+  check, the bundled restic, the read-all drop-in, restores, `systemd-analyze`,
+  the user unit, reinstall and removal, and the removal's note on the kept
+  `/var/lib/bwf` (printed only while it exists).
+
+`TestMain` builds what the selected tests need with `scripts/release.sh`
+(the images, the `.deb` and the `.rpm` for this machine's architecture)
+unless `BWF_TEST_DIST_DIR` names a `dist/VERSION` directory a release run
+already made. Other variables: `BWF_CONTAINER_ENGINE` (default `podman`),
+`BWF_CT_PREFIX` (default `bwf-ct-`: every container, network, volume and
+image the tests make is named with it and removed at the end, also after
+a failure), and `BWF_USER_GUIDE` (a draft of the user guide to run
+instead of `docs/user-guide.md`). The containers have no internet access;
+only the image builds download base images and packages.
 
 ## Parallel tests
 

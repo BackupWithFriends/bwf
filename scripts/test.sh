@@ -2,16 +2,25 @@
 # scripts/test.sh: the project's test routine (docs/dev/testing.md).
 #
 #   scripts/test.sh quick [-run REGEX] [PACKAGE...]
-#       In-between runs: no -race. Without packages, runs ./internal/...
-#       and ./cmd/... and, at the same time, ./test/e2e (its tests run in
-#       parallel). With packages, runs only those (the affected ones).
+#       In-between runs: no -race. Without packages, runs ./internal/...,
+#       ./cmd/... and ./test/packaging and, at the same time, ./test/e2e
+#       (its tests run in parallel). With packages, runs only those (the
+#       affected ones).
 #   scripts/test.sh full
 #       The final gate, once at the end: gofmt, go vet (also for darwin
-#       and windows), go mod tidy -diff, the CGO_ENABLED=0 release builds,
-#       the go list -deps check, -race on every package but netsim (e2e at
-#       the same time as the rest), then netsim with -race.
+#       and windows, and the container tests), go mod tidy -diff, the
+#       tools module (gofmt, vet, test), shellcheck, the CGO_ENABLED=0
+#       release builds, the go list -deps check, -race on every package
+#       but netsim (e2e at the same time as the rest), then netsim with
+#       -race.
 #   scripts/test.sh netsim [-run REGEX]
 #       The network-namespace suite alone (no -race unless RACE=1).
+#   scripts/test.sh container [-run REGEX]
+#       The container tests (test/container, build tag container): the
+#       acceptance test from the user guide's commands and the package
+#       test. Needs podman (or BWF_CONTAINER_ENGINE) and the network for
+#       image and package pulls; builds what it needs with
+#       scripts/release.sh. Not part of full.
 #
 # Environment:
 #   BWF_RESTIC  restic 0.18+ for the tests that run it; default: the
@@ -27,6 +36,9 @@
 # all steps of the full gate run even after a failure, and a summary
 # lists each one with its time.
 
+# The step functions run through step() and trap, which shellcheck does
+# not follow.
+# shellcheck disable=SC2329
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT" || exit 2
@@ -96,9 +108,9 @@ units_and_e2e() {
 	t0=$(now)
 	go test -count=1 -timeout 60m "${PAR[@]}" "$@" ./test/e2e >"$e2elog" 2>&1 &
 	E2E_PID=$!
-	go test -count=1 -timeout 30m -p "$PKGP" "${PAR[@]}" "$@" ./internal/... ./cmd/...
+	go test -count=1 -timeout 30m -p "$PKGP" "${PAR[@]}" "$@" ./internal/... ./cmd/... ./test/packaging
 	rc_units=$?
-	SUMMARY+=("$([ $rc_units -eq 0 ] && echo 'ok  ' || echo 'FAIL')  $(($(now) - t0))s  units: go test $* ./internal/... ./cmd/...")
+	SUMMARY+=("$([ $rc_units -eq 0 ] && echo 'ok  ' || echo 'FAIL')  $(($(now) - t0))s  units: go test $* ./internal/... ./cmd/... ./test/packaging")
 	wait "$E2E_PID"
 	rc_e2e=$?
 	E2E_PID=
@@ -110,7 +122,7 @@ units_and_e2e() {
 
 gofmt_check() {
 	local out
-	out=$(gofmt -l cmd internal test)
+	out=$(gofmt -l cmd internal test tools)
 	[ -z "$out" ] && return 0
 	echo "gofmt would change:"
 	echo "$out"
@@ -125,12 +137,31 @@ vet_all() {
 	# shellcheck disable=SC2086
 	CGO_ENABLED=0 GOOS=darwin go vet $notray || rc=1
 	CGO_ENABLED=0 GOOS=windows go vet ./... || rc=1
+	# The container tests build only with their tag.
+	go vet -tags container ./test/container || rc=1
 	return "$rc"
+}
+
+# tools_module: the release tools (tools/, a module of its own, standard
+# library only).
+tools_module() {
+	(cd tools && go vet ./... && go test -count=1 ./...)
+}
+
+# Lint with shellcheck: the release script, the build scripts run in containers,
+# the macOS scripts and the Debian maintainer scripts (shellcheck_all).
+shellcheck_all() {
+	if ! command -v shellcheck >/dev/null; then
+		echo "shellcheck is not installed: skipped"
+		return 0
+	fi
+	shellcheck scripts/*.sh packaging/build/*.sh packaging/macos/*.sh packaging/macos/postinstall \
+		packaging/deb/postinst packaging/deb/prerm packaging/deb/postrm
 }
 
 builds() {
 	local out="$LOGDIR/bin" rc=0 target goos goarch cmd
-	for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; do
+	for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
 		goos=${target%/*}
 		goarch=${target#*/}
 		for cmd in bwfd bwf; do
@@ -138,9 +169,11 @@ builds() {
 			CGO_ENABLED=0 GOOS=$goos GOARCH=$goarch go build -o "$out/$goos-$goarch/$cmd" "./cmd/$cmd" || rc=1
 		done
 	done
-	for goos in linux windows; do
-		echo "build bwf-tray $goos/amd64"
-		CGO_ENABLED=0 GOOS=$goos GOARCH=amd64 go build -o "$out/$goos-amd64/bwf-tray" ./cmd/bwf-tray || rc=1
+	for target in linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
+		goos=${target%/*}
+		goarch=${target#*/}
+		echo "build bwf-tray $goos/$goarch"
+		CGO_ENABLED=0 GOOS=$goos GOARCH=$goarch go build -o "$out/$goos-$goarch/bwf-tray" ./cmd/bwf-tray || rc=1
 	done
 	return "$rc"
 }
@@ -169,16 +202,16 @@ race_all() {
 	# Everything but netsim, which runs on its own afterwards. e2e runs at
 	# the same time as the rest (units_and_e2e).
 	local others
-	others=$(go list ./... | grep -v -e '/test/netsim$' -e '/test/e2e$' -e '/internal/' -e '/cmd/')
+	others=$(go list ./... | grep -v -e '/test/netsim$' -e '/test/e2e$' -e '/test/packaging$' -e '/internal/' -e '/cmd/')
 	if [ -n "$others" ]; then
-		echo "packages outside internal, cmd and test/e2e: $others" >&2
+		echo "packages outside internal, cmd, test/packaging and test/e2e: $others" >&2
 		return 1
 	fi
 	units_and_e2e -race
 }
 
 usage() {
-	sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '2,38p' "$0" | sed 's/^# \{0,1\}//'
 	exit 2
 }
 
@@ -210,6 +243,8 @@ full)
 	step "gofmt -l" gofmt_check
 	step "go vet (linux, darwin, windows)" vet_all
 	step "go mod tidy -diff" go mod tidy -diff
+	step "tools module: vet and test" tools_module
+	step "shellcheck" shellcheck_all
 	step "CGO_ENABLED=0 builds" builds
 	step "go list -deps: no tray libraries in bwfd and bwf" deps_check
 	race_all || FAILED=1
@@ -218,6 +253,10 @@ full)
 netsim)
 	[ $# -eq 0 ] || usage
 	step "netsim ${RACEFLAG[*]} ${RUN[*]}" go test -tags netsim -count=1 -timeout 40m "${PAR[@]}" "${RACEFLAG[@]}" "${RUN[@]}" ./test/netsim
+	;;
+container)
+	[ $# -eq 0 ] || usage
+	step "container ${RUN[*]}" go test -tags container -count=1 -timeout 90m -v "${RUN[@]}" ./test/container
 	;;
 *)
 	usage
