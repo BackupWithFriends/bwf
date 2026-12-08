@@ -95,6 +95,7 @@ Builder's notes: the §23.8.3 fixture recipe used `--udp-port 0`, which cannot c
 
 - **On Linux, the one-time sign-in link is bound to the account that asked for it, not to `bwfd`'s own account.** `bwfd` reads the local API caller's user id from its socket (`SO_PEERCRED`) when the link is made, and the browser's connection must belong to that user id. The old check compared it with `bwfd`'s own account. That refused every link wherever `bwfd` runs as a service account: on a box under systemd `DynamicUser`, and on laptops if M8 installs `bwfd` as a service. Off Linux nothing changes (no account check). Which accounts may use the socket at all, today mode 0600 for `bwfd`'s own account, is for M8 packaging to decide.
 - **macOS and Windows account checks are deferred to M8,** where they can be tested on real machines. Until then those systems rely on hiding other accounts' process arguments.
+- **A box in Docker or another network namespace always refuses the sign-in link** (the browser's connection is not in the box's socket table). Accepted by the owner: such users sign in with the password.
 
 ## Public deployment (2026-12-04)
 
