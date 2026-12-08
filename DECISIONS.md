@@ -111,6 +111,18 @@ Builder's notes: the §23.8.3 fixture recipe used `--udp-port 0`, which cannot c
   Signing and notarisation are documented steps for the owner, once the Apple Developer ID and Windows code-signing accounts exist.
 - **Publishing:** none. M8 makes reproducible build scripts and local artifacts only. Nothing leaves this machine.
 
+## Owner decisions after M8 (2026-12-08)
+
+- **Two boxes on the same network connect over that network; boxes elsewhere connect over the internet.** This changes the earlier rule that LAN and interface addresses are never published to partners. A box now gives a partner its LAN addresses only when both boxes show the rendezvous the same public address, which means they are behind the same router. Otherwise partners still get only the manual endpoint and the observed addresses. When the LAN addresses are given, they are tried first. Boxes are expected to be in different locations; this covers the case where they are not.
+- **Docker restores:** the image gets a `/restore` directory owned by the image's user, and the guide's run line mounts a host folder there.
+- **Stopping bwfd:** the Windows installer stops a running `bwfd` and tray before it upgrades or uninstalls. The tray gets a "Stop bwf" item that stops the `bwfd` it manages. This supersedes the earlier rule that the tray never stops `bwfd`.
+- **First release tag:** `v0.1.0`.
+- **The recommendations from the M8 workflow are accepted:**
+  - A new device data directory picks a random UDP port and the first free web port, so two people's `bwfd` can share one computer. Existing data directories keep their ports.
+  - The Debian maintainer address stays `packages@backupwithfriends.com`.
+  - The Windows and macOS installers turn on start at login for the installing user.
+- **Signing waits** until the owner has the accounts.
+
 ## Public deployment (2026-12-04)
 
 - **Host:** the owner's server at `backupwithfriends.com` (Ubuntu 24.04, 1 vCPU, 1 GB RAM), which already runs nginx and certbot for other sites. The website (apex, `www` redirect) and the rendezvous (`rv`) share it. Files and steps are in `deploy/`.
