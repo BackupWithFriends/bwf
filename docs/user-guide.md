@@ -448,7 +448,9 @@ works with or without a tray. It writes its log to your user journal
 
 Start the tray from the menu ("bwf") or with `bwf-tray`. In the tray, tick
 "Start at login" if you want the icon at login. The tray needs a desktop
-that shows StatusNotifierItem icons (see `laptops.md`).
+that shows StatusNotifierItem icons (see `laptops.md`). Its "Stop bwf"
+runs `systemctl --user stop bwfd` for you, and "Start bwf" starts it
+again; `bwfd` also starts again at your next login.
 
 If `bwfd` does not start, `journalctl --user -u bwfd` says why; the usual
 reason is that the data directory already belongs to a box ("this data
@@ -467,7 +469,10 @@ checksum against `SHA256SUMS`.
 The installer ticks "Start at login" for you. At each login the tray
 starts, and **the tray starts `bwfd`** (hidden, no window) if none is
 running, and starts it again if it stops. Quitting the tray leaves `bwfd`
-running until you log out. `bwfd`'s log is
+running until you log out. To stop `bwfd`, choose "Stop bwf" in the
+tray's menu: it asks `bwfd` to stop, and ends it if it has not stopped
+within 30 seconds. The tray then shows "bwf is stopped" and does not start
+it again until you choose "Start bwf" (or log in again). `bwfd`'s log is
 `%LocalAppData%\bwf\bwfd.log`. The installer adds its folder to your
 `PATH`, so `bwf` works in a terminal opened after the install (in one
 opened before, run it by its full path in
@@ -478,28 +483,24 @@ the Start menu).
 The package for Windows on Arm is not built; the amd64 program runs there
 under Windows' own emulation.
 
-**Upgrading.** The installer does not stop the tray or `bwfd`, and
-Windows cannot replace a program that is running; the `bwfd` the tray
-started keeps running after the tray quits. So first, at a moment when
-the tray shows no backup or restore running, choose "Quit tray" in the
-tray's menu, then stop `bwfd` in a terminal:
+**Upgrading.** Run the new `.msi`, best at a moment when the tray shows
+no backup or restore running. The installer first closes the tray and
+stops `bwfd` (as "Stop bwf" does; an older `bwfd` is ended at once), so
+that Windows can replace the programs. It replaces the old version and
+keeps your data and settings. `bwfd`'s state is always written safely, and
+the next backup clears what an interrupted one left. The installer starts
+nothing afterwards: open "bwf" from the Start menu, or log out and in,
+and the tray starts the new `bwfd`. (This stopping has not yet been
+tried on a real Windows. If the installer says files are in use, choose
+"Stop bwf" and then "Quit tray" in the tray's menu, and run it again.)
+An installer of the same version replaces the installed one too; an
+older version is refused ("A newer version of bwf is already
+installed"): remove the newer one first.
 
-```
-taskkill /F /T /IM bwfd.exe
-```
-
-(`bwfd` has no window, so this, or "End task" in Task Manager, is the way
-to stop it. Its state is always written safely, and the next backup
-clears what an interrupted one left.) Then run the new `.msi`. It
-replaces the old version and keeps your data and settings. It starts
-nothing: open "bwf" from the Start menu, or log out and in, and the tray
-starts the new `bwfd`. An installer of the same version replaces the
-installed one too; an older version is refused ("A newer version of bwf
-is already installed"): remove the newer one first.
-
-**Removing.** Quit the tray and stop `bwfd` as above, then remove "bwf"
-in Settings, Apps, Installed apps. That removes the programs, the Start
-menu entry and the start-at-login entry. Your data stays in
+**Removing.** Remove "bwf" in Settings, Apps, Installed apps. As when
+upgrading, it first closes the tray and stops `bwfd`. It removes the
+programs, the Start menu entry and the start-at-login entry. Your data
+stays in
 `%LocalAppData%\bwf`; delete that folder yourself if you want it gone,
 after removing the laptop on your box (`bwf device revoke "Laptop A"`,
 see `laptops.md`).
@@ -513,12 +514,15 @@ macOS asks you to confirm opening it (System Settings, Privacy & Security,
 `bwf` and `bwfd` in `/usr/local/bin`, and starts the tray for the user who
 installed it at each login. Other accounts on the Mac tick "Start at
 login" in the tray's menu. As on Windows, **the tray starts `bwfd`**, and
-`bwfd`'s log is `~/Library/Application Support/bwf/bwfd.log`.
+`bwfd`'s log is `~/Library/Application Support/bwf/bwfd.log`. "Stop bwf"
+in the tray's menu stops `bwfd` until you choose "Start bwf" (or log in
+again), as on Windows.
 
 **Upgrading.** Run the new installer. For the user logged in at the
 screen it stops the running tray and `bwfd` and starts the new ones.
 Another account that runs bwf at the same time keeps its old `bwfd` until
-it logs out and in (or quits the tray and runs `pkill -x bwfd`).
+it logs out and in (or chooses "Stop bwf", then "Start bwf", in its
+tray).
 
 **Removing.** In a Terminal, as the user who used bwf:
 

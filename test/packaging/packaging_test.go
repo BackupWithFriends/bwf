@@ -6,6 +6,7 @@ package packaging
 import (
 	"bufio"
 	"encoding/xml"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -189,6 +190,61 @@ func TestMSIUpgrade(t *testing.T) {
 	}
 	if !strings.Contains(read(t, "packaging/build/msi-build.sh"), "WIX_SAME_VERSION_UPGRADE_DETECTED") {
 		t.Error("msi-build.sh does not check the same-version upgrade row")
+	}
+}
+
+// TestMSIStopActions: before an upgrade or a removal the MSI ends the
+// trays, then runs the installed tray with --stop-bwfd (a flag bwf-tray
+// has), then ends what is left of bwfd, in that order, only when
+// something is installed; msi-build.sh checks the built tables (owner
+// decision after M8).
+func TestMSIStopActions(t *testing.T) {
+	var doc struct {
+		Actions []struct {
+			ID       string `xml:"Id,attr"`
+			Property string `xml:"Property,attr"`
+			Value    string `xml:"Value,attr"`
+			Exe      string `xml:"ExeCommand,attr"`
+			Return   string `xml:"Return,attr"`
+		} `xml:"Product>CustomAction"`
+		Seq []struct {
+			Action string `xml:"Action,attr"`
+			After  string `xml:"After,attr"`
+			Cond   string `xml:",chardata"`
+		} `xml:"Product>InstallExecuteSequence>Custom"`
+	}
+	if err := xml.Unmarshal([]byte(read(t, "packaging/windows/bwf.wxs")), &doc); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, a := range doc.Actions {
+		got[a.ID] = a.Property + "|" + a.Value + a.Exe + "|" + a.Return
+	}
+	want := map[string]string{
+		"BwfSetTaskkill":      "BWF_TASKKILL|[System64Folder]taskkill.exe|",
+		"BwfSetInstalledTray": "BWF_INSTALLED_TRAY|[INSTALLDIR]bwf-tray.exe|",
+		"BwfEndTrays":         "BWF_TASKKILL|/F /IM bwf-tray.exe|ignore",
+		"BwfStopBwfd":         `BWF_INSTALLED_TRAY|--stop-bwfd --data "[LocalAppDataFolder]bwf"|ignore`,
+		"BwfEndBwfd":          "BWF_TASKKILL|/F /T /IM bwfd.exe|ignore",
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("custom actions %v, want %v", got, want)
+	}
+	order := []string{"CostFinalize", "BwfSetTaskkill", "BwfSetInstalledTray", "BwfEndTrays", "BwfStopBwfd", "BwfEndBwfd"}
+	if len(doc.Seq) != len(order)-1 {
+		t.Fatalf("sequence %+v", doc.Seq)
+	}
+	for i, s := range doc.Seq {
+		if s.Action != order[i+1] || s.After != order[i] ||
+			s.Cond != "Installed OR WIX_UPGRADE_DETECTED OR WIX_SAME_VERSION_UPGRADE_DETECTED" {
+			t.Errorf("sequence row %d: %+v", i, s)
+		}
+	}
+	if !strings.Contains(read(t, "cmd/bwf-tray/main.go"), `fs.BoolVar(&o.stopBwfd, "stop-bwfd"`) {
+		t.Error("bwf-tray has no --stop-bwfd flag")
+	}
+	if !strings.Contains(read(t, "packaging/build/msi-build.sh"), "want_ca BwfStopBwfd 114") {
+		t.Error("msi-build.sh does not check the stop actions")
 	}
 }
 

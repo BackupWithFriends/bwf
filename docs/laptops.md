@@ -66,7 +66,14 @@ you need not install restic.
 
 On Windows and macOS, `bwfd` runs while the tray started it: with "Start
 at login" off in the tray, backups run only after you open bwf. Quitting
-the tray leaves `bwfd` running.
+the tray leaves `bwfd` running. "Stop bwf" in the tray's menu stops it
+(it is asked to stop, and ended if it has not within 30 seconds); the
+tray then shows "bwf is stopped" and starts it again only when you choose
+"Start bwf", or at your next login. On Linux the same items stop and
+start the user unit (`systemctl --user stop bwfd`); the tray shows them
+only when that unit is installed. A tray that watches a `bwfd` it did not
+start and no unit runs (one you started by hand, or a box) has no "Stop
+bwf".
 
 **A computer shared by several people:** each person backs up their own
 files with their own `bwfd`, enrolled as a separate device. There is
@@ -247,6 +254,11 @@ warnings, then:
   `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` on Windows.
   macOS's Login Items list and Task Manager's Startup tab are not read
   back by the tick;
+- **Stop bwf** / **Start bwf**, where the tray manages `bwfd`: the
+  `bwfd` it starts (Windows and macOS) or the systemd user unit (Linux).
+  "Stop bwf" stops `bwfd` (asked to stop, ended after 30 seconds if it
+  has not); the tray then says "bwf is stopped: no backups run" and does
+  not start it again until you choose "Start bwf";
 - **Quit tray** closes the icon only. **`bwfd` keeps running** and keeps
   backing up.
 

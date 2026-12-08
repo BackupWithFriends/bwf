@@ -28,11 +28,27 @@
     history (scripts/release.sh, MSIVERSION). AllowSameVersionUpgrades:
     an installer of the same version replaces the installed one too, so
     development builds of one base upgrade each other (in any order).
-    An older version is refused. The running tray and bwfd are not
-    stopped by the installer (no custom actions): the user guide says to
-    quit them first.
+    An older version is refused.
+  - Stopping bwf first (owner decision after M8): before an upgrade, a
+    removal or a repair, the installer ends the running trays (taskkill
+    with the flag F: a tray holds no state), then runs the installed
+    bwf-tray.exe with the flag stop-bwfd and the data directory
+    (LocalAppDataFolder\bwf, named because a custom action may not see
+    the user's environment), which asks this user's bwfd to stop over its
+    socket and ends it after 30 seconds if it has not stopped, then ends any bwfd.exe still running (taskkill with the
+    flags F and T: an installed version older than the flag stop-bwfd,
+    whose tray refuses it). The trays go first, so that none starts bwfd
+    again. All three are immediate custom actions of type 50 (an EXE
+    named by a property; wixl supports neither the Directory attribute
+    nor util:CloseApplication), scheduled after CostFinalize, before
+    InstallValidate (and so before RemoveExistingProducts); their exit
+    status is ignored. They run only when something is installed
+    (Installed, WIX_UPGRADE_DETECTED or WIX_SAME_VERSION_UPGRADE_DETECTED),
+    never on a first install. As a per-user package without elevation,
+    taskkill can end this user's processes only. Not yet tried on a real
+    Windows.
   - %LocalAppData%\bwf (bwfd's data) is never removed by uninstall.
-  - No custom actions, no service, no scheduled task. Unsigned.
+  - No service, no scheduled task. Unsigned.
 
   The GUIDs below are fixed: never change the UpgradeCode (upgrades find
   the old version by it); the component GUIDs stay with their components.
@@ -98,6 +114,25 @@
         </Component>
       </Directory>
     </Directory>
+
+    <!-- Stopping bwf before an upgrade, a removal or a repair (see the
+         comment at the top). Type 51 actions set the programs' paths;
+         type 50 actions run them. -->
+    <CustomAction Id="BwfSetTaskkill" Property="BWF_TASKKILL" Value="[System64Folder]taskkill.exe"/>
+    <CustomAction Id="BwfSetInstalledTray" Property="BWF_INSTALLED_TRAY" Value="[INSTALLDIR]bwf-tray.exe"/>
+    <CustomAction Id="BwfEndTrays" Property="BWF_TASKKILL" ExeCommand="/F /IM bwf-tray.exe"
+                  Execute="immediate" Return="ignore"/>
+    <CustomAction Id="BwfStopBwfd" Property="BWF_INSTALLED_TRAY" ExeCommand="--stop-bwfd --data &quot;[LocalAppDataFolder]bwf&quot;"
+                  Execute="immediate" Return="ignore"/>
+    <CustomAction Id="BwfEndBwfd" Property="BWF_TASKKILL" ExeCommand="/F /T /IM bwfd.exe"
+                  Execute="immediate" Return="ignore"/>
+    <InstallExecuteSequence>
+      <Custom Action="BwfSetTaskkill" After="CostFinalize">Installed OR WIX_UPGRADE_DETECTED OR WIX_SAME_VERSION_UPGRADE_DETECTED</Custom>
+      <Custom Action="BwfSetInstalledTray" After="BwfSetTaskkill">Installed OR WIX_UPGRADE_DETECTED OR WIX_SAME_VERSION_UPGRADE_DETECTED</Custom>
+      <Custom Action="BwfEndTrays" After="BwfSetInstalledTray">Installed OR WIX_UPGRADE_DETECTED OR WIX_SAME_VERSION_UPGRADE_DETECTED</Custom>
+      <Custom Action="BwfStopBwfd" After="BwfEndTrays">Installed OR WIX_UPGRADE_DETECTED OR WIX_SAME_VERSION_UPGRADE_DETECTED</Custom>
+      <Custom Action="BwfEndBwfd" After="BwfStopBwfd">Installed OR WIX_UPGRADE_DETECTED OR WIX_SAME_VERSION_UPGRADE_DETECTED</Custom>
+    </InstallExecuteSequence>
 
     <Feature Id="Main" Title="bwf" Level="1">
       <ComponentRef Id="Programs"/>

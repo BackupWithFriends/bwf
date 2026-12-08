@@ -12,16 +12,22 @@ set -eu
 LABEL=com.backupwithfriends.bwf-tray
 # BWFD is the bwfd the tray starts (the one next to it in the app).
 BWFD=/Applications/bwf.app/Contents/MacOS/bwfd
+TRAY=/Applications/bwf.app/Contents/MacOS/bwf-tray
 
-# stop_bwfd UID: asks that user's bwfd from the app to stop (SIGTERM: it
-# finishes cleanly) and waits up to 60 seconds for it to exit.
+# stop_bwfd UID USER: stops that user's bwfd from the app. First the way
+# the tray's "Stop bwf" does it (bwf-tray --stop-bwfd, as that user: bwfd
+# is asked over its socket, and ended after 30 seconds if it has not
+# stopped). A bwfd older than that does not know it: SIGTERM then (it
+# finishes cleanly), up to 60 seconds, and SIGKILL after that.
 stop_bwfd() {
+	sudo -H -u "$2" "$TRAY" --stop-bwfd >/dev/null 2>&1 || true
 	pkill -TERM -U "$1" -f "^$BWFD( |\$)" 2>/dev/null || return 0
 	i=0
 	while pgrep -U "$1" -f "^$BWFD( |\$)" >/dev/null 2>&1 && [ $i -lt 60 ]; do
 		sleep 1
 		i=$((i + 1))
 	done
+	pkill -KILL -U "$1" -f "^$BWFD( |\$)" 2>/dev/null || true
 }
 
 # The template sits next to this script (pkgbuild --scripts).
@@ -50,6 +56,6 @@ sudo -u "$user" install -m 0644 "$TEMPLATE" "$plist"
 # (it runs in a session of its own and would otherwise keep running the
 # old program until the user logs out; the new tray starts the new one).
 launchctl bootout "gui/$uid/$LABEL" 2>/dev/null || true
-stop_bwfd "$uid"
+stop_bwfd "$uid" "$user"
 launchctl bootstrap "gui/$uid" "$plist" || echo "bwf: could not start the tray now; it starts at the next login."
 exit 0

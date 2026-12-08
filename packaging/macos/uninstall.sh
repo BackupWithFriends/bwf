@@ -16,20 +16,25 @@ set -eu
 
 LABEL=com.backupwithfriends.bwf-tray
 BWFD=/Applications/bwf.app/Contents/MacOS/bwfd
+TRAY=/Applications/bwf.app/Contents/MacOS/bwf-tray
 user=${SUDO_USER:-}
 if [ -n "$user" ] && [ "$user" != root ]; then
 	uid=$(id -u "$user")
 	home=$(dscacheutil -q user -a name "$user" | sed -n 's/^dir: //p')
 	launchctl bootout "gui/$uid/$LABEL" 2>/dev/null || true
 	rm -f "$home/Library/LaunchAgents/$LABEL.plist"
-	# The bwfd the tray started runs in a session of its own: ask it to
-	# stop (SIGTERM: it finishes cleanly) and wait up to 60 seconds.
+	# The bwfd the tray started runs in a session of its own: stop it
+	# as the tray's "Stop bwf" does (bwf-tray --stop-bwfd, as the user:
+	# asked over its socket, ended after 30 seconds). Whatever is left
+	# (an older bwfd): SIGTERM, up to 60 seconds, then SIGKILL.
+	sudo -H -u "$user" "$TRAY" --stop-bwfd >/dev/null 2>&1 || true
 	if pkill -TERM -U "$uid" -f "^$BWFD( |\$)" 2>/dev/null; then
 		i=0
 		while pgrep -U "$uid" -f "^$BWFD( |\$)" >/dev/null 2>&1 && [ $i -lt 60 ]; do
 			sleep 1
 			i=$((i + 1))
 		done
+		pkill -KILL -U "$uid" -f "^$BWFD( |\$)" 2>/dev/null || true
 	fi
 fi
 
