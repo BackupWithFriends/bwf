@@ -240,6 +240,8 @@ type testHooks struct {
 	interfaces func() ([]net.Interface, map[string][]netip.Prefix, error)
 	// clock fakes the device's wall and monotonic readings (the wake rule).
 	clock devClock
+	// ports replaces the probe that finds a new device's free ports.
+	ports *portProbe
 }
 
 // upWindow is TunnelUpWindow, or a test's replacement.
@@ -287,6 +289,10 @@ type Daemon struct {
 	dev             deviceSide        // device role: the link, its runs (device_role.go)
 	// convertedToDevice: New converted an empty box state (--mode device).
 	convertedToDevice bool
+	// stopReq is closed (once, stopOnce) when POST /v1/shutdown asks the
+	// daemon to stop (shutdown.go).
+	stopReq  chan struct{}
+	stopOnce sync.Once
 	// upWindowNow, if positive, replaces the up window while the daemon
 	// runs; set only by tests in this package (see testHooks.upWindow).
 	upWindowNow atomic.Int64
@@ -354,6 +360,7 @@ func New(cfg Config) (*Daemon, error) {
 		managers:        make(map[string]*manager),
 		setups:          make(map[string]*setupRetry),
 		holdKick:        make(chan struct{}, 1),
+		stopReq:         make(chan struct{}),
 		retiredKick:     make(chan struct{}, 1),
 		identityWarned:  make(map[string]bool),
 		limits:          newSetLimits(),
@@ -425,6 +432,14 @@ func New(cfg Config) (*Daemon, error) {
 	if err := d.checkRole(store, existed); err != nil {
 		lock.Unlock()
 		return nil, err
+	}
+	// A data directory that became a device just now picks its own ports
+	// (ports.go); an existing one keeps what it has.
+	if store.Get().IsDevice() && (!existed || d.convertedToDevice) {
+		if err := d.chooseDevicePorts(store); err != nil {
+			lock.Unlock()
+			return nil, err
+		}
 	}
 	if err := checkDeviceWebAddr(cfg, store.Get().IsDevice()); err != nil {
 		lock.Unlock()
@@ -689,6 +704,8 @@ func (d *Daemon) serve(ctx, runCtx context.Context, cancelRun context.CancelFunc
 
 	select {
 	case <-ctx.Done():
+	case <-d.stopReq:
+		d.log.Info("stopping: asked over the local API")
 	case err = <-fatal:
 		d.log.Error("fatal error; stopping", "err", err)
 	}

@@ -69,18 +69,30 @@ at login" off in the tray, backups run only after you open bwf. Quitting
 the tray leaves `bwfd` running.
 
 **A computer shared by several people:** each person backs up their own
-files with their own `bwfd`, enrolled as a separate device. Two `bwfd`
-on one computer want the same UDP port (41820) and web address
-(127.0.0.1:8420): the second one cannot start. On Linux the second person
-gives theirs other ones with a drop-in (`systemctl --user edit bwfd`):
+files with their own `bwfd`, enrolled as a separate device. There is
+nothing to set up for this: when a laptop's `bwfd` makes its data
+directory, it chooses its own ports and keeps them. The UDP port is a
+random free one between 49152 and 65535, and the web page gets the first
+free address from `127.0.0.1:8420` on (`127.0.0.1:8421` for the second
+person, and so on). `bwf web`, `bwf web open` and the tray's "Open bwf"
+ask `bwfd` for the address, so nobody needs to know it. `bwf settings`
+shows both, and changes them (`--udp-port`, `--web-listen`; they take
+effect when `bwfd` starts again).
 
-```ini
-[Service]
-Environment=BWF_UDP_PORT=0
-Environment=BWF_WEB=127.0.0.1:8421
-```
+Two cases need a hand:
 
-Windows and macOS have no such setting for a tray-started `bwfd` yet.
+- The web port is chosen when the data directory is made, as the first
+  one free **at that moment**. If the other person's `bwfd` was not
+  running then, both may have chosen `127.0.0.1:8420`, and the one that
+  starts second has no web page (its log says the address is in use).
+  Give it another one: `bwf settings --web-listen 127.0.0.1:8421`, then
+  restart `bwfd` (on Windows and macOS: "Stop bwf", then "Start bwf" in
+  the tray; on Linux: `systemctl --user restart bwfd`).
+- A laptop set up with an older version of bwf keeps its ports, UDP
+  41820 and `127.0.0.1:8420`. If the second person's `bwfd` was set up
+  with an older version too, change theirs:
+  `bwf settings --udp-port 0 --web-listen 127.0.0.1:8421` (0: a new
+  random port at each start), then restart it as above.
 
 ### Without a package
 
@@ -145,8 +157,9 @@ folders.
 
 ## The laptop's web page
 
-`bwfd` in device mode serves its own pages at `http://127.0.0.1:8420/`
-(the address is in its log and in `bwf web`). It listens on this
+`bwfd` in device mode serves its own pages at `http://127.0.0.1:8420/`,
+or the next free port when another `bwfd` on the computer already has
+that one (the address is in its log and in `bwf web`). It listens on this
 computer only, so it uses plain HTTP: there is no certificate and no
 browser warning. Its address can be another port on `127.0.0.1` or
 `[::1]` (`bwf settings --web-listen 127.0.0.1:8421`, or `off`), never a
@@ -288,7 +301,7 @@ rendezvous. When both are behind ordinary home or hotel routers this
 takes up to about a minute after the laptop wakes up or changes network,
 because Box A checks for its laptops' new addresses every 30 to 60
 seconds. A port forward on the home router (UDP port 41820, or the one in
-`bwf settings`, to Box A) makes it a matter of seconds.
+Box A's `bwf settings`, to Box A) makes it a matter of seconds.
 
 If Box A runs in Docker with bridge networking, tell it its LAN address
 for laptops (and for friends' boxes on the same network): `bwf settings --local-endpoint 192.168.1.20:41820`.

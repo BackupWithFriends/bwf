@@ -551,25 +551,14 @@ laptop's folders: `bwf backup edit --source ~/Documents`. See
 ### 4.5 A shared computer
 
 Each person gets their own `bwfd`, their own data and their own
-enrolment: two devices. Today two per-user `bwfd`s on one computer both
-want UDP 41820 and the web page on `127.0.0.1:8420`, so the second one
-cannot use those defaults. On Linux, the second person makes a drop-in
-for their user unit:
-
-```sh
-systemctl --user edit bwfd
-```
-
-with
-
-```
-[Service]
-Environment=BWF_UDP_PORT=0
-Environment=BWF_WEB=127.0.0.1:8421
-```
-
-(random UDP port, another web port). On Windows and macOS the
-tray-started `bwfd` has no such setting yet: a known limitation.
+enrolment: two devices. A laptop's `bwfd` chooses its own ports when it
+makes its data directory, and keeps them: a random free UDP port, and
+the first free web address from `127.0.0.1:8420` on. So two people's
+`bwfd`s run side by side with nothing to set up, on every system; `bwf
+web` and the tray find each one's address. `laptops.md` ("A computer
+shared by several people") covers the two cases that need a hand: a web
+port that was free when it was chosen but is not now, and laptops set up
+with an older version, which keep UDP 41820 and `127.0.0.1:8420`.
 
 ## 5. Pairing with a friend
 

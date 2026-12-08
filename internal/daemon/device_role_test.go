@@ -6,6 +6,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -99,8 +100,11 @@ func TestDeviceServesItsOwnWebUI(t *testing.T) {
 		withWeb("127.0.0.1:0")(c)
 		c.Mode = state.RoleDevice
 	})
-	if l := dev.d.store.Get().Settings.Web.Listen; l != "127.0.0.1:8420" {
-		t.Errorf("a new device stores web listen %q, want 127.0.0.1:8420", l)
+	// The first free port from 8420 on (owner decision after M8,
+	// ports.go; TestNewDevicePortsStored checks the choice).
+	if l, err := netip.ParseAddrPort(dev.d.store.Get().Settings.Web.Listen); err != nil ||
+		l.Addr() != netip.MustParseAddr("127.0.0.1") || l.Port() < state.DefaultWebPort || l.Port() >= state.DefaultWebPort+deviceWebPorts {
+		t.Errorf("a new device stores web listen %v (%v), want 127.0.0.1:8420 or the first free port after it", l, err)
 	}
 	srv := dev.d.webServer()
 	if srv == nil {
