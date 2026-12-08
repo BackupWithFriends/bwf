@@ -2796,9 +2796,12 @@ partner. Code: `internal/daemon/samenet.go`.
 - **Writer:** with a match, the pairing publishes what a device would get
   (`boxDeviceCandidates`, §24.5.3): the manual endpoint, at most 4
   observed addresses, then the local candidates (`local_endpoint`, or up
-  to two private IPv4 and one IPv6 interface address), at most 8. The
-  observed addresses come first so that the partner can still check the
-  match. Without a match the list is unchanged (manual, observed).
+  to two private IPv4 interface addresses), at most 8, **without IPv6
+  local candidates** (`lanForPartner`): the match and the path it opens
+  are IPv4, and an IPv6 interface address may be a stable global
+  address that says more than the observed one. Devices still get it.
+  The observed addresses come first so that the partner can still check
+  the match. Without a match the list is unchanged (manual, observed).
 - **Reader:** `apply` uses the partner's `local` candidates only when the
   same rule holds between its own current observed addresses and the
   observed candidates **in the same blob**; then they head the set
@@ -2828,11 +2831,20 @@ partner. Code: `internal/daemon/samenet.go`.
   pairing's blob that carries a `local` candidate (as `ErrInvalidMessage`,
   §24.5.3's old rule), so it cannot read the blob of a newer partner on
   the same network. Nothing had been released.
-- **Known cost:** two homes behind one carrier-grade NAT address also
-  match. Each then learns the other's LAN addresses (private addresses,
-  under the pair's own encryption) and sends a few handshake initiations
-  to them on its own LAN, where WireGuard authentication makes them
-  harmless.
+- **The match is the partner's claim.** The observed addresses in a
+  blob are whatever the partner wrote, and the partner knows this box's
+  public address (it is in this box's blob), so a partner that wants
+  this box's LAN addresses can get them by claiming the same address.
+  What it gets is up to two private IPv4 addresses (or an IPv4
+  `local_endpoint`) with the box's UDP port; it could already make this
+  box send handshakes to private addresses it chooses (protocol.md
+  §12.3). The guarantee is therefore "a partner elsewhere learns no LAN
+  address unless it lies", not "never".
+- **Known cost:** homes behind any shared NAT address also match
+  (carrier-grade NAT, a campus or an apartment building network). Each
+  then learns the other's private LAN addresses (under the pair's own
+  encryption) and sends a few handshake initiations to them on its own
+  LAN, where WireGuard authentication makes them harmless.
 - **Logs:** the publish debug line lists the published candidates.
 
 ### 13.4 `internal/discovery` (E6)
@@ -13303,7 +13315,9 @@ ordinary sets to friends, pairing messages and pairing blobs are
 unchanged, and the control routes a partner may call are unchanged. The
 two new enum values, the candidate source `local` and the retired value
 `revoked`, are written and accepted **only in the blobs of a device
-link**, whose two ends both run this version or later (§24.5.3). The
+link**, whose two ends both run this version or later (§24.5.3).
+*(Amended 2026-12-08: `local` also in pairing blobs between boxes on
+the same network, §13.3.1.)* The
 pairing protocol, the control API and the rendezvous API stay at
 version 1. Enrolment has its own version list (`[1]`, §24.3.4).
 
@@ -13322,7 +13336,7 @@ version 1. Enrolment has its own version list (`[1]`, §24.3.4).
 | **device set** | The backup set on the box that holds one device's backups: `sets[].source = "device"` (§24.8). Its restic password is derived from the household key on the box, as for every set |
 | **session** | A lease on the box that lets a device's restic use its set, `backup` or `read` (§24.7.4). The set password reaches the device only in a session answer |
 | **arrival time** | When a snapshot file reached the box: its modification time on the box's disk, set by the box's file system, never by the device (§24.10) |
-| **local candidate** | An address on the writer's own LAN or interfaces, published only to the other end of a device link (§24.5.3) |
+| **local candidate** | An address on the writer's own LAN or interfaces, published only to the other end of a device link (§24.5.3) *(amended 2026-12-08: and, IPv4 only, to a partner box behind the same router, §13.3.1)* |
 | **network event** | On the device: an interface address change, or a wake from sleep (§24.5.5) |
 
 ### 24.2 Roles and device mode
@@ -15511,7 +15525,7 @@ no hint that it is a laptop's, no device key, no way to reach a device.
   counted against each friend's set limit (§23.5; an M7 friend accepts
   15). A friend older than M5b stores no sets and the destination shows
   `sets_unsupported` as today. Pairing messages, pairing blobs (no
-  `local`, no `revoked`, §24.5.3) and the partner control routes are
+  `local`, no `revoked`, §24.5.3; *`local` amended 2026-12-08, §13.3.1*) and the partner control routes are
   unchanged; the device routes are never called on a partner. A friend
   running this version sees no difference either.
 - **A box older than this slice** has no `POST /v1/devices`, so no
@@ -15608,7 +15622,8 @@ committed).
   `Display` → parse; enrolment messages: fields per slot, wrong slot,
   missing fields, `role` per slot, size limit, **a pairing message does
   not open as an enrolment message and the reverse** (labels); blobs:
-  `local` and `revoked` refused without `DeviceLink`, accepted with it;
+  `local` and `revoked` refused without `DeviceLink`, accepted with it
+  (*amended 2026-12-08: `local` is accepted either way, §13.3.1*);
   secrets print placeholders (`EnrolCode`, `EnrolRoot`).
 - **`internal/retention`:** `Plan` tables (gaps, ties, ISO week and year
   boundaries, fewer buckets than N, a single snapshot, only one rule),
@@ -15667,7 +15682,8 @@ committed).
     snapshot under such an attack; `device_backup_old` follows arrival,
     not claimed time. Mutant: claimed time used for arrival;
   - candidates: the box's device blob carries `local` candidates; **its
-    pairing blobs never do** (with devices enrolled); `local_endpoint`
+    pairing blobs never do** (with devices enrolled; *amended
+    2026-12-08: except to a partner behind the same router, §13.3.1*); `local_endpoint`
     replaces the automatic list; the box's keepalive for a device turns
     off after `DeviceKeepaliveWindow` without a handshake;
   - network events with the fake clock and interface hooks: a wake and an
@@ -15959,7 +15975,8 @@ first four matter most.
   `internal/state/testdata/state-v7-followups.json` from a real bwfd built
   from `ac332e7`, neutral names).
 - **Wire:** additive. Friends see nothing new. `local` and `revoked`
-  only on device links. Control version 1 gains device routes answered
+  only on device links *(amended 2026-12-08: `local` also between boxes
+  on the same network, §13.3.1)*. Control version 1 gains device routes answered
   only to device peers. Rendezvous unchanged.
 
 **Known gaps:**

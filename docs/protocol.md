@@ -269,8 +269,8 @@ ad   = "bwf-endpoint-blob" || 0x00 || 0x01 || writer slot || pair_id (32 bytes)
   **two boxes on the same network.** When the rendezvous saw both boxes
   at the same IPv4 address (an observed address of this box equals an
   observed address in the partner's latest blob; ports are ignored),
-  they are behind the same router. Each then also publishes up to three
-  `local` addresses (after at most four observed ones), and the
+  they are behind the same router. Each then also publishes up to two
+  IPv4 `local` addresses (after at most four observed ones), and the
   receiver tries them first. Without that, two such boxes could reach
   each other only if their router sends traffic for its own public
   address back inside (hairpin NAT), which many routers do not.
@@ -282,10 +282,13 @@ ad   = "bwf-endpoint-blob" || 0x00 || 0x01 || writer slot || pair_id (32 bytes)
   `local` candidates, so once the public addresses differ (either box
   moved) they are ignored even in an old blob. Both boxes first publish
   observed addresses only; each sees the match in the other's blob and
-  publishes again with its `local` addresses. Two homes behind one
-  carrier-grade NAT address also match; each then learns the other's
-  private LAN addresses and sends a few handshake packets to them on its
-  own LAN. Observed addresses that
+  publishes again with its `local` addresses. The test rests on what the
+  partner wrote: a partner that knows this box's public address (it is
+  in this box's blob) can claim the same one and so learn this box's
+  private IPv4 LAN addresses. Homes behind any shared NAT address
+  (carrier-grade NAT, a campus or apartment network) also match; each
+  then learns the other's private LAN addresses and sends a few
+  handshake packets to them on its own LAN. Observed addresses that
   are loopback, link-local or unspecified are left out; private and
   unique-local ones are kept, because a partner on the same side of the
   rendezvous can use them. Behind a NAT that gives a new port for each
@@ -1039,7 +1042,7 @@ prunes stays on friends' mirrors for their delete hold (section 9.5).
 | **Rendezvous operator** | both boxes' IP addresses and timing; that a mailbox's two slots, and a `pair_id`'s two slots, belong together; message and blob sizes | read pairing messages or endpoint blobs, learn any WireGuard key or the pair secret, insert itself into a pairing, read or change backup data. It *can* refuse service, delay or drop messages, serve the latest blob again (ignored, because the counter did not increase), or serve an older blob that the box has not seen yet instead of the latest (section 7); all of these only delay connecting. Its echo can also answer with a false observed address and a false mapping (see "Lying echo" in 12.3) |
 | **Network observer** | that a box talks to the rendezvous (TLS) and to its partner (WireGuard); the echo exchange, which is unencrypted (the nonce and the observed address) | read anything inside TLS or WireGuard |
 | **On-path attacker near a box** | the above; it can forge echo responses for requests it saw, and so can whoever controls the DNS answer for the rendezvous host (the echo address comes from DNS, which TLS does not protect) | make a box accept a false partner, because WireGuard authenticates every packet. A forged echo answer can publish a wrong address (a denial of service) and misdirect handshakes as under "Lying echo" (12.3) |
-| **Partner** | your display name, public key, addresses (from the endpoint blob) and repository metadata (size, timestamps; how many backup sets you keep there, by id only) | read your backup contents (restic encrypts them before upload) or learn your backup sets' labels, reach anything but the two in-tunnel ports, reach other partners. A malicious partner *can* make your box send WireGuard handshake packets to addresses it names while your tunnel to it is down (see "Where handshakes go" in 12.3) |
+| **Partner** | your display name, public key, addresses (from the endpoint blob; your private IPv4 LAN addresses too when it is, or claims to be, behind the same public address, section 7) and repository metadata (size, timestamps; how many backup sets you keep there, by id only) | read your backup contents (restic encrypts them before upload) or learn your backup sets' labels, reach anything but the two in-tunnel ports, reach other partners. A malicious partner *can* make your box send WireGuard handshake packets to addresses it names while your tunnel to it is down (see "Where handshakes go" in 12.3) |
 | **Someone who sees the invite string** (before or after it is used) | the display names, public keys, offered quotas and software versions in both pairing messages, while the mailbox exists (at most 24 hours) | learn the pair secret, `wg_psk`, the endpoint keys or the partners' addresses without replacing a key share, which the verification phrase shows (12.2). Before the invite is used, it *can* answer it first and so become the partner, visibly |
 
 ### 12.2 The invite string is the root secret
