@@ -37,9 +37,9 @@ func TestTheirDefaultWarningOnlyWithoutSets(t *testing.T) {
 	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
 	v := localapi.DataView{Repositories: []localapi.RepoStatus{{ID: "default"}}}
 	if ws := warningsFor(localapi.SideTheirData, "Bob", v, true, 90, now); len(ws) != 0 {
-		t.Errorf("a partner with sets: %+v", ws)
+		t.Errorf("a friend with sets: %+v", ws)
 	}
 	if ws := warningsFor(localapi.SideTheirData, "Bob", v, false, 90, now); len(ws) != 1 || ws[0].Code != localapi.WarnNotInitialized {
-		t.Errorf("a partner without sets: %+v", ws)
+		t.Errorf("a friend without sets: %+v", ws)
 	}
 }

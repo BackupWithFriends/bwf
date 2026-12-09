@@ -38,11 +38,11 @@ func TestRoleAtStart(t *testing.T) {
 	dir := t.TempDir()
 	d, err := newRoleDaemon(t, roleConfig(t, dir, ""))
 	if err != nil || d.isDevice() {
-		t.Fatalf("default: %v, device %v", err, d != nil && d.isDevice())
+		t.Fatalf("default: %v, client %v", err, d != nil && d.isDevice())
 	}
 	b, _ := os.ReadFile(filepath.Join(dir, state.FileName))
 	if !strings.Contains(string(b), `"role": "box"`) {
-		t.Fatalf("state.json has no box role: %s", b)
+		t.Fatalf("state.json has no server role: %s", b)
 	}
 	// An empty box converts to a device.
 	d, err = newRoleDaemon(t, roleConfig(t, dir, state.RoleDevice))
@@ -50,28 +50,28 @@ func TestRoleAtStart(t *testing.T) {
 		t.Fatalf("convert: %v", err)
 	}
 	// A device never goes back.
-	if _, err := newRoleDaemon(t, roleConfig(t, dir, state.RoleBox)); err == nil || !strings.Contains(err.Error(), "belongs to a laptop") {
-		t.Fatalf("box on a device: %v", err)
+	if _, err := newRoleDaemon(t, roleConfig(t, dir, state.RoleBox)); err == nil || !strings.Contains(err.Error(), "belongs to a client") {
+		t.Fatalf("server on a client: %v", err)
 	}
 	// No mode: the state decides.
 	if d, err := newRoleDaemon(t, roleConfig(t, dir, "")); err != nil || !d.isDevice() {
-		t.Fatalf("device without a mode: %v", err)
+		t.Fatalf("client without a mode: %v", err)
 	}
 	// Box-only overrides on a device.
 	cfg := roleConfig(t, dir, "")
 	p := uint16(9000)
 	cfg.ForwarderFirstPort = &p
-	if _, err := newRoleDaemon(t, cfg); err == nil || !strings.Contains(err.Error(), "not used on a device") {
-		t.Fatalf("--forwarder-port on a device: %v", err)
+	if _, err := newRoleDaemon(t, cfg); err == nil || !strings.Contains(err.Error(), "not used on a client") {
+		t.Fatalf("--forwarder-port on a client: %v", err)
 	}
 	cfg = roleConfig(t, dir, "")
 	age := time.Hour
 	cfg.AlertOverrides.SnapshotMaxAge = &age
 	if _, err := newRoleDaemon(t, cfg); err == nil {
-		t.Fatal("--alert-snapshot-age on a device was accepted")
+		t.Fatal("--alert-snapshot-age on a client was accepted")
 	}
 	if _, err := newRoleDaemon(t, roleConfig(t, dir, "laptop")); err == nil {
-		t.Fatal("mode laptop accepted")
+		t.Fatal("mode client accepted")
 	}
 }
 
@@ -84,8 +84,8 @@ func TestNonEmptyBoxRefusesDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 	box.stop()
-	if _, err := newRoleDaemon(t, roleConfig(t, box.cfg.DataDir, state.RoleDevice)); err == nil || !strings.Contains(err.Error(), "belongs to a box") {
-		t.Fatalf("device on a box with a set: %v", err)
+	if _, err := newRoleDaemon(t, roleConfig(t, box.cfg.DataDir, state.RoleDevice)); err == nil || !strings.Contains(err.Error(), "belongs to a server") {
+		t.Fatalf("client on a server with a set: %v", err)
 	}
 }
 
@@ -105,23 +105,23 @@ func TestDeviceServesItsOwnWebUI(t *testing.T) {
 	// ports.go; TestNewDevicePortsStored checks the choice).
 	if l, err := netip.ParseAddrPort(dev.d.store.Get().Settings.Web.Listen); err != nil ||
 		l.Addr() != netip.MustParseAddr("127.0.0.1") || l.Port() < state.DefaultWebPort || l.Port() >= state.DefaultWebPort+deviceWebPorts {
-		t.Errorf("a new device stores web listen %v (%v), want 127.0.0.1:8420 or the first free port after it", l, err)
+		t.Errorf("a new client stores web listen %v (%v), want 127.0.0.1:8420 or the first free port after it", l, err)
 	}
 	srv := dev.d.webServer()
 	if srv == nil {
-		t.Fatal("a device serves no web UI")
+		t.Fatal("a client serves no web UI")
 	}
 	if _, ok := srv.SetupToken(); !ok {
-		t.Error("a device's web UI has no setup token before a password is set")
+		t.Error("a client's web UI has no setup token before a password is set")
 	}
 	var ws localapi.WebStatus
-	waitFor(t, 10*time.Second, "the device's web UI to listen", func() bool {
+	waitFor(t, 10*time.Second, "the client's web UI to listen", func() bool {
 		var err error
 		ws, err = dev.api.Web(context.Background())
 		return err == nil && len(ws.Addresses) > 0
 	})
 	if ws.Error != "" || !strings.HasPrefix(ws.Addresses[0], "127.0.0.1:") || ws.PasswordSet || ws.SetupComplete {
-		t.Fatalf("device web status: %+v", ws)
+		t.Fatalf("client web status: %+v", ws)
 	}
 	// With the stored setting cleared ("" means the default), a device
 	// still listens on loopback only, not on every address as a box does.
@@ -130,11 +130,11 @@ func TestDeviceServesItsOwnWebUI(t *testing.T) {
 	st := dev.d.store.Get().Clone()
 	st.Settings.Web.Listen = ""
 	if addr, src := noFlag.webListen(st); addr != state.DefaultDeviceWebListen || src != "default" {
-		t.Errorf("a device without a stored listen address resolves %q (%s), want %s", addr, src, state.DefaultDeviceWebListen)
+		t.Errorf("a client without a stored listen address resolves %q (%s), want %s", addr, src, state.DefaultDeviceWebListen)
 	}
 	boxSt := &state.State{}
 	if addr, _ := noFlag.webListen(boxSt); addr != ":8420" {
-		t.Errorf("a box without a stored listen address resolves %q, want :8420", addr)
+		t.Errorf("a server without a stored listen address resolves %q, want :8420", addr)
 	}
 }
 
@@ -155,17 +155,17 @@ func TestRoleMismatchMessage(t *testing.T) {
 	_, err := newRoleDaemon(t, cfg)
 	var rm *RoleMismatchError
 	if !errors.As(err, &rm) {
-		t.Fatalf("device on a box: %v", err)
+		t.Fatalf("client on a server: %v", err)
 	}
-	for _, want := range []string{"belongs to a box, not a laptop: " + rm.Dir + " holds 1 backup set", "(--mode device)",
-		"start bwfd without --mode device", "sudo systemctl start bwfd", "rename the folder " + rm.Dir, rm.Dir + "-box-old", "old folder stays"} {
+	for _, want := range []string{"belongs to a server, not a client: " + rm.Dir + " holds 1 backup set", "(--mode client)",
+		"start bwfd without --mode client", "sudo systemctl start bwfd", "rename the folder " + rm.Dir, rm.Dir + "-server-old", "old folder stays"} {
 		if !strings.Contains(err.Error(), want) {
-			t.Errorf("box message lacks %q:\n%s", want, err)
+			t.Errorf("server message lacks %q:\n%s", want, err)
 		}
 	}
 	for _, name := range []string{"Bob", "Photos"} {
 		if strings.Contains(err.Error(), name) {
-			t.Errorf("box message names %q:\n%s", name, err)
+			t.Errorf("server message names %q:\n%s", name, err)
 		}
 	}
 	if !filepath.IsAbs(rm.Dir) {
@@ -180,12 +180,12 @@ func TestRoleMismatchMessage(t *testing.T) {
 	cfg.ModeSource = "env"
 	_, err = newRoleDaemon(t, cfg)
 	if !errors.As(err, &rm) {
-		t.Fatalf("box on a device: %v", err)
+		t.Fatalf("server on a client: %v", err)
 	}
-	for _, want := range []string{"belongs to a laptop, not a box", "a laptop not connected to a box yet", "(BWF_MODE=box)",
-		"start bwfd with --mode device", "rename the folder " + rm.Dir, rm.Dir + "-laptop-old"} {
+	for _, want := range []string{"belongs to a client, not a server", "a client not connected to a server yet", "(BWF_MODE=server)",
+		"start bwfd with --mode client", "rename the folder " + rm.Dir, rm.Dir + "-client-old"} {
 		if !strings.Contains(err.Error(), want) {
-			t.Errorf("laptop message lacks %q:\n%s", want, err)
+			t.Errorf("client message lacks %q:\n%s", want, err)
 		}
 	}
 }

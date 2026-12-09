@@ -122,11 +122,11 @@ func TestWebSignInLinkBox(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(link.URL, strings.TrimSuffix(ws.URLs[0], "/")+"/signin?token=") || !strings.HasPrefix(link.URL, "https://127.0.0.1:") {
-		t.Fatal("a box's link is not https://127.0.0.1:PORT/signin")
+		t.Fatal("a server's link is not https://127.0.0.1:PORT/signin")
 	}
 	br := webtest.NewBrowser(t, ws.URLs[0], ws.CertSHA256)
 	if p := br.Get(link.URL); p.Status != http.StatusOK {
-		t.Fatalf("the box's link: %d", p.Status)
+		t.Fatalf("the server's link: %d", p.Status)
 	}
 
 	off := w.newBox("Off", func(c *Config) { c.WebKDF = &webTestKDF })

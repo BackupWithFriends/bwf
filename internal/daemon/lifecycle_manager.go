@@ -150,8 +150,8 @@ func (m *manager) resync(ctx context.Context, p state.Pairing, version int) erro
 	switch {
 	case err == nil && resumed:
 		m.dropReport()
-		d.log.Warn("the partner had recorded an unpair from this box that this box does not have; it resumed the pairing", "partner", name)
-		d.event(evUnpair, m.id, name, "%s's box had recorded that this box ended the pairing; it is active here, so %s's box resumed it.", name, name)
+		d.log.Warn("the friend had recorded an unpair from this server that this server does not have; it resumed the pairing", "partner", name)
+		d.event(evUnpair, m.id, name, "%s's server had recorded that this server ended the pairing; it is active here, so %s's server resumed it.", name, name)
 		return nil
 	case control.Conflict(err) == "cannot_resume":
 		m.mu.Lock()
@@ -159,8 +159,8 @@ func (m *manager) resync(ctx context.Context, p state.Pairing, version int) erro
 		m.resyncWarned = true
 		m.mu.Unlock()
 		if first {
-			d.log.Warn("the partner records that this box ended the pairing and cannot resume it", "partner", name)
-			d.event(evUnpair, m.id, name, "%s's box records that this box ended the pairing, and cannot resume it (it deleted your data there, "+
+			d.log.Warn("the friend records that this server ended the pairing and cannot resume it", "partner", name)
+			d.event(evUnpair, m.id, name, "%s's server records that this server ended the pairing, and cannot resume it (it deleted your data there, "+
 				"or ended the pairing too). End the pairing here as well, and pair again if you want to.", name)
 		}
 		return nil
@@ -190,7 +190,7 @@ func (m *manager) sendUnpair(ctx context.Context, p state.Pairing, version int) 
 	rep, err := d.control.Unpair(ctx, m.addr, version)
 	unsupported := err != nil && control.Unsupported(err)
 	if err != nil && !unsupported {
-		d.log.Debug("could not tell the partner that the pairing ended; will retry", "partner", p.PartnerDisplayName, "err", err)
+		d.log.Debug("could not tell the friend that the pairing ended; will retry", "partner", p.PartnerDisplayName, "err", err)
 		return err
 	}
 	now := d.now().UTC()
@@ -217,9 +217,9 @@ func (m *manager) sendUnpair(ctx context.Context, p state.Pairing, version int) 
 	}
 	name := p.PartnerDisplayName
 	if unsupported {
-		d.event(evUnpair, m.id, name, "%s's bwf cannot end a pairing (it runs an older version): your data stays on %s's box until %s removes it by hand.", name, name, name)
+		d.event(evUnpair, m.id, name, "%s's bwf cannot end a pairing (it runs an older version): your data stays on %s's server until %s removes it by hand.", name, name, name)
 	} else {
-		d.event(evUnpair, m.id, name, "Told %s's box that the pairing has ended.", name)
+		d.event(evUnpair, m.id, name, "Told %s's server that the pairing has ended.", name)
 	}
 	d.kickHold()
 	return nil
@@ -238,7 +238,7 @@ func (m *manager) sendCancel(ctx context.Context, p state.Pairing, version int) 
 		_, rerr := d.resume(m.id, true)
 		return rerr
 	case control.Conflict(err) == "cannot_resume":
-		msg := fmt.Sprintf("%s's box did not agree to resume: it ended the pairing too, or already deleted your data there.", name)
+		msg := fmt.Sprintf("%s's server did not agree to resume: it ended the pairing too, or already deleted your data there.", name)
 		uerr := d.store.Update(func(s *state.State) error {
 			q, ok := s.Pairing(m.id)
 			if !ok || q.Unpair == nil {
@@ -253,9 +253,9 @@ func (m *manager) sendCancel(ctx context.Context, p state.Pairing, version int) 
 		d.event(evUnpair, m.id, name, "%s", msg)
 		return nil
 	case err == nil:
-		return errors.New("the partner did not resume")
+		return errors.New("the friend did not resume")
 	default:
-		d.log.Debug("could not ask the partner to resume; will retry", "partner", name, "err", err)
+		d.log.Debug("could not ask the friend to resume; will retry", "partner", name, "err", err)
 		return err
 	}
 }
@@ -315,7 +315,7 @@ func (m *manager) pushIdentity(ctx context.Context, st *state.State, p state.Pai
 		}
 		m.mu.Unlock()
 		if p.IdentityPush != state.IdentityRegistered {
-			d.event(evReplace, m.id, p.PartnerDisplayName, "Registered this box's recovery identity with %s's box.", p.PartnerDisplayName)
+			d.event(evReplace, m.id, p.PartnerDisplayName, "Registered this server's recovery identity with %s's server.", p.PartnerDisplayName)
 		}
 		return m.setIdentityPush(state.IdentityRegistered)
 	case control.Conflict(err) == "identity_conflict":
@@ -323,8 +323,8 @@ func (m *manager) pushIdentity(ctx context.Context, st *state.State, p state.Pai
 		m.identityAt = time.Now()
 		m.mu.Unlock()
 		if p.IdentityPush != state.IdentityConflict {
-			d.log.Warn("the partner holds a different recovery identity for this household", "partner", p.PartnerDisplayName)
-			d.event(evReplace, m.id, p.PartnerDisplayName, "%s's box holds a different recovery identity for your household.", p.PartnerDisplayName)
+			d.log.Warn("the friend holds a different recovery identity for this household", "partner", p.PartnerDisplayName)
+			d.event(evReplace, m.id, p.PartnerDisplayName, "%s's server holds a different recovery identity for your household.", p.PartnerDisplayName)
 		}
 		return m.setIdentityPush(state.IdentityConflict)
 	case control.Conflict(err) == "unpaired":
@@ -381,7 +381,7 @@ func (m *manager) afterReport() {
 		)
 		if newUnpair || theirsToo || newDeleted {
 			if _, err := d.receiveUnpair(m.id, state.ReasonUnpaired, u.Deleted, current); err != nil {
-				d.log.Warn("could not record the partner's unpair", "partner", p.PartnerDisplayName, "err", err)
+				d.log.Warn("could not record the friend's unpair", "partner", p.PartnerDisplayName, "err", err)
 			}
 		}
 	}
@@ -417,11 +417,11 @@ func (m *manager) adoptHold(rh control.HoldReport) {
 	})
 	if err != nil {
 		if !errors.Is(err, errNoChange) {
-			d.log.Warn("could not adopt the delete hold of the replaced box", "partner", name, "err", err)
+			d.log.Warn("could not adopt the delete hold of the replaced server", "partner", name, "err", err)
 		}
 		return
 	}
-	msg := fmt.Sprintf("Kept the delete protection your old box asked %s for: %s", name, describeHold(v))
+	msg := fmt.Sprintf("Kept the delete protection your old server asked %s for: %s", name, describeHold(v))
 	if frozen {
 		since := ""
 		if rh.FrozenByOwnerAt != nil {

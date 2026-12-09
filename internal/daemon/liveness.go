@@ -178,7 +178,7 @@ func (m *manager) declareDown(reason string) {
 		return
 	}
 	if reason == downByLiveness {
-		m.d.log.Info("the partner did not answer the liveness checks; the tunnel is down",
+		m.d.log.Info("the friend did not answer the liveness checks; the tunnel is down",
 			"partner", m.partnerName(), "misses", m.d.timing.LivenessMisses)
 	}
 	select {

@@ -42,8 +42,8 @@ func TestSameNetwork(t *testing.T) {
 		{"reserved 240/4", aps("240.0.0.1:41820"), aps("240.0.0.1:41820"), false},
 		{"identical IPv6 does not count", aps("[2001:db8::1]:41820"), aps("[2001:db8::1]:41820"), false},
 		{"same IPv6 /64 does not count", aps("[2001:db8::1]:41820"), aps("[2001:db8::2]:41820"), false},
-		{"this box has no observed address yet", nil, aps("203.0.113.7:41820"), false},
-		{"the partner published none", aps("203.0.113.7:41820"), nil, false},
+		{"this server has no observed address yet", nil, aps("203.0.113.7:41820"), false},
+		{"the friend published none", aps("203.0.113.7:41820"), nil, false},
 	} {
 		if got := sameNetwork(c.own, c.partner); got != c.want {
 			t.Errorf("%s: sameNetwork(%v, %v) = %v, want %v", c.name, c.own, c.partner, got, c.want)
@@ -95,10 +95,10 @@ func TestPublishedCandidatesSameNetwork(t *testing.T) {
 		partner []netip.AddrPort
 		want    []pairing.Candidate
 	}{
-		{"no blob from the partner yet", nil, []pairing.Candidate{obs6, obs4}},
-		{"partner elsewhere", aps("198.51.100.1:41820"), []pairing.Candidate{obs6, obs4}},
-		{"partner on the same IPv6 /64 only", aps("[2001:db8::8]:41820", "198.51.100.1:41820"), []pairing.Candidate{obs6, obs4}},
-		{"partner behind the same router", aps("203.0.113.7:6000"), []pairing.Candidate{obs6, obs4, lan}},
+		{"no blob from the friend yet", nil, []pairing.Candidate{obs6, obs4}},
+		{"friend elsewhere", aps("198.51.100.1:41820"), []pairing.Candidate{obs6, obs4}},
+		{"friend on the same IPv6 /64 only", aps("[2001:db8::8]:41820", "198.51.100.1:41820"), []pairing.Candidate{obs6, obs4}},
+		{"friend behind the same router", aps("203.0.113.7:6000"), []pairing.Candidate{obs6, obs4, lan}},
 	} {
 		if got := d.localCandidates(c.partner); !slices.Equal(got, c.want) {
 			t.Errorf("%s: localCandidates = %v, want %v", c.name, got, c.want)
@@ -107,7 +107,7 @@ func TestPublishedCandidatesSameNetwork(t *testing.T) {
 
 	lan6 := pairing.Candidate{Addr: netip.AddrPortFrom(netip.MustParseAddr("2001:db8:1::20"), port).String(), Source: pairing.SourceLocal}
 	if got := d.boxDeviceCandidates(); !slices.Contains(got, lan6) {
-		t.Errorf("boxDeviceCandidates = %v, want the IPv6 local candidate %v for devices", got, lan6)
+		t.Errorf("boxDeviceCandidates = %v, want the IPv6 local candidate %v for clients", got, lan6)
 	}
 
 	// This box moves: its observed address changes, and the partner's
@@ -227,6 +227,6 @@ func TestNotePartnerRepublishes(t *testing.T) {
 	}
 	m.notePartner("Bob", []pairing.Candidate{{Addr: "198.51.100.1:1024", Source: pairing.SourceObserved}})
 	if !kicked() {
-		t.Fatal("partner moved: no republish")
+		t.Fatal("friend moved: no republish")
 	}
 }

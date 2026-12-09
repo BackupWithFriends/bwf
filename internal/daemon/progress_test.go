@@ -137,7 +137,7 @@ func TestDeviceProgressCleared(t *testing.T) {
 		t.Fatal(err)
 	}
 	var self localapi.DeviceSelf
-	waitFor(t, 30*time.Second, "the device's backup to report progress", func() bool {
+	waitFor(t, 30*time.Second, "the client's backup to report progress", func() bool {
 		var err error
 		self, err = dev.api.DeviceSelf(ctx)
 		if h, _ := dev.api.DeviceHistory(ctx); len(h.Runs) > 0 {
@@ -156,7 +156,7 @@ func TestDeviceProgressCleared(t *testing.T) {
 	if err := os.WriteFile(gate, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, 30*time.Second, "the device's backup to end", func() bool {
+	waitFor(t, 30*time.Second, "the client's backup to end", func() bool {
 		h, err := dev.api.DeviceHistory(ctx)
 		return err == nil && len(h.Runs) > 0
 	})

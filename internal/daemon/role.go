@@ -65,7 +65,7 @@ func (d *Daemon) checkRole(store *state.Store, existed bool) error {
 			return err
 		}
 		if converted {
-			d.log.Info("this data directory was an empty box; it is now a device (bwfd --mode device)")
+			d.log.Info("this data directory was an empty server; it is now a client (bwfd --mode client)")
 			d.convertedToDevice = true
 			return nil
 		}
@@ -73,13 +73,20 @@ func (d *Daemon) checkRole(store *state.Store, existed bool) error {
 	return &RoleMismatchError{Dir: d.cfg.DataDir, Summary: (state.Summary{}).FromState(st), Started: d.modeStarted()}
 }
 
-// modeStarted says how the mode was asked for: "--mode device",
-// "BWF_MODE=device".
+// modeStarted says how the mode was asked for: "--mode client",
+// "BWF_MODE=client".
 func (d *Daemon) modeStarted() string {
-	if d.cfg.ModeSource == "env" {
-		return "BWF_MODE=" + d.cfg.Mode
+	mode := d.cfg.Mode // stored as "box" or "device"; people read server and client
+	switch mode {
+	case "box":
+		mode = "server"
+	case "device":
+		mode = "client"
 	}
-	return "--mode " + d.cfg.Mode
+	if d.cfg.ModeSource == "env" {
+		return "BWF_MODE=" + mode
+	}
+	return "--mode " + mode
 }
 
 // RoleMismatchError is a data directory of the other role (contracts
@@ -88,7 +95,7 @@ func (d *Daemon) modeStarted() string {
 type RoleMismatchError struct {
 	Dir     string        // the data directory, absolute
 	Summary state.Summary // what it holds
-	Started string        // the mode asked for, and how: "--mode device" or "BWF_MODE=device"
+	Started string        // the mode asked for, and how: "--mode client" or "BWF_MODE=client"
 }
 
 // ExitStatusRoleMismatch is bwfd's exit status for this error: starting
@@ -98,20 +105,20 @@ const ExitStatusRoleMismatch = bwfdlog.ExitRoleMismatch
 func (e *RoleMismatchError) Error() string {
 	var b strings.Builder
 	if e.Summary.Role == state.RoleDevice {
-		to := "a laptop not connected to a box yet"
+		to := "a client not connected to a server yet"
 		if e.Summary.BoxName != "" {
-			to = "a laptop backed up to " + e.Summary.BoxName
+			to = "a client backed up to " + e.Summary.BoxName
 		}
-		fmt.Fprintf(&b, "this data directory belongs to a laptop, not a box: %s is %s.\n", e.Dir, to)
-		fmt.Fprintf(&b, "bwfd was started as a box (%s).\n", e.Started)
-		b.WriteString("If this computer is that laptop, start bwfd with --mode device (bwf-tray and the bwfd user service do), or without --mode.\n")
-		fmt.Fprintf(&b, "If this computer should be a box: stop bwfd, rename the folder %s (for example to %s-laptop-old), then start bwfd again.", e.Dir, e.Dir)
+		fmt.Fprintf(&b, "this data directory belongs to a client, not a server: %s is %s.\n", e.Dir, to)
+		fmt.Fprintf(&b, "bwfd was started as a server (%s).\n", e.Started)
+		b.WriteString("If this computer is that client, start bwfd with --mode client (bwf-tray and the bwfd user service do), or without --mode.\n")
+		fmt.Fprintf(&b, "If this computer should be a server: stop bwfd, rename the folder %s (for example to %s-client-old), then start bwfd again.", e.Dir, e.Dir)
 		return b.String()
 	}
-	fmt.Fprintf(&b, "this data directory belongs to a box, not a laptop: %s holds %s.\n", e.Dir, e.Summary.Holds())
-	fmt.Fprintf(&b, "bwfd was started as a laptop (%s).\n", e.Started)
-	b.WriteString("If this computer is that box, start bwfd without --mode device (on a box installed from a package: sudo systemctl start bwfd).\n")
-	fmt.Fprintf(&b, "If this computer is a laptop and you do not need that box: stop bwf, rename the folder %s (for example to %s-box-old), then start bwf again. bwf makes a new, empty folder for the laptop; the old folder stays until you delete it.", e.Dir, e.Dir)
+	fmt.Fprintf(&b, "this data directory belongs to a server, not a client: %s holds %s.\n", e.Dir, e.Summary.Holds())
+	fmt.Fprintf(&b, "bwfd was started as a client (%s).\n", e.Started)
+	b.WriteString("If this computer is that server, start bwfd without --mode client (on a server installed from a package: sudo systemctl start bwfd).\n")
+	fmt.Fprintf(&b, "If this computer is a client and you do not need that server: stop bwf, rename the folder %s (for example to %s-server-old), then start bwf again. bwf makes a new, empty folder for the client; the old folder stays until you delete it.", e.Dir, e.Dir)
 	return b.String()
 }
 
@@ -120,8 +127,8 @@ func (d *Daemon) isDevice() bool { return d.store.Get().IsDevice() }
 
 // Messages of 409 wrong_role (contracts §24.2.3).
 const (
-	msgDeviceRole = "This is a device: it backs up to its home box and has no friends or backup sets of its own."
-	msgBoxRole    = "This is a box. Run this on the device."
+	msgDeviceRole = "This is a client: it backs up to its home server and has no friends or backup sets of its own."
+	msgBoxRole    = "This is a server. Run this on the client."
 )
 
 func wrongRole(msg string) error {

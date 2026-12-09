@@ -61,31 +61,31 @@ func enrolDeviceWith(t *testing.T, box, dev *testBox, req localapi.DeviceAddRequ
 	}
 	de, err := dev.api.Enrol(ctx, en.Code)
 	if err != nil {
-		t.Fatalf("enrol: %v", err)
+		t.Fatalf("connect: %v", err)
 	}
 	if de.State != state.LinkWaitingBox || de.Words == "" || de.DeviceName != req.Name {
-		t.Fatalf("device enrolment = %+v", de)
+		t.Fatalf("client connection = %+v", de)
 	}
 	var done localapi.Enrolment
-	waitFor(t, 20*time.Second, "the box enrols the device", func() bool {
+	waitFor(t, 20*time.Second, "the server enrols the client", func() bool {
 		done, err = box.api.Enrolment(ctx, en.ID)
 		return err == nil && done.State == localapi.EnrolDone
 	})
 	if done.Words != de.Words {
-		t.Fatalf("words differ: box %q, device %q", done.Words, de.Words)
+		t.Fatalf("words differ: server %q, client %q", done.Words, de.Words)
 	}
 	if done.PublicKey != dev.status().Box.PublicKey {
-		t.Fatalf("enrolled key %s is not the device's", done.PublicKey)
+		t.Fatalf("connected key %s is not the client's", done.PublicKey)
 	}
 	dv, err := box.api.Device(ctx, done.DeviceID)
 	if err != nil || dv.Words != de.Words {
-		t.Fatalf("box's device view: %+v %v", dv, err)
+		t.Fatalf("box's client view: %+v %v", dv, err)
 	}
-	waitFor(t, 30*time.Second, "the device link is active", func() bool {
+	waitFor(t, 30*time.Second, "the client link is active", func() bool {
 		s, err := dev.api.EnrolStatus(ctx)
 		return err == nil && s.State == state.LinkActive
 	})
-	waitFor(t, 30*time.Second, "the box sees the device connected", func() bool {
+	waitFor(t, 30*time.Second, "the server sees the client connected", func() bool {
 		v, err := box.api.Device(ctx, dv.ID)
 		return err == nil && v.Connection == localapi.BoxConnected
 	})
@@ -117,7 +117,7 @@ func deviceBackup(t *testing.T, dev *testBox, before int) localapi.DeviceRun {
 		t.Fatalf("run now: %v", err)
 	}
 	var h localapi.DeviceHistory
-	waitFor(t, 90*time.Second, "the device's backup ends", func() bool {
+	waitFor(t, 90*time.Second, "the client's backup ends", func() bool {
 		var err error
 		h, err = dev.api.DeviceHistory(ctx)
 		return err == nil && len(h.Runs) > before
@@ -137,14 +137,14 @@ func TestDeviceEnrolBackupRevoke(t *testing.T) {
 		c.Logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	})
 	if s := dev.status(); s.Role != state.RoleDevice || s.Device == nil {
-		t.Fatalf("device status role %q device %v", s.Role, s.Device)
+		t.Fatalf("client status role %q client %v", s.Role, s.Device)
 	}
 	// The other role's routes.
 	if _, err := dev.api.Devices(ctx); !localapi.IsWrongRole(err) {
-		t.Fatalf("devices on a device: %v", err)
+		t.Fatalf("clients on a client: %v", err)
 	}
 	if _, err := box.api.EnrolStatus(ctx); !localapi.IsWrongRole(err) {
-		t.Fatalf("enrol on a box: %v", err)
+		t.Fatalf("connect on a server: %v", err)
 	}
 
 	dv := enrolDevice(t, box, dev, "laptop-a")
@@ -155,14 +155,14 @@ func TestDeviceEnrolBackupRevoke(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, 15*time.Second, "the device's last_seen_at to advance", func() bool {
+	waitFor(t, 15*time.Second, "the client's last_seen_at to advance", func() bool {
 		s, err := dev.api.DeviceSelf(ctx)
 		return err == nil && s.Box.Connection == localapi.BoxConnected && s.Box.LastSeenAt.After(self1.Box.LastSeenAt)
 	})
 	// The device's liveness pings reach the box's device link (the box
 	// uses them to tell a device that is still there from one that only
 	// has a recent handshake, §24.5.1).
-	waitFor(t, 15*time.Second, "the box to see the device's pings", func() bool {
+	waitFor(t, 15*time.Second, "the server to see the client's pings", func() bool {
 		l := box.d.devLinkFor(dv.ID)
 		return l != nil && l.controlFresh()
 	})
@@ -175,7 +175,7 @@ func TestDeviceEnrolBackupRevoke(t *testing.T) {
 		t.Fatalf("first run = %+v", run)
 	}
 	var bs localapi.Set
-	waitFor(t, 30*time.Second, "the box records the run", func() bool {
+	waitFor(t, 30*time.Second, "the server records the run", func() bool {
 		var err error
 		bs, err = box.api.Set(ctx, set)
 		return err == nil && bs.Run.Snapshots == 1 && !bs.Run.LastSuccessAt.IsZero() && !bs.LastSnapshotArrivedAt.IsZero()
@@ -185,22 +185,22 @@ func TestDeviceEnrolBackupRevoke(t *testing.T) {
 	}
 	// The device set's rules (§24.8.2).
 	if _, err := box.api.UpdateSet(ctx, set, localapi.SetRequest{Sources: &[]string{"/tmp"}}); err == nil {
-		t.Fatal("sources on a device set were accepted")
+		t.Fatal("sources on a client set were accepted")
 	}
 	if _, err := box.api.UpdateSet(ctx, set, localapi.SetRequest{Label: ptr("other")}); err == nil {
-		t.Fatal("a label on a device set with a device was accepted")
+		t.Fatal("a label on a client set with a client was accepted")
 	}
-	if _, err := box.api.RunSet(ctx, set); err == nil || !strings.Contains(err.Error(), "start a backup on that device") {
-		t.Fatalf("run of a device set: %v", err)
+	if _, err := box.api.RunSet(ctx, set); err == nil || !strings.Contains(err.Error(), "start a backup on that client") {
+		t.Fatalf("run of a client set: %v", err)
 	}
-	if _, err := box.api.DeleteSet(ctx, set); err == nil || !strings.Contains(err.Error(), "revoke the device") {
-		t.Fatalf("delete of a device set with a device: %v", err)
+	if _, err := box.api.DeleteSet(ctx, set); err == nil || !strings.Contains(err.Error(), "revoke the client") {
+		t.Fatalf("delete of a client set with a client: %v", err)
 	}
 
 	// The device's own view: snapshots and ls through a read session.
 	snaps, err := dev.api.DeviceSnapshots(ctx)
 	if err != nil || len(snaps.Snapshots) != 1 || snaps.Snapshots[0].ID != run.Snapshot {
-		t.Fatalf("device snapshots = %+v, %v", snaps, err)
+		t.Fatalf("client snapshots = %+v, %v", snaps, err)
 	}
 	ls, err := dev.api.DeviceLs(ctx, run.Snapshot, src)
 	if err != nil || len(ls.Entries) != 1 || ls.Entries[0].Name != "notes.txt" {
@@ -223,7 +223,7 @@ func TestDeviceEnrolBackupRevoke(t *testing.T) {
 	if run2.Result != state.RunResultOK || run2.FilesNew != 1 || run2.FilesChanged != 1 {
 		t.Fatalf("second run = %+v, want 1 new and 1 changed file", run2)
 	}
-	waitFor(t, 30*time.Second, "the box records the second run with its counts", func() bool {
+	waitFor(t, 30*time.Second, "the server records the second run with its counts", func() bool {
 		v, err := box.api.Device(ctx, dv.ID)
 		return err == nil && len(v.Runs) >= 2 && v.Runs[0].Snapshot == run2.Snapshot &&
 			v.Runs[0].FilesNew == 1 && v.Runs[0].FilesChanged == 1
@@ -233,7 +233,7 @@ func TestDeviceEnrolBackupRevoke(t *testing.T) {
 	if _, err := box.api.RevokeDevice(ctx, dv.ID, "laptop-a"); err != nil {
 		t.Fatalf("revoke: %v", err)
 	}
-	waitFor(t, 30*time.Second, "the device sees the revoke", func() bool {
+	waitFor(t, 30*time.Second, "the client sees the revoke", func() bool {
 		s, err := dev.api.EnrolStatus(ctx)
 		return err == nil && s.State == state.LinkRevoked
 	})
@@ -242,7 +242,7 @@ func TestDeviceEnrolBackupRevoke(t *testing.T) {
 		t.Fatalf("set after revoke = %+v, %v", bs, err)
 	}
 	if _, err := dev.api.DeviceRunNow(ctx); err == nil {
-		t.Fatal("a revoked device started a backup")
+		t.Fatal("a revoked client started a backup")
 	}
 	// The box no longer knows the device's key: a session request through
 	// a tunnel it cannot complete fails.
@@ -250,7 +250,7 @@ func TestDeviceEnrolBackupRevoke(t *testing.T) {
 	_, err = dev.d.control.DeviceSession(cctx, tunnel.DeriveAddress(mustKey(t, dv.PublicKey)), control.DeviceSessionRequest{Kind: control.DeviceSessionRead})
 	cancel()
 	if err == nil {
-		t.Fatal("a revoked device opened a session")
+		t.Fatal("a revoked client opened a session")
 	}
 	// The session token never reached a log, an event or a run record.
 	evs, _ := dev.api.Events(ctx)
@@ -258,10 +258,10 @@ func TestDeviceEnrolBackupRevoke(t *testing.T) {
 	self, _ := dev.api.DeviceSelf(ctx)
 	for what, text := range map[string]string{"log": logs.String(), "events": fmt.Sprint(evs), "history": fmt.Sprint(h), "status": fmt.Sprint(self)} {
 		if m := tokenRE.FindString(text); m != "" {
-			t.Errorf("a session token is in the device's %s", what)
+			t.Errorf("a session token is in the client's %s", what)
 		}
 	}
-	if !strings.Contains(logs.String(), "the box removed this device") {
+	if !strings.Contains(logs.String(), "the server removed this computer") {
 		t.Error("the revoke was not logged")
 	}
 	// After the revoke the set is an ordinary set: it can be deleted.
@@ -302,7 +302,7 @@ func tryDeviceHTTP(t *testing.T, dev, box *testBox, snapshot string) {
 		}
 	}
 	if full == "" {
-		t.Fatalf("snapshot %s not on the box", snapshot)
+		t.Fatalf("snapshot %s not on the server", snapshot)
 	}
 	req := func(method, path, body string) int {
 		c, err := dev.d.tun.Net().DialContextTCPAddrPort(ctx, netip.AddrPortFrom(boxAddr, 8000))
@@ -311,7 +311,7 @@ func tryDeviceHTTP(t *testing.T, dev, box *testBox, snapshot string) {
 		}
 		defer c.Close()
 		_ = c.SetDeadline(time.Now().Add(10 * time.Second))
-		fmt.Fprintf(c, "%s %s HTTP/1.1\r\nHost: box\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", method, path, len(body), body)
+		fmt.Fprintf(c, "%s %s HTTP/1.1\r\nHost: server\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", method, path, len(body), body)
 		resp, err := http.ReadResponse(bufio.NewReader(c), nil)
 		if err != nil {
 			t.Fatalf("%s %s: %v", method, path, err)
@@ -346,7 +346,7 @@ func tryDeviceHTTP(t *testing.T, dev, box *testBox, snapshot string) {
 		cancel()
 		if err == nil {
 			c.Close()
-			t.Errorf("the device listens on %d", port)
+			t.Errorf("the client listens on %d", port)
 		}
 	}
 }
@@ -379,23 +379,23 @@ func TestDeviceWrongCode(t *testing.T) {
 	}
 	_, err = dev.api.Enrol(ctx, string(code))
 	if err == nil {
-		t.Fatal("a wrong code enrolled")
+		t.Fatal("a wrong code connected")
 	}
 	if s, err := dev.api.EnrolStatus(ctx); err == nil && s.State != localapi.LinkNone {
 		t.Fatalf("a link was stored: %+v", s)
 	}
 	// The box's enrolment still waits.
 	if e, err := box.api.Enrolment(ctx, en.ID); err != nil || e.State != localapi.EnrolWaiting {
-		t.Fatalf("box enrolment = %+v, %v", e, err)
+		t.Fatalf("server connection = %+v, %v", e, err)
 	}
 	// A device code typed into the box's accept says where it belongs
 	// (§24.3.2), and the enrolment it names is untouched.
-	if _, err := box.api.Accept(ctx, en.Code, 1<<30); err == nil || !strings.Contains(err.Error(), "bwf enrol") {
-		t.Errorf("accept of a device code = %v, want a hint to bwf enrol", err)
+	if _, err := box.api.Accept(ctx, en.Code, 1<<30); err == nil || !strings.Contains(err.Error(), "bwf connect") {
+		t.Errorf("accept of a connection code = %v, want a hint to bwf connect", err)
 	}
 	// Garbage is refused before any rendezvous call.
 	if _, err := dev.api.Enrol(ctx, "not a code"); err == nil {
-		t.Fatal("garbage enrolled")
+		t.Fatal("garbage connected")
 	}
 	// The right code still works after the failures.
 	if _, err := dev.api.Enrol(ctx, en.Code); err != nil {
@@ -417,7 +417,7 @@ func TestDeviceSessionsIsolated(t *testing.T) {
 	dvA := enrolDevice(t, box, a, "laptop-a")
 	dvB := enrolDevice(t, box, b, "laptop-b")
 	if dvA.SetID == dvB.SetID {
-		t.Fatal("two devices share a set")
+		t.Fatal("two clients share a set")
 	}
 	boxAddr := tunnel.DeriveAddress(box.d.ownPub)
 	var sB control.DeviceSession
@@ -433,10 +433,10 @@ func TestDeviceSessionsIsolated(t *testing.T) {
 	_, err := a.d.control.DeviceRenew(ctx, boxAddr, sB.ID)
 	var re *control.ResponseError
 	if !errors.As(err, &re) || re.Status != http.StatusNotFound {
-		t.Fatalf("renew of another device's session: %v", err)
+		t.Fatalf("renew of another client's session: %v", err)
 	}
 	if err := a.d.control.DeviceEnd(ctx, boxAddr, sB.ID, control.DeviceSessionEnd{Result: state.RunResultOK}); !errors.As(err, &re) || re.Status != http.StatusNotFound {
-		t.Fatalf("end of another device's session: %v", err)
+		t.Fatalf("end of another client's session: %v", err)
 	}
 	// b's session is still there.
 	if _, err := b.d.control.DeviceRenew(ctx, boxAddr, sB.ID); err != nil {
@@ -449,7 +449,7 @@ func TestDeviceSessionsIsolated(t *testing.T) {
 	}
 	// A partner route from a device is refused.
 	if _, err := a.d.control.Status(ctx, boxAddr, 1); !errors.As(err, &re) || re.Status != http.StatusForbidden {
-		t.Fatalf("partner status from a device: %v", err)
+		t.Fatalf("friend status from a client: %v", err)
 	}
 	// a's storage requests go to a's repository: with no session of its
 	// own it gets nothing, although b has one.
@@ -459,7 +459,7 @@ func TestDeviceSessionsIsolated(t *testing.T) {
 	}
 	defer c.Close()
 	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
-	fmt.Fprintf(c, "GET /config HTTP/1.1\r\nHost: box\r\nConnection: close\r\n\r\n")
+	fmt.Fprintf(c, "GET /config HTTP/1.1\r\nHost: server\r\nConnection: close\r\n\r\n")
 	resp, err := http.ReadResponse(bufio.NewReader(c), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -496,7 +496,7 @@ func TestDeviceRevokeCutsLiveSession(t *testing.T) {
 	br := bufio.NewReader(c)
 	get := func() (int, error) {
 		_ = c.SetDeadline(time.Now().Add(5 * time.Second))
-		if _, err := fmt.Fprintf(c, "GET /config HTTP/1.1\r\nHost: box\r\n\r\n"); err != nil {
+		if _, err := fmt.Fprintf(c, "GET /config HTTP/1.1\r\nHost: server\r\n\r\n"); err != nil {
 			return 0, err
 		}
 		resp, err := http.ReadResponse(br, nil)
@@ -546,11 +546,11 @@ func TestDeviceRoleRoutes(t *testing.T) {
 		t.Fatal("an unknown restore was found")
 	}
 	if _, err := dev.api.Alerts(ctx); !localapi.IsWrongRole(err) {
-		t.Fatalf("alerts on a device: %v", err)
+		t.Fatalf("alerts on a client: %v", err)
 	}
 	ds, err := dev.api.DeviceSelf(ctx)
 	if err != nil || ds.Link.State != localapi.LinkNone || len(ds.Warnings) == 0 || ds.Warnings[0].Code != "not_enrolled" {
-		t.Fatalf("device self = %+v, %v", ds, err)
+		t.Fatalf("client self = %+v, %v", ds, err)
 	}
 	for _, s := range []localapi.Settings{
 		{ManualEndpoint: ptr("203.0.113.7:41820")},
@@ -560,12 +560,12 @@ func TestDeviceRoleRoutes(t *testing.T) {
 		{DeviceStoreCapBytes: ptr(uint64(1))},
 	} {
 		if _, err := dev.api.UpdateSettings(ctx, s); !localapi.IsWrongRole(err) {
-			t.Errorf("box setting %+v on a device: %v", s, err)
+			t.Errorf("server setting %+v on a client: %v", s, err)
 		}
 	}
 	// Run now without a link.
 	if _, err := dev.api.DeviceRunNow(ctx); err == nil {
-		t.Fatal("run now without a box")
+		t.Fatal("run now without a server")
 	}
 }
 
@@ -605,7 +605,7 @@ func TestConfirmRoutesGone(t *testing.T) {
 		path string
 	}{{box, "/v1/devices/enrolments/0123456789abcdef0123456789abcdef/confirm"}, {dev, "/v1/enrol/confirm"}} {
 		code, body := c.b.rawCall(http.MethodPost, c.path, `{"words_match":true}`)
-		if code != http.StatusGone || !strings.Contains(body, "confirmation is no longer needed: a device joins its box as soon as it uses its code") {
+		if code != http.StatusGone || !strings.Contains(body, "confirmation is no longer needed: a client joins its server as soon as it uses its code") {
 			t.Errorf("%s: %d %s", c.path, code, body)
 		}
 	}

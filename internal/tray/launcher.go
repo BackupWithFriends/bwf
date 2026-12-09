@@ -28,7 +28,7 @@ import (
 // LauncherArgs are the arguments bwfd gets, and the only ones: the data
 // directory, socket, ports and restic come from the defaults, the state
 // and the bundled-restic rule.
-var LauncherArgs = []string{"--mode", "device"}
+var LauncherArgs = []string{"--mode", "client"}
 
 // launcherBackoff is the wait after the 1st, 2nd, … start before the next
 // one; the last value repeats. It starts over once bwfd has answered for

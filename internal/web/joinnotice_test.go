@@ -21,7 +21,7 @@ func TestJoinNotice(t *testing.T) {
 	e := newEnv(t, envOpts{fakeData: f})
 	b := e.browser()
 	e.login(b)
-	want := `Laptop X (windows/amd64) connected on 2026-12-09 10:00. Not yours? Remove it: bwf device revoke &#34;Laptop X&#34;`
+	want := `Laptop X (windows/amd64) connected on 2026-12-09 10:00. Not yours? Remove it: bwf client revoke &#34;Laptop X&#34;`
 	for _, c := range []struct{ path, back, to string }{
 		{"/", "home", "/"}, {"/devices", "devices", "/devices"}, {"/devices/" + deviceID, "device", "/devices/" + deviceID},
 	} {

@@ -311,7 +311,7 @@ func TestAcceptCrashRecovery(t *testing.T) {
 	a.waitConnected(60 * time.Second)
 	b.waitConnected(60 * time.Second)
 	if ps := b.status().Partners; ps[0].DisplayName != "Alice's NAS" {
-		t.Fatalf("B's partner = %+v", ps[0])
+		t.Fatalf("B's friend = %+v", ps[0])
 	}
 	b.stop()
 	st, err = state.Open(b.cfg.DataDir, state.Options{})
@@ -360,11 +360,11 @@ func TestSettings(t *testing.T) {
 	}
 	got, err := b.api.UpdateSettings(ctx, localapi.Settings{Rendezvous: str("HTTPS://Example.ORG:443/")})
 	if err != nil || *got.Rendezvous != "example.org" || *got.DisplayName != "Bob's Pi" {
-		t.Fatalf("rendezvous update: %+v, %v", got, err)
+		t.Fatalf("meeting point update: %+v, %v", got, err)
 	}
 	// The configured override still wins for this run.
 	if s := b.status(); s.Box.Rendezvous != mustAddr(t, w.rvAddr) || s.Box.RendezvousSource != "config" {
-		t.Fatalf("status rendezvous = %q (%s)", s.Box.Rendezvous, s.Box.RendezvousSource)
+		t.Fatalf("status meeting point = %q (%s)", s.Box.Rendezvous, s.Box.RendezvousSource)
 	}
 }
 

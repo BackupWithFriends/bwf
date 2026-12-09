@@ -362,7 +362,7 @@ type Settings struct {
 	LocalEndpoint       *string `json:"local_endpoint,omitempty"`
 	DeviceStoreCapBytes *uint64 `json:"device_store_cap_bytes,omitempty"`
 	// DeviceDefaultQuotaBytes (box, contracts §25.2) is the storage limit
-	// a new device gets when "add a device" names none (0 = none). It is
+	// a new device gets when "add a client" names none (0 = none). It is
 	// copied at add; changing it changes no existing device.
 	DeviceDefaultQuotaBytes *uint64 `json:"device_default_quota_bytes,omitempty"`
 	// Overridden (GET only) lists the settings a bwfd flag or environment

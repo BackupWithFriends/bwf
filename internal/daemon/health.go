@@ -189,10 +189,10 @@ func (m *manager) fetchStatus(ctx context.Context) bool {
 		var re *control.ResponseError
 		switch {
 		case errors.As(err, &re) && (re.Status == http.StatusNotImplemented || re.Code == "unknown_api"):
-			m.reportErr = "the partner's bwf does not report storage status yet (it runs an older version)"
+			m.reportErr = "the friend's bwf does not report storage status yet (it runs an older version)"
 			return true // asking again soon would not help
 		case errors.As(err, &re) && re.Status == http.StatusServiceUnavailable:
-			m.reportErr = "the partner's box is not serving our repository yet (it may be starting up)"
+			m.reportErr = "the friend's server is not serving our repository yet (it may be starting up)"
 		default:
 			m.reportErr = err.Error()
 		}
@@ -254,7 +254,7 @@ func (m *manager) persistLastSeen() {
 		return nil
 	})
 	if err != nil && !errors.Is(err, errNoChange) && !errors.Is(err, errPairingGone) {
-		m.d.log.Warn("could not record when the partner was last seen", "partner", m.partnerName(), "err", err)
+		m.d.log.Warn("could not record when the friend was last seen", "partner", m.partnerName(), "err", err)
 	}
 }
 
@@ -390,7 +390,7 @@ func (d *Daemon) myDataView(st *state.State, p state.Pairing, report *control.St
 	if len(report.Repositories) > 0 && tot.QuotaBytes != p.QuotaReceivedBytes {
 		info.Warnings = append(info.Warnings, localapi.Warning{
 			Code: localapi.WarnQuotaMismatch, Side: localapi.SideMyData,
-			Message: fmt.Sprintf("%s's box reports a quota of %s for your data, but %s was agreed when pairing.",
+			Message: fmt.Sprintf("%s's server reports a quota of %s for your data, but %s was agreed when pairing.",
 				name, localapi.FormatQuota(tot.QuotaBytes), localapi.FormatQuota(p.QuotaReceivedBytes)),
 		})
 	}
@@ -457,10 +457,10 @@ func warningsFor(side, partner string, v localapi.DataView, hasSets bool, percen
 	if overQuota(v.UsedBytes, v.QuotaBytes, percent) {
 		pct := usePercent(v.UsedBytes, v.QuotaBytes)
 		if side == localapi.SideMyData {
-			add(localapi.WarnQuotaHigh, "", "Your data on %s's box uses %d%% of its quota (%s of %s).", partner, pct,
+			add(localapi.WarnQuotaHigh, "", "Your data on %s's server uses %d%% of its quota (%s of %s).", partner, pct,
 				localapi.FormatQuota(v.UsedBytes), localapi.FormatQuota(v.QuotaBytes))
 		} else {
-			add(localapi.WarnQuotaHigh, "", "%s's data on this box uses %d%% of its quota (%s of %s).", partner, pct,
+			add(localapi.WarnQuotaHigh, "", "%s's data on this server uses %d%% of its quota (%s of %s).", partner, pct,
 				localapi.FormatQuota(v.UsedBytes), localapi.FormatQuota(v.QuotaBytes))
 		}
 	}
@@ -471,16 +471,16 @@ func warningsFor(side, partner string, v localapi.DataView, hasSets bool, percen
 			// orphan is no longer sent there.
 		case r.ID == defaultRepo && hasSets:
 		case side == localapi.SideMyData && r.ID == defaultRepo:
-			add(localapi.WarnNotInitialized, r.ID, "Your repository on %s's box is not initialised yet: run restic -r %s init.", partner, r.RepoURL)
+			add(localapi.WarnNotInitialized, r.ID, "Your repository on %s's server is not initialised yet: run restic -r %s init.", partner, r.RepoURL)
 		case side == localapi.SideMyData:
-			add(localapi.WarnNotInitialized, r.ID, "Your backup set %s is not initialised on %s's box yet.", setName(r.Label, r.ID), partner)
+			add(localapi.WarnNotInitialized, r.ID, "Your backup set %s is not initialised on %s's server yet.", setName(r.Label, r.ID), partner)
 		case r.ID == defaultRepo:
-			add(localapi.WarnNotInitialized, r.ID, "%s has not initialised its repository on this box yet.", partner)
+			add(localapi.WarnNotInitialized, r.ID, "%s has not initialised its repository on this server yet.", partner)
 		default:
-			add(localapi.WarnNotInitialized, r.ID, "%s has not initialised its backup set %s on this box yet.", partner, shortID(r.ID))
+			add(localapi.WarnNotInitialized, r.ID, "%s has not initialised its backup set %s on this server yet.", partner, shortID(r.ID))
 		}
 		if side == localapi.SideMyData && r.LastSnapshotAt != nil && r.LastSnapshotAt.Sub(now) > maxClockSkew {
-			add(localapi.WarnSnapshotInFuture, r.ID, "%s's box reports your last backup at %s, which is in the future: the clock of one of the boxes is wrong.",
+			add(localapi.WarnSnapshotInFuture, r.ID, "%s's server reports your last backup at %s, which is in the future: the clock of one of the servers is wrong.",
 				partner, r.LastSnapshotAt.UTC().Format("2006-01-02 15:04 MST"))
 		}
 		if r.PruneWindowUntil != nil && r.PruneWindowUntil.After(now) {

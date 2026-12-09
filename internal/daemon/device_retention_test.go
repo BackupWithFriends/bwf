@@ -394,7 +394,7 @@ func TestRevokedDeviceSetKeepsMaintenance(t *testing.T) {
 	box.d.runner.mu.Unlock()
 	box.d.wakeRunner()
 
-	waitFor(t, 2*time.Minute, "the runner's retention and checks of the revoked device's set", func() bool {
+	waitFor(t, 2*time.Minute, "the runner's retention and checks of the revoked client's set", func() bool {
 		b, _ := box.d.store.Get().BackupSet(set.ID)
 		return !b.Run.LastPruneAt.IsZero() && !b.Run.LastCheckAt.IsZero() && !b.Run.LastReadCheckAt.IsZero()
 	})

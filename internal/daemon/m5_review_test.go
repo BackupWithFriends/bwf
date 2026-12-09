@@ -458,7 +458,7 @@ func TestNotInitializedAlert(t *testing.T) {
 	if code, st := call(t, fwd, "POST", "/config", []byte("not really a config")); code != 200 {
 		t.Fatalf("config: %s", st)
 	}
-	pollUntil(t, 15*time.Second, "both boxes saw the repository initialised", func() bool {
+	pollUntil(t, 15*time.Second, "both servers saw the repository initialised", func() bool {
 		return slices.Contains(pairingOf(t, a).Health.InitializedSeen, "my_data/default") &&
 			slices.Contains(pairingOf(t, b).Health.InitializedSeen, "their_data/default")
 	})
@@ -479,13 +479,13 @@ func TestNotInitializedAlert(t *testing.T) {
 	if err := os.Remove(config); err != nil {
 		t.Fatal(err)
 	}
-	pollUntil(t, 20*time.Second, "not_initialized started on both boxes", func() bool {
+	pollUntil(t, 20*time.Second, "not_initialized started on both servers", func() bool {
 		return whA.count(alert.NotInitializedMyData, alert.Started) == 1 && whB.count(alert.NotInitializedTheirData, alert.Started) == 1
 	})
 	if err := os.WriteFile(config, saved, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	pollUntil(t, 20*time.Second, "not_initialized cleared on both boxes", func() bool {
+	pollUntil(t, 20*time.Second, "not_initialized cleared on both servers", func() bool {
 		return whA.count(alert.NotInitializedMyData, alert.Cleared) == 1 && whB.count(alert.NotInitializedTheirData, alert.Cleared) == 1
 	})
 	time.Sleep(time.Second) // several alert rounds: nothing more
@@ -494,7 +494,7 @@ func TestNotInitializedAlert(t *testing.T) {
 			t.Errorf("%s received %d notifications, want exactly started and cleared: %+v", name, len(got), got)
 		}
 	}
-	if got := whA.received(); len(got) > 0 && !strings.Contains(got[0].Message, "Your repository on Bob's box") {
+	if got := whA.received(); len(got) > 0 && !strings.Contains(got[0].Message, "Your repository on Bob's server") {
 		t.Errorf("Alice's message %q", got[0].Message)
 	}
 }

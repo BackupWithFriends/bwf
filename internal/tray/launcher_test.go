@@ -159,7 +159,7 @@ func TestLauncherBackoff(t *testing.T) {
 		t.Fatalf("first notice %q", n)
 	}
 	want(1)
-	if rec.starts[0] != bwfd+" --mode device" || rec.logs[0] != logPath {
+	if rec.starts[0] != bwfd+" --mode client" || rec.logs[0] != logPath {
 		t.Errorf("start %q, log %q", rec.starts[0], rec.logs[0])
 	}
 	// Ours is running: no second start, however long it takes.
@@ -339,7 +339,7 @@ func TestStartDetached(t *testing.T) {
 		t.Fatal("the fake bwfd did not exit")
 	}
 	b, _ := os.ReadFile(l.LogPath())
-	want := "earlier\nfake bwfd args=[\"--mode\" \"device\"] stdin=\"\" session-leader=true\nfake bwfd on stderr\n"
+	want := "earlier\nfake bwfd args=[\"--mode\" \"client\"] stdin=\"\" session-leader=true\nfake bwfd on stderr\n"
 	if string(b) != want {
 		t.Errorf("log:\n%q\nwant\n%q", b, want)
 	}

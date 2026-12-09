@@ -43,14 +43,14 @@ func TestInstallDeviceBlob(t *testing.T) {
 		want                          bool
 	}{
 		{"nothing new", false, false, false, false, false, false},
-		{"nothing new, device up", false, false, true, true, true, false},
-		{"newer, device away", true, false, false, false, false, true},
-		{"newer, device fine where it was", true, false, true, true, true, false},
-		{"newer, device moved (endpoint not published)", true, false, true, true, false, true},
+		{"nothing new, client up", false, false, true, true, true, false},
+		{"newer, client away", true, false, false, false, false, true},
+		{"newer, client fine where it was", true, false, true, true, true, false},
+		{"newer, client moved (endpoint not published)", true, false, true, true, false, true},
 		{"newer, only an old handshake (pings stopped)", true, false, true, false, true, true},
 		{"newer, old handshake, moved", true, false, true, false, false, true},
-		{"at start, young blob, device away", false, true, false, false, false, true},
-		{"at start, device already fine", false, true, true, true, true, false},
+		{"at start, young blob, client away", false, true, false, false, false, true},
+		{"at start, client already fine", false, true, true, true, true, false},
 	}
 	for _, c := range cases {
 		if got := installDeviceBlob(c.newer, c.start, c.up, c.fresh, c.held); got != c.want {

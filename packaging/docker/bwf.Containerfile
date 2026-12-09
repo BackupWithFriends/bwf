@@ -1,4 +1,4 @@
-# The bwf box image: bwfd, bwf and restic on distroless (contracts §27.8).
+# The bwf server image: bwfd, bwf and restic on distroless (contracts §27.8).
 # No RUN step: built for amd64 and arm64 without emulation.
 #
 # Built by scripts/release.sh (step "images") from a staged context
@@ -19,7 +19,7 @@ COPY licenses/ /usr/share/doc/bwf/
 # the image's user (a COPY into /data/ would only set the mode of what is
 # inside, leaving /data 0755). No RUN step is needed for them, so every
 # architecture still builds without emulation.
-#   /data     the box's state (its volume).
+#   /data     the server's state (its volume).
 #   /restore  where restores go: the user guide mounts a host folder
 #             here (-v /srv/bwf-restore:/restore), so restored files land
 #             on the host (owner decision after M8).
@@ -38,7 +38,7 @@ VOLUME ["/data", "/restore"]
 EXPOSE 41820/udp 8420/tcp
 ENTRYPOINT ["/usr/bin/bwfd"]
 LABEL org.opencontainers.image.title="bwf" \
-      org.opencontainers.image.description="Backup With Friends box (bwfd)" \
+      org.opencontainers.image.description="Backup With Friends server (bwfd)" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${COMMIT}" \
       org.opencontainers.image.licenses="MIT AND BSD-2-Clause AND BSD-3-Clause AND Apache-2.0"

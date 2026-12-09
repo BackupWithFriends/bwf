@@ -130,7 +130,7 @@ func (m *manager) pushHold(ctx context.Context) (err error, tried bool) {
 	if err != nil {
 		m.holdPushErr = err.Error()
 		m.mu.Unlock()
-		m.d.log.Warn("could not send the delete hold settings to the partner", "partner", p.PartnerDisplayName, "err", err)
+		m.d.log.Warn("could not send the delete hold settings to the friend", "partner", p.PartnerDisplayName, "err", err)
 		return err, true
 	}
 	m.holdPushErr, m.holdForce = "", false
@@ -171,7 +171,7 @@ func (d *Daemon) holdViewOf(p state.Pairing) localapi.HoldView {
 func (d *Daemon) pairingByID(id string) (state.Pairing, error) {
 	p, ok := d.store.Get().Pairing(id)
 	if !ok {
-		return state.Pairing{}, notFound("the partner was removed")
+		return state.Pairing{}, notFound("the friend was removed")
 	}
 	return *p, nil
 }
@@ -199,7 +199,7 @@ func (d *Daemon) handleSetHold(_ http.ResponseWriter, r *http.Request) (any, err
 	err = d.store.Update(func(s *state.State) error {
 		sp, ok := s.Pairing(p.ID)
 		if !ok {
-			return notFound("the partner was removed")
+			return notFound("the friend was removed")
 		}
 		h := &sp.Hold
 		// Read under the store lock, so a first upload's flag cannot be
@@ -232,7 +232,7 @@ func (d *Daemon) handleSetHold(_ http.ResponseWriter, r *http.Request) (any, err
 			if !h.Mine.Pending.EffectiveAt.IsZero() {
 				when = "on " + h.Mine.Pending.EffectiveAt.Local().Format("2006-01-02 15:04")
 			}
-			msg = fmt.Sprintf("Your delete hold for %s changes from %s to %s %s (here; %s's box applies its own delay).", sp.PartnerDisplayName, describeHold(before), describeHold(v), when, sp.PartnerDisplayName)
+			msg = fmt.Sprintf("Your delete hold for %s changes from %s to %s %s (here; %s's server applies its own delay).", sp.PartnerDisplayName, describeHold(before), describeHold(v), when, sp.PartnerDisplayName)
 		default:
 			msg = fmt.Sprintf("Your delete hold for %s is %s now.", sp.PartnerDisplayName, describeHold(h.Mine.Value))
 		}
@@ -305,14 +305,14 @@ func (d *Daemon) handleApproveHold(_ http.ResponseWriter, r *http.Request) (any,
 	err = d.store.Update(func(s *state.State) error {
 		sp, ok := s.Pairing(p.ID)
 		if !ok {
-			return notFound("the partner was removed")
+			return notFound("the friend was removed")
 		}
 		frozen = sp.Hold.FrozenHere()
 		if frozen && !req.OverrideFreeze {
 			return frozenOverrideConflict(*sp, "bwf hold "+partnerName(*sp)+" approve")
 		}
 		if burstActive(*sp) && !req.ConfirmBurst {
-			return conflict(fmt.Sprintf("%s's box deleted much of its data here recently (the burst alert is on). Look at it first; approve again confirming the alert, or freeze the data: bwf freeze %s --here.",
+			return conflict(fmt.Sprintf("%s's server deleted much of its data here recently (the burst alert is on). Look at it first; approve again confirming the alert, or freeze the data: bwf freeze %s --here.",
 				sp.PartnerDisplayName, sp.PartnerDisplayName))
 		}
 		// "hold": in days mode the released files were not yet due under
@@ -371,10 +371,10 @@ func (d *Daemon) handleApproveHold(_ http.ResponseWriter, r *http.Request) (any,
 	}
 	told := ""
 	if res.Released > 0 && !d.cfg.M7Wire {
-		told = fmt.Sprintf(" %s's box is being told.", name)
+		told = fmt.Sprintf(" %s's server is being told.", name)
 		res.Overrode = overrode
 	}
-	res.Message = fmt.Sprintf("Deleted %d held files (%s) of %s's data on this box now%s.%s",
+	res.Message = fmt.Sprintf("Deleted %d held files (%s) of %s's data on this server now%s.%s",
 		res.Released, localapi.FormatQuota(uint64(res.ReleasedBytes)), name, overrodeText(name, overrode), told)
 	if res.StillHeld > 0 {
 		res.Message += fmt.Sprintf(" %d held files are not covered by this approval (deleted after the page or prompt you approved was shown, or not purged yet).", res.StillHeld)
@@ -424,7 +424,7 @@ func (d *Daemon) handleFreeze(freeze bool) func(http.ResponseWriter, *http.Reque
 		err = d.store.Update(func(s *state.State) error {
 			sp, ok := s.Pairing(p.ID)
 			if !ok {
-				return notFound("the partner was removed")
+				return notFound("the friend was removed")
 			}
 			h := &sp.Hold
 			name := sp.PartnerDisplayName
@@ -432,20 +432,20 @@ func (d *Daemon) handleFreeze(freeze bool) func(http.ResponseWriter, *http.Reque
 			if here && freeze == h.FrozenHereAt.IsZero() {
 				if freeze {
 					h.FrozenHereAt = now
-					msgs = append(msgs, fmt.Sprintf("You froze %s's data on this box: nothing held is deleted.", name))
+					msgs = append(msgs, fmt.Sprintf("You froze %s's data on this server: nothing held is deleted.", name))
 				} else {
 					h.FrozenHereAt = time.Time{}
-					msgs = append(msgs, fmt.Sprintf("You unfroze %s's data on this box.", name))
+					msgs = append(msgs, fmt.Sprintf("You unfroze %s's data on this server.", name))
 				}
 				changed = true
 			}
 			if there && freeze == h.FreezeThereAt.IsZero() {
 				if freeze {
 					h.FreezeThereAt = now
-					msgs = append(msgs, fmt.Sprintf("You asked %s's box to freeze your data there.", name))
+					msgs = append(msgs, fmt.Sprintf("You asked %s's server to freeze your data there.", name))
 				} else {
 					h.FreezeThereAt = time.Time{}
-					msgs = append(msgs, fmt.Sprintf("You asked %s's box to unfreeze your data there.", name))
+					msgs = append(msgs, fmt.Sprintf("You asked %s's server to unfreeze your data there.", name))
 				}
 				changed = true
 			}
@@ -502,17 +502,17 @@ func (d *Daemon) handlePutBack(_ http.ResponseWriter, r *http.Request) (any, err
 	var out localapi.PutBackResult
 	if req.Where == localapi.WhereHere {
 		if d.storage == nil || d.storage.Repo(p.ID) == nil {
-			return nil, conflict(p.PartnerDisplayName + "'s data on this box is not being served now")
+			return nil, conflict(p.PartnerDisplayName + "'s data on this server is not being served now")
 		}
 		res, err := d.putBackHere(r.Context(), p.ID, req.Repositories)
 		if errors.Is(err, storage.ErrNotFrozen) {
-			return nil, conflict(fmt.Sprintf("Put back needs %s's data on this box to be frozen: bwf freeze %s --here.", p.PartnerDisplayName, p.PartnerDisplayName))
+			return nil, conflict(fmt.Sprintf("Put back needs %s's data on this server to be frozen: bwf freeze %s --here.", p.PartnerDisplayName, p.PartnerDisplayName))
 		}
 		if err != nil {
 			return nil, err
 		}
 		out = localapi.PutBackResult{PutBack: res.PutBack, PutBackBytes: res.PutBackBytes, AlreadyThere: res.AlreadyThere, Damaged: res.Damaged, Failed: res.Failed, Remaining: res.Remaining}
-		out.Message = fmt.Sprintf("Put back %d files (%s) of %s on this box; %d were there already, %d damaged, %d left.",
+		out.Message = fmt.Sprintf("Put back %d files (%s) of %s on this server; %d were there already, %d damaged, %d left.",
 			out.PutBack, localapi.FormatQuota(uint64(out.PutBackBytes)), p.PartnerDisplayName, out.AlreadyThere, out.Damaged, out.Remaining)
 		if out.Failed > 0 {
 			out.Message += fmt.Sprintf(" %d could not be moved back and stay held (see the bwfd log).", out.Failed)
@@ -520,7 +520,7 @@ func (d *Daemon) handlePutBack(_ http.ResponseWriter, r *http.Request) (any, err
 	} else {
 		m := d.managerFor(p.ID)
 		if m == nil || !m.connected() {
-			return nil, conflict(p.PartnerDisplayName + "'s box is not connected now")
+			return nil, conflict(p.PartnerDisplayName + "'s server is not connected now")
 		}
 		report, _, _ := m.reportSnapshot()
 		if report == nil || report.Hold == nil {
@@ -532,17 +532,17 @@ func (d *Daemon) handlePutBack(_ http.ResponseWriter, r *http.Request) (any, err
 		res, err := d.control.PutBack(r.Context(), m.addr, version, req.Repositories)
 		var re *control.ResponseError
 		if errors.As(err, &re) && re.Code == "not_frozen" {
-			return nil, conflict(fmt.Sprintf("Put back needs your data on %s's box to be frozen: bwf freeze %s --there.", p.PartnerDisplayName, p.PartnerDisplayName))
+			return nil, conflict(fmt.Sprintf("Put back needs your data on %s's server to be frozen: bwf freeze %s --there.", p.PartnerDisplayName, p.PartnerDisplayName))
 		}
 		if err != nil {
-			return nil, &apiError{http.StatusBadGateway, localapi.CodeInternal, "the put back on " + p.PartnerDisplayName + "'s box failed: " + err.Error()}
+			return nil, &apiError{http.StatusBadGateway, localapi.CodeInternal, "the put back on " + p.PartnerDisplayName + "'s server failed: " + err.Error()}
 		}
 		out = localapi.PutBackResult{PutBack: res.PutBack, PutBackBytes: res.PutBackBytes, AlreadyThere: res.AlreadyThere, Damaged: res.Damaged, Failed: res.Failed, Remaining: res.Remaining}
-		out.Message = fmt.Sprintf("%s's box put back %d files (%s); %d left.", p.PartnerDisplayName, out.PutBack, localapi.FormatQuota(uint64(out.PutBackBytes)), out.Remaining)
+		out.Message = fmt.Sprintf("%s's server put back %d files (%s); %d left.", p.PartnerDisplayName, out.PutBack, localapi.FormatQuota(uint64(out.PutBackBytes)), out.Remaining)
 		if out.Failed > 0 {
 			out.Message += fmt.Sprintf(" %d could not be moved back there and stay held.", out.Failed)
 		}
-		d.event(evHold, p.ID, p.PartnerDisplayName, "You asked %s's box to put back your held files: %d put back so far.", p.PartnerDisplayName, out.PutBack)
+		d.event(evHold, p.ID, p.PartnerDisplayName, "You asked %s's server to put back your held files: %d put back so far.", p.PartnerDisplayName, out.PutBack)
 		if res.Remaining > 0 {
 			d.spawn(func() { d.putBackThere(m, p.ID, p.PartnerDisplayName, req.Repositories) })
 		}
@@ -581,7 +581,7 @@ func (d *Daemon) putBackThere(m *manager, pid, name string, repos []string) {
 			m.mu.Unlock()
 			res, err := d.control.PutBack(ctx, m.addr, version, batch)
 			if err != nil {
-				d.event(evHold, pid, name, "The put back on %s's box stopped: %v.", name, err)
+				d.event(evHold, pid, name, "The put back on %s's server stopped: %v.", name, err)
 				return
 			}
 			total += res.PutBack
@@ -595,8 +595,8 @@ func (d *Daemon) putBackThere(m *manager, pid, name string, repos []string) {
 		return
 	}
 	if failed > 0 {
-		d.event(evHold, pid, name, "%s's box finished putting back your held files (%d more; %d could not be moved back and stay held).", name, total, failed)
+		d.event(evHold, pid, name, "%s's server finished putting back your held files (%d more; %d could not be moved back and stay held).", name, total, failed)
 		return
 	}
-	d.event(evHold, pid, name, "%s's box finished putting back your held files (%d more).", name, total)
+	d.event(evHold, pid, name, "%s's server finished putting back your held files (%d more).", name, total)
 }

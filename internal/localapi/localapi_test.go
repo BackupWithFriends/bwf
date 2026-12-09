@@ -267,7 +267,7 @@ func TestClientNotRunning(t *testing.T) {
 // is read whole; one above maxResponse is refused with a clear error, not
 // "malformed JSON".
 func TestClientLargeAnswer(t *testing.T) {
-	const label = "Old laptop with a fairly long label for its set"
+	const label = "Old client with a fairly long label for its set"
 	n := 0 // sets to answer with
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/status", func(w http.ResponseWriter, _ *http.Request) {

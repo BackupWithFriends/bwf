@@ -258,7 +258,7 @@ func (d *Daemon) setsDirHoldsRepo() bool {
 
 // errSetsNeedImport refuses to make a new household key over existing
 // repositories.
-var errSetsNeedImport = conflict("this box has no household key, but " + SetsDir +
+var errSetsNeedImport = conflict("this server has no household key, but " + SetsDir +
 	"/ in its data directory holds backup repositories made with one. A new key could not open them: " +
 	"bring the old key back with `bwf recovery import` (the 42 words of the recovery sheet) instead.")
 
@@ -499,7 +499,7 @@ func (d *Daemon) handleRunSet(_ http.ResponseWriter, r *http.Request) (any, erro
 		if dv, ok := st.DeviceByID(b.DeviceID); ok {
 			name = dv.Name
 		}
-		return nil, conflict("this set is backed up by " + name + "; start a backup on that device")
+		return nil, conflict("this set is backed up by " + name + "; start a backup on that client")
 	}
 	if b.FetchNeeded {
 		return nil, conflict(fmt.Sprintf("bring the copy home first: bwf set fetch %s --from FRIEND", label))

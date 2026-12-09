@@ -159,7 +159,7 @@ func TestSetCRUD(t *testing.T) {
 		{"no sources", localapi.SetRequest{Label: ptr("X")}, 400, "sources"},
 		{"empty sources", localapi.SetRequest{Label: ptr("X"), Sources: &[]string{}}, 400, "sources"},
 		{"relative source", localapi.SetRequest{Label: ptr("X"), Sources: &[]string{"photos"}}, 400, "absolute"},
-		{"missing source", localapi.SetRequest{Label: ptr("X"), Sources: &[]string{"/srv/foto-does-not-exist"}}, 400, "/srv/foto-does-not-exist does not exist on this box"},
+		{"missing source", localapi.SetRequest{Label: ptr("X"), Sources: &[]string{"/srv/foto-does-not-exist"}}, 400, "/srv/foto-does-not-exist does not exist on this server"},
 		{"data dir", localapi.SetRequest{Label: ptr("X"), Sources: &[]string{dataDir}}, 400, "data directory"},
 		{"inside data dir", localapi.SetRequest{Label: ptr("X"), Sources: &[]string{filepath.Join(dataDir, "repos")}}, 400, "data directory"},
 		{"symlink to data dir", localapi.SetRequest{Label: ptr("X"), Sources: &[]string{link}}, 400, "data directory"},
@@ -167,8 +167,8 @@ func TestSetCRUD(t *testing.T) {
 		{"dup label", localapi.SetRequest{Label: ptr("PHOTOS"), Sources: &[]string{src}}, 409, "already called"},
 		{"bad label", localapi.SetRequest{Label: ptr("a\nb"), Sources: &[]string{src}}, 400, "label"},
 		{"long label", localapi.SetRequest{Label: ptr(strings.Repeat("x", 65)), Sources: &[]string{src}}, 400, "label"},
-		{"unknown partner", localapi.SetRequest{Label: ptr("X"), Sources: &[]string{src}, Destinations: &[]string{"Dave"}}, 400, "destinations"},
-		{"partner twice", localapi.SetRequest{Label: ptr("X"), Sources: &[]string{src}, Destinations: &[]string{"Bob", bob.ID}}, 400, "twice"},
+		{"unknown friend", localapi.SetRequest{Label: ptr("X"), Sources: &[]string{src}, Destinations: &[]string{"Dave"}}, 400, "destinations"},
+		{"friend twice", localapi.SetRequest{Label: ptr("X"), Sources: &[]string{src}, Destinations: &[]string{"Bob", bob.ID}}, 400, "twice"},
 		{"list and all", localapi.SetRequest{Label: ptr("X"), Sources: &[]string{src}, Destinations: &[]string{"Bob"}, AllFriends: ptr(true)}, 400, "not both"},
 		{"bad interval", localapi.SetRequest{Label: ptr("X"), Sources: &[]string{src}, Schedule: &localapi.SetScheduleRequest{IntervalS: ptr(int64(5 * 3600))}}, 400, "schedule"},
 		{"bad at", localapi.SetRequest{Label: ptr("X"), Sources: &[]string{src}, Schedule: &localapi.SetScheduleRequest{At: ptr("25:00")}}, 400, "schedule"},
@@ -367,7 +367,7 @@ func TestPerFriendCap(t *testing.T) {
 		}
 	}
 	_, err := a.api.CreateSet(ctx, localapi.SetRequest{Label: ptr("fourth"), Sources: &[]string{src}, Destinations: &[]string{"Bob"}})
-	if !hasCode(err, 409) || !strings.Contains(err.Error(), "Bob's box accepts at most 3 of your backup sets and already holds 3") {
+	if !hasCode(err, 409) || !strings.Contains(err.Error(), "Bob's server accepts at most 3 of your backup sets and already holds 3") {
 		t.Fatalf("4th set to Bob: %v", err)
 	}
 	home, err := a.api.CreateSet(ctx, localapi.SetRequest{Label: ptr("home"), Sources: &[]string{src}})
@@ -824,8 +824,8 @@ func TestGoneSetAlertsClear(t *testing.T) {
 	}
 	want := []string{
 		"Alert cleared (snapshot_old/" + moved.ID + "): Resolved: Moved is no longer sent to Bob.",
-		"Alert cleared (snapshot_old/" + deleted.ID + "): Resolved: your backup set " + deleted.ID[:8] + " was deleted on this box; it is no longer sent to Bob.",
-		"Alert cleared (not_initialized_their_data/" + theirs + "): Resolved: Bob's backup set " + theirs[:8] + " is no longer on this box.",
+		"Alert cleared (snapshot_old/" + deleted.ID + "): Resolved: your backup set " + deleted.ID[:8] + " was deleted on this server; it is no longer sent to Bob.",
+		"Alert cleared (not_initialized_their_data/" + theirs + "): Resolved: Bob's backup set " + theirs[:8] + " is no longer on this server.",
 	}
 	for _, w := range want {
 		if n := slices.Index(cleared, w); n < 0 {
@@ -908,7 +908,7 @@ func TestSetStatusAggregation(t *testing.T) {
 	if code, st := call(t, fwd, "POST", "/sets/"+s1.ID+"/data/"+name, data); code != 200 {
 		t.Fatalf("data: %s", st)
 	}
-	pollUntil(t, 15*time.Second, "Alice sees her sets on Bob's box", func() bool {
+	pollUntil(t, 15*time.Second, "Alice sees her sets on Bob's server", func() bool {
 		pa = a.onlyPartner()
 		m := byID(pa.MyData)
 		return m[s1.ID].Initialized && m[s2.ID].Initialized && m[s1.ID].UsedBytes > 0
@@ -932,7 +932,7 @@ func TestSetStatusAggregation(t *testing.T) {
 	}
 	raw, _ := json.Marshal(pb)
 	if strings.Contains(string(raw), "Photos") || strings.Contains(string(raw), "Docs") {
-		t.Fatalf("Bob's partner view shows a label: %s", raw)
+		t.Fatalf("Bob's friend view shows a label: %s", raw)
 	}
 
 	// Deleting Docs on Alice: its copy stays on Bob's box, an orphan.
@@ -996,7 +996,7 @@ func TestSetLabelPrivacy(t *testing.T) {
 		t.Fatalf("config: %s", st)
 	}
 	// Let status polls run both ways.
-	pollUntil(t, 15*time.Second, "Alice sees the set on Bob's box", func() bool {
+	pollUntil(t, 15*time.Second, "Alice sees the set on Bob's server", func() bool {
 		for _, r := range a.onlyPartner().MyData.Repositories {
 			if r.ID == s1.ID && r.Initialized {
 				return true

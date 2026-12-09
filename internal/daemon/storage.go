@@ -119,7 +119,7 @@ func (m *manager) storageLoop(ctx context.Context) {
 			d.kickHold()
 			m.setStorageError("")
 			if warned != "" {
-				d.log.Info("serving the partner's repository now", "partner", p.PartnerDisplayName, "partner_id", p.ID)
+				d.log.Info("serving the friend's repository now", "partner", p.PartnerDisplayName, "partner_id", p.ID)
 			}
 			<-ctx.Done()
 			return
@@ -131,10 +131,10 @@ func (m *manager) storageLoop(ctx context.Context) {
 		m.setStorageError(msg)
 		if msg != warned {
 			warned = msg
-			d.log.Warn("cannot serve the partner's repository; will retry", "partner", p.PartnerDisplayName,
+			d.log.Warn("cannot serve the friend's repository; will retry", "partner", p.PartnerDisplayName,
 				"partner_id", p.ID, "retry_in", wait, "err", err)
 			d.event(evStorage, m.id, p.PartnerDisplayName,
-				"Cannot store data for %s on this box: %v.", p.PartnerDisplayName, err)
+				"Cannot store data for %s on this server: %v.", p.PartnerDisplayName, err)
 		}
 		if !sleep(ctx, wait) {
 			return
@@ -234,14 +234,14 @@ func (m *manager) forwardLoop(ctx context.Context) {
 				m.setForwarder(netip.AddrPort{}, msg)
 				if msg != warned {
 					warned = msg
-					m.d.log.Warn("the restic forwarder for this partner cannot listen; retrying every 30 s",
+					m.d.log.Warn("the restic forwarder for this friend cannot listen; retrying every 30 s",
 						"partner", p.PartnerDisplayName, "address", addr, "err", err)
 					m.d.event(evForwarder, m.id, p.PartnerDisplayName,
 						"The local restic forwarder for %s cannot listen on %s: %v.", p.PartnerDisplayName, addr, err)
 				}
 			} else {
 				if warned != "" {
-					m.d.log.Info("the restic forwarder for this partner is listening now",
+					m.d.log.Info("the restic forwarder for this friend is listening now",
 						"partner", p.PartnerDisplayName, "address", fwd.Addr())
 				}
 				warned = ""

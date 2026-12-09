@@ -37,7 +37,7 @@ func TestHoldFirstDataWindow(t *testing.T) {
 	ctx := context.Background()
 	bob, alice := a.onlyPartner().ID, b.onlyPartner().ID
 	// Each box's default reaches the other first (§21.3.2).
-	pollUntil(t, 30*time.Second, "both boxes know the other's setting", func() bool {
+	pollUntil(t, 30*time.Second, "both servers know the other's setting", func() bool {
 		pa, _ := a.d.store.Get().Pairing(bob)
 		pb, _ := b.d.store.Get().Pairing(alice)
 		return pa.Hold.Theirs.Known && pb.Hold.Theirs.Known
@@ -52,7 +52,7 @@ func TestHoldFirstDataWindow(t *testing.T) {
 		bx   *testBox
 		peer string
 	}{{a, bob}, {b, alice}} {
-		pollUntil(t, 30*time.Second, "each box applies 7 days on both settings at once", func() bool {
+		pollUntil(t, 30*time.Second, "each server applies 7 days on both settings at once", func() bool {
 			p, err := x.bx.api.Partner(ctx, x.peer)
 			if err != nil {
 				return false
@@ -72,10 +72,10 @@ func TestHoldFirstDataWindow(t *testing.T) {
 	q, _ := b.d.store.Get().Pairing(alice)
 	first := q.Hold.FirstDataAt
 	if first.IsZero() {
-		t.Fatal("Bob's box did not record Alice's first data before answering the upload")
+		t.Fatal("Bob's server did not record Alice's first data before answering the upload")
 	}
 	if !strings.Contains(eventsText(t, b), "first data arrived") {
-		t.Errorf("no first-data event on Bob's box: %s", eventsText(t, b))
+		t.Errorf("no first-data event on Bob's server: %s", eventsText(t, b))
 	}
 	pollUntil(t, 30*time.Second, "Alice sees her first data there", func() bool {
 		p, _ := a.api.Partner(ctx, bob)
@@ -86,14 +86,14 @@ func TestHoldFirstDataWindow(t *testing.T) {
 	if _, err := a.api.SetHold(ctx, bob, localapi.HoldValue{Days: 30}); err != nil {
 		t.Fatal(err)
 	}
-	pollUntil(t, 30*time.Second, "Bob's box applies Alice's 30 days", func() bool {
+	pollUntil(t, 30*time.Second, "Bob's server applies Alice's 30 days", func() bool {
 		q, _ := b.d.store.Get().Pairing(alice)
 		return q.Hold.Theirs.Value.Days == 30 && q.Hold.Theirs.Pending == nil
 	})
 	if _, err := a.api.SetHold(ctx, bob, localapi.HoldValue{Days: 7}); err != nil {
 		t.Fatal(err)
 	}
-	pollUntil(t, 30*time.Second, "Alice's shortening waits on Bob's box", func() bool {
+	pollUntil(t, 30*time.Second, "Alice's shortening waits on Bob's server", func() bool {
 		q, _ := b.d.store.Get().Pairing(alice)
 		r := q.Hold.Theirs
 		return r.Value.Days == 30 && r.Pending != nil && r.Pending.Value.Days == 7
@@ -159,7 +159,7 @@ func TestHoldChangeRacesFirstUpload(t *testing.T) {
 	a, b, fwd := followPair(t, nil, nil)
 	ctx := context.Background()
 	bob, alice := a.onlyPartner().ID, b.onlyPartner().ID
-	pollUntil(t, 30*time.Second, "Bob's box knows Alice's setting", func() bool {
+	pollUntil(t, 30*time.Second, "Bob's server knows Alice's setting", func() bool {
 		pb, _ := b.d.store.Get().Pairing(alice)
 		return pb.Hold.Theirs.Known
 	})
@@ -171,7 +171,7 @@ func TestHoldChangeRacesFirstUpload(t *testing.T) {
 	if _, err := b.api.SetHold(ctx, alice, localapi.HoldValue{Days: 30}); err != nil {
 		t.Fatal(err)
 	}
-	pollUntil(t, 30*time.Second, "Bob's box holds Alice's data for 30 days", func() bool {
+	pollUntil(t, 30*time.Second, "Bob's server holds Alice's data for 30 days", func() bool {
 		q, _ := b.d.store.Get().Pairing(alice)
 		h := q.Hold
 		return h.Theirs.Value.Days == 30 && h.Theirs.Pending == nil && h.Mine.Value.Days == 30 && h.Mine.Pending == nil
@@ -414,6 +414,6 @@ func TestHoldM7WireKeepsDelay(t *testing.T) {
 		t.Fatal(err)
 	}
 	if h.Mine.Value.Days != 30 || h.Mine.Pending == nil || h.Mine.Pending.Value.Days != 7 {
-		t.Fatalf("an M7 box's shortening before any data: %+v", h.Mine)
+		t.Fatalf("an M7 server's shortening before any data: %+v", h.Mine)
 	}
 }

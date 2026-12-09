@@ -94,10 +94,10 @@ func (d *Daemon) chooseDevicePorts(store *state.Store) error {
 	}
 	udp, udpOK, web, webOK := probe.devicePorts()
 	if !udpOK {
-		d.log.Warn("no free UDP port found for this new device; keeping the default", "udp_port", state.DefaultUDPPort)
+		d.log.Warn("no free UDP port found for this new client; keeping the default", "udp_port", state.DefaultUDPPort)
 	}
 	if !webOK {
-		d.log.Warn("no free web port found for this new device; keeping the default", "web", state.DefaultDeviceWebListen)
+		d.log.Warn("no free web port found for this new client; keeping the default", "web", state.DefaultDeviceWebListen)
 	}
 	err := store.Update(func(s *state.State) error {
 		if udpOK {
@@ -109,10 +109,10 @@ func (d *Daemon) chooseDevicePorts(store *state.Store) error {
 		return nil
 	})
 	if err != nil {
-		return fmt.Errorf("store the new device's ports: %w", err)
+		return fmt.Errorf("store the new client's ports: %w", err)
 	}
 	st := store.Get()
-	d.log.Info("a new device: its ports are chosen and stored",
+	d.log.Info("a new client: its ports are chosen and stored",
 		"udp_port", st.Settings.UDPPort, "web", st.Settings.Web.Listen)
 	return nil
 }

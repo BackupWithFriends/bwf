@@ -76,7 +76,7 @@ func TestNewDevicePortsStored(t *testing.T) {
 	dev := t.TempDir()
 	s := start(dev, state.RoleDevice, first).store.Get().Settings
 	if s.UDPPort != deviceUDPMin+1000 || s.Web.Listen != "127.0.0.1:8421" {
-		t.Fatalf("a new device stored udp %d web %q", s.UDPPort, s.Web.Listen)
+		t.Fatalf("a new client stored udp %d web %q", s.UDPPort, s.Web.Listen)
 	}
 	// The next start, with or without --mode, keeps them.
 	for _, mode := range []string{"", state.RoleDevice} {
@@ -90,12 +90,12 @@ func TestNewDevicePortsStored(t *testing.T) {
 	box := t.TempDir()
 	s = start(box, "", other).store.Get().Settings
 	if s.UDPPort != state.DefaultUDPPort || s.Web.Listen != "" {
-		t.Fatalf("a new box stored udp %d web %q", s.UDPPort, s.Web.Listen)
+		t.Fatalf("a new server stored udp %d web %q", s.UDPPort, s.Web.Listen)
 	}
 	// That empty box converted to a device now chooses.
 	d := start(box, state.RoleDevice, first)
 	if s = d.store.Get().Settings; !d.convertedToDevice || s.UDPPort != deviceUDPMin+1000 || s.Web.Listen != "127.0.0.1:8421" {
-		t.Fatalf("a converted box: udp %d web %q", s.UDPPort, s.Web.Listen)
+		t.Fatalf("a converted server: udp %d web %q", s.UDPPort, s.Web.Listen)
 	}
 
 	// A device made before this rule (default ports stored) keeps them.
@@ -105,7 +105,7 @@ func TestNewDevicePortsStored(t *testing.T) {
 	}
 	s = start(old, state.RoleDevice, other).store.Get().Settings
 	if s.UDPPort != state.DefaultUDPPort || s.Web.Listen != state.DefaultDeviceWebListen {
-		t.Fatalf("an existing device: udp %d web %q", s.UDPPort, s.Web.Listen)
+		t.Fatalf("an existing client: udp %d web %q", s.UDPPort, s.Web.Listen)
 	}
 }
 
@@ -140,7 +140,7 @@ func TestNewDevicePortsReal(t *testing.T) {
 	defer l.Close()
 	b := newDev()
 	if b.Web.Listen == a.Web.Listen {
-		t.Errorf("the second device chose the first one's web address %s", a.Web.Listen)
+		t.Errorf("the second client chose the first one's web address %s", a.Web.Listen)
 	}
 	bp, err := netip.ParseAddrPort(b.Web.Listen)
 	if err != nil || bp.Port() < state.DefaultWebPort {

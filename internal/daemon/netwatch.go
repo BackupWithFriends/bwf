@@ -85,7 +85,7 @@ func (d *Daemon) discoveryLoop(ctx context.Context) {
 		ok := false
 		if addr, _, err := d.rendezvous(); err != nil {
 			// Not possible: New and the settings API validate the address.
-			d.log.Error("invalid rendezvous address; address discovery is paused", "err", err)
+			d.log.Error("invalid meeting point address; address discovery is paused", "err", err)
 		} else {
 			ok = d.discoverOnce(ctx, addr, false)
 		}
@@ -204,11 +204,11 @@ func (d *Daemon) setRendezvousErr(addr rendezvous.Address, err error) {
 	d.net.mu.Unlock()
 	switch {
 	case err != nil && (msg != old || first):
-		d.log.Warn("cannot use the rendezvous for address discovery; will retry", "rendezvous", addr.String(), "err", err)
-		d.event(evRendezvous, "", "", "The rendezvous %s cannot be used: %s.", addr.HostPort(), msg)
+		d.log.Warn("cannot use the meeting point for address discovery; will retry", "rendezvous", addr.String(), "err", err)
+		d.event(evRendezvous, "", "", "The meeting point %s cannot be used: %s.", addr.HostPort(), msg)
 	case err == nil && (old != "" || first):
-		d.log.Info("rendezvous reachable", "rendezvous", addr.String())
-		d.event(evRendezvous, "", "", "The rendezvous %s is reachable.", addr.HostPort())
+		d.log.Info("meeting point reachable", "rendezvous", addr.String())
+		d.event(evRendezvous, "", "", "The meeting point %s is reachable.", addr.HostPort())
 	}
 }
 
@@ -244,8 +244,8 @@ func (d *Daemon) setReport(r discovery.Report) {
 		d.event(evNetwork, "", "", "Your network: %s.", desc)
 	}
 	if changed {
-		d.log.Info("this box's public addresses changed; republishing", "observed", obs)
-		d.event(evAddress, "", "", "This box now appears as %s.", joinAddrs(obs, "nothing usable"))
+		d.log.Info("this server's public addresses changed; republishing", "observed", obs)
+		d.event(evAddress, "", "", "This server now appears as %s.", joinAddrs(obs, "nothing usable"))
 		d.republishAll()
 	}
 }

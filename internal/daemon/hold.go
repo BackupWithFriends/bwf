@@ -160,10 +160,10 @@ func (d *Daemon) recordFirstData(pid string) {
 	case err != nil:
 		// The in-memory flag (storage's HasData) still closes the window
 		// for this run, and the next start's scan records it.
-		d.log.Warn("could not record a partner's first data", "partner_id", pid, "err", err)
+		d.log.Warn("could not record a friend's first data", "partner_id", pid, "err", err)
 	default:
-		d.log.Info("a partner's first data arrived", "partner", name, "partner_id", pid)
-		d.event(evHold, pid, name, "%s's first data arrived on this box. From now on a shorter delete hold for %s's data takes effect only after the old period.", name, name)
+		d.log.Info("a friend's first data arrived", "partner", name, "partner_id", pid)
+		d.event(evHold, pid, name, "%s's first data arrived on this server. From now on a shorter delete hold for %s's data takes effect only after the old period.", name, name)
 	}
 }
 
@@ -412,11 +412,11 @@ func (d *Daemon) controlHold(pid string, req control.HoldRequest) (control.HoldR
 				if !h.Theirs.Pending.EffectiveAt.IsZero() {
 					when = "on " + h.Theirs.Pending.EffectiveAt.Local().Format("2006-01-02 15:04") + " (after the old " + describeHold(before) + ")"
 				}
-				msgs = append(msgs, fmt.Sprintf("%s's box asks to hold deletes for %s instead of %s; this takes effect here %s.", name, describeHold(v), describeHold(before), when))
+				msgs = append(msgs, fmt.Sprintf("%s's server asks to hold deletes for %s instead of %s; this takes effect here %s.", name, describeHold(v), describeHold(before), when))
 			case atOnce:
-				msgs = append(msgs, fmt.Sprintf("%s's box asks to hold deletes for %s; this applies here now (%s has stored nothing here yet).", name, describeHold(h.Theirs.Value), name))
+				msgs = append(msgs, fmt.Sprintf("%s's server asks to hold deletes for %s; this applies here now (%s has stored nothing here yet).", name, describeHold(h.Theirs.Value), name))
 			default:
-				msgs = append(msgs, fmt.Sprintf("%s's box asks to hold deletes for %s; this applies here now.", name, describeHold(h.Theirs.Value)))
+				msgs = append(msgs, fmt.Sprintf("%s's server asks to hold deletes for %s; this applies here now.", name, describeHold(h.Theirs.Value)))
 			}
 		}
 		if !h.Theirs.Known {
@@ -425,10 +425,10 @@ func (d *Daemon) controlHold(pid string, req control.HoldRequest) (control.HoldR
 		switch {
 		case *req.Freeze && h.FrozenByPartnerAt.IsZero():
 			h.FrozenByPartnerAt, changed = now.UTC(), true
-			msgs = append(msgs, fmt.Sprintf("%s froze its data on this box.", name))
+			msgs = append(msgs, fmt.Sprintf("%s froze its data on this server.", name))
 		case !*req.Freeze && !h.FrozenByPartnerAt.IsZero():
 			h.FrozenByPartnerAt, changed = time.Time{}, true
-			msgs = append(msgs, fmt.Sprintf("%s unfroze its data on this box.", name))
+			msgs = append(msgs, fmt.Sprintf("%s unfroze its data on this server.", name))
 		}
 		if !changed {
 			return errNoChange
@@ -480,7 +480,7 @@ func (d *Daemon) putBackHere(ctx context.Context, pid string, repos []string) (s
 	r.SetHoldRule(d.holdRule(*p, d.now()))
 	res, err := r.PutBack(ctx, repos)
 	if err == nil && (res.PutBack > 0 || res.AlreadyThere > 0 || res.Failed > 0) {
-		d.event(evHold, pid, p.PartnerDisplayName, "Put back %d held files (%s) of %s on this box (%d were there already, %d damaged, %d failed, %d left).",
+		d.event(evHold, pid, p.PartnerDisplayName, "Put back %d held files (%s) of %s on this server (%d were there already, %d damaged, %d failed, %d left).",
 			res.PutBack, localapi.FormatQuota(uint64(res.PutBackBytes)), p.PartnerDisplayName, res.AlreadyThere, res.Damaged, res.Failed, res.Remaining)
 		d.wakeAlertCheck()
 	}
@@ -596,7 +596,7 @@ func holdWarnings(name string, v localapi.HoldView, reportHasHold, haveReport bo
 		}
 	}
 	if v.Here.Frozen() {
-		add(localapi.SideTheirData, localapi.WarnHoldFrozen, fmt.Sprintf("%s's data on this box is %s: nothing held is deleted.", name, frozenMsg(v.Here, name, "you")))
+		add(localapi.SideTheirData, localapi.WarnHoldFrozen, fmt.Sprintf("%s's data on this server is %s: nothing held is deleted.", name, frozenMsg(v.Here, name, "you")))
 	}
 	if v.Here.WaitingApproval {
 		add(localapi.SideTheirData, localapi.WarnHoldWaitingApproval, fmt.Sprintf("%d files (%s) %s deleted are held until you approve: bwf hold %s approve.",
@@ -614,17 +614,17 @@ func holdWarnings(name string, v localapi.HoldView, reportHasHold, haveReport bo
 		return out
 	}
 	if v.There.Frozen() {
-		add(localapi.SideMyData, localapi.WarnHoldFrozen, fmt.Sprintf("Your data on %s's box is %s: nothing held there is deleted.", name, frozenMsg(v.There, "you", name)))
+		add(localapi.SideMyData, localapi.WarnHoldFrozen, fmt.Sprintf("Your data on %s's server is %s: nothing held there is deleted.", name, frozenMsg(v.There, "you", name)))
 	}
 	if v.There.WaitingApproval {
-		add(localapi.SideMyData, localapi.WarnHoldWaitingApproval, fmt.Sprintf("%d files (%s) you deleted on %s's box are held until %s approves.",
+		add(localapi.SideMyData, localapi.WarnHoldWaitingApproval, fmt.Sprintf("%d files (%s) you deleted on %s's server are held until %s approves.",
 			v.There.HeldFiles, localapi.FormatQuota(uint64(v.There.HeldBytes)), name, name))
 	}
 	if p := v.There.OwnerSetting.Pending; p != nil {
-		add(localapi.SideMyData, localapi.WarnHoldPendingChange, fmt.Sprintf("Your shorter delete hold (%s) takes effect on %s's box %s.", describeAPIHold(p.Value), name, pendingWhen(p)))
+		add(localapi.SideMyData, localapi.WarnHoldPendingChange, fmt.Sprintf("Your shorter delete hold (%s) takes effect on %s's server %s.", describeAPIHold(p.Value), name, pendingWhen(p)))
 	}
 	if v.PushError != "" {
-		add(localapi.SideMyData, localapi.WarnHoldPushFailed, fmt.Sprintf("Could not send your delete hold settings to %s's box: %s", name, v.PushError))
+		add(localapi.SideMyData, localapi.WarnHoldPushFailed, fmt.Sprintf("Could not send your delete hold settings to %s's server: %s", name, v.PushError))
 	}
 	return out
 }
@@ -635,7 +635,7 @@ func describeAPIHold(v localapi.HoldValue) string {
 
 func pendingWhen(p *localapi.HoldPending) string {
 	if p.EffectiveAt == nil {
-		return "at the next approval on the storing box"
+		return "at the next approval on the storing server"
 	}
 	return "on " + p.EffectiveAt.Local().Format("2006-01-02 15:04")
 }
@@ -781,14 +781,14 @@ func (d *Daemon) theirBurstObservations(cfg state.AlertSettings, p state.Pairing
 		crit := burstWhich(cfg, c)
 		o := alert.Observation{Key: alert.Key{Condition: alert.HoldBurstTheirData, Repository: rs.ID}, Reading: reading(crit != burstNone)}
 		if crit != burstNone {
-			o.Message = burstWhat(cfg, crit, c, name+"'s box deleted", what, " on this box", window, week) + tail
+			o.Message = burstWhat(cfg, crit, c, name+"'s server deleted", what, " on this server", window, week) + tail
 		}
 		out = append(out, o)
 	}
 	crit := burstWhich(cfg, total)
 	o := alert.Observation{Key: alert.Key{Condition: alert.HoldBurstTheirData}, Reading: reading(crit != burstNone)}
 	if crit != burstNone {
-		o.Message = burstWhat(cfg, crit, total, name+"'s box deleted", "its data", " on this box", window, week) + tail
+		o.Message = burstWhat(cfg, crit, total, name+"'s server deleted", "its data", " on this server", window, week) + tail
 	}
 	return append(out, o)
 }
@@ -806,7 +806,7 @@ func myBurstObservations(cfg state.AlertSettings, st *state.State, p state.Pairi
 	window := humanDuration(time.Duration(report.Hold.WindowS) * time.Second)
 	weekKnown := report.Hold.WeekWindowS > 0
 	week := humanDuration(time.Duration(report.Hold.WeekWindowS) * time.Second)
-	tail := fmt.Sprintf(" %s's box holds the files. If you did not mean this, freeze it: bwf freeze %s --there.", name, name)
+	tail := fmt.Sprintf(" %s's server holds the files. If you did not mean this, freeze it: bwf freeze %s --there.", name, name)
 	total := burstCounts{weekKnown: weekKnown}
 	for _, r := range report.Repositories {
 		c := burstCounts{movedB: r.MovedBytes, servedB: int64(r.UsedBytes), movedS: r.MovedSnapshots, servedS: r.SnapshotFiles,
@@ -825,10 +825,10 @@ func myBurstObservations(cfg state.AlertSettings, st *state.State, p state.Pairi
 		switch crit {
 		case burstNone:
 		case burstKeys, burstPct24:
-			o.Message = fmt.Sprintf("%s lost %d %% of its copy on %s's box within %s (%s, %d snapshots, %d key files);%s",
+			o.Message = fmt.Sprintf("%s lost %d %% of its copy on %s's server within %s (%s, %d snapshots, %d key files);%s",
 				what, burstPercent(c.movedB, c.servedB), name, window, localapi.FormatQuota(uint64(c.movedB)), c.movedS, c.movedK, tail)
 		default:
-			o.Message = burstWhat(cfg, crit, c, name+"'s box deleted", what, " there", window, week) + tail
+			o.Message = burstWhat(cfg, crit, c, name+"'s server deleted", what, " there", window, week) + tail
 		}
 		out = append(out, o)
 	}
@@ -837,10 +837,10 @@ func myBurstObservations(cfg state.AlertSettings, st *state.State, p state.Pairi
 	switch crit {
 	case burstNone:
 	case burstKeys, burstPct24:
-		o.Message = fmt.Sprintf("Your data on %s's box lost %d %% within %s (%s, %d snapshots, %d key files);%s",
+		o.Message = fmt.Sprintf("Your data on %s's server lost %d %% within %s (%s, %d snapshots, %d key files);%s",
 			name, burstPercent(total.movedB, total.servedB), window, localapi.FormatQuota(uint64(total.movedB)), total.movedS, total.movedK, tail)
 	default:
-		o.Message = burstWhat(cfg, crit, total, name+"'s box deleted", "your data", " there", window, week) + tail
+		o.Message = burstWhat(cfg, crit, total, name+"'s server deleted", "your data", " there", window, week) + tail
 	}
 	return append(out, o)
 }
@@ -855,7 +855,7 @@ func holdShorteningObservation(p state.Pairing, now time.Time) alert.Observation
 			when = "on " + pend.EffectiveAt.Local().Format("2006-01-02")
 		}
 		o.Reading = alert.On
-		o.Message = fmt.Sprintf("%s's box asks to shorten the delete hold for its data here from %s to %s; this takes effect %s.",
+		o.Message = fmt.Sprintf("%s's server asks to shorten the delete hold for its data here from %s to %s; this takes effect %s.",
 			p.PartnerDisplayName, describeHold(h.Theirs.Value), describeHold(pend.Value), when)
 	}
 	return o

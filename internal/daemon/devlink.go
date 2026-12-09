@@ -54,7 +54,7 @@ func (d *Daemon) startDevLink(dv state.Device) {
 	d.stopDevLink(dv.ID)
 	rv, err := d.clientFor(dv.Rendezvous)
 	if err != nil {
-		d.log.Error("device has an invalid rendezvous address", "device", dv.Name, "err", err)
+		d.log.Error("client has an invalid meeting point address", "device", dv.Name, "err", err)
 		return
 	}
 	ctx, cancel := context.WithCancel(d.runCtx)
@@ -238,7 +238,7 @@ func (l *devLink) onConnected() {
 	if first {
 		l.d.event(evDevices, l.id, l.name, "%s connected for the first time.", l.name)
 	}
-	l.d.log.Info("device connected", "device", l.name, "endpoint", ep)
+	l.d.log.Info("client connected", "device", l.name, "endpoint", ep)
 }
 
 // persistSeen writes last_seen_at at most every 10 minutes (or now).
@@ -278,7 +278,7 @@ func (l *devLink) publishLoop(ctx context.Context) {
 				return
 			}
 			if !failing {
-				l.d.log.Warn("could not publish this box's addresses for a device; will retry", "device", l.name, "err", err)
+				l.d.log.Warn("could not publish this server's addresses for a client; will retry", "device", l.name, "err", err)
 			}
 			failing = true
 			wait = max(jitter(l.d.timing.PublishRetry), rendezvousBackoff(err))
@@ -423,7 +423,7 @@ func (l *devLink) fetch(ctx context.Context, atStart bool) time.Duration {
 	}
 	blob, err := pairing.OpenEndpointBlob(l.keys.SealKey(pairing.SlotB), l.keys.PairID, pairing.SlotB, body, deviceBlobOpts)
 	if err != nil || blob.Retired != "" {
-		l.d.log.Debug("ignoring a device's endpoint blob", "device", l.name, "err", err)
+		l.d.log.Debug("ignoring a client's endpoint blob", "device", l.name, "err", err)
 		return 0
 	}
 	st := l.d.store.Get()
@@ -462,7 +462,7 @@ func (l *devLink) fetch(ctx context.Context, atStart bool) time.Duration {
 		return 0
 	}
 	if err := l.d.tun.SetPeerCandidates(l.pub, set); err != nil {
-		l.d.log.Warn("could not install a device's addresses", "device", l.name, "err", err)
+		l.d.log.Warn("could not install a client's addresses", "device", l.name, "err", err)
 		return 0
 	}
 	l.mu.Lock()
@@ -474,7 +474,7 @@ func (l *devLink) fetch(ctx context.Context, atStart bool) time.Duration {
 		l.keepaliveOn = true
 		l.mu.Unlock()
 	}
-	l.d.log.Info("trying a device at its addresses", "device", l.name, "addresses", set)
+	l.d.log.Info("trying a client at its addresses", "device", l.name, "addresses", set)
 	l.d.kickDiscovery()
 	return 0
 }

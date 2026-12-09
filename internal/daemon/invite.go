@@ -68,7 +68,7 @@ func (d *Daemon) makeInvite(ctx context.Context, spec inviteSpec) (localapi.Invi
 		return localapi.InviteInfo{}, conflict(fmt.Sprintf("%d invites are already waiting; cancel one first (bwf invite --cancel ID)", maxPendingInvites))
 	}
 	if !pairing.ValidDisplayName(st.DisplayName) {
-		return localapi.InviteInfo{}, badRequest("this box's display name is not valid; set one with: bwf settings --display-name NAME")
+		return localapi.InviteInfo{}, badRequest("this server's display name is not valid; set one with: bwf settings --display-name NAME")
 	}
 
 	addr, _, err := d.rendezvous()
@@ -235,7 +235,7 @@ func (d *Daemon) stopInviteWorker(id string) {
 func (d *Daemon) runInviteWorker(ctx context.Context, pi state.PendingInvite) {
 	rv, err := d.clientFor(pi.Rendezvous)
 	if err != nil {
-		d.endInvite(pi.ID, localapi.InviteFailed, "the invite's rendezvous address is invalid", true)
+		d.endInvite(pi.ID, localapi.InviteFailed, "the invite's meeting point address is invalid", true)
 		return
 	}
 	mailbox, key := pairing.DeriveInviteKeys(pairing.InviteSecret(pi.InviteSecret))
@@ -249,7 +249,7 @@ func (d *Daemon) runInviteWorker(ctx context.Context, pi state.PendingInvite) {
 			wait = ra
 		}
 		backoff = min(backoff*2, inviteBackoffMax)
-		d.log.Debug("invite: rendezvous error; retrying", "invite", pi.ID, "err", err, "in", wait)
+		d.log.Debug("invite: meeting point error; retrying", "invite", pi.ID, "err", err, "in", wait)
 		return sleep(ctx, wait)
 	}
 
@@ -266,7 +266,7 @@ func (d *Daemon) runInviteWorker(ctx context.Context, pi state.PendingInvite) {
 		err := rv.PutMailbox(ctx, mailbox, rendezvous.SlotA, pi.MessageA)
 		switch {
 		case errors.Is(err, rendezvous.ErrConflict), errors.Is(err, rendezvous.ErrGone):
-			d.endInvite(pi.ID, localapi.InviteFailed, "the invite was cancelled or tampered with at the rendezvous", true)
+			d.endInvite(pi.ID, localapi.InviteFailed, "the invite was cancelled or tampered with at the meeting point", true)
 			return
 		case err != nil:
 			if !retry(err) {
@@ -283,7 +283,7 @@ func (d *Daemon) runInviteWorker(ctx context.Context, pi state.PendingInvite) {
 		case errors.Is(err, rendezvous.ErrNotFound):
 			backoff = inviteBackoffMin // no reply yet; ask again
 		case errors.Is(err, rendezvous.ErrGone):
-			d.endInvite(pi.ID, localapi.InviteFailed, "the invite was cancelled or tampered with at the rendezvous", true)
+			d.endInvite(pi.ID, localapi.InviteFailed, "the invite was cancelled or tampered with at the meeting point", true)
 			return
 		default:
 			if !retry(err) {
@@ -321,7 +321,7 @@ func (d *Daemon) completeInvite(pi state.PendingInvite, mailbox pairing.MailboxI
 		return
 	}
 	if msgB.PublicKey == d.ownPub {
-		fail("the reply came from this box itself")
+		fail("the reply came from this server itself")
 		return
 	}
 	agreed, err := pairing.NegotiateVersion(d.protoVersions, msgB.ProtoVersions)
@@ -421,7 +421,7 @@ func (d *Daemon) completeInvite(pi state.PendingInvite, mailbox pairing.MailboxI
 		// Crossed invites (contracts §12.7): retire the acceptor pairing
 		// with the same box. Its peer has the same public key, so remove
 		// it before adding the new one.
-		d.log.Warn("this box and its partner accepted each other's invites at the same time; keeping the pairing from this box's invite",
+		d.log.Warn("this server and its friend accepted each other's invites at the same time; keeping the pairing from this server's invite",
 			"partner", p.PartnerDisplayName, "replaced_partner_id", replaced.ID, "partner_id", p.ID)
 		d.stopSetupRetry(replaced.ID)
 		d.stopManager(replaced.ID) // also stops serving its repository: same /128 as p
@@ -431,7 +431,7 @@ func (d *Daemon) completeInvite(pi state.PendingInvite, mailbox pairing.MailboxI
 		}
 	}
 	if err := d.addPeer(p); err != nil {
-		d.log.Error("could not add the new partner to WireGuard", "partner", p.PartnerDisplayName, "err", err)
+		d.log.Error("could not add the new friend to WireGuard", "partner", p.PartnerDisplayName, "err", err)
 	}
 	d.deleteMailbox(pi.Rendezvous, mailbox)
 	d.log.Info("paired", "invite", pi.ID, "partner", p.PartnerDisplayName,
@@ -558,7 +558,7 @@ func (d *Daemon) deleteMailbox(rvAddr string, mailbox pairing.MailboxID) {
 			return
 		}
 	}
-	d.log.Warn("could not delete an invite's mailbox at the rendezvous; it expires there within 24 hours", "err", err)
+	d.log.Warn("could not delete an invite's mailbox at the meeting point; it expires there within 24 hours", "err", err)
 }
 
 // recordOutcome remembers a finished invite for outcomeTTL.
@@ -626,18 +626,18 @@ func (d *Daemon) cancelInvite(ctx context.Context, id string) error {
 		return notFound("unknown invite (finished, or bwfd restarted)")
 	}
 	if o.info.State == localapi.InviteConfirmNeeded {
-		name := "the partner"
+		name := "the friend"
 		if p, ok := d.store.Get().Pairing(o.info.Replaces); ok {
 			name = p.PartnerDisplayName
 		}
-		return conflict("this invite has already been used: " + name + "'s new box is waiting for your confirmation")
+		return conflict("this invite has already been used: " + name + "'s new server is waiting for your confirmation")
 	}
 	if o.info.State == localapi.InvitePaired {
-		name := "the partner"
+		name := "the friend"
 		if p, ok := d.store.Get().Pairing(o.info.PartnerID); ok {
 			name = p.PartnerDisplayName
 		}
-		return conflict("this invite has already been used: " + name + " accepted it and is now paired with this box")
+		return conflict("this invite has already been used: " + name + " accepted it and is now paired with this server")
 	}
 	return conflict("this invite has already ended (" + o.info.State + ")")
 }

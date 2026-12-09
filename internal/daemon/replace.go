@@ -86,7 +86,7 @@ func (d *Daemon) controlRegisterIdentity(pid string, pub []byte) (control.Identi
 			p.ReplaceCandidate = nil
 			var err error
 			edges, err = applyAlertEdges(s, p, clearAlerts(p, func(c string) bool { return c == alert.ReplaceWaiting }), now,
-				fmt.Sprintf("Resolved: %s's box registered its recovery identity; the replacement without a recovery sheet check is dropped.", name))
+				fmt.Sprintf("Resolved: %s's server registered its recovery identity; the replacement without a recovery sheet check is dropped.", name))
 			if err != nil {
 				return err
 			}
@@ -103,17 +103,17 @@ func (d *Daemon) controlRegisterIdentity(pid string, pub []byte) (control.Identi
 		d.identityWarned[pid] = true
 		d.mu.Unlock()
 		if first {
-			d.log.Warn("the partner tried to register another recovery identity; the first one is kept", "partner", name, "partner_id", pid)
-			d.event(evReplace, pid, name, "%s's box tried to register a different recovery identity; the first one is kept.", name)
+			d.log.Warn("the friend tried to register another recovery identity; the first one is kept", "partner", name, "partner_id", pid)
+			d.event(evReplace, pid, name, "%s's server tried to register a different recovery identity; the first one is kept.", name)
 		}
 		return control.IdentityReport{}, control.ErrIdentityConflict
 	}
 	if new {
-		d.event(evReplace, pid, name, "%s's box registered its recovery identity.", name)
+		d.event(evReplace, pid, name, "%s's server registered its recovery identity.", name)
 	}
 	if dropped {
 		d.reportEdges(edges)
-		d.event(evReplace, pid, name, "The waiting replacement of %s's box, made without a recovery sheet check, is dropped: %s's box "+
+		d.event(evReplace, pid, name, "The waiting replacement of %s's server, made without a recovery sheet check, is dropped: %s's server "+
 			"registered its recovery identity. A new replacement must prove the sheet.", name, name)
 	}
 	return control.IdentityReport{PublicKey: slices.Clone(stored.PublicKey[:]), RegisteredAt: stored.RegisteredAt}, nil
@@ -151,7 +151,7 @@ func (d *Daemon) lifecycleStatus(p state.Pairing, now time.Time, resp *control.S
 // it was registered after the replace invite was made.
 func proofStillValid(p *state.Pairing) error {
 	if p.PartnerIdentity != nil && p.ReplaceCandidate != nil && p.ReplaceCandidate.Proof != state.ProofVerified {
-		return conflict(fmt.Sprintf("%s's box registered its recovery identity after this replacement arrived, and the new box did not prove "+
+		return conflict(fmt.Sprintf("%s's server registered its recovery identity after this replacement arrived, and the new server did not prove "+
 			"that it holds %s's recovery sheet: decline it, and make a new replace invite", p.PartnerDisplayName, p.PartnerDisplayName))
 	}
 	return nil
@@ -165,7 +165,7 @@ func canReplace(p *state.Pairing) error {
 		case u.By == state.UnpairByMe:
 			return conflict(fmt.Sprintf("you ended the pairing with %s; undo it first (bwf unpair %s --undo)", name, name))
 		case !u.ApprovedAt.IsZero(), !u.DeletedAt.IsZero():
-			return conflict(fmt.Sprintf("%s's data here was deleted; pair with %s's new box instead", name, name))
+			return conflict(fmt.Sprintf("%s's data here was deleted; pair with %s's new server instead", name, name))
 		}
 	}
 	return nil
@@ -176,7 +176,7 @@ func (d *Daemon) replaceInvite(ctx context.Context, id string, withoutProof bool
 	st := d.store.Get()
 	p, ok := st.Pairing(id)
 	if !ok {
-		return localapi.InviteInfo{}, notFound("no such partner")
+		return localapi.InviteInfo{}, notFound("no such friend")
 	}
 	if err := canReplace(p); err != nil {
 		return localapi.InviteInfo{}, err
@@ -185,10 +185,10 @@ func (d *Daemon) replaceInvite(ctx context.Context, id string, withoutProof bool
 	hasIdentity := p.PartnerIdentity != nil
 	switch {
 	case hasIdentity && withoutProof:
-		return localapi.InviteInfo{}, badRequest(fmt.Sprintf("%s's box registered a recovery identity: the new box must prove it holds the recovery sheet", name))
+		return localapi.InviteInfo{}, badRequest(fmt.Sprintf("%s's server registered a recovery identity: the new server must prove it holds the recovery sheet", name))
 	case !hasIdentity && !withoutProof:
-		return localapi.InviteInfo{}, conflict(fmt.Sprintf("%s's old box never registered a recovery identity with this box (it had no recovery sheet, "+
-			"ran an older bwf, or was lost before it could), so bwf cannot check that the new box holds %s's sheet. Continue only if %s "+
+		return localapi.InviteInfo{}, conflict(fmt.Sprintf("%s's old server never registered a recovery identity with this server (it had no recovery sheet, "+
+			"ran an older bwf, or was lost before it could), so bwf cannot check that the new server holds %s's sheet. Continue only if %s "+
 			"is on the phone with you, and compare the six words before you confirm.", name, name, name))
 	}
 	info, err := d.makeInvite(ctx, inviteSpec{
@@ -196,7 +196,7 @@ func (d *Daemon) replaceInvite(ctx context.Context, id string, withoutProof bool
 		check: func(s *state.State) error {
 			q, ok := s.Pairing(id)
 			if !ok {
-				return notFound("no such partner")
+				return notFound("no such friend")
 			}
 			if err := canReplace(q); err != nil {
 				return err
@@ -214,7 +214,7 @@ func (d *Daemon) replaceInvite(ctx context.Context, id string, withoutProof bool
 	if withoutProof {
 		how = "WITHOUT a recovery sheet check"
 	}
-	d.event(evReplace, id, name, "Made an invite to replace %s's box (%s).", name, how)
+	d.event(evReplace, id, name, "Made an invite to replace %s's server (%s).", name, how)
 	return info, nil
 }
 
@@ -225,7 +225,7 @@ func (d *Daemon) replaceInvite(ctx context.Context, id string, withoutProof bool
 func (d *Daemon) completeReplace(pi state.PendingInvite, mailbox pairing.MailboxID, msgB pairing.Message, agreed int) {
 	st := d.store.Get()
 	p, ok := st.Pairing(pi.ReplacesPairingID)
-	name := "the partner"
+	name := "the friend"
 	if ok {
 		name = p.PartnerDisplayName
 	}
@@ -243,12 +243,12 @@ func (d *Daemon) completeReplace(pi state.PendingInvite, mailbox pairing.Mailbox
 		return
 	}
 	if msgB.PublicKey == p.PartnerPublicKey {
-		fail("the reply came from " + name + "'s current box, not a new one")
+		fail("the reply came from " + name + "'s current server, not a new one")
 		return
 	}
 	for _, q := range st.Pairings {
 		if q.PartnerPublicKey == msgB.PublicKey || (q.ReplaceCandidate != nil && q.ReplaceCandidate.PublicKey == msgB.PublicKey) {
-			fail("the new box is already paired with this box")
+			fail("the new server is already paired with this server")
 			return
 		}
 	}
@@ -257,7 +257,7 @@ func (d *Daemon) completeReplace(pi state.PendingInvite, mailbox pairing.Mailbox
 	if id := p.PartnerIdentity; id != nil {
 		tr := pairing.ReplaceTranscript(mailbox, d.ownPub, shareA, msgB.PublicKey, msgB.KeyShare)
 		if len(msgB.ReplaceProof) == 0 || !household.VerifyProof(id.PublicKey[:], tr, msgB.ReplaceProof) {
-			fail(fmt.Sprintf("the new box could not prove that it holds %s's recovery sheet; nothing was changed", name))
+			fail(fmt.Sprintf("the new server could not prove that it holds %s's recovery sheet; nothing was changed", name))
 			return
 		}
 		proof = state.ProofVerified
@@ -294,7 +294,7 @@ func (d *Daemon) completeReplace(pi state.PendingInvite, mailbox pairing.Mailbox
 			return err
 		}
 		if proof != state.ProofVerified && q.PartnerIdentity != nil {
-			return conflict(fmt.Sprintf("%s's box registered its recovery identity meanwhile; the new box did not prove that it holds %s's "+
+			return conflict(fmt.Sprintf("%s's server registered its recovery identity meanwhile; the new server did not prove that it holds %s's "+
 				"recovery sheet; nothing was changed", name, name))
 		}
 		s.PendingInvites = slices.Delete(s.PendingInvites, i, i+1)
@@ -329,8 +329,8 @@ func (d *Daemon) completeReplace(pi state.PendingInvite, mailbox pairing.Mailbox
 	if proof == state.ProofNone {
 		checked = "WITHOUT a recovery sheet check"
 	}
-	d.log.Info("a replacement box is waiting for confirmation", "partner", name, "candidate_key", msgB.PublicKey, "proof", proof)
-	d.event(evReplace, p.ID, name, "%s's new box (%q, key %s) answered the replace invite (%s). Compare the six words and confirm it.",
+	d.log.Info("a replacement server is waiting for confirmation", "partner", name, "candidate_key", msgB.PublicKey, "proof", proof)
+	d.event(evReplace, p.ID, name, "%s's new server (%q, key %s) answered the replace invite (%s). Compare the six words and confirm it.",
 		name, msgB.DisplayName, msgB.PublicKey, checked)
 }
 
@@ -339,7 +339,7 @@ func (d *Daemon) replaceWaitingMessage(p state.Pairing) string {
 	c := p.ReplaceCandidate
 	phrase, _ := pairing.VerificationPhrase(d.ownPub, c.PublicKey)
 	name := p.PartnerDisplayName
-	return fmt.Sprintf("%s's new box (%q) is waiting for you to confirm the replacement. Compare the six words with %s: %s. Confirm or decline before %s.",
+	return fmt.Sprintf("%s's new server (%q) is waiting for you to confirm the replacement. Compare the six words with %s: %s. Confirm or decline before %s.",
 		name, c.DisplayName, name, phrase, fmtDate(c.ReceivedAt.Add(d.timing.ReplaceConfirm)))
 }
 
@@ -373,7 +373,7 @@ func (d *Daemon) expireCandidate(id string, key tunnel.PublicKey) {
 	if ok, err := d.dropCandidate(id, key, "Resolved: the replacement was not confirmed in time."); err != nil {
 		d.log.Warn("could not drop an expired replacement", "err", err)
 	} else if ok && p != nil {
-		d.event(evReplace, id, p.PartnerDisplayName, "The replacement of %s's box was not confirmed in time and was dropped.", p.PartnerDisplayName)
+		d.event(evReplace, id, p.PartnerDisplayName, "The replacement of %s's server was not confirmed in time and was dropped.", p.PartnerDisplayName)
 	}
 }
 
@@ -381,7 +381,7 @@ func (d *Daemon) expireCandidate(id string, key tunnel.PublicKey) {
 func (d *Daemon) declineReplace(id string) error {
 	p, ok := d.store.Get().Pairing(id)
 	if !ok {
-		return notFound("no such partner")
+		return notFound("no such friend")
 	}
 	if p.ReplaceCandidate == nil {
 		return conflict("no replacement is waiting for " + p.PartnerDisplayName)
@@ -389,7 +389,7 @@ func (d *Daemon) declineReplace(id string) error {
 	if _, err := d.dropCandidate(id, p.ReplaceCandidate.PublicKey, "Resolved: you declined the replacement."); err != nil {
 		return err
 	}
-	d.event(evReplace, id, p.PartnerDisplayName, "You declined the replacement of %s's box.", p.PartnerDisplayName)
+	d.event(evReplace, id, p.PartnerDisplayName, "You declined the replacement of %s's server.", p.PartnerDisplayName)
 	return nil
 }
 
@@ -404,7 +404,7 @@ func (d *Daemon) confirmReplace(id, publicKey string, wordsMatch bool) error {
 	st := d.store.Get()
 	p, ok := st.Pairing(id)
 	if !ok {
-		return notFound("no such partner")
+		return notFound("no such friend")
 	}
 	c := p.ReplaceCandidate
 	switch {
@@ -449,13 +449,13 @@ func (d *Daemon) confirmReplace(id, publicKey string, wordsMatch bool) error {
 		}
 		s.RetiredBlobs = appendRetired(s.RetiredBlobs, rb)
 		if q.Unpair != nil {
-			_, es, err := d.resumePairing(s, q, now, fmt.Sprintf("Resolved: %s's box was replaced; the pairing is active again.", name))
+			_, es, err := d.resumePairing(s, q, now, fmt.Sprintf("Resolved: %s's server was replaced; the pairing is active again.", name))
 			if err != nil {
 				return err
 			}
 			edges = append(edges, es...)
 		}
-		es, err := swapPairing(s, q, now, fmt.Sprintf("Resolved: %s's box was replaced; checking again.", name))
+		es, err := swapPairing(s, q, now, fmt.Sprintf("Resolved: %s's server was replaced; checking again.", name))
 		if err != nil {
 			return err
 		}
@@ -472,11 +472,11 @@ func (d *Daemon) confirmReplace(id, publicKey string, wordsMatch bool) error {
 	}
 	if old.BlockedAt.IsZero() {
 		if err := d.tun.RemovePeer(old.PartnerPublicKey); err != nil {
-			d.log.Warn("could not remove the replaced box's WireGuard peer", "partner", name, "err", err)
+			d.log.Warn("could not remove the replaced server's WireGuard peer", "partner", name, "err", err)
 		}
 	}
 	if err := d.addPeer(after); err != nil {
-		d.log.Error("could not add the new box to WireGuard", "partner", name, "err", err)
+		d.log.Error("could not add the new server to WireGuard", "partner", name, "err", err)
 	}
 	// The set copies on the old box are gone: the mirror's live state
 	// for this friend starts again.
@@ -490,8 +490,8 @@ func (d *Daemon) confirmReplace(id, publicKey string, wordsMatch bool) error {
 	d.startManager(after)
 	d.kickRetired()
 	d.reportEdges(edges)
-	d.log.Info("partner box replaced", "partner", name, "partner_id", id, "old_key", old.PartnerPublicKey, "new_key", after.PartnerPublicKey)
-	d.event(evReplace, id, name, "%s's box was replaced by %q. %s's old box can no longer connect.", name, c.DisplayName, name)
+	d.log.Info("friend server replaced", "partner", name, "partner_id", id, "old_key", old.PartnerPublicKey, "new_key", after.PartnerPublicKey)
+	d.event(evReplace, id, name, "%s's server was replaced by %q. %s's old server can no longer connect.", name, c.DisplayName, name)
 	d.wakeAlertCheck()
 	return nil
 }
@@ -539,12 +539,12 @@ func swapPairing(s *state.State, p *state.Pairing, now time.Time, cleared string
 func (d *Daemon) block(id string) error {
 	p, ok := d.store.Get().Pairing(id)
 	if !ok {
-		return notFound("no such partner")
+		return notFound("no such friend")
 	}
 	name := p.PartnerDisplayName
 	switch {
 	case !p.BlockedAt.IsZero():
-		return conflict(name + "'s box is already blocked")
+		return conflict(name + "'s server is already blocked")
 	case p.Unpair != nil:
 		return conflict(fmt.Sprintf("the pairing with %s has ended", name))
 	}
@@ -560,25 +560,25 @@ func (d *Daemon) block(id string) error {
 		edges, err = applyAlertEdges(s, q, clearAlerts(q, func(cond string) bool {
 			return cond == alert.Unreachable || cond == alert.SnapshotOld || alertSide(cond) == localapi.SideMyData && cond != alert.HoldBurstMyData ||
 				cond == alert.QuotaMyData
-		}), now, fmt.Sprintf("Resolved: you blocked %s's box.", name))
+		}), now, fmt.Sprintf("Resolved: you blocked %s's server.", name))
 		return err
 	})
 	if errors.Is(err, errNoChange) {
-		return conflict(name + "'s box is already blocked")
+		return conflict(name + "'s server is already blocked")
 	}
 	if err != nil {
 		return err
 	}
 	d.stopManager(id)
 	if err := d.tun.RemovePeer(p.PartnerPublicKey); err != nil {
-		d.log.Warn("could not remove a blocked box's WireGuard peer", "partner", name, "err", err)
+		d.log.Warn("could not remove a blocked server's WireGuard peer", "partner", name, "err", err)
 	}
 	if q, ok := d.store.Get().Pairing(id); ok {
 		d.startManager(*q) // blocked mode: storage and one empty blob
 	}
 	d.reportEdges(edges)
-	d.log.Warn("partner box blocked", "partner", name, "partner_id", id)
-	d.event(evReplace, id, name, "You blocked %s's box. Its data here is kept.", name)
+	d.log.Warn("friend server blocked", "partner", name, "partner_id", id)
+	d.event(evReplace, id, name, "You blocked %s's server. Its data here is kept.", name)
 	d.wakeAlertCheck()
 	return nil
 }
@@ -587,10 +587,10 @@ func (d *Daemon) block(id string) error {
 func (d *Daemon) unblock(id string) error {
 	p, ok := d.store.Get().Pairing(id)
 	if !ok {
-		return notFound("no such partner")
+		return notFound("no such friend")
 	}
 	if p.BlockedAt.IsZero() {
-		return conflict(p.PartnerDisplayName + "'s box is not blocked")
+		return conflict(p.PartnerDisplayName + "'s server is not blocked")
 	}
 	err := d.store.Update(func(s *state.State) error {
 		q, ok := s.Pairing(id)
@@ -609,10 +609,10 @@ func (d *Daemon) unblock(id string) error {
 	}
 	d.stopManager(id)
 	if err := d.addPeer(*q); err != nil {
-		d.log.Error("could not add the unblocked box to WireGuard", "partner", q.PartnerDisplayName, "err", err)
+		d.log.Error("could not add the unblocked server to WireGuard", "partner", q.PartnerDisplayName, "err", err)
 	}
 	d.startManager(*q)
-	d.event(evReplace, id, q.PartnerDisplayName, "You unblocked %s's box.", q.PartnerDisplayName)
+	d.event(evReplace, id, q.PartnerDisplayName, "You unblocked %s's server.", q.PartnerDisplayName)
 	return nil
 }
 
@@ -626,12 +626,12 @@ func (d *Daemon) replaceProof(st *state.State, msgA pairing.Message, withoutProo
 	hk, kerr := householdKey(st)
 	if kerr != nil {
 		if msgA.ReplaceProofRequired {
-			return nil, conflict(fmt.Sprintf("This is a replace invite from %s. %s's box needs your recovery sheet: import it first "+
+			return nil, conflict(fmt.Sprintf("This is a replace invite from %s. %s's server needs your recovery sheet: import it first "+
 				"(bwf recovery import, or Recover in the web UI), then accept this invite again; it stays valid for 24 hours after %s made it.",
 				msgA.DisplayName, msgA.DisplayName, msgA.DisplayName))
 		}
 		if !withoutProof {
-			return nil, conflict(fmt.Sprintf("%s's box cannot check your recovery sheet; continue only while you are on the phone with %s "+
+			return nil, conflict(fmt.Sprintf("%s's server cannot check your recovery sheet; continue only while you are on the phone with %s "+
 				"(accept with --without-proof).", msgA.DisplayName, msgA.DisplayName))
 		}
 		return nil, nil

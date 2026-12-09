@@ -83,7 +83,7 @@ func TestRecoveryKeepsDeviceSetAfterForgery(t *testing.T) {
 		t.Fatal(err)
 	}
 	if rs.Source != state.SetSourceDevice || rs.Label != "laptop-a" || paths != nil || rs.Snapshots != 2 {
-		t.Fatalf("remote set = %+v, paths %v; want a device set labelled laptop-a with no paths and 2 snapshots", rs, paths)
+		t.Fatalf("remote set = %+v, paths %v; want a client set labelled laptop-a with no paths and 2 snapshots", rs, paths)
 	}
 
 	// The box loses the set's definition (as a new box would not have
@@ -102,6 +102,6 @@ func TestRecoveryKeepsDeviceSetAfterForgery(t *testing.T) {
 		t.Fatal(err)
 	}
 	if adopted.Source != state.SetSourceDevice || len(adopted.Sources) != 0 || adopted.Label != "laptop-a" {
-		t.Fatalf("adopted set: source %q, sources %v, label %q; want a device set with no sources", adopted.Source, adopted.Sources, adopted.Label)
+		t.Fatalf("adopted set: source %q, sources %v, label %q; want a client set with no sources", adopted.Source, adopted.Sources, adopted.Label)
 	}
 }

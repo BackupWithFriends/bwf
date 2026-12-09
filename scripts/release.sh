@@ -392,7 +392,7 @@ step_archives() {
 		cat >"$dir/README.md" <<EOF
 # bwf-rendezvous $VERSION
 
-The rendezvous server of Backup With Friends. How to run it on your own
+The meeting point server of Backup With Friends. How to run it on your own
 server: docs/self-hosting.md in the bwf source (bwf-$VERSION-src.tar.gz).
 EOF
 		archive tar.gz "$OUT/$name.tar.gz" "$name" "$dir"

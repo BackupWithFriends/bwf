@@ -243,7 +243,7 @@ func (d *Daemon) handleCreateSet(_ http.ResponseWriter, r *http.Request) (any, e
 	err = d.store.Update(func(s *state.State) error {
 		keyMade = false
 		if boxSets, _ := s.CountSets(); boxSets >= state.MaxSets {
-			return conflict(fmt.Sprintf("this box already has %d backup sets, the most it allows", state.MaxSets))
+			return conflict(fmt.Sprintf("this server already has %d backup sets, the most it allows", state.MaxSets))
 		}
 		nb := b
 		if err := applySetRequest(s, &nb, req, now); err != nil {
@@ -370,7 +370,7 @@ func (d *Daemon) deleteSetDefinition(ref string) (localapi.Set, error) {
 	// Only the definition goes: no file is deleted, here or on a friend's
 	// box (contracts §19.4.1).
 	d.log.Info("backup set definition deleted; its data is kept", "set_id", removed.ID, "label", removed.Label)
-	d.event(evSets, "", "", "Backup set %q deleted. Its data was kept: the local repository and the copies on friends' boxes stay, and still count against those friends' quotas.", removed.Label)
+	d.event(evSets, "", "", "Backup set %q deleted. Its data was kept: the local repository and the copies on friends' servers stay, and still count against those friends' quotas.", removed.Label)
 	d.wakeAlertCheck()
 	d.wakeDelivery() // the "cleared" notices of its alerts, queued above
 	return removed, nil
@@ -570,7 +570,7 @@ func (d *Daemon) checkSources(in []string) ([]string, error) {
 		fi, err := os.Stat(p)
 		switch {
 		case errors.Is(err, os.ErrNotExist):
-			return nil, badRequest(fmt.Sprintf("sources: %s does not exist on this box", p))
+			return nil, badRequest(fmt.Sprintf("sources: %s does not exist on this server", p))
 		case err != nil:
 			return nil, badRequest(fmt.Sprintf("sources: %s cannot be read: %v", p, err))
 		case !fi.IsDir() && !fi.Mode().IsRegular():
@@ -600,10 +600,10 @@ func checkDeviceSetRequest(s *state.State, b *state.BackupSet, req localapi.SetR
 		return nil
 	}
 	if req.Sources != nil || req.Excludes != nil || req.Schedule != nil {
-		return badRequest("set on the device: its folders and schedule are chosen there")
+		return badRequest("set on the client: its folders and schedule are chosen there")
 	}
 	if req.Label != nil && b.DeviceID != "" {
-		return badRequest("rename the device instead: bwf device rename")
+		return badRequest("rename the client instead: bwf client rename")
 	}
 	return nil
 }
@@ -618,5 +618,5 @@ func deviceSetDeletable(s *state.State, b *state.BackupSet) error {
 	if dv, ok := s.DeviceByID(b.DeviceID); ok {
 		name = dv.Name
 	}
-	return conflict("revoke the device " + name + " first: bwf device revoke " + name)
+	return conflict("revoke the client " + name + " first: bwf client revoke " + name)
 }

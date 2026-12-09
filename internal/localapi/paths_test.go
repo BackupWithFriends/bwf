@@ -128,7 +128,7 @@ func TestPermissionError(t *testing.T) {
 	if !errors.As(err, &pe) {
 		t.Fatalf("Status = %v (%T), want a PermissionError", err, err)
 	}
-	want := "permission denied on " + path + ": your account may not use this bwfd. On a box installed from a package, " +
+	want := "permission denied on " + path + ": your account may not use this bwfd. On a server installed from a package, " +
 		"ask its administrator to add you to the group bwf (sudo usermod -aG bwf USER), then log in again."
 	if err.Error() != want {
 		t.Errorf("text:\n%s\nwant\n%s", err, want)

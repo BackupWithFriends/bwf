@@ -54,7 +54,7 @@ type PermissionError struct{ SocketPath string }
 // Error names the literal word USER, never the account's name.
 func (e *PermissionError) Error() string {
 	return "permission denied on " + e.SocketPath + ": your account may not use this bwfd. " +
-		"On a box installed from a package, ask its administrator to add you to the group bwf " +
+		"On a server installed from a package, ask its administrator to add you to the group bwf " +
 		"(sudo usermod -aG bwf USER), then log in again."
 }
 

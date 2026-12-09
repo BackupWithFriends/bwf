@@ -60,7 +60,7 @@ func (r *restoreState) running(from string) *localapi.RestoreJob {
 func (d *Daemon) friendRepo(st *state.State, p *state.Pairing, id string) (restic.Repo, error) {
 	key, err := householdKey(st)
 	if err != nil {
-		return restic.Repo{}, conflict("this box has no household key: " + err.Error())
+		return restic.Repo{}, conflict("this server has no household key: " + err.Error())
 	}
 	return d.friendRepoWith(p, id, key)
 }
@@ -79,7 +79,7 @@ func (d *Daemon) friendRepoWith(p *state.Pairing, id string, key household.Key) 
 		if ferr == "" {
 			ferr = "the forwarder is not listening"
 		}
-		return restic.Repo{}, conflict(fmt.Sprintf("cannot reach %s's box: %s", partnerName(*p), ferr))
+		return restic.Repo{}, conflict(fmt.Sprintf("cannot reach %s's server: %s", partnerName(*p), ferr))
 	}
 	pw, err := household.SetPassword(key, id)
 	if err != nil {
@@ -127,7 +127,7 @@ func friendSnapshotWarning(b *state.BackupSet, p *state.Pairing, snaps []restic.
 			return ""
 		}
 	}
-	return fmt.Sprintf("The newest snapshot this box copied to %s (%s, %s) is not in its copy: that copy lost it, or holds it damaged. Older snapshots there may be all it has.",
+	return fmt.Sprintf("The newest snapshot this server copied to %s (%s, %s) is not in its copy: that copy lost it, or holds it damaged. Older snapshots there may be all it has.",
 		partnerName(*p), shortID(rec.NewestSnapshot), rec.NewestSnapshotAt.UTC().Format("2006-01-02 15:04 MST"))
 }
 
@@ -172,7 +172,7 @@ func (d *Daemon) handleSnapshots(_ http.ResponseWriter, r *http.Request) (any, e
 	if p == nil {
 		repo, err := d.setRepo(st, b.ID)
 		if err != nil {
-			return nil, conflict("this box has no household key: " + err.Error())
+			return nil, conflict("this server has no household key: " + err.Error())
 		}
 		if _, err := os.Stat(filepath.Join(repo.URL, "config")); err != nil {
 			return out, nil // no backup yet
@@ -332,7 +332,7 @@ func (d *Daemon) handleRestore(_ http.ResponseWriter, r *http.Request) (any, err
 	from := "local"
 	if p == nil {
 		if repo, err = d.setRepo(st, b.ID); err != nil {
-			return nil, conflict("this box has no household key: " + err.Error())
+			return nil, conflict("this server has no household key: " + err.Error())
 		}
 		if _, err := os.Stat(filepath.Join(repo.URL, "config")); err != nil {
 			return nil, conflict(fmt.Sprintf("%q has no local backup yet", b.Label))
@@ -505,10 +505,10 @@ func (d *Daemon) handleRecoveryImport(_ http.ResponseWriter, r *http.Request) (a
 	}
 	st := d.store.Get()
 	if !st.Recovery.HouseholdKey.IsZero() {
-		return nil, conflict("this box already has a household key; it is never replaced")
+		return nil, conflict("this server already has a household key; it is never replaced")
 	}
 	if len(st.Sets) > 0 {
-		return nil, conflict("this box already has backup sets; a household key can only be imported before any set exists")
+		return nil, conflict("this server already has backup sets; a household key can only be imported before any set exists")
 	}
 	key, miscopied, err := household.ParseSheet(req.Words)
 	var notice string
@@ -527,7 +527,7 @@ func (d *Daemon) handleRecoveryImport(_ http.ResponseWriter, r *http.Request) (a
 			}
 			return nil, badRequest(msg)
 		}
-		notice = fmt.Sprintf("The key opens your backups on a friend's box, so it is right: word %d or %d of your sheet was copied wrong. Print a new sheet with bwf recovery show.",
+		notice = fmt.Sprintf("The key opens your backups on a friend's server, so it is right: word %d or %d of your sheet was copied wrong. Print a new sheet with bwf recovery show.",
 			household.SheetWords-1, household.SheetWords)
 	} else if len(miscopied) > 0 {
 		pos := make([]string, len(miscopied))
@@ -539,7 +539,7 @@ func (d *Daemon) handleRecoveryImport(_ http.ResponseWriter, r *http.Request) (a
 	now := d.now().UTC()
 	err = d.store.Update(func(s *state.State) error {
 		if !s.Recovery.HouseholdKey.IsZero() || len(s.Sets) > 0 {
-			return conflict("this box got a household key or a backup set meanwhile")
+			return conflict("this server got a household key or a backup set meanwhile")
 		}
 		s.Recovery = state.Recovery{HouseholdKey: key.Secret(), CreatedAt: now, SheetConfirmedAt: now}
 		return nil
@@ -582,7 +582,7 @@ func (d *Daemon) tryKey(ctx context.Context, st *state.State, key household.Key)
 		}
 	}
 	if lastErr == nil {
-		lastErr = errors.New("no friend holds a backup set of this box to test the key on")
+		lastErr = errors.New("no friend holds a backup set of this server to test the key on")
 	}
 	return false, lastErr
 }
@@ -633,7 +633,7 @@ func (d *Daemon) remoteSet(ctx context.Context, rr *restic.Restic, st *state.Sta
 func (d *Daemon) handleRemoteSets(_ http.ResponseWriter, r *http.Request) (any, error) {
 	st := d.store.Get()
 	if st.Recovery.HouseholdKey.IsZero() {
-		return nil, conflict("this box has no household key: import it first with bwf recovery import")
+		return nil, conflict("this server has no household key: import it first with bwf recovery import")
 	}
 	rr, err := d.resticFor(r.Context())
 	if err != nil {
@@ -676,13 +676,13 @@ func (d *Daemon) handleAdopt(_ http.ResponseWriter, r *http.Request) (any, error
 	}
 	st := d.store.Get()
 	if st.Recovery.HouseholdKey.IsZero() {
-		return nil, conflict("this box has no household key: import it first with bwf recovery import")
+		return nil, conflict("this server has no household key: import it first with bwf recovery import")
 	}
 	if _, ok := st.BackupSet(req.SetID); ok {
-		return nil, conflict("this box already has a backup set with that id")
+		return nil, conflict("this server already has a backup set with that id")
 	}
 	if slices.ContainsFunc(st.SetPurges, func(sp state.SetPurge) bool { return sp.SetID == req.SetID }) {
-		return nil, conflict("this set is being deleted from friends' boxes: cancel the deletion from friends first (bwf set purge " + req.SetID + " --cancel)")
+		return nil, conflict("this set is being deleted from friends' servers: cancel the deletion from friends first (bwf set purge " + req.SetID + " --cancel)")
 	}
 	p, err := findPartner(st, req.Partner)
 	if err != nil {
@@ -749,12 +749,12 @@ func (d *Daemon) handleAdopt(_ http.ResponseWriter, r *http.Request) (any, error
 	var adopted localapi.Set
 	err = d.store.Update(func(s *state.State) error {
 		if _, ok := s.BackupSet(req.SetID); ok {
-			return conflict("this box already has a backup set with that id")
+			return conflict("this server already has a backup set with that id")
 		}
 		// Box sets and device sets have their own bounds (contracts
 		// §25.4); device is decided above from the friend's listing.
 		if boxSets, deviceSets := s.CountSets(); !device && boxSets >= state.MaxSets {
-			return conflict(fmt.Sprintf("this box already has %d backup sets, the most it allows", state.MaxSets))
+			return conflict(fmt.Sprintf("this server already has %d backup sets, the most it allows", state.MaxSets))
 		} else if device && deviceSets >= state.MaxDeviceSets {
 			return conflict(deviceCeilingMessage)
 		}

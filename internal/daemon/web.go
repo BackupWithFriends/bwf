@@ -61,11 +61,11 @@ func (d *Daemon) webListen(st *state.State) (addr, source string) {
 func checkDeviceWebAddr(cfg Config, device bool) error {
 	switch {
 	case !device && cfg.WebAllowRemote:
-		return errors.New("--web-allow-remote is for a device; a box's web UI already listens where --web says")
+		return errors.New("--web-allow-remote is for a client; a server's web UI already listens where --web says")
 	case !device || cfg.WebAddr == "" || cfg.WebAddr == state.WebListenOff || state.IsLoopbackListen(cfg.WebAddr):
 		return nil
 	case !cfg.WebAllowRemote:
-		return errors.New("a device's web UI listens on this computer only (127.0.0.1 or ::1); to serve it on the network anyway, add --web-allow-remote (it then uses HTTPS with a self-signed certificate)")
+		return errors.New("a client's web UI listens on this computer only (127.0.0.1 or ::1); to serve it on the network anyway, add --web-allow-remote (it then uses HTTPS with a self-signed certificate)")
 	}
 	return nil
 }
@@ -141,8 +141,8 @@ func (d *Daemon) startWeb(ctx context.Context) (stop func()) {
 		role, acme = web.RoleDevice, nil
 		plain = state.IsLoopbackListen(addr)
 		if !plain {
-			d.log.Warn("the device's web UI is reachable from the network because of --web-allow-remote", "addr", addr)
-			d.event(evWeb, "", "", "The device's web UI is reachable from the network on %s because of --web-allow-remote.", addr)
+			d.log.Warn("the client's web UI is reachable from the network because of --web-allow-remote", "addr", addr)
+			d.event(evWeb, "", "", "The client's web UI is reachable from the network on %s because of --web-allow-remote.", addr)
 		}
 	}
 	srv, err := web.New(web.Config{

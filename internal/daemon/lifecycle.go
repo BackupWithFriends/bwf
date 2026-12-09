@@ -290,11 +290,11 @@ func (d *Daemon) unpairedMessage(p state.Pairing, now time.Time) string {
 		here = "is kept until you delete it"
 	}
 	if p.Unpair.By == state.UnpairByMe {
-		return fmt.Sprintf("You ended the pairing with %s on %s. %s's data on this box %s.", name, fmtDate(p.Unpair.At), name, here)
+		return fmt.Sprintf("You ended the pairing with %s on %s. %s's data on this server %s.", name, fmtDate(p.Unpair.At), name, here)
 	}
-	msg := fmt.Sprintf("%s ended the pairing on %s. %s's data on this box %s.", name, fmtDate(p.Unpair.At), name, here)
+	msg := fmt.Sprintf("%s ended the pairing on %s. %s's data on this server %s.", name, fmtDate(p.Unpair.At), name, here)
 	if p.Unpair.Reason == state.ReasonReplaced {
-		msg = fmt.Sprintf("%s replaced this box with another one on %s; %s's box no longer accepts this one. %s's data on this box %s.",
+		msg = fmt.Sprintf("%s replaced this server with another one on %s; %s's server no longer accepts this one. %s's data on this server %s.",
 			name, fmtDate(p.Unpair.At), name, name, here)
 	}
 	return msg
@@ -387,7 +387,7 @@ func (d *Daemon) afterUnpair(p state.Pairing, ch unpairChange) {
 	case p.Unpair.By == state.UnpairByMe:
 		d.event(evUnpair, p.ID, name, "You ended the pairing with %s. Its data here is read-only and kept for at least %d days.", name, p.Unpair.GraceDays)
 	case p.Unpair.Reason == state.ReasonReplaced:
-		d.event(evUnpair, p.ID, name, "%s replaced this box with another one; the pairing has ended.", name)
+		d.event(evUnpair, p.ID, name, "%s replaced this server with another one; the pairing has ended.", name)
 	default:
 		d.event(evUnpair, p.ID, name, "%s ended the pairing. Its data here is read-only and kept for at least %d days.", name, p.Unpair.GraceDays)
 	}
@@ -412,7 +412,7 @@ func (d *Daemon) unpairLocal(id string) (removed bool, err error) {
 	st := d.store.Get()
 	p, found := st.Pairing(id)
 	if !found {
-		return false, notFound("no such partner")
+		return false, notFound("no such friend")
 	}
 	if p.Unpair != nil {
 		return false, conflict(fmt.Sprintf("the pairing with %s has already ended (on %s)", p.PartnerDisplayName, fmtDate(p.Unpair.At)))
@@ -561,9 +561,9 @@ func (d *Daemon) controlCancelUnpair(pid string) (bool, error) {
 	}
 	switch {
 	case p.Unpair.By == state.UnpairByMe:
-		return false, fmt.Errorf("%w: this box ended the pairing too", control.ErrCannotResume)
+		return false, fmt.Errorf("%w: this server ended the pairing too", control.ErrCannotResume)
 	case !p.Unpair.DeletedAt.IsZero(), !p.Unpair.ApprovedAt.IsZero():
-		return false, fmt.Errorf("%w: your data on this box was deleted", control.ErrCannotResume)
+		return false, fmt.Errorf("%w: your data on this server was deleted", control.ErrCannotResume)
 	}
 	if _, err := d.resume(pid, false); err != nil {
 		return false, err
@@ -605,7 +605,7 @@ func (d *Daemon) resumePairing(s *state.State, p *state.Pairing, now time.Time, 
 
 // errResumeDeleted: a pairing whose partner's data here was deleted (or
 // whose deletion was approved) is never resumed.
-var errResumeDeleted = conflict("the partner's data on this box was deleted; the pairing cannot be resumed")
+var errResumeDeleted = conflict("the friend's data on this server was deleted; the pairing cannot be resumed")
 
 // resume makes pairing id active again (undo agreed by both, or a
 // replacement on an ended pairing). byUs is true when this box asked.
@@ -646,7 +646,7 @@ func (d *Daemon) resume(id string, byUs bool) ([]string, error) {
 	d.reportEdges(edges)
 	who := name + " agreed"
 	if byUs {
-		who = "you asked and " + name + "'s box agreed"
+		who = "you asked and " + name + "'s server agreed"
 	}
 	d.event(evUnpair, id, name, "The pairing with %s is active again (%s).", name, who)
 	if len(refused) > 0 {
@@ -764,7 +764,7 @@ func (d *Daemon) deleteArea(id string) (int64, error) {
 			return errNotDue
 		}
 		var err error
-		cancelled, edges, err = dropReplace(s, q, now, fmt.Sprintf("Resolved: %s's data on this box was deleted.", name))
+		cancelled, edges, err = dropReplace(s, q, now, fmt.Sprintf("Resolved: %s's data on this server was deleted.", name))
 		if err != nil {
 			return err
 		}
@@ -772,7 +772,7 @@ func (d *Daemon) deleteArea(id string) (int64, error) {
 		markDeleted(q, now)
 		at = unpairStart(*q)
 		es, err := applyAlertEdges(s, q, clearAlerts(q, func(c string) bool { return c == alert.GraceEndingTheirData }), now,
-			fmt.Sprintf("Resolved: %s's data on this box was deleted.", name))
+			fmt.Sprintf("Resolved: %s's data on this server was deleted.", name))
 		edges = append(edges, es...)
 		return err
 	})
@@ -786,22 +786,22 @@ func (d *Daemon) deleteArea(id string) (int64, error) {
 	// 2. to 4. Stop serving, rename, remove.
 	if err := d.finishDeletion(id); err != nil {
 		// Recorded: the hold loop finishes it at its next pass.
-		d.log.Warn("could not remove a deleted partner area yet; will retry", "partner", name, "err", err)
+		d.log.Warn("could not remove a deleted friend area yet; will retry", "partner", name, "err", err)
 	}
 	d.reportEdges(edges)
 	if record != nil {
 		if endedNow {
 			// End and delete (contracts §23.2.4).
-			d.event(evUnpair, id, name, "You ended the pairing with %s and deleted %s's data on this box (%s)%s. %s's box is being told.",
+			d.event(evUnpair, id, name, "You ended the pairing with %s and deleted %s's data on this server (%s)%s. %s's server is being told.",
 				name, name, localapi.FormatQuota(uint64(size)), overrodeText(name, record.Overrode), name)
 		} else {
-			d.event(evUnpair, id, name, "You deleted %s's data on this box now (%s)%s. %s's box is being told.",
+			d.event(evUnpair, id, name, "You deleted %s's data on this server now (%s)%s. %s's server is being told.",
 				name, localapi.FormatQuota(uint64(size)), overrodeText(name, record.Overrode), name)
 		}
 		d.kickRemovals(id)
 	} else {
 		days := int(now.Sub(at) / d.timing.HoldDay)
-		d.event(evUnpair, id, name, "Deleted %s's data on this box (%s): the pairing ended %d days ago.", name, localapi.FormatQuota(uint64(size)), days)
+		d.event(evUnpair, id, name, "Deleted %s's data on this server (%s): the pairing ended %d days ago.", name, localapi.FormatQuota(uint64(size)), days)
 	}
 	if undone {
 		d.event(evUnpair, id, name, "Your request to resume the pairing with %s is dropped: its data here was deleted.", name)
@@ -841,7 +841,7 @@ func (d *Daemon) finishDeletion(id string) error {
 	d.scrub.mu.Unlock()
 	d.spawn(func() {
 		if err := os.RemoveAll(gone); err != nil {
-			d.log.Warn("could not remove a deleted partner area", "dir", filepath.Base(gone), "err", err)
+			d.log.Warn("could not remove a deleted friend area", "dir", filepath.Base(gone), "err", err)
 		}
 	})
 	return nil
@@ -855,7 +855,7 @@ func markDeleted(p *state.Pairing, now time.Time) {
 	if !p.Unpair.CancelRequestedAt.IsZero() {
 		// An undo cannot follow a deletion (contracts §22.3.7).
 		p.Unpair.CancelRequestedAt = time.Time{}
-		p.Unpair.CancelError = "The pairing cannot be resumed: " + p.PartnerDisplayName + "'s data on this box was deleted."
+		p.Unpair.CancelError = "The pairing cannot be resumed: " + p.PartnerDisplayName + "'s data on this server was deleted."
 	}
 	p.Health.Scrub = nil
 	p.Health.InitializedSeen = slices.DeleteFunc(p.Health.InitializedSeen, func(k string) bool {
@@ -893,7 +893,7 @@ func (d *Daemon) reconcileDeletions() {
 			gone := filepath.Join(repos, deletingPrefix+p.ID)
 			os.RemoveAll(gone)
 			if err := os.Rename(dir, gone); err != nil {
-				d.log.Warn("could not remove a deleted partner area", "partner", p.PartnerDisplayName, "err", err)
+				d.log.Warn("could not remove a deleted friend area", "partner", p.PartnerDisplayName, "err", err)
 			}
 		}
 	}
@@ -901,7 +901,7 @@ func (d *Daemon) reconcileDeletions() {
 	for _, e := range ents {
 		if strings.HasPrefix(e.Name(), deletingPrefix) {
 			if err := os.RemoveAll(filepath.Join(repos, e.Name())); err != nil {
-				d.log.Warn("could not remove a deleted partner area", "dir", e.Name(), "err", err)
+				d.log.Warn("could not remove a deleted friend area", "dir", e.Name(), "err", err)
 			}
 		}
 	}

@@ -217,7 +217,7 @@ func (d *Daemon) recordScrub(p state.Pairing, repos []scrub.Repo, res []scrub.Re
 	}
 	for _, r := range newlyCorrupt {
 		d.log.Warn("scrub found damaged files", "partner", p.PartnerDisplayName, "repository", r.ID, "files", r.Corrupt, "first", r.CorruptFiles[0])
-		d.event(evScrub, p.ID, p.PartnerDisplayName, "Scrub found %d damaged files in %s's repository %s on this box (first: %s). They are left as they are; %s should run restic check.",
+		d.event(evScrub, p.ID, p.PartnerDisplayName, "Scrub found %d damaged files in %s's repository %s on this server (first: %s). They are left as they are; %s should run restic check.",
 			r.Corrupt, p.PartnerDisplayName, shortID(r.ID), r.CorruptFiles[0], p.PartnerDisplayName)
 	}
 	if countsChanged || len(newlyCorrupt) > 0 {

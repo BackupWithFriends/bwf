@@ -449,16 +449,16 @@ func (d *Daemon) observe(st *state.State, p state.Pairing, now time.Time) pairin
 	if area != nil {
 		po.obs = append(po.obs, quotaObservation(alert.QuotaTheirData, "", area.UsedBytes, area.QuotaBytes, cfg.QuotaPercent,
 			isActive(p, alert.QuotaTheirData, ""),
-			"%s's data on this box uses %d%% of its quota (%s of %s).", name))
+			"%s's data on this server uses %d%% of its quota (%s of %s).", name))
 		for _, rs := range area.Repositories {
 			key := localapi.SideTheirData + "/" + rs.ID
 			wasInit := slices.Contains(p.Health.InitializedSeen, key)
 			if rs.Initialized && !wasInit {
 				po.seen = append(po.seen, key)
 			}
-			msg := fmt.Sprintf("%s's repository on this box is no longer initialised (its config file is gone).", name)
+			msg := fmt.Sprintf("%s's repository on this server is no longer initialised (its config file is gone).", name)
 			if rs.ID != defaultRepo {
-				msg = fmt.Sprintf("%s's backup set %s on this box is no longer initialised (its config file is gone).", name, shortID(rs.ID))
+				msg = fmt.Sprintf("%s's backup set %s on this server is no longer initialised (its config file is gone).", name, shortID(rs.ID))
 			}
 			po.obs = append(po.obs, lostObservation(alert.NotInitializedTheirData, rs.ID, wasInit, rs.Initialized, msg))
 		}
@@ -515,12 +515,12 @@ func (po *pairingObservation) goneObservations(st *state.State, p state.Pairing,
 	}
 	why := func(side, id string) string {
 		if side == localapi.SideTheirData {
-			return fmt.Sprintf("Resolved: %s's backup set %s is no longer on this box.", p.PartnerDisplayName, shortID(id))
+			return fmt.Sprintf("Resolved: %s's backup set %s is no longer on this server.", p.PartnerDisplayName, shortID(id))
 		}
 		if b, ok := st.BackupSet(id); ok {
 			return fmt.Sprintf("Resolved: %s is no longer sent to %s.", b.Label, p.PartnerDisplayName)
 		}
-		return fmt.Sprintf("Resolved: your backup set %s was deleted on this box; it is no longer sent to %s.", shortID(id), p.PartnerDisplayName)
+		return fmt.Sprintf("Resolved: your backup set %s was deleted on this server; it is no longer sent to %s.", shortID(id), p.PartnerDisplayName)
 	}
 	for _, a := range p.Health.ActiveAlerts {
 		side := alertSide(a.Condition)
@@ -561,7 +561,7 @@ func myDataObservations(cfg state.AlertSettings, st *state.State, p state.Pairin
 	// they differ).
 	obs = append(obs, quotaObservation(alert.QuotaMyData, "", tot.UsedBytes, agreedQuota(tot.QuotaBytes, p.QuotaReceivedBytes),
 		cfg.QuotaPercent, isActive(p, alert.QuotaMyData, ""),
-		"Your data on %s's box uses %d%% of its quota (%s of %s).", name))
+		"Your data on %s's server uses %d%% of its quota (%s of %s).", name))
 
 	byID := make(map[string]control.RepoStatus, len(report.Repositories))
 	for _, r := range report.Repositories {
@@ -585,13 +585,13 @@ func myDataObservations(cfg state.AlertSettings, st *state.State, p state.Pairin
 			}
 			obs = append(obs, snap,
 				lostObservation(alert.NotInitializedMyData, id, wasInit, r.Initialized,
-					fmt.Sprintf("Your repository on %s's box is no longer initialised (its config file is gone): the backup there may be lost.", name)))
+					fmt.Sprintf("Your repository on %s's server is no longer initialised (its config file is gone): the backup there may be lost.", name)))
 			continue
 		}
 		b, _ := st.BackupSet(id)
 		obs = append(obs, setSnapshotObservation(cfg, p, b, r.LastSnapshotAt, now),
 			lostObservation(alert.NotInitializedMyData, id, wasInit, r.Initialized,
-				fmt.Sprintf("Your backup set %q is no longer initialised on %s's box (its config file is gone): the copy there may be lost.", b.Label, name)))
+				fmt.Sprintf("Your backup set %q is no longer initialised on %s's server (its config file is gone): the copy there may be lost.", b.Label, name)))
 	}
 	return obs, seen
 }
@@ -675,13 +675,13 @@ func snapshotObservation(cfg state.AlertSettings, p state.Pairing, repo string, 
 	name := p.PartnerDisplayName
 	return snapshotAge(cfg, p, repo, last, p.FirstConnectedAt, now,
 		func(age time.Duration, at time.Time) string {
-			return fmt.Sprintf("Your last backup on %s's box is %s old (%s).", name, humanDuration(age), at.UTC().Format("2006-01-02 15:04 MST"))
+			return fmt.Sprintf("Your last backup on %s's server is %s old (%s).", name, humanDuration(age), at.UTC().Format("2006-01-02 15:04 MST"))
 		},
 		func(age time.Duration) string {
 			if initialized {
-				return fmt.Sprintf("No backup of yours has reached %s's box yet (paired %s ago).", name, humanDuration(age))
+				return fmt.Sprintf("No backup of yours has reached %s's server yet (paired %s ago).", name, humanDuration(age))
 			}
-			return fmt.Sprintf("Your repository on %s's box has not been set up yet (paired %s ago).", name, humanDuration(age))
+			return fmt.Sprintf("Your repository on %s's server has not been set up yet (paired %s ago).", name, humanDuration(age))
 		})
 }
 
@@ -699,11 +699,11 @@ func setSnapshotObservation(cfg state.AlertSettings, p state.Pairing, b *state.B
 	}
 	return snapshotAge(cfg, p, b.ID, last, since, now,
 		func(age time.Duration, at time.Time) string {
-			return fmt.Sprintf("The last snapshot of your backup set %q on %s's box is %s old (%s).",
+			return fmt.Sprintf("The last snapshot of your backup set %q on %s's server is %s old (%s).",
 				b.Label, name, humanDuration(age), at.UTC().Format("2006-01-02 15:04 MST"))
 		},
 		func(age time.Duration) string {
-			return fmt.Sprintf("Your backup set %q has no snapshot on %s's box for %s.", b.Label, name, humanDuration(age))
+			return fmt.Sprintf("Your backup set %q has no snapshot on %s's server for %s.", b.Label, name, humanDuration(age))
 		})
 }
 

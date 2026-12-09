@@ -29,7 +29,7 @@ func TestReplaceForgetsPartnerRemoval(t *testing.T) {
 			t.Fatal(err)
 		}
 		if q, _ := d.store.Get().Pairing(aliceID); q.PartnerRemoval == nil || q.PartnerRemoval.ID != oldID {
-			t.Fatalf("setup: the old box's notice was not learned: %+v", q.PartnerRemoval)
+			t.Fatalf("setup: the old server's notice was not learned: %+v", q.PartnerRemoval)
 		}
 		// Fill the rate bound with the old box's ids: the new box's
 		// notices start again.
@@ -51,11 +51,11 @@ func TestReplaceForgetsPartnerRemoval(t *testing.T) {
 		before := noticesOfDaemon(d)
 		first := control.RemovalNotice{ID: 1, At: d.now(), Kind: state.RemovalArea, Files: 10, Bytes: 1 << 30, Overrode: []string{state.OverrodeGrace}, PairingEnded: true}
 		if err := d.receiveRemoval(aliceID, first); err != nil {
-			t.Fatalf("old id %d: the new box's first notice: %v", oldID, err)
+			t.Fatalf("old id %d: the new server's first notice: %v", oldID, err)
 		}
 		q, _ = d.store.Get().Pairing(aliceID)
 		if noticesOfDaemon(d) != before+1 || q.PartnerRemoval == nil || q.PartnerRemoval.ID != 1 || q.PartnerRemoval.Kind != state.RemovalArea {
-			t.Errorf("old id %d: the new box's notice id 1 was not learned: notices %d -> %d, partner_removal %+v", oldID, before, noticesOfDaemon(d), q.PartnerRemoval)
+			t.Errorf("old id %d: the new server's notice id 1 was not learned: notices %d -> %d, partner_removal %+v", oldID, before, noticesOfDaemon(d), q.PartnerRemoval)
 		}
 	}
 }

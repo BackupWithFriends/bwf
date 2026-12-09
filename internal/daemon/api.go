@@ -284,7 +284,7 @@ func (d *Daemon) handlePartnerAction(_ http.ResponseWriter, r *http.Request) (an
 		// The prune window was replaced by the delete hold (§21.10.2).
 		return nil, badRequest(localapi.AllowPruneReplaced)
 	default:
-		return nil, badRequest("unknown partner action " + strconv.Quote(action) +
+		return nil, badRequest("unknown friend action " + strconv.Quote(action) +
 			"; use unpair, replace, block, unblock or forget")
 	}
 }
@@ -356,7 +356,7 @@ func (d *Daemon) handlePutSettings(_ http.ResponseWriter, r *http.Request) (any,
 	}
 	if d.isDevice() {
 		if f := boxOnlySettings(req); f != "" {
-			return nil, wrongRole(msgDeviceRole + " (" + f + " is a box setting)")
+			return nil, wrongRole(msgDeviceRole + " (" + f + " is a server setting)")
 		}
 	}
 	var (
@@ -406,7 +406,7 @@ func (d *Daemon) handlePutSettings(_ http.ResponseWriter, r *http.Request) (any,
 		// §25.1.1); --web-allow-remote is a start flag, never stored.
 		if webListen != nil && d.isDevice() {
 			if err := state.CheckDeviceWebListen(*webListen); err != nil {
-				return nil, badRequest("A device's web UI listens on this computer only: give 127.0.0.1:PORT or [::1]:PORT (or off).")
+				return nil, badRequest("A client's web UI listens on this computer only: give 127.0.0.1:PORT or [::1]:PORT (or off).")
 			}
 		}
 		if acme, err = checkACMESettings(req.Web.ACME, d.store.Get().Settings.Web.ACME); err != nil {
@@ -518,11 +518,11 @@ func (d *Daemon) handlePutSettings(_ http.ResponseWriter, r *http.Request) (any,
 		d.republishDevices()
 	}
 	if capChanged {
-		d.log.Info("device store cap changed", "device_store_cap_bytes", *req.DeviceStoreCapBytes)
+		d.log.Info("client store cap changed", "device_store_cap_bytes", *req.DeviceStoreCapBytes)
 		d.clearStoreFull("") // contracts §25.2
 	}
 	if defQuotaChanged {
-		d.log.Info("default storage limit for new devices changed", "device_default_quota_bytes", *req.DeviceDefaultQuotaBytes)
+		d.log.Info("default storage limit for new clients changed", "device_default_quota_bytes", *req.DeviceDefaultQuotaBytes)
 	}
 	if bindChanged {
 		// The forwarders listen on the new address at once (contracts
@@ -610,7 +610,7 @@ func (d *Daemon) diagnose(ctx context.Context) localapi.Diagnosis {
 	addr, _, err := d.rendezvous()
 	if err != nil {
 		dg.Rendezvous.Error = err.Error()
-		sentences = append(sentences, "The rendezvous address is invalid: "+err.Error()+".")
+		sentences = append(sentences, "The meeting point address is invalid: "+err.Error()+".")
 	} else {
 		dg.Rendezvous.Address = addr.String()
 		d.discoverOnce(ctx, addr, true)
@@ -619,12 +619,12 @@ func (d *Daemon) diagnose(ctx context.Context) localapi.Diagnosis {
 		d.net.mu.Unlock()
 		if infoErr != "" {
 			dg.Rendezvous.Error = infoErr
-			sentences = append(sentences, fmt.Sprintf("The rendezvous %s is not usable: %s.", addr.HostPort(), infoErr))
+			sentences = append(sentences, fmt.Sprintf("The meeting point %s is not usable: %s.", addr.HostPort(), infoErr))
 		} else {
 			dg.Rendezvous.Reachable = true
 			dg.Rendezvous.APIVersions = info.APIVersions
 			dg.Rendezvous.EchoPorts = info.EchoPorts
-			sentences = append(sentences, fmt.Sprintf("The rendezvous %s is reachable.", addr.HostPort()))
+			sentences = append(sentences, fmt.Sprintf("The meeting point %s is reachable.", addr.HostPort()))
 		}
 	}
 
@@ -755,7 +755,7 @@ func (d *Daemon) partnerInfo(st *state.State, p state.Pairing) localapi.Partner 
 func findPartner(st *state.State, ref string) (*state.Pairing, error) {
 	ref = strings.TrimSpace(ref)
 	if ref == "" {
-		return nil, badRequest("no partner given")
+		return nil, badRequest("no friend given")
 	}
 	for i := range st.Pairings {
 		if st.Pairings[i].ID == ref {
@@ -790,7 +790,7 @@ func findPartner(st *state.State, ref string) (*state.Pairing, error) {
 	}
 	switch len(matches) {
 	case 0:
-		return nil, notFound("no partner matches " + strconv.Quote(ref))
+		return nil, notFound("no friend matches " + strconv.Quote(ref))
 	case 1:
 		return matches[0], nil
 	}
@@ -799,7 +799,7 @@ func findPartner(st *state.State, ref string) (*state.Pairing, error) {
 		list = append(list, fmt.Sprintf("%s (%s)", p.PartnerDisplayName, p.ID))
 	}
 	sort.Strings(list)
-	return nil, conflict(fmt.Sprintf("%q matches more than one partner: %s; use the ID", ref, strings.Join(list, ", ")))
+	return nil, conflict(fmt.Sprintf("%q matches more than one friend: %s; use the ID", ref, strings.Join(list, ", ")))
 }
 
 // boxOnlySettings names the first box-only setting in a request ("" if

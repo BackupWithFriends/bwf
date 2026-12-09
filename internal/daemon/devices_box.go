@@ -165,11 +165,11 @@ func findDevice(s *state.State, ref string) (*state.Device, error) {
 	}
 	switch len(hits) {
 	case 0:
-		return nil, notFound("no device " + ref + " (see bwf device list)")
+		return nil, notFound("no client " + ref + " (see bwf client list)")
 	case 1:
 		return hits[0], nil
 	}
-	return nil, conflict("the reference " + ref + " matches several devices; use more of the id")
+	return nil, conflict("the reference " + ref + " matches several clients; use more of the id")
 }
 
 func isHex(s string) bool {
@@ -196,28 +196,28 @@ func (d *Daemon) handleAddDevice(_ http.ResponseWriter, r *http.Request) (any, e
 	if req.ExpiresSeconds != 0 {
 		life = time.Duration(req.ExpiresSeconds) * time.Second
 		if req.ExpiresSeconds < 0 || localapi.CheckCodeLife(life) != nil {
-			return nil, badRequest("expires_seconds: a device code lasts from 600 seconds (10 minutes) to 86400 seconds (24 hours)")
+			return nil, badRequest("expires_seconds: a connection code lasts from 600 seconds (10 minutes) to 86400 seconds (24 hours)")
 		}
 	}
 	st := d.store.Get()
 	if !pairing.ValidDisplayName(st.DisplayName) {
-		return nil, badRequest("this box's display name is not valid; set one with: bwf settings --display-name NAME")
+		return nil, badRequest("this server's display name is not valid; set one with: bwf settings --display-name NAME")
 	}
 	// Steps 1 to 4, checked again in the write.
 	var reattach string
 	if req.Set != "" {
 		if req.AllFriends != nil || req.Destinations != nil || req.HomeOnly {
-			return nil, badRequest("set: a reattached device keeps its set's destinations; give no all_friends, destinations or home_only")
+			return nil, badRequest("set: a reattached client keeps its set's destinations; give no all_friends, destinations or home_only")
 		}
 		b, err := findSet(st, req.Set)
 		if err != nil {
 			return nil, err
 		}
 		if !b.IsDeviceSet() {
-			return nil, badRequest("set: " + b.Label + " is not a device's set")
+			return nil, badRequest("set: " + b.Label + " is not a client's set")
 		}
 		if b.DeviceID != "" {
-			return nil, conflict("the set " + b.Label + " already has a device")
+			return nil, conflict("the set " + b.Label + " already has a client")
 		}
 		if b.FetchNeeded {
 			return nil, conflict("bring this set's copy home first: bwf set fetch " + b.Label + " --from FRIEND")
@@ -264,10 +264,10 @@ func (d *Daemon) handleAddDevice(_ http.ResponseWriter, r *http.Request) (any, e
 	}
 	check := func(s *state.State) error {
 		if deviceNameTaken(s, name, reattach, "") {
-			return conflict("the name " + name + " is already used by a device, an enrolment or a backup set")
+			return conflict("the name " + name + " is already used by a client, a connection or a backup set")
 		}
 		if len(s.PendingEnrolments) >= state.MaxPendingEnrolments {
-			return conflict(fmt.Sprintf("%d device codes are already waiting; cancel one first: bwf device cancel NAME (see bwf device list), or Devices in the web UI", state.MaxPendingEnrolments))
+			return conflict(fmt.Sprintf("%d connection codes are already waiting; cancel one first: bwf client cancel NAME (see bwf client list), or Clients in the web UI", state.MaxPendingEnrolments))
 		}
 		if _, deviceSets := s.CountSets(); reattach == "" && deviceSets+countNewSets(s) >= state.MaxDeviceSets {
 			return conflict(deviceCeilingMessage)
@@ -336,8 +336,8 @@ func (d *Daemon) handleAddDevice(_ http.ResponseWriter, r *http.Request) (any, e
 	}
 	// Step 10.
 	d.startEnrolWorker(pe)
-	d.log.Info("device code made", "enrolment", id, "name", name, "expires_at", pe.ExpiresAt)
-	d.event(evDevices, "", "", "A device code for %s was made; it is valid until %s.", name, pe.ExpiresAt.Local().Format("2006-01-02 15:04"))
+	d.log.Info("connection code made", "enrolment", id, "name", name, "expires_at", pe.ExpiresAt)
+	d.event(evDevices, "", "", "A connection code for %s was made; it is valid until %s.", name, pe.ExpiresAt.Local().Format("2006-01-02 15:04"))
 	out := enrolmentView(d.store.Get(), pe)
 	out.Code = code.SecretString()
 	return out, nil
@@ -345,7 +345,7 @@ func (d *Daemon) handleAddDevice(_ http.ResponseWriter, r *http.Request) (any, e
 
 // deviceCeilingMessage refuses a device beyond state.MaxDeviceSets
 // (contracts §25.4): a technical ceiling, not a product limit.
-var deviceCeilingMessage = fmt.Sprintf("This box already keeps %d laptops' backup sets, the most it handles. Delete the set of a laptop you removed first.", state.MaxDeviceSets)
+var deviceCeilingMessage = fmt.Sprintf("This server already keeps %d clients' backup sets, the most it handles. Delete the set of a client you removed first.", state.MaxDeviceSets)
 
 // countNewSets is the sets pending enrolments will create.
 func countNewSets(s *state.State) int {
@@ -428,7 +428,7 @@ func (d *Daemon) stopEnrolWorker(id string) {
 func (d *Daemon) runEnrolWorker(ctx context.Context, pe state.PendingEnrolment) {
 	rv, err := d.clientFor(pe.Rendezvous)
 	if err != nil {
-		d.endEnrolment(pe.ID, localapi.EnrolFailed, "the enrolment's rendezvous address is invalid", "")
+		d.endEnrolment(pe.ID, localapi.EnrolFailed, "the connection's meeting point address is invalid", "")
 		return
 	}
 	mailbox, key := pairing.DeriveEnrolKeys(pairing.EnrolRoot(pe.EnrolRoot))
@@ -451,7 +451,7 @@ func (d *Daemon) runEnrolWorker(ctx context.Context, pe state.PendingEnrolment) 
 		err := rv.PutMailbox(ctx, mailbox, rendezvous.SlotA, pe.MessageA)
 		switch {
 		case errors.Is(err, rendezvous.ErrConflict), errors.Is(err, rendezvous.ErrGone):
-			d.endEnrolment(pe.ID, localapi.EnrolFailed, "the device code was cancelled or tampered with at the rendezvous", "")
+			d.endEnrolment(pe.ID, localapi.EnrolFailed, "the connection code was cancelled or tampered with at the meeting point", "")
 			return
 		case err != nil:
 			if !retry(err) {
@@ -467,7 +467,7 @@ func (d *Daemon) runEnrolWorker(ctx context.Context, pe state.PendingEnrolment) 
 		case errors.Is(err, rendezvous.ErrNotFound):
 			backoff = inviteBackoffMin
 		case errors.Is(err, rendezvous.ErrGone):
-			d.endEnrolment(pe.ID, localapi.EnrolFailed, "the device code was cancelled at the rendezvous", "")
+			d.endEnrolment(pe.ID, localapi.EnrolFailed, "the connection code was cancelled at the meeting point", "")
 			return
 		default:
 			if !retry(err) {
@@ -483,17 +483,17 @@ func (d *Daemon) runEnrolWorker(ctx context.Context, pe state.PendingEnrolment) 
 // says what to do.
 func (d *Daemon) completeEnrolment(pe state.PendingEnrolment, mailbox pairing.MailboxID, key pairing.PairingKey, body []byte) {
 	fail := func(msg string) {
-		d.log.Warn("device enrolment failed", "enrolment", pe.ID, "name", pe.Name, "reason", msg)
+		d.log.Warn("client connection failed", "enrolment", pe.ID, "name", pe.Name, "reason", msg)
 		d.deleteMailbox(pe.Rendezvous, mailbox)
 		d.endEnrolment(pe.ID, localapi.EnrolFailed, msg, "")
 	}
 	msg, err := pairing.OpenEnrolMessage(key, mailbox, pairing.SlotB, body)
 	if err != nil {
-		fail("the reply to this device code could not be read")
+		fail("the reply to this connection code could not be read")
 		return
 	}
 	if msg.PublicKey == d.ownPub {
-		fail("the reply carries this box's own key")
+		fail("the reply carries this server's own key")
 		return
 	}
 	st := d.store.Get()
@@ -503,12 +503,12 @@ func (d *Daemon) completeEnrolment(pe state.PendingEnrolment, mailbox pairing.Ma
 	}
 	v, err := pairing.NegotiateVersion(pairing.EnrolProtoVersions, msg.ProtoVersions)
 	if err != nil {
-		fail("the device speaks no common enrolment protocol version; update the older side")
+		fail("the client speaks no common connection protocol version; update the older side")
 		return
 	}
 	ds, err := pairing.DeriveDeviceSecret(pairing.SecretShare(pe.ShareA), pairing.SlotA, msg.KeyShare)
 	if err != nil {
-		fail("the device's reply is invalid")
+		fail("the client's reply is invalid")
 		return
 	}
 	c := state.EnrolCandidate{
@@ -563,7 +563,7 @@ func (d *Daemon) enrolCandidate(id string, c state.EnrolCandidate) (state.Device
 		}
 		pe := *p
 		if !now.Before(p.ExpiresAt) {
-			return errors.New("the device code expired before the device's answer was read")
+			return errors.New("the connection code expired before the client's answer was read")
 		}
 		if reason := d.keyInUse(s, c.PublicKey, id); reason != "" {
 			return errors.New(reason)
@@ -571,7 +571,7 @@ func (d *Daemon) enrolCandidate(id string, c state.EnrolCandidate) (state.Device
 		// The name is checked against everything but this enrolment.
 		removeEnrolment(s, id)
 		if deviceNameTaken(s, pe.Name, pe.SetID, "") {
-			return errors.New("the name " + pe.Name + " is now used by another device or set")
+			return errors.New("the name " + pe.Name + " is now used by another client or set")
 		}
 		dev = state.Device{
 			ID: devID, Name: pe.Name, PublicKey: c.PublicKey, DeviceSecret: c.DeviceSecret,
@@ -581,7 +581,7 @@ func (d *Daemon) enrolCandidate(id string, c state.EnrolCandidate) (state.Device
 		if pe.SetID != "" {
 			b, ok := s.BackupSet(pe.SetID)
 			if !ok || !b.IsDeviceSet() || b.DeviceID != "" {
-				return errors.New("the set to continue is gone or has a device now")
+				return errors.New("the set to continue is gone or has a client now")
 			}
 			b.DeviceID, b.DeviceRevokedAt = devID, time.Time{}
 			dev.SetID = b.ID
@@ -633,7 +633,7 @@ func (d *Daemon) enrolCandidate(id string, c state.EnrolCandidate) (state.Device
 		return state.Device{}, state.BackupSet{}, err
 	}
 	if keyMade {
-		d.log.Info("household key created with the first device")
+		d.log.Info("household key created with the first client")
 		d.event(evRecovery, "", "", "A household key was created. Save the recovery sheet: bwf recovery show, then bwf recovery confirm.")
 		d.kickLifecycles()
 	}
@@ -653,16 +653,16 @@ func (d *Daemon) enrolled(pe state.PendingEnrolment, dev state.Device, set state
 	d.devs.outcomes[pe.ID] = enrolOutcome{e: outcome, at: d.now()}
 	d.devs.mu.Unlock()
 	if err := d.startDevice(dev); err != nil {
-		d.log.Warn("could not start serving a new device", "device", dev.Name, "err", err)
+		d.log.Warn("could not start serving a new client", "device", dev.Name, "err", err)
 	}
 	d.spawn(func() { d.initDeviceRepo(d.runCtx, set.ID) })
 	st := d.store.Get()
 	where := goesTo(d.setView(st, set))
-	d.log.Info("device added", "device", dev.Name, "device_id", dev.ID, "device_key", dev.PublicKey, "set_id", dev.SetID,
+	d.log.Info("client added", "device", dev.Name, "device_id", dev.ID, "device_key", dev.PublicKey, "set_id", dev.SetID,
 		"os", dev.OS, "arch", dev.Arch, "software", dev.Software)
 	what := fmt.Sprintf("Its backups go to the set %s (%s).", set.Label, where)
 	if pe.SetID != "" {
-		d.event(evDevices, dev.ID, dev.Name, "%s (%s/%s) joined this box with its device code to continue the set %s (%s). It gets nothing from that set until you confirm it: bwf device confirm %q if it is yours, else bwf device revoke %q. Unconfirmed, it is removed on %s.",
+		d.event(evDevices, dev.ID, dev.Name, "%s (%s/%s) joined this server with its connection code to continue the set %s (%s). It gets nothing from that set until you confirm it: bwf client confirm %q if it is yours, else bwf client revoke %q. Unconfirmed, it is removed on %s.",
 			dev.Name, dev.OS, dev.Arch, set.Label, where, dev.Name, dev.Name, fmtDate(dev.ConfirmBy()))
 		what = ""
 	} else if where == "home only" && len(st.Pairings) > 0 {
@@ -671,7 +671,7 @@ func (d *Daemon) enrolled(pe state.PendingEnrolment, dev state.Device, set state
 		what += fmt.Sprintf(" To copy them to friends: bwf set edit %q --to FRIEND.", set.Label)
 	}
 	if what != "" {
-		d.event(evDevices, dev.ID, dev.Name, "%s (%s/%s) joined this box with its device code. %s Not yours? Remove it: bwf device revoke %q",
+		d.event(evDevices, dev.ID, dev.Name, "%s (%s/%s) joined this server with its connection code. %s Not yours? Remove it: bwf client revoke %q",
 			dev.Name, dev.OS, dev.Arch, what, dev.Name)
 	}
 	d.wakeRunner()
@@ -690,21 +690,21 @@ func (d *Daemon) stopEnrolWorkerEntry(id string) {
 // an enrolled device's or another candidate's ("" if free).
 func (d *Daemon) keyInUse(s *state.State, pub tunnel.PublicKey, exceptEnrolment string) string {
 	if pub == d.ownPub {
-		return "the key is this box's own"
+		return "the key is this server's own"
 	}
 	for _, p := range s.Pairings {
 		if p.PartnerPublicKey == pub {
-			return "the key is a friend's box key"
+			return "the key is a friend's server key"
 		}
 	}
 	for _, dv := range s.Devices {
 		if dv.PublicKey == pub {
-			return "this device is already enrolled as " + dv.Name
+			return "this client is already connected as " + dv.Name
 		}
 	}
 	for _, pe := range s.PendingEnrolments {
 		if pe.ID != exceptEnrolment && pe.Candidate != nil && pe.Candidate.PublicKey == pub {
-			return "this device already answered another device code"
+			return "this client already answered another connection code"
 		}
 	}
 	return ""
@@ -734,9 +734,9 @@ func (d *Daemon) endEnrolment(id, outcome, msg, deviceID string) {
 	d.devs.mu.Unlock()
 	switch outcome {
 	case localapi.EnrolExpired:
-		d.event(evDevices, "", "", "The device code for %s expired.", pe.Name)
+		d.event(evDevices, "", "", "The connection code for %s expired.", pe.Name)
 	case localapi.EnrolFailed:
-		d.event(evDevices, "", "", "The enrolment of %s failed: %s", pe.Name, msg)
+		d.event(evDevices, "", "", "The connection of %s failed: %s", pe.Name, msg)
 	}
 }
 
@@ -778,7 +778,7 @@ func (d *Daemon) handleGetEnrolment(_ http.ResponseWriter, r *http.Request) (any
 	if ok {
 		return o.e, nil
 	}
-	return nil, notFound("no such enrolment (finished enrolments are kept for 24 hours)")
+	return nil, notFound("no such connection (finished connections are kept for 24 hours)")
 }
 
 // handleConfirmEnrolment is POST /v1/devices/enrolments/{id}/confirm, a
@@ -789,14 +789,14 @@ func (d *Daemon) handleConfirmEnrolment(_ http.ResponseWriter, _ *http.Request) 
 }
 
 // confirmGone answers the confirmation routes of earlier builds.
-const confirmGone = "confirmation is no longer needed: a device joins its box as soon as it uses its code"
+const confirmGone = "confirmation is no longer needed: a client joins its server as soon as it uses its code"
 
 // handleCancelEnrolment is DELETE /v1/devices/enrolments/{id}.
 func (d *Daemon) handleCancelEnrolment(_ http.ResponseWriter, r *http.Request) (any, error) {
 	id := r.PathValue("id")
 	p, ok := d.store.Get().PendingEnrolmentByID(id)
 	if !ok {
-		return nil, notFound("no such pending enrolment")
+		return nil, notFound("no such pending connection")
 	}
 	pe := *p
 	outcome := localapi.EnrolDeclined
@@ -807,7 +807,7 @@ func (d *Daemon) handleCancelEnrolment(_ http.ResponseWriter, r *http.Request) (
 		d.deleteMailbox(pe.Rendezvous, mailbox)
 	}
 	d.endEnrolment(id, outcome, "", "")
-	d.event(evDevices, "", "", "The enrolment of %s was %s.", pe.Name, outcome)
+	d.event(evDevices, "", "", "The connection of %s was %s.", pe.Name, outcome)
 	d.devs.mu.Lock()
 	o := d.devs.outcomes[id]
 	d.devs.mu.Unlock()
@@ -826,10 +826,10 @@ func deviceKeys(dv state.Device) pairing.PairKeys {
 func (d *Daemon) startDevice(dv state.Device) error {
 	keys := deviceKeys(dv)
 	if err := d.tun.AddPeer(tunnel.PeerConfig{PublicKey: dv.PublicKey, PresharedKey: keys.WireGuardPSK, PersistentKeepalive: -1}); err != nil {
-		return fmt.Errorf("configure WireGuard peer for the device %s: %w", dv.Name, err)
+		return fmt.Errorf("configure WireGuard peer for the client %s: %w", dv.Name, err)
 	}
 	if err := d.serveDevice(dv); err != nil {
-		d.log.Warn("cannot serve a device's repository", "device", dv.Name, "err", err)
+		d.log.Warn("cannot serve a client's repository", "device", dv.Name, "err", err)
 	}
 	d.startDevLink(dv)
 	return nil
@@ -907,7 +907,7 @@ func (d *Daemon) initDeviceRepo(ctx context.Context, setID string) {
 	}
 	defer l.op.Unlock()
 	if err := d.initDeviceRepoLocked(ctx, r, setID); err != nil {
-		d.log.Warn("could not initialise a device's repository", "set_id", setID, "err", err)
+		d.log.Warn("could not initialise a client's repository", "set_id", setID, "err", err)
 	}
 }
 
@@ -925,7 +925,7 @@ func (d *Daemon) handleRevokeDevice(_ http.ResponseWriter, r *http.Request) (any
 		return nil, err
 	}
 	if !strings.EqualFold(strings.TrimSpace(req.ConfirmName), dv.Name) {
-		return nil, badRequest("confirm_name: type the device's name, " + dv.Name + ", to remove it")
+		return nil, badRequest("confirm_name: type the client's name, " + dv.Name + ", to remove it")
 	}
 	return d.revokeDevice(*dv, "")
 }
@@ -940,7 +940,7 @@ func (d *Daemon) revokeDevice(dev state.Device, why string) (localapi.RevokeResu
 	err := d.store.Update(func(s *state.State) error {
 		cur, ok := s.DeviceByID(dev.ID)
 		if !ok {
-			return notFound("the device was removed meanwhile")
+			return notFound("the client was removed meanwhile")
 		}
 		counter := pairing.NextCounter(cur.OurBlobCounter, now)
 		body, err := pairing.SealEndpointBlob(keys.SealKey(pairing.SlotA), keys.PairID, pairing.SlotA, pairing.EndpointBlob{
@@ -967,11 +967,11 @@ func (d *Daemon) revokeDevice(dev state.Device, why string) (localapi.RevokeResu
 	if b != nil {
 		setView = d.setView(st, *b)
 	}
-	d.log.Info("device revoked", "device", dev.Name, "device_id", dev.ID)
+	d.log.Info("client revoked", "device", dev.Name, "device_id", dev.ID)
 	if why != "" {
 		d.event(evDevices, dev.ID, dev.Name, "%s", why)
 	} else {
-		d.event(evDevices, dev.ID, dev.Name, "%s was removed. Its backups stay on this box as the set %s (%s); delete the set if you no longer need them.",
+		d.event(evDevices, dev.ID, dev.Name, "%s was removed. Its backups stay on this server as the set %s (%s); delete the set if you no longer need them.",
 			dev.Name, setView.Label, goesTo(setView))
 	}
 	d.wakeAlertCheck()
@@ -987,7 +987,7 @@ func (d *Daemon) handleConfirmDevice(_ http.ResponseWriter, r *http.Request) (an
 		return nil, err
 	}
 	if !req.WordsMatch {
-		return nil, badRequest("words_match: confirm only a device you are adding yourself, whose six words match these")
+		return nil, badRequest("words_match: confirm only a client you are adding yourself, whose six words match these")
 	}
 	ref := r.PathValue("ref")
 	var after state.Device
@@ -997,7 +997,7 @@ func (d *Daemon) handleConfirmDevice(_ http.ResponseWriter, r *http.Request) (an
 			return err
 		}
 		if !dv.ConfirmNeeded {
-			return conflict(dv.Name + " needs no confirmation: a device joins its box as soon as it uses its code")
+			return conflict(dv.Name + " needs no confirmation: a client joins its server as soon as it uses its code")
 		}
 		dv.ConfirmNeeded = false
 		dv.JoinNoticeDismissedAt = d.now().UTC()
@@ -1030,10 +1030,10 @@ func (d *Daemon) expireUnconfirmed() {
 		if b, ok := st.BackupSet(dv.SetID); ok {
 			label = b.Label
 		}
-		why := fmt.Sprintf("%s was not confirmed within %d days and was removed. The set %s is unchanged; to continue it, make a new code: bwf device add %q --set %q",
+		why := fmt.Sprintf("%s was not confirmed within %d days and was removed. The set %s is unchanged; to continue it, make a new code: bwf client add %q --set %q",
 			dv.Name, state.ConfirmDays, label, dv.Name, label)
 		if _, err := d.revokeDevice(dv, why); err != nil {
-			d.log.Warn("could not remove an unconfirmed device", "device", dv.Name, "err", err)
+			d.log.Warn("could not remove an unconfirmed client", "device", dv.Name, "err", err)
 		}
 	}
 }
@@ -1053,7 +1053,7 @@ func (d *Daemon) handleUpdateDevice(_ http.ResponseWriter, r *http.Request) (any
 		name = n
 	}
 	if req.BackupOldDays != nil && (*req.BackupOldDays < -1 || *req.BackupOldDays > state.MaxDeviceBackupOldDays) {
-		return nil, badRequest("backup_old_days: -1 (off), 0 (the box setting) or 1 to 365")
+		return nil, badRequest("backup_old_days: -1 (off), 0 (the server setting) or 1 to 365")
 	}
 	ref := r.PathValue("ref")
 	var after state.Device
@@ -1065,7 +1065,7 @@ func (d *Daemon) handleUpdateDevice(_ http.ResponseWriter, r *http.Request) (any
 		}
 		if req.Name != nil && name != dv.Name {
 			if deviceNameTaken(s, name, dv.SetID, dv.ID) {
-				return conflict("the name " + name + " is already used by a device, an enrolment or a backup set")
+				return conflict("the name " + name + " is already used by a client, a connection or a backup set")
 			}
 			renamed = dv.Name
 			dv.Name = name
@@ -1080,7 +1080,7 @@ func (d *Daemon) handleUpdateDevice(_ http.ResponseWriter, r *http.Request) (any
 			dv.QuotaBytes = *req.QuotaBytes
 		}
 		if req.DismissJoinNotice && dv.ConfirmNeeded {
-			return conflict(dv.Name + " waits for your confirmation: confirm it (bwf device confirm) or remove it (bwf device revoke)")
+			return conflict(dv.Name + " waits for your confirmation: confirm it (bwf client confirm) or remove it (bwf client revoke)")
 		}
 		if req.DismissJoinNotice && dv.JoinNoticeDismissedAt.IsZero() {
 			dv.JoinNoticeDismissedAt = d.now().UTC()
@@ -1099,17 +1099,17 @@ func (d *Daemon) handleUpdateDevice(_ http.ResponseWriter, r *http.Request) (any
 		d.clearStoreFull(after.ID)
 	}
 	if renamed != "" {
-		d.event(evDevices, after.ID, after.Name, "The device %s was renamed to %s.", renamed, after.Name)
+		d.event(evDevices, after.ID, after.Name, "The client %s was renamed to %s.", renamed, after.Name)
 	} else if req.DismissJoinNotice && req.Name == nil && req.BackupOldDays == nil && req.QuotaBytes == nil {
-		d.event(evDevices, after.ID, after.Name, "The notice that %s joined this box was dismissed.", after.Name)
+		d.event(evDevices, after.ID, after.Name, "The notice that %s joined this server was dismissed.", after.Name)
 	} else {
-		d.event(evDevices, after.ID, after.Name, "The settings of the device %s were changed.", after.Name)
+		d.event(evDevices, after.ID, after.Name, "The settings of the client %s were changed.", after.Name)
 	}
 	d.wakeAlertCheck()
 	st := d.store.Get()
 	dv, _ := st.DeviceByID(after.ID)
 	if dv == nil {
-		return nil, notFound("the device was removed meanwhile")
+		return nil, notFound("the client was removed meanwhile")
 	}
 	return d.deviceView(st, *dv), nil
 }
@@ -1223,11 +1223,11 @@ func (d *Daemon) deviceView(st *state.State, dv state.Device) localapi.Device {
 	}
 	if v.Connection == localapi.DeviceNeverConnected && d.now().Sub(dv.EnrolledAt) > time.Hour {
 		v.Warnings = append(v.Warnings, localapi.Warning{Code: localapi.WarnDeviceNeverConnected, Repository: dv.SetID,
-			Message: dv.Name + " has never connected since it was enrolled; check that bwf runs on " + dv.Name + "."})
+			Message: dv.Name + " has not connected since it joined; check that bwf runs on " + dv.Name + "."})
 	}
 	if !full.IsZero() && time.Since(full) < 24*time.Hour {
 		v.Warnings = append(v.Warnings, localapi.Warning{Code: localapi.WarnDeviceStoreFull, Repository: dv.SetID,
-			Message: "The space for " + dv.Name + " on this box is full: its last backup could not be stored."})
+			Message: "The space for " + dv.Name + " on this server is full: its last backup could not be stored."})
 	}
 	return v
 }
@@ -1306,7 +1306,7 @@ func (d *Daemon) controlDeviceStatus(id string) (control.DeviceStatus, error) {
 	}
 	b, ok := st.BackupSet(dv.SetID)
 	if !ok {
-		return control.DeviceStatus{}, errors.New("the device's set is gone")
+		return control.DeviceStatus{}, errors.New("the client's set is gone")
 	}
 	v := d.setView(st, *b)
 	out := control.DeviceStatus{SetID: b.ID, Snapshots: b.Run.Snapshots, SizeBytes: b.Run.SizeBytes,
@@ -1404,7 +1404,7 @@ func (d *Daemon) controlDeviceSession(id string, req control.DeviceSessionReques
 		return control.DeviceSession{}, control.ErrDevicePaused
 	}
 	if b.FetchNeeded {
-		return control.DeviceSession{}, &control.BusyError{RetryAfter: 5 * time.Minute, Reason: "the box is bringing this device's backups home"}
+		return control.DeviceSession{}, &control.BusyError{RetryAfter: 5 * time.Minute, Reason: "the server is bringing this computer's backups home"}
 	}
 	limit := maxReadSessions
 	if req.Kind == control.DeviceSessionBackup {
@@ -1436,18 +1436,18 @@ func (d *Daemon) controlDeviceSession(id string, req control.DeviceSessionReques
 			return control.DeviceSession{}, control.ErrDeviceUnavailable
 		}
 		if !l.op.TryLock() {
-			return control.DeviceSession{}, &control.BusyError{RetryAfter: time.Minute, Reason: "the box is preparing this device's repository"}
+			return control.DeviceSession{}, &control.BusyError{RetryAfter: time.Minute, Reason: "the server is preparing this computer's repository"}
 		}
 		ierr := d.initDeviceRepoLocked(ctx, r, b.ID)
 		l.op.Unlock()
 		if ierr != nil {
-			d.log.Warn("could not initialise a device's repository", "set_id", b.ID, "err", ierr)
+			d.log.Warn("could not initialise a client's repository", "set_id", b.ID, "err", ierr)
 			return control.DeviceSession{}, control.ErrDeviceUnavailable
 		}
 	}
 	// The shared operation: retention and checks hold it exclusively.
 	if !l.rw.TryRLock() {
-		return control.DeviceSession{}, &control.BusyError{RetryAfter: 2 * time.Minute, Reason: "the box is tidying this device's backups (retention)"}
+		return control.DeviceSession{}, &control.BusyError{RetryAfter: 2 * time.Minute, Reason: "the server is tidying this computer's backups (retention)"}
 	}
 	sid, err := newSessionID()
 	if err != nil {
@@ -1468,7 +1468,7 @@ func (d *Daemon) controlDeviceSession(id string, req control.DeviceSessionReques
 		// restic when this backup's own uploads are refused (§25.2).
 		d.clearStoreFull(id)
 	}
-	d.log.Info("device session started", "device", dv.Name, "kind", req.Kind)
+	d.log.Info("client session started", "device", dv.Name, "kind", req.Kind)
 	return control.DeviceSession{ID: sid, Kind: req.Kind, Password: control.SecretString(repo.Password.Reveal()),
 		Label: b.Label, SetID: b.ID, ExpiresAt: now.Add(d.timing.SessionLease),
 		RenewS: int64(d.timing.SessionRenew / time.Second)}, nil
@@ -1567,7 +1567,7 @@ func (d *Daemon) expireSessions() {
 	d.devs.mu.Unlock()
 	for _, s := range ended {
 		d.finishSession(s, control.DeviceSessionEnd{Result: state.RunResultFailed,
-			Error: "the device stopped renewing its session; it may have gone to sleep or lost its connection"})
+			Error: "the client stopped renewing its session; it may have gone to sleep or lost its connection"})
 	}
 }
 
@@ -1648,12 +1648,12 @@ func (d *Daemon) recordSession(s *devSession, end control.DeviceSessionEnd) {
 			b.Run.LastSuccessAt, b.Run.LastError, b.Run.Warning = now, "", truncRunError(end.Warning)
 			success = true
 		case end.Snapshot != "" && !gotSnapshot && end.Result != state.RunResultFailed && end.Result != state.RunResultCancelled:
-			b.Run.LastError = "the device reported snapshot " + shortID(end.Snapshot) + ", which the box does not have"
+			b.Run.LastError = "the client reported snapshot " + shortID(end.Snapshot) + ", which the server does not have"
 		case end.Result == state.RunResultCancelled:
 		default:
 			msg := end.Error
 			if msg == "" {
-				msg = "the device's backup failed"
+				msg = "the client's backup failed"
 			}
 			b.Run.LastError = truncRunError(msg)
 		}
@@ -1698,7 +1698,7 @@ func (d *Daemon) sessionSweepLoop(ctx context.Context) {
 	tick := min(d.timing.SessionLease/10, 5*time.Second)
 	for {
 		if !sleep(ctx, tick) {
-			d.endDeviceSessions("", state.RunResultCancelled, "the box stopped")
+			d.endDeviceSessions("", state.RunResultCancelled, "the server stopped")
 			return
 		}
 		d.expireSessions()
@@ -1726,12 +1726,12 @@ func (d *Daemon) deviceBoxRoutes(handle func(string, func(http.ResponseWriter, *
 func deviceKeyUse(s *state.State, pub tunnel.PublicKey) string {
 	for _, dv := range s.Devices {
 		if dv.PublicKey == pub {
-			return "that key belongs to this box's device " + dv.Name + "; a device cannot be a friend"
+			return "that key belongs to this server's client " + dv.Name + "; a client cannot be a friend"
 		}
 	}
 	for _, pe := range s.PendingEnrolments {
 		if pe.Candidate != nil && pe.Candidate.PublicKey == pub {
-			return "that key belongs to a device being enrolled on this box; a device cannot be a friend"
+			return "that key belongs to a client being connected on this server; a client cannot be a friend"
 		}
 	}
 	return ""

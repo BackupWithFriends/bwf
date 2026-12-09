@@ -87,12 +87,12 @@ func TestBoxUnit(t *testing.T) {
 	}
 }
 
-// TestUserUnit: the laptop's per-user unit runs a device-mode bwfd and
+// TestUserUnit: the laptop's per-user unit runs a client-mode bwfd and
 // starts with the user's session only (contracts §27.6.1).
 func TestUserUnit(t *testing.T) {
 	lines := unitLines(read(t, "packaging/linux/bwfd.user.service"))
-	if !slices.Contains(lines, "ExecStart=/usr/bin/bwfd --mode device") {
-		t.Errorf("the user unit does not run bwfd --mode device: %q", lines)
+	if !slices.Contains(lines, "ExecStart=/usr/bin/bwfd --mode client") {
+		t.Errorf("the user unit does not run bwfd --mode client: %q", lines)
 	}
 	for _, l := range lines {
 		if k, v, ok := strings.Cut(l, "="); ok && (k == "WantedBy" || k == "RequiredBy") && v != "default.target" {

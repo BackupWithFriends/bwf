@@ -31,18 +31,18 @@ func TestFirstHoldValueAfterUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	if q, _ := b.d.store.Get().Pairing(alice); q.Hold.Theirs.Known {
-		t.Fatalf("setup: Bob's box learned a value without POST /v1/hold: %+v", q.Hold.Theirs)
+		t.Fatalf("setup: Bob's server learned a value without POST /v1/hold: %+v", q.Hold.Theirs)
 	}
 	b.stop()
 	b.cfg.HoldUnsupported = false
 	b.start()
-	pollUntil(t, 60*time.Second, "Bob's box learns Alice's first value", func() bool {
+	pollUntil(t, 60*time.Second, "Bob's server learns Alice's first value", func() bool {
 		q, _ := b.d.store.Get().Pairing(alice)
 		return q.Hold.Theirs.Known
 	})
 	q, _ := b.d.store.Get().Pairing(alice)
 	if r := q.Hold.Theirs; r.Value.Days != 7 || r.Pending != nil {
-		t.Fatalf("Alice's first value on Bob's box: %+v", r)
+		t.Fatalf("Alice's first value on Bob's server: %+v", r)
 	}
 }
 
@@ -65,16 +65,16 @@ func TestFirstHoldValueAfterUpgradeWithData(t *testing.T) {
 	b.stop()
 	b.cfg.HoldUnsupported = false
 	b.start()
-	pollUntil(t, 60*time.Second, "Bob's box learns Alice's first value", func() bool {
+	pollUntil(t, 60*time.Second, "Bob's server learns Alice's first value", func() bool {
 		q, _ := b.d.store.Get().Pairing(alice)
 		return q.Hold.Theirs.Known
 	})
 	q, _ := b.d.store.Get().Pairing(alice)
 	if q.Hold.FirstDataAt.IsZero() {
-		t.Fatal("Bob's box did not record Alice's first data")
+		t.Fatal("Bob's server did not record Alice's first data")
 	}
 	if r := q.Hold.Theirs; r.Value.Days != 30 || r.Pending == nil || r.Pending.Value.Days != 7 {
-		t.Fatalf("Alice's first value on Bob's box, after her data: %+v", r)
+		t.Fatalf("Alice's first value on Bob's server, after her data: %+v", r)
 	}
 }
 

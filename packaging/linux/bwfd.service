@@ -1,9 +1,9 @@
-# bwfd as a box: a system service under the account bwf (contracts §27.5).
+# bwfd as a server: a system service under the account bwf (contracts §27.5).
 # Data: /var/lib/bwf (0700). Socket: /run/bwf/bwfd.sock, mode 0660, group
-# bwf: members of bwf administer the box with bwf and bwf-tray.
+# bwf: members of bwf administer the server with bwf and bwf-tray.
 # Enable with: sudo systemctl enable --now bwfd
 [Unit]
-Description=Backup With Friends box (bwfd)
+Description=Backup With Friends server (bwfd)
 Documentation=file:///usr/share/doc/bwf/user-guide.md
 After=network-online.target
 Wants=network-online.target
@@ -15,7 +15,7 @@ Group=bwf
 Environment=BWF_DATA=/var/lib/bwf
 Environment=BWF_SOCKET=/run/bwf/bwfd.sock
 Environment=BWF_SOCKET_GROUP=bwf
-ExecStart=/usr/bin/bwfd --mode box
+ExecStart=/usr/bin/bwfd --mode server
 Restart=on-failure
 RestartSec=5s
 TimeoutStopSec=90s

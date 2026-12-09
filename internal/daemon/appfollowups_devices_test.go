@@ -32,12 +32,12 @@ func TestDeviceAddHomeOnlyAndQuota(t *testing.T) {
 	fid := box.onlyPartner().ID
 
 	// No choice: home only, no limit.
-	en, err := box.api.AddDevice(ctx, localapi.DeviceAddRequest{Name: "Laptop A"})
+	en, err := box.api.AddDevice(ctx, localapi.DeviceAddRequest{Name: "Client A"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !en.HomeOnly || en.AllFriends || len(en.Destinations) != 0 || en.QuotaBytes != 0 {
-		t.Fatalf("a device added without a choice: %+v", en)
+		t.Fatalf("a client added without a choice: %+v", en)
 	}
 	// The box's default for new devices; refused beyond MaxQuota.
 	if _, err := box.api.UpdateSettings(ctx, localapi.Settings{DeviceDefaultQuotaBytes: ptr(uint64(localapi.MaxQuota) + 1)}); err == nil {
@@ -47,21 +47,21 @@ func TestDeviceAddHomeOnlyAndQuota(t *testing.T) {
 	if err != nil || *s.DeviceDefaultQuotaBytes != 50e9 {
 		t.Fatalf("default limit: %+v %v", s.DeviceDefaultQuotaBytes, err)
 	}
-	en, err = box.api.AddDevice(ctx, localapi.DeviceAddRequest{Name: "Laptop B", Destinations: &[]string{fid}})
+	en, err = box.api.AddDevice(ctx, localapi.DeviceAddRequest{Name: "Client B", Destinations: &[]string{fid}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if en.HomeOnly || en.AllFriends || len(en.Destinations) != 1 || en.Destinations[0] != "Friend" || en.QuotaBytes != 50e9 {
-		t.Fatalf("a device for one friend with the default limit: %+v", en)
+		t.Fatalf("a client for one friend with the default limit: %+v", en)
 	}
-	en, err = box.api.AddDevice(ctx, localapi.DeviceAddRequest{Name: "Laptop C", AllFriends: ptr(true), QuotaBytes: ptr(uint64(0))})
+	en, err = box.api.AddDevice(ctx, localapi.DeviceAddRequest{Name: "Client C", AllFriends: ptr(true), QuotaBytes: ptr(uint64(0))})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !en.AllFriends || en.HomeOnly || en.QuotaBytes != 0 {
 		t.Fatalf("every friend, no limit: %+v", en)
 	}
-	if _, err := box.api.AddDevice(ctx, localapi.DeviceAddRequest{Name: "Laptop D", QuotaBytes: ptr(uint64(localapi.MaxQuota) + 1)}); err == nil {
+	if _, err := box.api.AddDevice(ctx, localapi.DeviceAddRequest{Name: "Client D", QuotaBytes: ptr(uint64(localapi.MaxQuota) + 1)}); err == nil {
 		t.Fatal("a limit beyond MaxQuota was accepted")
 	}
 	// The list shows each enrolment's choice.
@@ -73,16 +73,16 @@ func TestDeviceAddHomeOnlyAndQuota(t *testing.T) {
 	for _, e := range l.PendingEnrolments {
 		got[e.Name] = fmt.Sprintf("%s/%d", localapi.Copies(e.AllFriends, e.HomeOnly, e.Destinations), e.QuotaBytes)
 	}
-	want := map[string]string{"Laptop A": "home only/0", "Laptop B": "Friend/50000000000", "Laptop C": "every friend/0"}
+	want := map[string]string{"Client A": "home only/0", "Client B": "Friend/50000000000", "Client C": "every friend/0"}
 	for k, v := range want {
 		if got[k] != v {
-			t.Errorf("enrolment %s: %q, want %q", k, got[k], v)
+			t.Errorf("connection %s: %q, want %q", k, got[k], v)
 		}
 	}
 	// A device's settings refuse the box's default limit.
 	dev := w.newBox("laptop-a", deviceConfig)
 	if _, err := dev.api.UpdateSettings(ctx, localapi.Settings{DeviceDefaultQuotaBytes: ptr(uint64(1))}); !localapi.IsWrongRole(err) {
-		t.Fatalf("device_default_quota_bytes on a device: %v", err)
+		t.Fatalf("device_default_quota_bytes on a client: %v", err)
 	}
 }
 
@@ -98,18 +98,18 @@ func TestDeviceConfirmCopiesQuota(t *testing.T) {
 		t.Fatal(err)
 	}
 	dev := w.newBox("laptop-a", deviceConfig)
-	dv := enrolDeviceWith(t, box, dev, localapi.DeviceAddRequest{Name: "Laptop A"})
+	dv := enrolDeviceWith(t, box, dev, localapi.DeviceAddRequest{Name: "Client A"})
 	if dv.QuotaBytes != 2e9 || !dv.HomeOnly || dv.AllFriends || dv.Destinations == nil || len(dv.Destinations) != 0 {
-		t.Fatalf("the confirmed device: quota %d, home_only %v, all %v, destinations %v", dv.QuotaBytes, dv.HomeOnly, dv.AllFriends, dv.Destinations)
+		t.Fatalf("the confirmed client: quota %d, home_only %v, all %v, destinations %v", dv.QuotaBytes, dv.HomeOnly, dv.AllFriends, dv.Destinations)
 	}
 	if b, ok := box.d.store.Get().BackupSet(dv.SetID); !ok || b.AllFriends || len(b.Destinations) != 0 {
-		t.Fatalf("the device's set is not home only: %+v", b)
+		t.Fatalf("the client's set is not home only: %+v", b)
 	}
 	if _, err := box.api.UpdateSettings(ctx, localapi.Settings{DeviceDefaultQuotaBytes: ptr(uint64(0))}); err != nil {
 		t.Fatal(err)
 	}
 	if v, _ := box.api.Device(ctx, dv.ID); v.QuotaBytes != 2e9 {
-		t.Fatalf("changing the default changed the device's limit to %d", v.QuotaBytes)
+		t.Fatalf("changing the default changed the client's limit to %d", v.QuotaBytes)
 	}
 	// The device learns its limit from the box.
 	st, err := box.d.controlDeviceStatus(dv.ID)
@@ -148,7 +148,7 @@ func TestDeviceSetCeilingDaemon(t *testing.T) {
 			_, have := s.CountSets()
 			for i := range n {
 				id := fmt.Sprintf("%032x", 0xd0000+have+i)
-				s.Sets = append(s.Sets, state.BackupSet{ID: id, Label: "Old laptop " + id[26:], Source: state.SetSourceDevice,
+				s.Sets = append(s.Sets, state.BackupSet{ID: id, Label: "Old client " + id[26:], Source: state.SetSourceDevice,
 					Schedule: state.Schedule{Interval: 24 * time.Hour, At: "03:00"}, Retention: state.DefaultRetention(), CreatedAt: now})
 			}
 			return nil
@@ -158,18 +158,18 @@ func TestDeviceSetCeilingDaemon(t *testing.T) {
 	}
 	addSets(state.MaxSets + 6) // 70 device sets: more than the old cap and MaxSets
 	box.start()
-	if _, err := box.api.AddDevice(ctx, localapi.DeviceAddRequest{Name: "Laptop 71"}); err != nil {
-		t.Fatalf("a device beyond 32 and MaxSets device sets: %v", err)
+	if _, err := box.api.AddDevice(ctx, localapi.DeviceAddRequest{Name: "Client 71"}); err != nil {
+		t.Fatalf("a client beyond 32 and MaxSets client sets: %v", err)
 	}
-	if _, err := box.api.CreateSet(ctx, localapi.SetRequest{Label: ptr("Box files"), Sources: &[]string{t.TempDir()}}); err != nil {
-		t.Fatalf("a box set next to 70 device sets: %v", err)
+	if _, err := box.api.CreateSet(ctx, localapi.SetRequest{Label: ptr("Server files"), Sources: &[]string{t.TempDir()}}); err != nil {
+		t.Fatalf("a server set next to 70 client sets: %v", err)
 	}
 	box.stop()
 	addSets(state.MaxDeviceSets - state.MaxSets - 6)
 	box.start()
-	_, err := box.api.AddDevice(ctx, localapi.DeviceAddRequest{Name: "Laptop 1025"})
+	_, err := box.api.AddDevice(ctx, localapi.DeviceAddRequest{Name: "Client 1025"})
 	if err == nil || !strings.Contains(err.Error(), "1024") {
-		t.Fatalf("the 1025th device set: %v", err)
+		t.Fatalf("the 1025th client set: %v", err)
 	}
 }
 
@@ -236,7 +236,7 @@ func TestDeviceWebAddrRules(t *testing.T) {
 	} {
 		err := checkDeviceWebAddr(Config{WebAddr: c.addr, WebAllowRemote: c.remote}, c.device)
 		if (err == nil) != c.ok {
-			t.Errorf("device %v, --web %q, allow remote %v: %v", c.device, c.addr, c.remote, err)
+			t.Errorf("client %v, --web %q, allow remote %v: %v", c.device, c.addr, c.remote, err)
 		}
 	}
 	// New refuses at start.
@@ -267,20 +267,20 @@ func TestDeviceWebListenSetting(t *testing.T) {
 	for _, bad := range []string{":8420", "0.0.0.0:8420", "192.168.1.5:8420"} {
 		_, err := dev.api.UpdateSettings(ctx, localapi.Settings{Web: &localapi.WebSettings{Listen: ptr(bad)}})
 		if err == nil || !strings.Contains(err.Error(), "on this computer only") {
-			t.Errorf("listen %q on a device: %v", bad, err)
+			t.Errorf("listen %q on a client: %v", bad, err)
 		}
 	}
 	if _, err := dev.api.UpdateSettings(ctx, localapi.Settings{Web: &localapi.WebSettings{Listen: ptr("127.0.0.1:9000")}}); err != nil {
 		t.Errorf("a loopback listen address: %v", err)
 	}
 	var ws localapi.WebStatus
-	waitFor(t, 10*time.Second, "the device's UI listens", func() bool {
+	waitFor(t, 10*time.Second, "the client's UI listens", func() bool {
 		var err error
 		ws, err = dev.api.Web(ctx)
 		return err == nil && len(ws.URLs) > 0
 	})
 	if ws.Scheme != "http" || ws.CertSHA256 != "" || ws.AllowRemote || !strings.HasPrefix(ws.URLs[0], "http://127.0.0.1:") {
-		t.Fatalf("the device's web status: %+v", ws)
+		t.Fatalf("the client's web status: %+v", ws)
 	}
 }
 
@@ -298,13 +298,13 @@ func TestDeviceWebAllowRemote(t *testing.T) {
 		c.WebAllowRemote = true
 	})
 	var ws localapi.WebStatus
-	waitFor(t, 10*time.Second, "the device's UI listens", func() bool {
+	waitFor(t, 10*time.Second, "the client's UI listens", func() bool {
 		var err error
 		ws, err = dev.api.Web(ctx)
 		return err == nil && len(ws.URLs) > 0
 	})
 	if ws.Scheme != "https" || ws.CertSHA256 == "" || !ws.AllowRemote || !strings.HasPrefix(ws.URLs[0], "https://") {
-		t.Fatalf("a forced remote device's web status: %+v", ws)
+		t.Fatalf("a forced remote client's web status: %+v", ws)
 	}
 	if ev := eventsText(t, dev); !strings.Contains(ev, "reachable from the network") {
 		t.Errorf("no event about the remote web UI: %s", ev)
@@ -326,13 +326,13 @@ func TestDeviceWebAllowRemoteOnLoopback(t *testing.T) {
 		c.WebAllowRemote = true
 	})
 	var ws localapi.WebStatus
-	waitFor(t, 10*time.Second, "the device's UI listens", func() bool {
+	waitFor(t, 10*time.Second, "the client's UI listens", func() bool {
 		var err error
 		ws, err = dev.api.Web(ctx)
 		return err == nil && len(ws.URLs) > 0
 	})
 	if ws.Scheme != "http" || ws.AllowRemote || !strings.HasPrefix(ws.URLs[0], "http://127.0.0.1:") {
-		t.Fatalf("a device with --web-allow-remote on loopback: %+v", ws)
+		t.Fatalf("a client with --web-allow-remote on loopback: %+v", ws)
 	}
 	if ev := eventsText(t, dev); strings.Contains(ev, "reachable from the network") {
 		t.Errorf("an event says the loopback UI is reachable from the network: %s", ev)
@@ -416,7 +416,7 @@ func TestDeviceNextRunInWindow(t *testing.T) {
 	w := newEchoWorld(t)
 	box := w.newBox("Home", deviceBoxConfig)
 	dev := w.newBox("laptop-a", deviceConfig)
-	enrolDevice(t, box, dev, "Laptop A")
+	enrolDevice(t, box, dev, "Client A")
 	interval, jitter, at := int64(86400), int64(3*3600+1800), "22:00"
 	src := []string{sourceDir(t, "notes")}
 	self, err := dev.api.UpdateDeviceSettings(ctx, localapi.DeviceSettingsRequest{Sources: &src,
@@ -439,12 +439,12 @@ func TestBoxFullText(t *testing.T) {
 		quota, used uint64
 		want        string
 	}{
-		{control.StoreFullQuota, 50e9, 49.9e9, "Box A has no more space for this laptop: its storage limit there is 50 GB and 49.9 GB is used. Ask Box A's owner to raise it."},
-		{control.StoreFullQuota, 100e3, 8500, "Box A has no more space for this laptop: its storage limit there is 100 KB and 8.5 KB is used. Ask Box A's owner to raise it."},
-		{control.StoreFullCap, 0, 1e9, "Box A's space for laptops is full. Ask Box A's owner to make room or raise the limit."},
-		{"", 0, 0, "Box A has no more space for this laptop. Ask Box A's owner to make room."},
+		{control.StoreFullQuota, 50e9, 49.9e9, "Server A has no more space for this computer: its storage limit there is 50 GB and 49.9 GB is used. Ask Server A's owner to raise it."},
+		{control.StoreFullQuota, 100e3, 8500, "Server A has no more space for this computer: its storage limit there is 100 KB and 8.5 KB is used. Ask Server A's owner to raise it."},
+		{control.StoreFullCap, 0, 1e9, "Server A's space for clients is full. Ask Server A's owner to make room or raise the limit."},
+		{"", 0, 0, "Server A has no more space for this computer. Ask Server A's owner to make room."},
 	} {
-		if got := boxFullText("Box A", c.why, c.quota, c.used); got != c.want {
+		if got := boxFullText("Server A", c.why, c.quota, c.used); got != c.want {
 			t.Errorf("%q:\n got %q\nwant %q", c.why, got, c.want)
 		}
 	}

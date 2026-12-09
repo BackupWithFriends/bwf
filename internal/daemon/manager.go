@@ -56,7 +56,7 @@ type manager struct {
 	cancel    context.CancelFunc
 	done      chan struct{} // closed when every goroutine of the manager has stopped
 	republish chan struct{} // capacity 1: "our candidates changed"
-	refetch   chan struct{} // capacity 1: "fetch the partner's blob now"
+	refetch   chan struct{} // capacity 1: "fetch the friend's blob now"
 	rebind    chan struct{} // capacity 1: "the forwarder bind setting changed"
 	// mirrorWake (capacity 1): "a set going to this friend wants a mirror
 	// round" (mirror.go).
@@ -68,7 +68,7 @@ type manager struct {
 	holdKick    chan struct{}
 	holdForce   bool
 	holdPushErr string
-	// lcKick (capacity 1): "check the lifecycle calls to the partner":
+	// lcKick (capacity 1): "check the lifecycle calls to the friend":
 	// the unpair notification, the undo request and the recovery
 	// identity push (lifecycle_manager.go). identityForce makes the next
 	// check push the identity even when the report agrees; identityAt is
@@ -188,7 +188,7 @@ func (d *Daemon) startManager(p state.Pairing) {
 	rv, err := d.clientFor(p.Rendezvous)
 	if err != nil {
 		// Validated when the pairing was stored; cannot happen.
-		d.log.Error("pairing has an invalid rendezvous address", "partner", p.PartnerDisplayName, "err", err)
+		d.log.Error("pairing has an invalid meeting point address", "partner", p.PartnerDisplayName, "err", err)
 		return
 	}
 	slot, err := pairing.ParseSlot(p.Slot)
@@ -324,7 +324,7 @@ func (m *manager) saveSoftware() {
 		return nil
 	})
 	if err != nil && !errors.Is(err, errNoChange) {
-		m.d.log.Warn("could not record the partner's software version", "partner", m.partnerName(), "err", err)
+		m.d.log.Warn("could not record the friend's software version", "partner", m.partnerName(), "err", err)
 	}
 }
 
@@ -377,7 +377,7 @@ func (m *manager) partnerName() string {
 	if p, ok := m.d.store.Get().Pairing(m.id); ok {
 		return p.PartnerDisplayName
 	}
-	return "(removed partner)"
+	return "(removed friend)"
 }
 
 // ---- Publishing our endpoint blob
@@ -409,10 +409,10 @@ func (m *manager) publishLoop(ctx context.Context) {
 			if errors.Is(err, errPairingGone) {
 				return
 			}
-			m.d.log.Warn("could not publish this box's addresses for a partner; will retry",
+			m.d.log.Warn("could not publish this server's addresses for a friend; will retry",
 				"partner", m.partnerName(), "err", err)
 			if !failing {
-				m.d.event(evPublishFailed, m.id, m.partnerName(), "Could not publish this box's addresses at the rendezvous: %v.", err)
+				m.d.event(evPublishFailed, m.id, m.partnerName(), "Could not publish this server's addresses at the meeting point: %v.", err)
 			}
 			failing = true
 			wait = max(jitter(m.d.timing.PublishRetry), rendezvousBackoff(err))
@@ -493,7 +493,7 @@ func (m *manager) publish(ctx context.Context, onlyIfChanged bool) error {
 	m.mu.Lock()
 	m.published = cands
 	m.mu.Unlock()
-	m.d.log.Debug("published this box's addresses", "partner", m.partnerName(), "candidates", cands)
+	m.d.log.Debug("published this server's addresses", "partner", m.partnerName(), "candidates", cands)
 	return nil
 }
 
@@ -645,7 +645,7 @@ func (m *manager) fetch(ctx context.Context) time.Duration {
 	}
 	if err != nil {
 		if ctx.Err() == nil {
-			m.d.log.Debug("could not fetch the partner's addresses", "partner", m.partnerName(), "err", err)
+			m.d.log.Debug("could not fetch the friend's addresses", "partner", m.partnerName(), "err", err)
 		}
 		return rendezvousBackoff(err)
 	}
@@ -653,10 +653,10 @@ func (m *manager) fetch(ctx context.Context) time.Duration {
 	if err != nil {
 		// Someone other than the partner wrote it, or it was damaged.
 		if m.startRejecting() {
-			m.d.log.Warn("ignoring the partner's endpoint blob", "partner", m.partnerName(), "err", err)
-			m.d.event(evBlobRejected, m.id, m.partnerName(), "Ignored the partner's address list: %v.", err)
+			m.d.log.Warn("ignoring the friend's endpoint blob", "partner", m.partnerName(), "err", err)
+			m.d.event(evBlobRejected, m.id, m.partnerName(), "Ignored the friend's address list: %v.", err)
 		} else {
-			m.d.log.Debug("the partner's slot still holds a blob that does not open; still ignoring it", "partner", m.partnerName(), "err", err)
+			m.d.log.Debug("the friend's slot still holds a blob that does not open; still ignoring it", "partner", m.partnerName(), "err", err)
 		}
 		return 0
 	}
@@ -713,7 +713,7 @@ func (m *manager) fetch(ctx context.Context) time.Duration {
 			return nil
 		})
 		if err != nil && !errors.Is(err, errNoChange) {
-			m.d.log.Warn("could not store the partner's blob counter", "partner", m.partnerName(), "err", err)
+			m.d.log.Warn("could not store the friend's blob counter", "partner", m.partnerName(), "err", err)
 			return 0
 		}
 		if blob.Retired != "" {
@@ -743,11 +743,11 @@ func (m *manager) fetch(ctx context.Context) time.Duration {
 		}
 	case errors.Is(err, pairing.ErrReplay):
 		if m.startRejecting() {
-			m.d.log.Warn("rejected an old endpoint blob from the partner (replay or rollback)",
+			m.d.log.Warn("rejected an old endpoint blob from the friend (replay or rollback)",
 				"partner", m.partnerName(), "counter", blob.Counter, "last_accepted", p.PartnerBlobCounter)
-			m.d.event(evBlobRejected, m.id, m.partnerName(), "Rejected an old address list from the partner (a replay or a rollback).")
+			m.d.event(evBlobRejected, m.id, m.partnerName(), "Rejected an old address list from the friend (a replay or a rollback).")
 		} else {
-			m.d.log.Debug("the partner's slot still holds an old endpoint blob; still rejecting it",
+			m.d.log.Debug("the friend's slot still holds an old endpoint blob; still rejecting it",
 				"partner", m.partnerName(), "counter", blob.Counter, "last_accepted", p.PartnerBlobCounter)
 		}
 	}
@@ -791,7 +791,7 @@ func (m *manager) checkUnconfirmed() {
 	if !ok || !unconfirmed(p) || m.d.now().Sub(p.CreatedAt) < unconfirmedGiveUp {
 		return
 	}
-	m.d.log.Warn("the partner's box never completed the pairing (its invite was cancelled or expired before it read this box's reply); removing the pairing",
+	m.d.log.Warn("the friend's server never completed the pairing (its invite was cancelled or expired before it read this server's reply); removing the pairing",
 		"partner", p.PartnerDisplayName, "partner_id", p.ID)
 	// removePairing stops this manager and waits for it, so it cannot run
 	// on the manager's own goroutine.
@@ -891,15 +891,15 @@ func (m *manager) apply(ctx context.Context, cands []pairing.Candidate) {
 		}
 	}
 	if err := m.install(set); err != nil {
-		m.d.log.Warn("could not install the partner's addresses", "partner", m.partnerName(), "err", err)
+		m.d.log.Warn("could not install the friend's addresses", "partner", m.partnerName(), "err", err)
 		return
 	}
 	m.mu.Lock()
 	m.installed = set
 	m.installedSameNet = sameNet
 	m.mu.Unlock()
-	m.d.log.Info("installed the partner's addresses", "partner", m.partnerName(), "addresses", set)
-	m.d.event(evInstalled, m.id, m.partnerName(), "Trying the partner at %s.", joinAddrs(set, ""))
+	m.d.log.Info("installed the friend's addresses", "partner", m.partnerName(), "addresses", set)
+	m.d.event(evInstalled, m.id, m.partnerName(), "Trying the friend at %s.", joinAddrs(set, ""))
 }
 
 // install gives WireGuard a new address set for the partner and makes it
@@ -937,7 +937,7 @@ func (m *manager) enableKeepalive() {
 		return
 	}
 	if err := m.d.tun.AddPeer(tunnel.PeerConfig{PublicKey: m.pub, PresharedKey: m.keys.WireGuardPSK}); err != nil {
-		m.d.log.Warn("could not turn on the keepalive for the partner", "partner", m.partnerName(), "err", err)
+		m.d.log.Warn("could not turn on the keepalive for the friend", "partner", m.partnerName(), "err", err)
 		return
 	}
 	m.mu.Lock()
@@ -1102,8 +1102,8 @@ func (m *manager) checkLoop(ctx context.Context) {
 			// handshake traffic: run the connectivity check again, which
 			// reports the mismatch and retries it hourly (§18.6), exactly
 			// as when the mismatch is found at start.
-			m.d.log.Info("the partner answered with an incompatible control API version; checking again", "partner", m.partnerName())
-			m.d.event(evDisconnected, m.id, m.partnerName(), "The partner answered with an incompatible control API version; the boxes cannot talk until one is updated.")
+			m.d.log.Info("the friend answered with an incompatible control API version; checking again", "partner", m.partnerName())
+			m.d.event(evDisconnected, m.id, m.partnerName(), "The friend answered with an incompatible control API version; the servers cannot talk until one is updated.")
 			m.persistLastSeen()
 			m.mu.Lock()
 			m.helloOK = false
@@ -1111,10 +1111,10 @@ func (m *manager) checkLoop(ctx context.Context) {
 			m.mu.Unlock()
 			continue
 		}
-		m.d.log.Info("the tunnel to the partner is down; reconnecting", "partner", m.partnerName())
+		m.d.log.Info("the tunnel to the friend is down; reconnecting", "partner", m.partnerName())
 		switch reason {
 		case downByLiveness:
-			m.d.event(evDisconnected, m.id, m.partnerName(), "No answer from the partner to %d liveness checks in a row: the tunnel is down; reconnecting.", m.d.timing.LivenessMisses)
+			m.d.event(evDisconnected, m.id, m.partnerName(), "No answer from the friend to %d liveness checks in a row: the tunnel is down; reconnecting.", m.d.timing.LivenessMisses)
 		default:
 			m.d.event(evDisconnected, m.id, m.partnerName(), "No handshake for %d seconds: the tunnel is down; reconnecting.", int(m.d.upWindow()/time.Second))
 		}
@@ -1174,7 +1174,7 @@ func (m *manager) runCheck(ctx context.Context) {
 			m.setLastError(err.Error())
 			if m.setVersionError(err.Error()) {
 				// Once per run and message (contracts §18.6), not hourly.
-				m.d.log.Error("cannot talk to the partner", "partner", m.partnerName(), "err", err)
+				m.d.log.Error("cannot talk to the friend", "partner", m.partnerName(), "err", err)
 				m.d.event(evVersion, m.id, m.partnerName(), "%v.", err)
 			}
 			wait = versionRetryInterval
@@ -1185,7 +1185,7 @@ func (m *manager) runCheck(ctx context.Context) {
 			m.setLastError(msg)
 			if !gaveUp {
 				gaveUp = true
-				m.d.log.Warn("could not connect to the partner; will keep trying", "partner", m.partnerName(), "last_attempt", err)
+				m.d.log.Warn("could not connect to the friend; will keep trying", "partner", m.partnerName(), "last_attempt", err)
 				m.d.event(evNotConnected, m.id, m.partnerName(), "%s", msg)
 			}
 			wait = t.HelloRetry
@@ -1194,7 +1194,7 @@ func (m *manager) runCheck(ctx context.Context) {
 			// address never arrives is still reported after ConnectCheck.
 			wait = noAddressPoll
 		default:
-			m.d.log.Debug("hello to the partner failed; retrying", "partner", m.partnerName(), "err", err)
+			m.d.log.Debug("hello to the friend failed; retrying", "partner", m.partnerName(), "err", err)
 		}
 		if !sleep(ctx, wait) {
 			return
@@ -1203,7 +1203,7 @@ func (m *manager) runCheck(ctx context.Context) {
 }
 
 // errNoAddress means WireGuard knows no address for the partner yet.
-var errNoAddress = errors.New("no address known for the partner yet")
+var errNoAddress = errors.New("no address known for the friend yet")
 
 // hello makes one control API hello attempt and records a success.
 func (m *manager) hello(ctx context.Context) error {
@@ -1256,10 +1256,10 @@ func (m *manager) hello(ctx context.Context) error {
 	m.mu.Unlock()
 	m.enableKeepalive()
 	if !wasOK {
-		m.d.log.Info("connected to the partner", "partner", m.partnerName(),
+		m.d.log.Info("connected to the friend", "partner", m.partnerName(),
 			"endpoint", st.Endpoint, "partner_software", resp.Software, "control_version", resp.ControlVersion)
 		if st.Endpoint.IsValid() {
-			m.d.event(evConnected, m.id, m.partnerName(), "Connected; the partner is at %s.", st.Endpoint)
+			m.d.event(evConnected, m.id, m.partnerName(), "Connected; the friend is at %s.", st.Endpoint)
 		} else {
 			m.d.event(evConnected, m.id, m.partnerName(), "Connected.")
 		}
@@ -1369,7 +1369,7 @@ func (m *manager) notConnectedMessage() string {
 			// A replacement box waits for the friend's confirmation
 			// (contracts §22.5.3).
 			phrase, _ := pairing.VerificationPhrase(m.d.ownPub, p.PartnerPublicKey)
-			return fmt.Sprintf("Waiting for %s to confirm the replacement on %s's box. Read %s these six words: %s.",
+			return fmt.Sprintf("Waiting for %s to confirm the replacement on %s's server. Read %s these six words: %s.",
 				p.PartnerDisplayName, p.PartnerDisplayName, p.PartnerDisplayName, phrase)
 		}
 		return unconfirmedMessage(p.PartnerDisplayName)
@@ -1385,7 +1385,7 @@ func (m *manager) notConnectedMessage() string {
 // unconfirmedMessage explains an acceptor pairing that the inviter has not
 // completed (contracts §12.3).
 func unconfirmedMessage(partner string) string {
-	return fmt.Sprintf("%s's box has not confirmed the pairing yet: it has not picked up this box's reply to the invite. "+
+	return fmt.Sprintf("%s's server has not confirmed the pairing yet: it has not picked up this server's reply to the invite. "+
 		"If %s's bwfd is stopped, it completes the pairing when it starts again, unless the invite has expired by then. "+
 		"If the invite was cancelled or expired, this pairing is removed automatically %d hours after it was made; "+
 		"ask %s for a new invite.",

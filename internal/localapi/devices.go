@@ -34,7 +34,7 @@ const (
 // CheckCodeLife says why d is not a device code's life (nil if it is).
 func CheckCodeLife(d time.Duration) error {
 	if d < MinCodeLife || d > MaxCodeLife {
-		return errors.New("a device code lasts from 10 minutes to 24 hours")
+		return errors.New("a connection code lasts from 10 minutes to 24 hours")
 	}
 	return nil
 }
@@ -193,21 +193,21 @@ type DeviceUpdate struct {
 	Name          *string `json:"name,omitempty"`
 	BackupOldDays *int    `json:"backup_old_days,omitempty"` // -1, 0, 1..365
 	QuotaBytes    *uint64 `json:"quota_bytes,omitempty"`
-	// DismissJoinNotice hides "X joined this box" (contracts §29).
+	// DismissJoinNotice hides "X joined this server" (contracts §29).
 	DismissJoinNotice bool `json:"dismiss_join_notice,omitempty"`
 }
 
 // JoinNoticeText is a device's join notice (contracts §29). on is the
 // date in the box's time zone.
 func JoinNoticeText(name, os, arch, on string) string {
-	return fmt.Sprintf("%s (%s/%s) connected on %s. Not yours? Remove it: bwf device revoke %q", name, os, arch, on, name)
+	return fmt.Sprintf("%s (%s/%s) connected on %s. Not yours? Remove it: bwf client revoke %q", name, os, arch, on, name)
 }
 
 // ConfirmNoticeText is the join notice of a device that waits for the
 // owner's confirmation (contracts §29.12). on and by are dates in the
 // box's time zone.
 func ConfirmNoticeText(name, os, arch, on, set, words, by string) string {
-	return fmt.Sprintf("%s (%s/%s) connected on %s to continue the set %s; its six words are %s. It waits for your confirmation and gets nothing from that set until then: bwf device confirm %q if it is yours, else bwf device revoke %q. Unconfirmed, it is removed on %s",
+	return fmt.Sprintf("%s (%s/%s) connected on %s to continue the set %s; its six words are %s. It waits for your confirmation and gets nothing from that set until then: bwf client confirm %q if it is yours, else bwf client revoke %q. Unconfirmed, it is removed on %s",
 		name, os, arch, on, set, words, name, name, by)
 }
 

@@ -223,7 +223,7 @@ func TestReconnectFetchesWhileDown(t *testing.T) {
 	buf := make([]byte, 2048)
 	n, _, err := ln.ReadFromUDPAddrPort(buf)
 	if err != nil {
-		t.Fatalf("no WireGuard packet at the partner's new address %s: %v (Alice: %+v)", moved, err, a.status().Partners)
+		t.Fatalf("no WireGuard packet at the friend's new address %s: %v (Alice: %+v)", moved, err, a.status().Partners)
 	}
 	if n < 32 || buf[1] != 0 || buf[2] != 0 || buf[3] != 0 || buf[0] < 1 || buf[0] > 4 {
 		t.Fatalf("got %d bytes starting %x; want a WireGuard message", n, buf[:min(n, 4)])
@@ -247,7 +247,7 @@ func TestDiscoveryFollowsRendezvousSetting(t *testing.T) {
 	x.stop()
 	x.cfg.Rendezvous = ""
 	x.start()
-	waitFor(t, 10*time.Second, "discovery at the old rendezvous", func() bool {
+	waitFor(t, 10*time.Second, "discovery at the old meeting point", func() bool {
 		x.d.net.mu.Lock()
 		defer x.d.net.mu.Unlock()
 		return x.d.net.rvAddr == mustAddr(t, old.rvAddr) && x.d.net.rvErr == ""
@@ -258,14 +258,14 @@ func TestDiscoveryFollowsRendezvousSetting(t *testing.T) {
 	}
 	// Take the old rendezvous away entirely.
 	old.closeAll()
-	waitFor(t, 10*time.Second, "discovery at the new rendezvous", func() bool {
+	waitFor(t, 10*time.Second, "discovery at the new meeting point", func() bool {
 		x.d.net.mu.Lock()
 		defer x.d.net.mu.Unlock()
 		return x.d.net.rvAddr == mustAddr(t, next.rvAddr) && x.d.net.rvErr == "" &&
 			x.d.net.serversFor == mustAddr(t, next.rvAddr)
 	})
 	if dg, err := x.api.Diagnose(ctx); err != nil || !dg.Rendezvous.Reachable || dg.Rendezvous.Address != mustAddr(t, next.rvAddr) {
-		t.Fatalf("diagnose rendezvous = %+v, %v", dg.Rendezvous, err)
+		t.Fatalf("diagnose meeting point = %+v, %v", dg.Rendezvous, err)
 	}
 	// Further rounds stay on the new rendezvous.
 	x.d.kickDiscovery()

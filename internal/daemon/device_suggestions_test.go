@@ -37,6 +37,6 @@ func TestDeviceSuggestions(t *testing.T) {
 
 	box := w.newBox("Home", nil)
 	if _, err := box.api.DeviceSuggestions(ctx); !localapi.IsWrongRole(err) {
-		t.Errorf("suggestions on a box: %v", err)
+		t.Errorf("suggestions on a server: %v", err)
 	}
 }

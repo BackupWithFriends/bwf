@@ -71,7 +71,7 @@ func (d *Daemon) addRemoval(p *state.Pairing, r state.Removal) {
 	}
 	added, dropped := p.AddRemoval(r)
 	if dropped != nil {
-		d.log.Warn("a removal record was dropped before the partner was told", "partner", p.PartnerDisplayName, "id", dropped.ID)
+		d.log.Warn("a removal record was dropped before the friend was told", "partner", p.PartnerDisplayName, "id", dropped.ID)
 	}
 	d.log.Info("removal recorded", "partner", p.PartnerDisplayName, "id", added.ID, "kind", added.Kind, "files", added.Files, "bytes", added.Bytes)
 }
@@ -184,7 +184,7 @@ func (m *manager) pushRemovals(ctx context.Context) error {
 		case control.RemovalUnsupported(err):
 			m.removalDelivered(r.ID, state.RemovalNotifyUnsupported)
 		default:
-			d.log.Debug("could not tell the partner about a removal; will retry", "partner", p.PartnerDisplayName, "id", r.ID, "err", err)
+			d.log.Debug("could not tell the friend about a removal; will retry", "partner", p.PartnerDisplayName, "id", r.ID, "err", err)
 			return err
 		}
 	}
@@ -225,9 +225,9 @@ func (m *manager) removalDelivered(id int64, notify string) {
 		return
 	}
 	if notify == "" {
-		d.event(evHold, m.id, name, "%s's box was told that you removed its data on this box.", name)
+		d.event(evHold, m.id, name, "%s's server was told that you removed its data on this server.", name)
 	} else {
-		d.event(evHold, m.id, name, "%s's bwf cannot be told (older version) that you removed its data on this box; tell %s yourself.", name, name)
+		d.event(evHold, m.id, name, "%s's bwf cannot be told (older version) that you removed its data on this server; tell %s yourself.", name, name)
 	}
 }
 
@@ -321,7 +321,7 @@ func (d *Daemon) receiveRemoval(pid string, n control.RemovalNotice) error {
 		}
 		d.event(kind, pid, name, "%s", msg)
 		d.event(evAlert, pid, name, "Notice (%s): %s", alert.RemovedMyData, msg)
-		d.log.Info("the partner removed this box's data there", "partner", name, "id", n.ID, "kind", n.Kind, "files", n.Files, "bytes", n.Bytes)
+		d.log.Info("the friend removed this server's data there", "partner", name, "id", n.ID, "kind", n.Kind, "files", n.Files, "bytes", n.Bytes)
 		d.wakeDelivery()
 	}
 	return nil
@@ -382,7 +382,7 @@ func removalMessage(name string, r state.PartnerRemoval) string {
 		if len(why) > 0 {
 			tail = ", " + strings.Join(why, " and ")
 		}
-		return fmt.Sprintf("%s removed %d files (%s) of your data that %s's box was holding after your box deleted them%s. They cannot be put back.",
+		return fmt.Sprintf("%s removed %d files (%s) of your data that %s's server was holding after your server deleted them%s. They cannot be put back.",
 			name, r.Files, size, name, tail)
 	}
 	if slices.Contains(r.Overrode, state.OverrodeGrace) {
@@ -392,7 +392,7 @@ func removalMessage(name string, r state.PartnerRemoval) string {
 	if len(why) > 0 {
 		tail = ", " + strings.Join(why, " and ")
 	}
-	return fmt.Sprintf("%s removed all of your data from %s's box (%s) on %s%s; the pairing has ended: your backup sets no longer have a copy there.",
+	return fmt.Sprintf("%s removed all of your data from %s's server (%s) on %s%s; the pairing has ended: your backup sets no longer have a copy there.",
 		name, name, size, fmtDate(r.At), tail)
 }
 
@@ -418,7 +418,7 @@ func (m *manager) afterReportRemovals() {
 			return nil
 		})
 		if err != nil && !errors.Is(err, errNoChange) {
-			d.log.Warn("could not record the partner's set limit", "partner", m.partnerName(), "err", err)
+			d.log.Warn("could not record the friend's set limit", "partner", m.partnerName(), "err", err)
 		}
 		for _, n := range report.Removals {
 			if err := d.receiveRemoval(m.id, n); err != nil {
@@ -443,7 +443,7 @@ func (d *Daemon) handleDismissRemoval(_ http.ResponseWriter, r *http.Request) (a
 	err = d.store.Update(func(s *state.State) error {
 		q, ok := s.Pairing(p.ID)
 		if !ok {
-			return notFound("the partner was removed")
+			return notFound("the friend was removed")
 		}
 		if q.PartnerRemoval == nil {
 			return notFound(fmt.Sprintf("%s has not removed any of your data", partnerName(*q)))
@@ -482,22 +482,22 @@ func (d *Daemon) removalInfo(p state.Pairing, info *localapi.Partner, now time.T
 		info.Removals = append(info.Removals, v)
 	}
 	if notTold {
-		msg := fmt.Sprintf("%s has not been told yet that you removed %s's data on this box; bwf keeps trying.", name, name)
+		msg := fmt.Sprintf("%s has not been told yet that you removed %s's data on this server; bwf keeps trying.", name, name)
 		switch {
 		case !p.BlockedAt.IsZero():
 			// pushRemovals skips a blocked pairing, and a blocked box
 			// cannot fetch the report.
-			msg = fmt.Sprintf("%s has not been told yet that you removed %s's data on this box, and cannot be while %s's box is blocked: unblock it, or tell %s yourself.", name, name, name, name)
+			msg = fmt.Sprintf("%s has not been told yet that you removed %s's data on this server, and cannot be while %s's server is blocked: unblock it, or tell %s yourself.", name, name, name, name)
 		case p.Unpair != nil && !p.Unpair.DeletedAt.IsZero():
 			// The record goes with the ended pairing's record.
-			msg = fmt.Sprintf("%s has not been told yet that you removed %s's data on this box; bwf keeps trying until %s, when this ended pairing is removed. Tell %s yourself if %s's box does not come back by then.",
+			msg = fmt.Sprintf("%s has not been told yet that you removed %s's data on this server; bwf keeps trying until %s, when this ended pairing is removed. Tell %s yourself if %s's server does not come back by then.",
 				name, name, fmtDate(p.Unpair.DeletedAt.Add(lingerDays*d.timing.HoldDay)), name, name)
 		}
 		info.Warnings = append(info.Warnings, localapi.Warning{Code: localapi.WarnRemovalNotTold, Side: localapi.SideTheirData, Message: msg})
 	}
 	if unsupported {
 		info.Warnings = append(info.Warnings, localapi.Warning{Code: localapi.WarnRemovalUnsupported, Side: localapi.SideTheirData,
-			Message: fmt.Sprintf("%s's bwf cannot be told (older version) that you removed %s's data on this box; tell %s yourself.", name, name, name)})
+			Message: fmt.Sprintf("%s's bwf cannot be told (older version) that you removed %s's data on this server; tell %s yourself.", name, name, name)})
 	}
 	if r := p.PartnerRemoval; r != nil {
 		msg := removalMessage(name, *r)
@@ -507,7 +507,7 @@ func (d *Daemon) removalInfo(p state.Pairing, info *localapi.Partner, now time.T
 		keep := time.Duration(state.RemovalKeepDays) * d.timing.HoldDay
 		if r.DismissedAt.IsZero() && now.Sub(r.LearnedAt) < keep {
 			info.Warnings = append(info.Warnings, localapi.Warning{Code: localapi.WarnRemovedByPartner, Side: localapi.SideMyData,
-				Message: msg + " Dismiss: bwf partner " + name + " dismiss-removal."})
+				Message: msg + " Dismiss: bwf friend " + name + " dismiss-removal."})
 		}
 	}
 }
@@ -533,7 +533,7 @@ func (d *Daemon) recordHeldRemoval(pid string, pr storage.PurgeResult, overrode 
 	})
 	if err != nil && !errors.Is(err, errNoChange) {
 		// A known gap (contracts §23.17): the friend is not told.
-		d.log.Warn("could not record a removal; the partner will not be told", "err", err)
+		d.log.Warn("could not record a removal; the friend will not be told", "err", err)
 		return
 	}
 	d.kickRemovals(pid)
@@ -562,11 +562,11 @@ func frozenOverrideConflict(p state.Pairing, verb string) error {
 	h := p.Hold
 	var parts []string
 	if !h.FrozenByPartnerAt.IsZero() {
-		parts = append(parts, fmt.Sprintf("%s froze its data on this box (since %s). You can still delete it: %s --override-freeze. %s's box will be told.",
+		parts = append(parts, fmt.Sprintf("%s froze its data on this server (since %s). You can still delete it: %s --override-freeze. %s's server will be told.",
 			name, fmtDate(h.FrozenByPartnerAt), verb, name))
 	}
 	if !h.FrozenHereAt.IsZero() {
-		parts = append(parts, fmt.Sprintf("You froze %s's data on this box (since %s); unfreeze it, or delete anyway with --override-freeze.",
+		parts = append(parts, fmt.Sprintf("You froze %s's data on this server (since %s); unfreeze it, or delete anyway with --override-freeze.",
 			name, fmtDate(h.FrozenHereAt)))
 	}
 	return conflict(strings.Join(parts, " "))

@@ -36,7 +36,7 @@ const (
 
 // recoveryWarning is shown while any backup set exists and the sheet is
 // not confirmed (contracts §19.2.4).
-const recoveryWarning = "Your recovery sheet is not confirmed. Without it, nobody can read your backups if this box is lost. Run: bwf recovery show, then bwf recovery confirm."
+const recoveryWarning = "Your recovery sheet is not confirmed. Without it, nobody can read your backups if this server is lost. Run: bwf recovery show, then bwf recovery confirm."
 
 // recoveryChallenge is the one confirmation challenge in progress. It
 // lives in memory only: a restart forgets it.
@@ -67,7 +67,7 @@ func recoveryStatus(st *state.State) localapi.RecoveryStatus {
 // householdKey returns the box's household key.
 func householdKey(st *state.State) (household.Key, error) {
 	if st.Recovery.HouseholdKey.IsZero() {
-		return household.Key{}, conflict("this box has no household key yet; create one with: bwf recovery init")
+		return household.Key{}, conflict("this server has no household key yet; create one with: bwf recovery init")
 	}
 	return household.ParseKey(st.Recovery.HouseholdKey)
 }
@@ -91,7 +91,7 @@ func (d *Daemon) handleRecoveryInit(_ http.ResponseWriter, r *http.Request) (any
 	now := d.now().UTC()
 	err = d.store.Update(func(s *state.State) error {
 		if !s.Recovery.HouseholdKey.IsZero() {
-			return conflict("this box already has a household key; it is never replaced (that would orphan every backup set)")
+			return conflict("this server already has a household key; it is never replaced (that would orphan every backup set)")
 		}
 		if holdsRepo {
 			return errSetsNeedImport
@@ -119,7 +119,7 @@ func (d *Daemon) handleRecoverySheet(_ http.ResponseWriter, r *http.Request) (an
 	now := d.now().UTC()
 	err := d.store.Update(func(s *state.State) error {
 		if s.Recovery.HouseholdKey.IsZero() {
-			return conflict("this box has no household key yet; create one with: bwf recovery init")
+			return conflict("this server has no household key yet; create one with: bwf recovery init")
 		}
 		s.Recovery.SheetShownAt = now
 		return nil
@@ -161,17 +161,17 @@ func (d *Daemon) buildSheet(st *state.State, key household.Key, rv string) local
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "bwf household recovery sheet (format %d)\n\n", household.SheetFormat)
-	fmt.Fprintf(&b, "Box:         %s\n", sh.Box)
-	fmt.Fprintf(&b, "Printed:     %s\n", d.now().Format("2006-01-02"))
+	fmt.Fprintf(&b, "Server:        %s\n", sh.Box)
+	fmt.Fprintf(&b, "Printed:       %s\n", d.now().Format("2006-01-02"))
 	if !sh.CreatedAt.IsZero() {
-		fmt.Fprintf(&b, "Key made:    %s\n", sh.CreatedAt.Local().Format("2006-01-02"))
+		fmt.Fprintf(&b, "Key made:      %s\n", sh.CreatedAt.Local().Format("2006-01-02"))
 	}
-	fmt.Fprintf(&b, "Rendezvous:  %s\n", sh.Rendezvous)
+	fmt.Fprintf(&b, "Meeting point: %s\n", sh.Rendezvous)
 	partners := "(none yet)"
 	if len(sh.Partners) > 0 {
 		partners = strings.Join(sh.Partners, ", ")
 	}
-	fmt.Fprintf(&b, "Partners:    %s\n\n", partners)
+	fmt.Fprintf(&b, "Friends:       %s\n\n", partners)
 	for i, row := range sh.Rows {
 		fmt.Fprintf(&b, "%d  %s | %s\n", i+1, strings.Join(row[:household.WordsPerRow], " "), row[household.WordsPerRow])
 	}
@@ -179,8 +179,8 @@ func (d *Daemon) buildSheet(st *state.State, key household.Key, rv string) local
 	b.WriteString("Each row is four words of your household key and a check word.\n")
 	b.WriteString("Keep this sheet outside your home, and NOT with a friend who stores\n")
 	b.WriteString("your data: whoever holds it and a copy of your data can read all\n")
-	b.WriteString("your backups. To recover on a new box: bwf recovery import, then ask\n")
-	b.WriteString("each friend to replace your box (bwf accept their invite).\n")
+	b.WriteString("your backups. To recover on a new server: bwf recovery import, then ask\n")
+	b.WriteString("each friend to replace your server (bwf accept their invite).\n")
 	sh.Text = b.String()
 	return sh
 }

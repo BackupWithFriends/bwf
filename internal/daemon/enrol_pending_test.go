@@ -26,7 +26,7 @@ func pendingDevice(t *testing.T, box, dev *testBox, name string) (localapi.Devic
 	box.stop()
 	de, err := dev.api.Enrol(ctx, en.Code)
 	if err != nil || de.State != state.LinkWaitingBox {
-		t.Fatalf("enrol: %+v %v", de, err)
+		t.Fatalf("connect: %+v %v", de, err)
 	}
 	return de, en
 }
@@ -70,7 +70,7 @@ func TestForgetEndsPending(t *testing.T) {
 		if l := dev.d.store.Get().DeviceLink; l != nil {
 			t.Errorf("%s: the link stays: %+v", c.want, l)
 		}
-		if !hasEvent(t, dev, "The enrolment with Home was cancelled.") {
+		if !hasEvent(t, dev, "The connection with Home was cancelled.") {
 			t.Errorf("%s: no event", c.want)
 		}
 		if code, _ := dev.rawCall(http.MethodGet, "/v1/enrol", ""); code != http.StatusNotFound {
@@ -84,7 +84,7 @@ func TestForgetNoLink(t *testing.T) {
 	w := newEchoWorld(t)
 	dev := w.newBox("laptop-a", deviceConfig)
 	code, body := dev.rawCall(http.MethodPost, "/v1/enrol/forget", `{}`)
-	if code != http.StatusConflict || !strings.Contains(body, "this device is not connected to a box; there is nothing to forget") {
+	if code != http.StatusConflict || !strings.Contains(body, "this computer is not connected to a server; there is nothing to forget") {
 		t.Errorf("forget without a link: %d %s", code, body)
 	}
 }
@@ -105,8 +105,8 @@ func TestEnrolReplacePending(t *testing.T) {
 	_, err = dev.api.Enrol(ctx, en2.Code)
 	var ae *localapi.APIError
 	if !asAPIError(err, &ae) || ae.Status != http.StatusConflict ||
-		!strings.Contains(ae.Message, "this device is still connecting to Home (since 20") ||
-		!strings.Contains(ae.Message, "bwf enrol --cancel, or Cancel and start again in bwf") {
+		!strings.Contains(ae.Message, "this computer is still connecting to Home (since 20") ||
+		!strings.Contains(ae.Message, "bwf connect --cancel, or Cancel and start again in bwf") {
 		t.Fatalf("pending 409: %v", err)
 	}
 	// With it: the old link ends and the new one starts.
@@ -114,7 +114,7 @@ func TestEnrolReplacePending(t *testing.T) {
 	if err != nil || de.State != state.LinkWaitingBox || de.DeviceName != "laptop-c" {
 		t.Fatalf("replace: %+v %v", de, err)
 	}
-	if !hasEvent(t, dev, "The enrolment with Home was cancelled.") {
+	if !hasEvent(t, dev, "The connection with Home was cancelled.") {
 		t.Error("no cancel event")
 	}
 }
@@ -134,13 +134,13 @@ func TestEnrolActiveStays(t *testing.T) {
 		_, err = dev.api.EnrolWith(ctx, localapi.EnrolRequest{Code: en2.Code, ReplacePending: replace})
 		var ae *localapi.APIError
 		if !asAPIError(err, &ae) || ae.Status != http.StatusConflict ||
-			!strings.Contains(ae.Message, "this device is already connected to Home; to connect it to another box, run bwf enrol --forget first") {
+			!strings.Contains(ae.Message, "this computer is already connected to Home; to connect it to another server, run bwf connect --forget first") {
 			t.Fatalf("active 409 (replace_pending %v): %v", replace, err)
 		}
 	}
 	// Cancel of a finished enrolment: the new text.
 	err = dev.api.EnrolCancel(ctx)
-	if err == nil || !strings.Contains(err.Error(), "the enrolment is finished; to disconnect from Home, use bwf enrol --forget (or Forget this box in bwf's Settings)") {
+	if err == nil || !strings.Contains(err.Error(), "the connection is finished; to disconnect from Home, use bwf connect --forget (or Forget this server in bwf's Settings)") {
 		t.Errorf("cancel of an active link: %v", err)
 	}
 	if err := dev.api.EnrolForget(ctx); err != nil {
@@ -160,7 +160,7 @@ func TestEnrolPendingWarning(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, wn := range self.Warnings {
-		if wn.Code == "enrol_pending" && strings.Contains(wn.Message, "Connecting to Home. If it does not connect, ask the box for a new code and start again: bwf enrol --cancel, or Cancel and start again in bwf.") {
+		if wn.Code == "enrol_pending" && strings.Contains(wn.Message, "Connecting to Home. If it does not connect, ask the server for a new code and start again: bwf connect --cancel, or Cancel and start again in bwf.") {
 			return
 		}
 	}

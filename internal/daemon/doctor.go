@@ -158,20 +158,20 @@ func (d *Daemon) doctorLink(ds localapi.DeviceSelf) localapi.DoctorCheck {
 	c := localapi.DoctorCheck{ID: localapi.DoctorLink}
 	box := ds.Link.BoxName
 	if box == "" {
-		box = "the box"
+		box = "the server"
 	}
 	switch ds.Link.State {
 	case localapi.LinkActive:
 		c.Status, c.Message = localapi.DoctorOK, "Connected to "+box
 	case localapi.LinkConfirmNeeded, localapi.LinkWaitingBox:
 		c.Status, c.Message = localapi.DoctorTodo, "Connecting to "+box
-		c.Fix = "It connects as soon as " + box + " is online. If it does not, ask the box for a new code and start again: bwf enrol --cancel"
+		c.Fix = "It connects as soon as " + box + " is online. If it does not, ask the server for a new code and start again: bwf connect --cancel"
 	case localapi.LinkRevoked:
-		c.Status, c.Message = localapi.DoctorFail, box+" removed this device"
-		c.Fix = "Ask for a new code, then: bwf enrol --forget and bwf enrol CODE"
+		c.Status, c.Message = localapi.DoctorFail, box+" removed this computer"
+		c.Fix = "Ask for a new code, then: bwf connect --forget and bwf connect CODE"
 	default:
-		c.Status, c.Message = localapi.DoctorTodo, "Not connected to a box yet"
-		c.Fix = "Ask your box for a device code, then run: bwf enrol CODE (or choose Connect to a box… in the tray)"
+		c.Status, c.Message = localapi.DoctorTodo, "Not connected to a server yet"
+		c.Fix = "Ask your server for a connection code, then run: bwf connect CODE (or choose Connect to a server… in the tray)"
 	}
 	return c
 }
@@ -182,7 +182,7 @@ const boxUnreachableFix = "Check that %s is switched on and online. bwf diagnose
 func (d *Daemon) doctorBox(ds localapi.DeviceSelf) localapi.DoctorCheck {
 	c := localapi.DoctorCheck{ID: localapi.DoctorBox}
 	if ds.Link.State != localapi.LinkActive {
-		c.Status, c.Message = localapi.DoctorSkip, "Not checked: not connected to a box yet"
+		c.Status, c.Message = localapi.DoctorSkip, "Not checked: not connected to a server yet"
 		return c
 	}
 	name := ds.Box.Name
@@ -218,12 +218,12 @@ func (d *Daemon) doctorBox(ds localapi.DeviceSelf) localapi.DoctorCheck {
 func (d *Daemon) doctorRendezvous(st *state.State) localapi.DoctorCheck {
 	c := localapi.DoctorCheck{ID: localapi.DoctorRendezvous}
 	if st.IsDevice() && st.DeviceLink == nil {
-		c.Status, c.Message = localapi.DoctorSkip, "Not checked: not connected to a box yet"
+		c.Status, c.Message = localapi.DoctorSkip, "Not checked: not connected to a server yet"
 		return c
 	}
 	addr, _, err := d.rendezvous()
 	if err != nil {
-		c.Status, c.Message = localapi.DoctorWarn, "The rendezvous is not usable: "+err.Error()
+		c.Status, c.Message = localapi.DoctorWarn, "The meeting point is not usable: "+err.Error()
 		c.Fix = "Check this computer's internet connection; bwf diagnose checks again"
 		return c
 	}
@@ -232,17 +232,17 @@ func (d *Daemon) doctorRendezvous(st *state.State) localapi.DoctorCheck {
 	d.net.mu.Unlock()
 	switch {
 	case seenAddr != addr.String():
-		c.Status, c.Message = localapi.DoctorSkip, "Not checked yet: bwf has not asked the rendezvous "+addr.HostPort()+" yet"
+		c.Status, c.Message = localapi.DoctorSkip, "Not checked yet: bwf has not asked the meeting point "+addr.HostPort()+" yet"
 	case rvErr != "" || infoErr != "":
 		why := rvErr
 		if why == "" {
 			why = infoErr
 		}
 		c.Status = localapi.DoctorWarn
-		c.Message = fmt.Sprintf("The rendezvous %s is not usable: %s", addr.HostPort(), strings.TrimSuffix(why, "."))
+		c.Message = fmt.Sprintf("The meeting point %s is not usable: %s", addr.HostPort(), strings.TrimSuffix(why, "."))
 		c.Fix = "Check this computer's internet connection; bwf diagnose checks again"
 	default:
-		c.Status, c.Message = localapi.DoctorOK, fmt.Sprintf("The rendezvous %s is reachable", addr.HostPort())
+		c.Status, c.Message = localapi.DoctorOK, fmt.Sprintf("The meeting point %s is reachable", addr.HostPort())
 	}
 	return c
 }
@@ -344,7 +344,7 @@ func (d *Daemon) doctorDevices(st *state.State) []localapi.DoctorCheck {
 			}
 			out = append(out, localapi.DoctorCheck{ID: localapi.DoctorDevices, Status: localapi.DoctorTodo,
 				Message: fmt.Sprintf("%s (%s/%s) waits for your confirmation to continue the set %s", dv.Name, dv.OS, dv.Arch, label),
-				Fix: fmt.Sprintf("If it is yours: bwf device confirm %q. If not: bwf device revoke %q. Unconfirmed, it is removed on %s",
+				Fix: fmt.Sprintf("If it is yours: bwf client confirm %q. If not: bwf client revoke %q. Unconfirmed, it is removed on %s",
 					dv.Name, dv.Name, fmtDate(dv.ConfirmBy())),
 				At: dv.EnrolledAt})
 			continue
@@ -353,8 +353,8 @@ func (d *Daemon) doctorDevices(st *state.State) []localapi.DoctorCheck {
 			continue
 		}
 		out = append(out, localapi.DoctorCheck{ID: localapi.DoctorDevices, Status: localapi.DoctorWarn,
-			Message: fmt.Sprintf("%s (%s/%s) joined this box with its device code", dv.Name, dv.OS, dv.Arch),
-			Fix:     fmt.Sprintf("Not yours? Remove it: bwf device revoke %q. Yours? Hide this: bwf device dismiss %q", dv.Name, dv.Name),
+			Message: fmt.Sprintf("%s (%s/%s) joined this server with its connection code", dv.Name, dv.OS, dv.Arch),
+			Fix:     fmt.Sprintf("Not yours? Remove it: bwf client revoke %q. Yours? Hide this: bwf client dismiss %q", dv.Name, dv.Name),
 			At:      dv.EnrolledAt})
 	}
 	return out

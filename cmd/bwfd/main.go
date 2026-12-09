@@ -8,7 +8,7 @@
 // use "bwf settings" for that.
 //
 //	--data        BWF_DATA        data directory (state.json, socket)
-//	--mode        BWF_MODE        box or device (only for a new data directory, or to turn an
+//	--mode        BWF_MODE        server or client (only for a new data directory, or to turn an
 //	                              empty box into a device; default box)
 //	--udp-port    BWF_UDP_PORT    UDP port for WireGuard and probes (default: setting, 41820)
 //	--rendezvous  BWF_RENDEZVOUS  rendezvous: host[:port], https://... or http://...
@@ -157,21 +157,21 @@ func parseConfig(args []string, getenv func(string) string, stderr io.Writer) (d
 	fs.SetOutput(stderr)
 	var (
 		dataDir    = fs.String("data", "", "data directory (env BWF_DATA)")
-		mode       = fs.String("mode", "", "box or device: the role of a new data directory; a device backs up to its home box (env BWF_MODE; default: the data directory's role, else box)")
+		mode       = fs.String("mode", "", "server or client: the role of a new data directory; a client backs up to its home server (env BWF_MODE; default: the data directory's role, else server)")
 		udpPort    = fs.String("udp-port", "", "UDP port for WireGuard and probes; 0 = random (env BWF_UDP_PORT; default: the stored setting, 41820)")
-		rendezvous = fs.String("rendezvous", "", "rendezvous address: host[:port], https://... or http://... (env BWF_RENDEZVOUS; default: the stored setting)")
+		rendezvous = fs.String("rendezvous", "", "meeting point address: host[:port], https://... or http://... (env BWF_RENDEZVOUS; default: the stored setting)")
 		socket     = fs.String("socket", "", "local API socket (env BWF_SOCKET; default <data>/bwfd.sock)")
 		sockGroup  = fs.String("socket-group", "", "make the socket mode 0660 with this group, a name from /etc/group or a numeric id, so that its members may use bwf; needs --socket outside the data directory (env BWF_SOCKET_GROUP; default: none, mode 0600)")
-		web        = fs.String("web", "", "web UI listen address: host:port or off (env BWF_WEB; default: the stored setting, :8420 on a box, 127.0.0.1:8420 on a device)")
-		webRemote  = fs.Bool("web-allow-remote", false, "device only: let --web name an address other than 127.0.0.1 or ::1, reachable from the network (HTTPS; env BWF_WEB_ALLOW_REMOTE=1)")
-		webACME    = fs.String("web-acme", "", "Let's Encrypt for the web UI: the box's public DNS name, or off (env BWF_WEB_ACME; default: the stored setting). Giving a name accepts Let's Encrypt's subscriber agreement (https://letsencrypt.org/repository/)")
+		web        = fs.String("web", "", "web UI listen address: host:port or off (env BWF_WEB; default: the stored setting, :8420 on a server, 127.0.0.1:8420 on a client)")
+		webRemote  = fs.Bool("web-allow-remote", false, "client only: let --web name an address other than 127.0.0.1 or ::1, reachable from the network (HTTPS; env BWF_WEB_ALLOW_REMOTE=1)")
+		webACME    = fs.String("web-acme", "", "Let's Encrypt for the web UI: the server's public DNS name, or off (env BWF_WEB_ACME; default: the stored setting). Giving a name accepts Let's Encrypt's subscriber agreement (https://letsencrypt.org/repository/)")
 		acmeEmail  = fs.String("web-acme-email", "", "contact address given to Let's Encrypt (env BWF_WEB_ACME_EMAIL; default: the stored setting)")
 		acmeChal   = fs.String("web-acme-challenge", "", "tls-alpn-01 (public port 443 forwarded to the web UI's port) or http-01 (public port 80) (env BWF_WEB_ACME_CHALLENGE; default: the stored setting)")
 		logLevel   = fs.String("log-level", "", "debug, info, warn or error (env BWF_LOG_LEVEL; default info)")
 		resticBin  = fs.String("restic", "", "the restic binary for backup sets (env BWF_RESTIC; default: the copy bundled with bwf next to bwfd, ../libexec/bwf/restic or ./restic, else restic on PATH)")
 		showVer    = fs.Bool("version", false, "print the version and exit")
 		fwdPort    = fs.String("forwarder-port", "", "first restic forwarder port for new friends, 1024 to 65535 (env BWF_FORWARDER_PORT; default: the stored setting, 8431)")
-		unreach    = fs.String("alert-unreachable", "", "alert when a partner is unreachable this long, e.g. 3d or 36h; 0 = off (env BWF_ALERT_UNREACHABLE; default: the stored setting)")
+		unreach    = fs.String("alert-unreachable", "", "alert when a friend is unreachable this long, e.g. 3d or 36h; 0 = off (env BWF_ALERT_UNREACHABLE; default: the stored setting)")
 		snapAge    = fs.String("alert-snapshot-age", "", "alert when your last backup is this old, e.g. 7d; 0 = off (env BWF_ALERT_SNAPSHOT_AGE; default: the stored setting)")
 		graceLead  = fs.String("alert-grace-lead", "", "days before an ended pairing's data is deleted that the grace alerts start, 1 to 365 (env BWF_ALERT_GRACE_LEAD; default: the stored setting)")
 	)
@@ -215,8 +215,13 @@ func parseConfig(args []string, getenv func(string) string, stderr io.Writer) (d
 	}
 	if m, src := pick("mode", "BWF_MODE", *mode); src != "" {
 		m = strings.ToLower(strings.TrimSpace(m))
-		if m != "box" && m != "device" {
-			return cfg, 0, fmt.Errorf("invalid mode %q (%s): use box or device", m, src)
+		switch m {
+		case "server", "box": // "box" and "device" are older spellings, still accepted
+			m = "box"
+		case "client", "device":
+			m = "device"
+		default:
+			return cfg, 0, fmt.Errorf("invalid mode %q (%s): use server or client", m, src)
 		}
 		cfg.Mode, cfg.ModeSource = m, src
 	}

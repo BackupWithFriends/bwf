@@ -233,7 +233,36 @@ func TestParseMode(t *testing.T) {
 		t.Fatalf("none: %q, %v", cfg.Mode, err)
 	}
 	if _, _, err := parseConfig([]string{"--data", "/d", "--mode", "laptop"}, env(nil), io.Discard); err == nil {
-		t.Fatal("--mode laptop accepted")
+		t.Fatal("--mode client accepted")
+	}
+}
+
+// TestParseModeNames: --mode and BWF_MODE take server and client; box and
+// device, the older names, stay accepted (silently) for existing installs.
+func TestParseModeNames(t *testing.T) {
+	for _, c := range []struct{ in, want string }{
+		{"server", "box"}, {"client", "device"}, {"box", "box"}, {"device", "device"},
+		{" Server ", "box"}, {"CLIENT", "device"},
+	} {
+		for _, viaEnv := range []bool{false, true} {
+			args, e := []string{"--data", "/d", "--mode", c.in}, env(nil)
+			if viaEnv {
+				args, e = []string{"--data", "/d"}, env(map[string]string{"BWF_MODE": c.in})
+			}
+			cfg, _, err := parseConfig(args, e, io.Discard)
+			if err != nil || cfg.Mode != c.want {
+				t.Errorf("%q (env %v): mode %q, %v; want %q", c.in, viaEnv, cfg.Mode, err, c.want)
+			}
+		}
+	}
+	_, _, err := parseConfig([]string{"--data", "/d", "--mode", "laptop"}, env(nil), io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "use server or client") {
+		t.Errorf("--mode laptop: %v", err)
+	}
+	var help strings.Builder
+	parseConfig([]string{"--help"}, env(nil), &help)
+	if !strings.Contains(help.String(), "server or client:") || strings.Contains(help.String(), "box or device") {
+		t.Errorf("help does not describe --mode server|client: %s", help.String())
 	}
 }
 
@@ -296,7 +325,7 @@ func TestRunRoleMismatchExit3(t *testing.T) {
 	for len(lines) > 0 && !strings.HasPrefix(lines[0], "bwfd: ") {
 		lines = lines[1:] // log lines of the start
 	}
-	if len(lines) == 0 || !strings.HasPrefix(lines[0], "bwfd: this data directory belongs to a laptop, not a box:") || len(lines) < 4 {
+	if len(lines) == 0 || !strings.HasPrefix(lines[0], "bwfd: this data directory belongs to a client, not a server:") || len(lines) < 4 {
 		t.Fatalf("output %q", out.String())
 	}
 	for _, l := range lines[1:] {

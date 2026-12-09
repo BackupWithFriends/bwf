@@ -428,7 +428,7 @@ func New(cfg Config) (*Daemon, error) {
 	case "", state.RoleBox, state.RoleDevice:
 	default:
 		lock.Unlock()
-		return nil, fmt.Errorf("unknown mode %q: use box or device", cfg.Mode)
+		return nil, fmt.Errorf("unknown mode %q: use server or client", cfg.Mode)
 	}
 	_, statErr := os.Stat(filepath.Join(cfg.DataDir, state.FileName))
 	existed := statErr == nil
@@ -465,7 +465,7 @@ func New(cfg Config) (*Daemon, error) {
 		}
 		if len(flags) > 0 {
 			lock.Unlock()
-			return nil, fmt.Errorf("%s: not used on a device", strings.Join(flags, " and "))
+			return nil, fmt.Errorf("%s: not used on a client", strings.Join(flags, " and "))
 		}
 	}
 	d.lock = lock
@@ -842,7 +842,7 @@ func (d *Daemon) rendezvous() (rendezvous.Address, string, error) {
 	}
 	addr, err := rendezvous.ParseAddress(s)
 	if err != nil {
-		return rendezvous.Address{}, "", fmt.Errorf("rendezvous address (%s): %w", source, err)
+		return rendezvous.Address{}, "", fmt.Errorf("meeting point address (%s): %w", source, err)
 	}
 	return addr, source, nil
 }

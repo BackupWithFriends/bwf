@@ -205,4 +205,4 @@ const (
 )
 
 // AllowPruneReplaced is the answer to the replaced allow-prune action.
-const AllowPruneReplaced = "allow-prune was replaced by the delete hold: see bwf hold (deletes are held on the storing box)"
+const AllowPruneReplaced = "allow-prune was replaced by the delete hold: see bwf hold (deletes are held on the storing server)"

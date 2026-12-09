@@ -67,7 +67,7 @@ func holdOne(t *testing.T, a, b *testBox, fwd string, seed string, n int64) {
 	if _, err := a.api.SetHold(ctx, bob, localapi.HoldValue{UntilApproved: true}); err != nil {
 		t.Fatal(err)
 	}
-	pollUntil(t, 30*time.Second, "Bob's box holds until approved", func() bool {
+	pollUntil(t, 30*time.Second, "Bob's server holds until approved", func() bool {
 		p, _ := b.api.Partner(ctx, alice)
 		return p.Hold.Here.Effective.UntilApproved
 	})
@@ -136,7 +136,7 @@ func TestRemovalHeldOverFreeze(t *testing.T) {
 	if _, err := a.api.FreezeHold(ctx, bob, localapi.WhereThere); err != nil {
 		t.Fatal(err)
 	}
-	pollUntil(t, 30*time.Second, "Bob's box has Alice's freeze", func() bool {
+	pollUntil(t, 30*time.Second, "Bob's server has Alice's freeze", func() bool {
 		p, _ := b.api.Partner(ctx, alice)
 		return p.Hold.Here.FrozenByOwner
 	})
@@ -254,12 +254,12 @@ func TestRemovalOlderFriend(t *testing.T) {
 	if _, err := b.api.DeleteNow(ctx, alice, localapi.DeleteNowRequest{Through: &p.Hold.AsOf}); err != nil {
 		t.Fatal(err)
 	}
-	pollUntil(t, 60*time.Second, "Alice's box learns the unpair", func() bool {
+	pollUntil(t, 60*time.Second, "Alice's server learns the unpair", func() bool {
 		p, _ := a.api.Partner(ctx, bob)
 		return p.Unpair != nil && p.Unpair.By == "partner"
 	})
 	if p, _ := a.api.Partner(ctx, bob); p.RemovedByPartner != nil || noticesOf(a) != 0 || wr.count(alert.RemovedMyData, state.AlertNoticeState) != 0 {
-		t.Fatalf("an M7 box learned a removal: %+v", p.RemovedByPartner)
+		t.Fatalf("an M7 server learned a removal: %+v", p.RemovedByPartner)
 	}
 }
 
@@ -299,7 +299,7 @@ func TestRemovalEndActive(t *testing.T) {
 			t.Errorf("the unpaired alert says the data will be deleted later: %q", al.Message)
 		}
 	}
-	pollUntil(t, 60*time.Second, "Alice's box learns the unpair and the removal", func() bool {
+	pollUntil(t, 60*time.Second, "Alice's server learns the unpair and the removal", func() bool {
 		p, _ := a.api.Partner(ctx, bob)
 		return p.Unpair != nil && p.Unpair.By == "partner" && p.RemovedByPartner != nil && p.RemovedByPartner.Kind == state.RemovalArea
 	})
@@ -589,7 +589,7 @@ func TestRemovalHeldThrough(t *testing.T) {
 	if _, err := a.api.SetHold(ctx, bob, localapi.HoldValue{Days: 30}); err != nil {
 		t.Fatal(err)
 	}
-	pollUntil(t, 30*time.Second, "the shortening pending on Bob's box", func() bool {
+	pollUntil(t, 30*time.Second, "the shortening pending on Bob's server", func() bool {
 		p, _ := b.api.Partner(ctx, alice)
 		return p.Hold.Theirs.Pending != nil && p.Hold.Theirs.Pending.EffectiveAt == nil
 	})

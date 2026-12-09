@@ -55,11 +55,11 @@ func TestShutdownBoxRefused(t *testing.T) {
 	_, err := box.api.Shutdown(context.Background())
 	var ae *localapi.APIError
 	if !errors.As(err, &ae) || ae.Status != http.StatusConflict || ae.Code != localapi.CodeWrongRole || ae.Message != msgStopBox {
-		t.Fatalf("shutdown on a box: %v", err)
+		t.Fatalf("shutdown on a server: %v", err)
 	}
 	select {
 	case err := <-box.done:
-		t.Fatalf("the box stopped: %v", err)
+		t.Fatalf("the server stopped: %v", err)
 	case <-time.After(200 * time.Millisecond):
 	}
 	box.status()

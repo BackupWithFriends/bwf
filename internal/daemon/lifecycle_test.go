@@ -62,7 +62,7 @@ func TestGraceRule(t *testing.T) {
 			p.Hold.Mine.Value = state.HoldValue{Days: 60}
 		}, a.Add(60 * day), want{due: true, deleteAt: a.Add(60 * day)}},
 		{"frozen here: never", func(p *state.Pairing) { p.Hold.FrozenHereAt = a }, a.Add(400 * day), want{frozen: true}},
-		{"frozen by the partner: never", func(p *state.Pairing) { p.Hold.FrozenByPartnerAt = a }, a.Add(400 * day), want{frozen: true}},
+		{"frozen by the friend: never", func(p *state.Pairing) { p.Hold.FrozenByPartnerAt = a }, a.Add(400 * day), want{frozen: true}},
 		{"until approved: waits", func(p *state.Pairing) {
 			p.Hold.Theirs.Value = state.HoldValue{UntilApproved: true}
 		}, a.Add(400 * day), want{waiting: true}},
@@ -147,10 +147,10 @@ func TestCanReplace(t *testing.T) {
 		want string // "" allowed
 	}{
 		{"active", active, ""},
-		{"partner ended it", byPartner, ""},
+		{"friend ended it", byPartner, ""},
 		{"I ended it", byMe, "undo it first"},
-		{"delete now chosen", approved, "pair with Bob's new box instead"},
-		{"deleted", deleted, "pair with Bob's new box instead"},
+		{"delete now chosen", approved, "pair with Bob's new server instead"},
+		{"deleted", deleted, "pair with Bob's new server instead"},
 	} {
 		err := canReplace(&tc.p)
 		switch {

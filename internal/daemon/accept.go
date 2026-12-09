@@ -22,9 +22,9 @@ var (
 
 // Acceptor error messages (contracts §12.3). Tests match on parts of them.
 const (
-	msgInviteNotFound = "invite not found: it may have expired (invites last 24 hours), been cancelled, or the rendezvous may have restarted; ask for a new invite"
+	msgInviteNotFound = "invite not found: it may have expired (invites last 24 hours), been cancelled, or the meeting point may have restarted; ask for a new invite"
 	msgInviteUsed     = "this invite has already been used or cancelled, or it has expired"
-	msgInviteTaken    = "this invite has already been used by another box"
+	msgInviteTaken    = "this invite has already been used by another server"
 )
 
 // accept is POST /v1/accept (contracts §12.3). The exchange is synchronous:
@@ -51,14 +51,14 @@ func (d *Daemon) acceptWith(ctx context.Context, req localapi.AcceptRequest) (lo
 		if errors.Is(err, pairing.ErrNotInvite) {
 			if _, derr := pairing.ParseDeviceCode(inviteStr); derr == nil {
 				// A device code typed on the box (contracts §29).
-				msg += ". A device code is entered on the device (bwf enrol)."
+				msg += ". A connection code is entered on the client (bwf connect)."
 			}
 		}
 		return localapi.Partner{}, pairingFailed(msg)
 	}
 	st := d.store.Get()
 	if !pairing.ValidDisplayName(st.DisplayName) {
-		return localapi.Partner{}, badRequest("this box's display name is not valid; set one with: bwf settings --display-name NAME")
+		return localapi.Partner{}, badRequest("this server's display name is not valid; set one with: bwf settings --display-name NAME")
 	}
 
 	// 2. Where to meet: https at the invite's host, unless our own
@@ -92,13 +92,13 @@ func (d *Daemon) acceptWith(ctx context.Context, req localapi.AcceptRequest) (lo
 
 	// 5. Check who made it.
 	if msgA.PublicKey == d.ownPub {
-		return localapi.Partner{}, pairingFailed("this invite was made by this box")
+		return localapi.Partner{}, pairingFailed("this invite was made by this server")
 	}
 	for _, p := range st.Pairings {
 		if p.PartnerPublicKey == msgA.PublicKey {
 			msg := d.alreadyPaired(p)
 			if msgA.Kind == pairing.KindReplace {
-				msg += "; replace is for setting up a new box"
+				msg += "; replace is for setting up a new server"
 			}
 			return localapi.Partner{}, conflict(msg)
 		}
@@ -233,7 +233,7 @@ func (d *Daemon) acceptWith(ctx context.Context, req localapi.AcceptRequest) (lo
 
 	// 10. Peer, manager, and (if the PUT failed) the background retry.
 	if aerr := d.addPeer(p); aerr != nil {
-		d.log.Error("could not add the new partner to WireGuard", "partner", p.PartnerDisplayName, "err", aerr)
+		d.log.Error("could not add the new friend to WireGuard", "partner", p.PartnerDisplayName, "err", aerr)
 	}
 	d.startManager(p)
 	d.log.Info("paired", "partner", p.PartnerDisplayName, "public_key", p.PartnerPublicKey,
@@ -241,7 +241,7 @@ func (d *Daemon) acceptWith(ctx context.Context, req localapi.AcceptRequest) (lo
 	if err != nil {
 		d.startSetupRetry(p)
 		return localapi.Partner{}, rendezvousError(fmt.Errorf(
-			"pairing saved, but the rendezvous could not be reached; bwfd will keep trying (%w)", err))
+			"pairing saved, but the meeting point could not be reached; bwfd will keep trying (%w)", err))
 	}
 	return d.partnerInfo(d.store.Get(), p), nil
 }
@@ -357,7 +357,7 @@ func (d *Daemon) runSetupRetry(ctx context.Context, p state.Pairing) {
 	su := p.Setup
 	rv, err := d.clientFor(su.Rendezvous)
 	if err != nil {
-		d.log.Error("pairing setup has an invalid rendezvous address", "partner", p.PartnerDisplayName)
+		d.log.Error("pairing setup has an invalid meeting point address", "partner", p.PartnerDisplayName)
 		return
 	}
 	mailbox, _ := pairing.DeriveInviteKeys(pairing.InviteSecret(su.InviteSecret))
@@ -379,13 +379,13 @@ func (d *Daemon) runSetupRetry(ctx context.Context, p state.Pairing) {
 			d.log.Info("posted the pairing reply", "partner", p.PartnerDisplayName)
 			return
 		case errors.Is(err, rendezvous.ErrConflict):
-			d.log.Warn("invite was used by another box; removing the pairing", "partner", p.PartnerDisplayName)
+			d.log.Warn("invite was used by another server; removing the pairing", "partner", p.PartnerDisplayName)
 			if err := d.removePairing(p.ID); err != nil {
 				d.log.Warn("could not remove the pairing", "err", err)
 			}
 			return
 		case errors.Is(err, rendezvous.ErrGone):
-			d.log.Info("the invite's mailbox is already deleted; assuming the partner got the reply", "partner", p.PartnerDisplayName)
+			d.log.Info("the invite's mailbox is already deleted; assuming the friend got the reply", "partner", p.PartnerDisplayName)
 			if err := d.clearSetup(p.ID); err != nil {
 				d.log.Warn("could not record that the pairing reply was posted", "err", err)
 			}

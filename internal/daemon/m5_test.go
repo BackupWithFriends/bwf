@@ -272,7 +272,7 @@ func TestLivenessDeclaresDown(t *testing.T) {
 	b.stop()
 	pollUntil(t, 20*time.Second, "Alice sees Bob down", func() bool { return a.onlyPartner().Connection != localapi.Connected })
 	took := time.Since(stopped)
-	t.Logf("declared down %v after the partner stopped", took.Round(10*time.Millisecond))
+	t.Logf("declared down %v after the friend stopped", took.Round(10*time.Millisecond))
 	if took > 10*time.Second {
 		t.Errorf("declared down after %v; want about 3 liveness intervals", took)
 	}
@@ -335,7 +335,7 @@ func TestVersionMismatchReported(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(dg.Partners) != 1 || !names(dg.Partners[0].Message) {
-			t.Errorf("diagnose partners = %+v", dg.Partners)
+			t.Errorf("diagnose friends = %+v", dg.Partners)
 		}
 	}
 }
@@ -398,7 +398,7 @@ func TestStatusAggregation(t *testing.T) {
 	if code, st := call(t, fwd, "POST", "/data/"+name, data); code != 200 {
 		t.Fatalf("data: %s", st)
 	}
-	pollUntil(t, 15*time.Second, "Alice sees her data on Bob's box", func() bool {
+	pollUntil(t, 15*time.Second, "Alice sees her data on Bob's server", func() bool {
 		pa = a.onlyPartner()
 		return len(pa.MyData.Repositories) == 1 && pa.MyData.Repositories[0].Initialized && pa.MyData.UsedBytes > 90_000
 	})
@@ -532,7 +532,7 @@ func TestAlertUnreachableLifecycle(t *testing.T) {
 		t.Fatalf("alerts = %+v", l)
 	}
 	if p := a.onlyPartner(); len(p.Alerts) != 1 {
-		t.Fatalf("partner alerts = %+v", p.Alerts)
+		t.Fatalf("friend alerts = %+v", p.Alerts)
 	}
 
 	// Alice restarts while Bob is away: nothing is sent again.

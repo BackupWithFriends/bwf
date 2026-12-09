@@ -9,7 +9,7 @@ import (
 
 // msgStopBox refuses POST /v1/shutdown on a box: its service manager
 // starts and stops it, and would not know that it stopped.
-const msgStopBox = "This is a box: stop it with what started it (sudo systemctl stop bwfd, or docker stop bwf)."
+const msgStopBox = "This is a server: stop it with what started it (sudo systemctl stop bwfd, or docker stop bwf)."
 
 // handleShutdown is POST /v1/shutdown (owner decision after M8: the
 // tray's "Stop bwf" and bwf-tray --stop-bwfd). A device stops as on

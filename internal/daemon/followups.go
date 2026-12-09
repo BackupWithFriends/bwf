@@ -268,7 +268,7 @@ func (d *Daemon) warnCut(p state.Pairing, listed, sent int) {
 	d.limits.cutWarned[p.ID] = true
 	d.limits.mu.Unlock()
 	if !done {
-		d.log.Warn("the partner's bwf cannot see all its backup sets here; the status answer lists only the first ones",
+		d.log.Warn("the friend's bwf cannot see all its backup sets here; the status answer lists only the first ones",
 			"partner", p.PartnerDisplayName, "repositories", listed, "listed", sent)
 	}
 }
@@ -387,7 +387,7 @@ func checkPerFriendCap(s *state.State, old, b *state.BackupSet, caps friendCaps)
 		already := len(holds)
 		holds[b.ID] = true
 		if limit := caps.limit(p); len(holds) > limit {
-			return conflict(fmt.Sprintf("%s's box accepts at most %d of your backup sets and already holds %d (a deleted set counts until its copy there is purged: bwf set purge)",
+			return conflict(fmt.Sprintf("%s's server accepts at most %d of your backup sets and already holds %d (a deleted set counts until its copy there is purged: bwf set purge)",
 				partnerName(p), limit, already))
 		}
 	}
@@ -409,7 +409,7 @@ func (d *Daemon) setsLimitWarnings(st *state.State, p state.Pairing, info *local
 		}
 		if held > n {
 			out = append(out, localapi.Warning{Code: localapi.WarnSetsOverLimit, Side: localapi.SideMyData,
-				Message: fmt.Sprintf("%s's box now accepts at most %d of your backup sets and keeps the %d already there; no new set can go there.", name, n, held)})
+				Message: fmt.Sprintf("%s's server now accepts at most %d of your backup sets and keeps the %d already there; no new set can go there.", name, n, held)})
 		}
 	}
 	// their_data: the area holds more sets than L.
@@ -428,7 +428,7 @@ func (d *Daemon) setsLimitWarnings(st *state.State, p state.Pairing, info *local
 		if _, seen := d.callerMax(p.ID); seen && !d.cfg.M7Wire && info.TheirData.MaxSetsReason == localapi.MaxSetsReasonOlderPartner &&
 			st.Settings.SetsPerFriend() > state.LegacySetsPerFriend {
 			out = append(out, localapi.Warning{Code: localapi.WarnSetsLimitOlderPartner, Side: localapi.SideTheirData,
-				Message: fmt.Sprintf("%s's bwf is older: this box accepts at most %d of %s's backup sets until %s updates.", name, l, name, name)})
+				Message: fmt.Sprintf("%s's bwf is older: this server accepts at most %d of %s's backup sets until %s updates.", name, l, name, name)})
 		}
 	}
 	return out

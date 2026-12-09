@@ -85,12 +85,12 @@ func TestDoctorDevice(t *testing.T) {
 	by, ids, doc := doctorChecks(t, dev)
 	wantIDs := []string{"restic", "link", "box", "rendezvous", "folders", "last_backup", "web", "disk"}
 	if !slices.Equal(ids, wantIDs) || doc.Role != "device" || doc.DataDir != dev.cfg.DataDir {
-		t.Fatalf("new device: role %q, data %q, ids %v", doc.Role, doc.DataDir, ids)
+		t.Fatalf("new client: role %q, data %q, ids %v", doc.Role, doc.DataDir, ids)
 	}
 	if c := wantStatus(t, by, "restic", "ok"); !strings.Contains(c.Message, "restic 0.18.0") || !strings.Contains(c.Message, bin) {
 		t.Errorf("restic message %q", c.Message)
 	}
-	if c := wantStatus(t, by, "link", "todo"); c.Message != "Not connected to a box yet" || !strings.Contains(c.Fix, "bwf enrol CODE") {
+	if c := wantStatus(t, by, "link", "todo"); c.Message != "Not connected to a server yet" || !strings.Contains(c.Fix, "bwf connect CODE") {
 		t.Errorf("link: %+v", c)
 	}
 	wantStatus(t, by, "box", "skip")
@@ -103,7 +103,7 @@ func TestDoctorDevice(t *testing.T) {
 	wantStatus(t, by, "disk", "ok")
 	for _, c := range doc.Checks {
 		if c.Status == "fail" {
-			t.Errorf("a new device has a failing check: %+v", c)
+			t.Errorf("a new client has a failing check: %+v", c)
 		}
 	}
 
@@ -114,7 +114,7 @@ func TestDoctorDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 	deviceBackup(t, dev, 0)
-	waitFor(t, 30*time.Second, "the rendezvous check is ok", func() bool {
+	waitFor(t, 30*time.Second, "the meeting point check is ok", func() bool {
 		by, _, _ = doctorChecks(t, dev)
 		return by["rendezvous"].Status == "ok"
 	})
@@ -125,7 +125,7 @@ func TestDoctorDevice(t *testing.T) {
 		t.Errorf("link: %q", c.Message)
 	}
 	if c := by["box"]; !strings.HasPrefix(c.Message, "Home is reachable over your local network at ") {
-		t.Errorf("box: %q", c.Message)
+		t.Errorf("server: %q", c.Message)
 	}
 	if c := by["folders"]; c.Message != "1 folder, all present" {
 		t.Errorf("folders: %q", c.Message)
@@ -216,7 +216,7 @@ func TestDoctorDeviceBackupAge(t *testing.T) {
 	}
 	d.dev.oldDays = 10
 	if c := check(func(s *localapi.DeviceSelf) { s.Run.LastSuccessAt = now.Add(-8 * 24 * time.Hour) }); c.Status != "ok" {
-		t.Errorf("old but within the box's days: %+v", c)
+		t.Errorf("old but within the server's days: %+v", c)
 	}
 	c = check(func(s *localapi.DeviceSelf) {
 		s.Run.LastSuccessAt = now.Add(-time.Hour)
@@ -257,11 +257,11 @@ func TestDoctorDeviceBox(t *testing.T) {
 	}
 	ds.Box.LastSeenAt = time.Time{}
 	if c := d.doctorBox(ds); c.Status != "fail" || !c.ShowsTime() {
-		t.Errorf("never seen, enrolled long ago: %+v", c)
+		t.Errorf("never seen, connected long ago: %+v", c)
 	}
 	ds.Link.CreatedAt = now.Add(-time.Minute)
 	if c := d.doctorBox(ds); c.Status != "warn" {
-		t.Errorf("never seen, just enrolled: %+v", c)
+		t.Errorf("never seen, just connected: %+v", c)
 	}
 	ds.Link.State = localapi.LinkWaitingBox
 	if c := d.doctorBox(ds); c.Status != "skip" {
@@ -274,11 +274,11 @@ func TestDoctorLink(t *testing.T) {
 	t.Parallel()
 	d := &Daemon{}
 	for _, tc := range []struct{ state, status, msg, fix string }{
-		{localapi.LinkNone, "todo", "Not connected to a box yet", "bwf enrol CODE"},
-		{localapi.LinkConfirmNeeded, "todo", "Connecting to Home", "bwf enrol --cancel"},
+		{localapi.LinkNone, "todo", "Not connected to a server yet", "bwf connect CODE"},
+		{localapi.LinkConfirmNeeded, "todo", "Connecting to Home", "bwf connect --cancel"},
 		{localapi.LinkWaitingBox, "todo", "Connecting to Home", "It connects as soon as Home is online"},
 		{localapi.LinkActive, "ok", "Connected to Home", ""},
-		{localapi.LinkRevoked, "fail", "Home removed this device", "bwf enrol --forget and bwf enrol CODE"},
+		{localapi.LinkRevoked, "fail", "Home removed this computer", "bwf connect --forget and bwf connect CODE"},
 	} {
 		c := d.doctorLink(localapi.DeviceSelf{Link: localapi.DeviceEnrolment{State: tc.state, BoxName: "Home"}})
 		if c.Status != tc.status || !strings.Contains(c.Message, tc.msg) || !strings.Contains(c.Fix, tc.fix) {
@@ -301,7 +301,7 @@ func TestDoctorBox(t *testing.T) {
 
 	by, ids, doc := doctorChecks(t, a)
 	if doc.Role != "box" || !slices.Equal(ids, []string{"restic", "friends", "rendezvous", "folders", "last_backup", "web", "disk"}) {
-		t.Fatalf("new box: role %q, ids %v", doc.Role, ids)
+		t.Fatalf("new server: role %q, ids %v", doc.Role, ids)
 	}
 	wantStatus(t, by, "restic", "ok")
 	if c := wantStatus(t, by, "friends", "todo"); c.Message != "No friends yet" || c.Fix != "bwf invite" {

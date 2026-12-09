@@ -64,7 +64,7 @@ func TestHoldApproveFreezeAndPush(t *testing.T) {
 	if !h.Mine.Value.UntilApproved || h.Mine.Pending != nil {
 		t.Fatalf("Alice's setting: %+v", h.Mine)
 	}
-	pollUntil(t, 30*time.Second, "Bob's box has Alice's setting", func() bool {
+	pollUntil(t, 30*time.Second, "Bob's server has Alice's setting", func() bool {
 		p, _ := b.api.Partner(ctx, alice)
 		return p.Hold.Theirs.Known && p.Hold.Theirs.Value.UntilApproved && p.Hold.Here.Effective.UntilApproved
 	})
@@ -94,7 +94,7 @@ func TestHoldApproveFreezeAndPush(t *testing.T) {
 	if _, err := a.api.FreezeHold(ctx, bob, localapi.WhereThere); err != nil {
 		t.Fatal(err)
 	}
-	pollUntil(t, 30*time.Second, "Bob's box has Alice's freeze", func() bool {
+	pollUntil(t, 30*time.Second, "Bob's server has Alice's freeze", func() bool {
 		p, _ := b.api.Partner(ctx, alice)
 		return p.Hold.Here.FrozenByOwner && p.Hold.Here.FrozenByStorer
 	})
@@ -111,7 +111,7 @@ func TestHoldApproveFreezeAndPush(t *testing.T) {
 	if _, err := a.api.UnfreezeHold(ctx, bob, localapi.WhereThere); err != nil {
 		t.Fatal(err)
 	}
-	pollUntil(t, 30*time.Second, "Alice's freeze cleared on Bob's box", func() bool {
+	pollUntil(t, 30*time.Second, "Alice's freeze cleared on Bob's server", func() bool {
 		p, _ := b.api.Partner(ctx, alice)
 		return !p.Hold.Here.Frozen()
 	})
@@ -151,7 +151,7 @@ func TestControlHoldResendIsNoOp(t *testing.T) {
 	// Alice's own push of her 30 days comes first; once Bob's box holds
 	// data of hers, a shorter one is pending (before, it would apply at
 	// once, contracts §25.6).
-	pollUntil(t, 30*time.Second, "Bob's box knows Alice's setting", func() bool {
+	pollUntil(t, 30*time.Second, "Bob's server knows Alice's setting", func() bool {
 		p, _ := b.d.store.Get().Pairing(alice)
 		return p.Hold.Theirs.Known
 	})

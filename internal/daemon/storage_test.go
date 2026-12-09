@@ -63,7 +63,7 @@ func (b *testBox) onlyPartner() localapi.Partner {
 	b.t.Helper()
 	s := b.status()
 	if len(s.Partners) != 1 {
-		b.t.Fatalf("%d partners", len(s.Partners))
+		b.t.Fatalf("%d friends", len(s.Partners))
 	}
 	return s.Partners[0]
 }
@@ -269,7 +269,7 @@ func TestStorageThroughForwarder(t *testing.T) {
 	})
 	start := time.Now()
 	code, st := call(t, fwd, "HEAD", "/config", nil)
-	if code != http.StatusServiceUnavailable || !strings.Contains(st, "tunnel to partner is down") {
+	if code != http.StatusServiceUnavailable || !strings.Contains(st, "tunnel to friend is down") {
 		t.Fatalf("tunnel down: %s", st)
 	}
 	if d := time.Since(start); d > 3*time.Second {

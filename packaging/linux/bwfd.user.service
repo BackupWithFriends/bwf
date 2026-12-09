@@ -1,12 +1,12 @@
-# bwfd on a laptop: runs as you, backs up your files to your home box
+# bwfd on a client: runs as you, backs up your files to your home server
 # (docs/laptops.md). Enable with: systemctl --user enable --now bwfd
 [Unit]
-Description=Backup With Friends on this computer (bwfd, device mode)
+Description=Backup With Friends on this computer (bwfd, client mode)
 Documentation=file:///usr/share/doc/bwf/laptops.md
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/bwfd --mode device
+ExecStart=/usr/bin/bwfd --mode client
 Restart=on-failure
 RestartPreventExitStatus=3
 RestartSec=10s

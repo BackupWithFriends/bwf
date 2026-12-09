@@ -179,7 +179,7 @@ func (d *Daemon) handleDeleteSetPurging(_ http.ResponseWriter, r *http.Request) 
 			out.Purges = append(out.Purges, d.setPurgeView(st, sp))
 		}
 	}
-	d.event(evHold, "", "", "Backup set %q is being deleted from %d friends' boxes, through their delete hold; the local repository stays (%s).", removed.Label, len(out.Purges), d.setLocalRepo(id))
+	d.event(evHold, "", "", "Backup set %q is being deleted from %d friends' servers, through their delete hold; the local repository stays (%s).", removed.Label, len(out.Purges), d.setLocalRepo(id))
 	d.wakeMirrors("")
 	return out, nil
 }
@@ -219,7 +219,7 @@ func (d *Daemon) handleCreateSetPurge(_ http.ResponseWriter, r *http.Request) (a
 				return nil, err
 			}
 			if !p.Active() {
-				return nil, conflict(fmt.Sprintf("the pairing with %s has ended; its data there is deleted with the rest of your data on %s's box",
+				return nil, conflict(fmt.Sprintf("the pairing with %s has ended; its data there is deleted with the rest of your data on %s's server",
 					p.PartnerDisplayName, p.PartnerDisplayName))
 			}
 			pids = append(pids, p.ID)
@@ -236,7 +236,7 @@ func (d *Daemon) handleCreateSetPurge(_ http.ResponseWriter, r *http.Request) (a
 	if err := d.store.Update(func(s *state.State) error { return addPurges(s, req.SetID, pids, d.now()) }); err != nil {
 		return nil, err
 	}
-	d.event(evHold, "", "", "Backup set %s is being deleted from %d friends' boxes, through their delete hold.", shortID(req.SetID), len(pids))
+	d.event(evHold, "", "", "Backup set %s is being deleted from %d friends' servers, through their delete hold.", shortID(req.SetID), len(pids))
 	d.wakeMirrors("")
 	return d.setPurgeList(d.store.Get()), nil
 }
@@ -263,7 +263,7 @@ func (d *Daemon) handleCancelSetPurge(_ http.ResponseWriter, r *http.Request) (a
 	}); err != nil {
 		return nil, err
 	}
-	d.event(evHold, "", "", "The deletion of backup set %s from friends' boxes was cancelled; what is already held there stays held (and can be put back).", shortID(id))
+	d.event(evHold, "", "", "The deletion of backup set %s from friends' servers was cancelled; what is already held there stays held (and can be put back).", shortID(id))
 	return d.setPurgeList(d.store.Get()), nil
 }
 
@@ -337,7 +337,7 @@ func (d *Daemon) purgeRounds(ctx context.Context, m *manager, client *http.Clien
 		d.runner.mu.Unlock()
 		name := m.partnerName()
 		if res.Deleted > 0 {
-			d.event(evHold, m.id, name, "Deleted %d objects (%s) of backup set %s from %s's box; they are held there for the agreed time.",
+			d.event(evHold, m.id, name, "Deleted %d objects (%s) of backup set %s from %s's server; they are held there for the agreed time.",
 				res.Deleted, localapi.FormatQuota(uint64(res.DeletedBytes)), shortID(sp.SetID), name)
 		}
 		if err == nil && res.Gone {
@@ -349,7 +349,7 @@ func (d *Daemon) purgeRounds(ctx context.Context, m *manager, client *http.Clien
 				}
 				return errNoChange
 			})
-			d.event(evHold, m.id, name, "Backup set %s is gone from %s's box; it stays in %s's hold until that ends, then the slot is free.", shortID(setID), name, name)
+			d.event(evHold, m.id, name, "Backup set %s is gone from %s's server; it stays in %s's hold until that ends, then the slot is free.", shortID(setID), name, name)
 		}
 		if err == nil && res.Deleted > 0 {
 			wait = 0
@@ -369,7 +369,7 @@ func (d *Daemon) purgeRounds(ctx context.Context, m *manager, client *http.Clien
 			delete(d.runner.purges, purgeKey(id, m.id))
 			d.runner.mu.Unlock()
 			if sp, ok := st.SetPurge(id, m.id); ok && !sp.ObjectsGoneAt.IsZero() {
-				d.event(evHold, m.id, m.partnerName(), "Backup set %s has left %s's box; its slot there is free.", shortID(id), m.partnerName())
+				d.event(evHold, m.id, m.partnerName(), "Backup set %s has left %s's server; its slot there is free.", shortID(id), m.partnerName())
 			}
 		}
 	}

@@ -96,19 +96,19 @@ func TestUnpairFlow(t *testing.T) {
 	if _, err := a.api.Unpair(ctx, bob); apiStatus(err) != 409 {
 		t.Errorf("unpair twice: %v", err)
 	}
-	pollUntil(t, 30*time.Second, "Bob's box learns the unpair", func() bool {
+	pollUntil(t, 30*time.Second, "Bob's server learns the unpair", func() bool {
 		q, err := b.api.Partner(ctx, alice)
 		return err == nil && q.Status == localapi.StatusUnpaired && q.Unpair != nil && q.Unpair.By == state.UnpairByPartner
 	})
-	pollUntil(t, 30*time.Second, "Alice's box sees the notification", func() bool {
+	pollUntil(t, 30*time.Second, "Alice's server sees the notification", func() bool {
 		q, _ := a.api.Partner(ctx, bob)
 		return q.Unpair != nil && q.Unpair.Notified == localapi.NotifiedYes
 	})
 	if !activeAlert(t, a, alert.Unpaired, "") || !activeAlert(t, b, alert.Unpaired, "") {
-		t.Error("the unpaired alert is not on on both boxes")
+		t.Error("the unpaired alert is not on on both servers")
 	}
 	// Read-only on Bob's box: reads and locks work, nothing else.
-	pollUntil(t, 10*time.Second, "Alice's area on Bob's box is read-only", func() bool {
+	pollUntil(t, 10*time.Second, "Alice's area on Bob's server is read-only", func() bool {
 		d2, n2 := blob("after", 2000)
 		code, body := callBody(t, fwd, "POST", "/data/"+n2, d2)
 		return code == 403 && strings.Contains(body, "read-only until")
@@ -128,7 +128,7 @@ func TestUnpairFlow(t *testing.T) {
 	}
 	// Only Alice can undo; Bob cannot.
 	if _, err := b.api.UndoUnpair(ctx, alice); apiStatus(err) != 409 {
-		t.Errorf("undo by the partner: %v", err)
+		t.Errorf("undo by the friend: %v", err)
 	}
 	if _, err := a.api.UndoUnpair(ctx, bob); err != nil {
 		t.Fatal(err)
@@ -179,7 +179,7 @@ func TestUnpairFlow(t *testing.T) {
 	}
 	as := b.d.storage.Repo(alice).Status()
 	if as.HeldBytes == 0 {
-		t.Fatalf("no held file on Bob's box: %+v", as)
+		t.Fatalf("no held file on Bob's server: %+v", as)
 	}
 	res, err := b.api.DeleteNow(ctx, alice, localapi.DeleteNowRequest{Through: ptr(time.Now())})
 	if err != nil {
@@ -198,7 +198,7 @@ func TestUnpairFlow(t *testing.T) {
 		// Held files count once (storage.AreaStatus.UsedBytes has them).
 		t.Errorf("deleted_bytes %d, want the area's usage %d (held %d)", res.DeletedBytes, as.UsedBytes, as.HeldBytes)
 	}
-	pollUntil(t, 30*time.Second, "Alice's box learns her data there is gone", func() bool {
+	pollUntil(t, 30*time.Second, "Alice's server learns her data there is gone", func() bool {
 		q, _ := a.api.Partner(ctx, bob)
 		return q.Unpair != nil && q.Unpair.MyDataDeleted
 	})
@@ -209,7 +209,7 @@ func TestUnpairFlow(t *testing.T) {
 		t.Errorf("after forget: %v", err)
 	}
 	// The retired blob tells Alice's box the record is gone.
-	pollUntil(t, 30*time.Second, "Alice's box reads the retired blob", func() bool {
+	pollUntil(t, 30*time.Second, "Alice's server reads the retired blob", func() bool {
 		st := a.d.store.Get()
 		q, ok := st.Pairing(bob)
 		return ok && q.Unpair != nil && !q.Unpair.PartnerDeletedAt.IsZero()
@@ -244,7 +244,7 @@ func TestReplaceFlow(t *testing.T) {
 	if _, err := a.api.RecoveryInit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	pollUntil(t, 30*time.Second, "Alice's identity registered on Bob's box", func() bool {
+	pollUntil(t, 30*time.Second, "Alice's identity registered on Bob's server", func() bool {
 		x, _ := a.api.Partner(ctx, bob)
 		y, _ := b.api.Partner(ctx, alice)
 		return x.RecoveryIdentity.There == localapi.IdentityRegistered && y.RecoveryIdentity.Here
@@ -281,9 +281,9 @@ func TestReplaceFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := eve.api.Accept(ctx, inv.Invite, 0); err != nil {
-		t.Fatalf("Eve's accept (sent; Bob's box checks it): %v", err)
+		t.Fatalf("Eve's accept (sent; Bob's server checks it): %v", err)
 	}
-	pollUntil(t, 30*time.Second, "Bob's box refuses Eve's proof", func() bool {
+	pollUntil(t, 30*time.Second, "Bob's server refuses Eve's proof", func() bool {
 		i, err := b.api.Invite(ctx, inv.ID)
 		return err == nil && i.State == localapi.InviteFailed && strings.Contains(i.Error, "could not prove")
 	})
@@ -292,7 +292,7 @@ func TestReplaceFlow(t *testing.T) {
 	}
 
 	// Alice's new box, with the sheet.
-	a2 := w.newBox("Alice's new box", cfg)
+	a2 := w.newBox("Alice's new server", cfg)
 	if _, err := a2.api.RecoveryImport(ctx, words); err != nil {
 		t.Fatal(err)
 	}
@@ -304,14 +304,14 @@ func TestReplaceFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 	var cand *localapi.CandidateView
-	pollUntil(t, 30*time.Second, "the candidate waits on Bob's box", func() bool {
+	pollUntil(t, 30*time.Second, "the candidate waits on Bob's server", func() bool {
 		q, _ := b.api.Partner(ctx, alice)
 		if q.Replace != nil && q.Replace.Candidate != nil {
 			cand = q.Replace.Candidate
 		}
 		return cand != nil
 	})
-	if cand.Proof != state.ProofVerified || cand.DisplayName != "Alice's new box" || len(strings.Fields(cand.VerificationPhrase)) != 6 {
+	if cand.Proof != state.ProofVerified || cand.DisplayName != "Alice's new server" || len(strings.Fields(cand.VerificationPhrase)) != 6 {
 		t.Errorf("candidate: %+v", cand)
 	}
 	if !activeAlert(t, b, alert.ReplaceWaiting, "") {
@@ -349,10 +349,10 @@ func TestReplaceFlow(t *testing.T) {
 		t.Errorf("after the swap: %+v %+v", q, q.Replace)
 	}
 	if p, _ := b.d.store.Get().Pairing(alice); p.PartnerRemoval != nil {
-		t.Errorf("the old box's partner_removal is kept: %+v", p.PartnerRemoval)
+		t.Errorf("the old server's partner_removal is kept: %+v", p.PartnerRemoval)
 	}
 	if !b.d.takeRemovalSlot(alice, b.d.now()) {
-		t.Error("the old box's notices still count against the new box's rate bound")
+		t.Error("the old server's notices still count against the new server's rate bound")
 	}
 	// Plan §15.8: the old key can no longer complete a handshake: it is
 	// no WireGuard peer of Bob's box, also after a restart.
@@ -361,25 +361,25 @@ func TestReplaceFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := b.d.tun.PeerStats(oldKey); !errors.Is(err, tunnel.ErrUnknownPeer) {
-		t.Errorf("Alice's old box is still a WireGuard peer of Bob's: %v", err)
+		t.Errorf("Alice's old server is still a WireGuard peer of Bob's: %v", err)
 	}
 	b.stop()
 	b.start()
 	if _, err := b.d.tun.PeerStats(oldKey); !errors.Is(err, tunnel.ErrUnknownPeer) {
-		t.Errorf("Alice's old box is a WireGuard peer of Bob's after a restart: %v", err)
+		t.Errorf("Alice's old server is a WireGuard peer of Bob's after a restart: %v", err)
 	}
 	a2.waitConnected(60 * time.Second)
-	pollUntil(t, 30*time.Second, "the new box adopted the hold", func() bool {
+	pollUntil(t, 30*time.Second, "the new server adopted the hold", func() bool {
 		p, ok := a2.d.store.Get().Pairing(a2.onlyPartner().ID)
 		return ok && !p.HoldAdoptedAt.IsZero()
 	})
-	pollUntil(t, 60*time.Second, "the old box finds itself replaced", func() bool {
+	pollUntil(t, 60*time.Second, "the old server finds itself replaced", func() bool {
 		x, _ := a.api.Partner(ctx, bob)
 		return x.Status == localapi.StatusUnpaired && x.Unpair != nil && x.Unpair.Reason == state.ReasonReplaced
 	})
 	x, _ := a.api.Partner(ctx, bob)
 	if !hasPartnerWarning(x, localapi.WarnReplacedElsewhere) {
-		t.Errorf("old box warnings: %+v", x.Warnings)
+		t.Errorf("old server warnings: %+v", x.Warnings)
 	}
 	for _, bx := range []*testBox{mallory, eve} {
 		bx.stop()
@@ -430,7 +430,7 @@ func TestBlockAndLifecycleUnsupported(t *testing.T) {
 	}
 	bobKey, _ := a.d.store.Get().Pairing(bob)
 	if _, err := a.d.tun.PeerStats(bobKey.PartnerPublicKey); !errors.Is(err, tunnel.ErrUnknownPeer) {
-		t.Errorf("Bob's box is still a WireGuard peer: %v", err)
+		t.Errorf("Bob's server is still a WireGuard peer: %v", err)
 	}
 	if _, ok := a.d.store.Get().Pairing(bob); !ok {
 		t.Fatal("the pairing went")
@@ -439,7 +439,7 @@ func TestBlockAndLifecycleUnsupported(t *testing.T) {
 	a.stop()
 	a.start()
 	if _, err := a.d.tun.PeerStats(bobKey.PartnerPublicKey); !errors.Is(err, tunnel.ErrUnknownPeer) {
-		t.Errorf("Bob's box is a WireGuard peer after a restart: %v", err)
+		t.Errorf("Bob's server is a WireGuard peer after a restart: %v", err)
 	}
 	if _, err := a.api.Unblock(ctx, bob); err != nil {
 		t.Fatal(err)
@@ -450,12 +450,12 @@ func TestBlockAndLifecycleUnsupported(t *testing.T) {
 	if _, err := a.api.Unpair(ctx, bob); err != nil {
 		t.Fatal(err)
 	}
-	pollUntil(t, 30*time.Second, "Alice's box finds the partner unsupported", func() bool {
+	pollUntil(t, 30*time.Second, "Alice's server finds the friend unsupported", func() bool {
 		q, _ := a.api.Partner(ctx, bob)
 		return q.Unpair != nil && q.Unpair.Notified == localapi.NotifiedUnsupported && hasPartnerWarning(q, localapi.WarnUnpairUnsupported)
 	})
 	if q, _ := b.api.Partner(ctx, alice); q.Status != localapi.StatusActive {
-		t.Errorf("the older box changed: %v", q.Status)
+		t.Errorf("the older server changed: %v", q.Status)
 	}
 	// Undo with an older partner resumes alone.
 	if _, err := a.api.UndoUnpair(ctx, bob); err != nil {
@@ -470,7 +470,7 @@ func TestBlockAndLifecycleUnsupported(t *testing.T) {
 // waitPartnersConnected waits until every one of n partners is connected.
 func waitPartnersConnected(t *testing.T, b *testBox, n int, budget time.Duration) {
 	t.Helper()
-	pollUntil(t, budget, "every partner connected", func() bool {
+	pollUntil(t, budget, "every friend connected", func() bool {
 		s := b.status()
 		if len(s.Partners) != n {
 			return false
@@ -698,7 +698,7 @@ func TestAdoptFetchMerge(t *testing.T) {
 		t.Errorf("resume after the fetch: %v", err)
 	}
 	ev := eventsText(t, a2)
-	if !strings.Contains(ev, "was brought home from Bob's box") || !strings.Contains(ev, "Merged 1 newer snapshots from Carol's copy") {
+	if !strings.Contains(ev, "was brought home from Bob's server") || !strings.Contains(ev, "Merged 1 newer snapshots from Carol's copy") {
 		t.Errorf("events: %s", ev)
 	}
 }
@@ -726,7 +726,7 @@ func TestDeleteNowEndsReplaceAndUndo(t *testing.T) {
 		if _, err := a.api.Unpair(ctx, bob); err != nil {
 			t.Fatal(err)
 		}
-		pollUntil(t, 30*time.Second, "Bob's box learns the unpair", func() bool {
+		pollUntil(t, 30*time.Second, "Bob's server learns the unpair", func() bool {
 			q, _ := b.api.Partner(ctx, alice)
 			return q.Status == localapi.StatusUnpaired
 		})
@@ -826,7 +826,7 @@ func TestResyncRefused(t *testing.T) {
 		return strings.Contains(eventsText(t, a), "cannot resume it")
 	})
 	if x, _ := a.api.Partner(ctx, bob); x.Status != localapi.StatusActive {
-		t.Errorf("Alice's pairing is %s, want active (only the partner ended it)", x.Status)
+		t.Errorf("Alice's pairing is %s, want active (only the friend ended it)", x.Status)
 	}
 	a.d.managerFor(bob).kickLifecycle()
 	time.Sleep(time.Second)

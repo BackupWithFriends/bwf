@@ -141,7 +141,7 @@ func (d *Daemon) updateArrivals(ctx context.Context, r *restic.Restic, set state
 	if r != nil {
 		var err error
 		if snaps, err = d.deviceSnapshots(ctx, r, set); err != nil {
-			d.log.Warn("could not list a device set's snapshots", "set_id", set.ID, "err", err)
+			d.log.Warn("could not list a client set's snapshots", "set_id", set.ID, "err", err)
 			return nil
 		}
 	}
@@ -166,7 +166,7 @@ func (d *Daemon) updateArrivals(ctx context.Context, r *restic.Restic, set state
 		return nil
 	})
 	if grew {
-		d.event(evDevices, "", set.Label, "%d snapshots of %s carry a time that does not match when they reached the box; they are kept. Check the laptop's clock. If the laptop was stolen, revoke it.", excluded, set.Label)
+		d.event(evDevices, "", set.Label, "%d snapshots of %s carry a time that does not match when they reached the server; they are kept. Check the client's clock. If the client was stolen, revoke it.", excluded, set.Label)
 	}
 	return snaps
 }
@@ -190,7 +190,7 @@ func (d *Daemon) deviceMaintain(ctx context.Context, r *restic.Restic, l *setLiv
 			return nil
 		})
 		if first {
-			d.event(evDevices, "", set.Label, "The retention of %s was postponed: the device was using its backups. It runs after a later backup.", set.Label)
+			d.event(evDevices, "", set.Label, "The retention of %s was postponed: the client was using its backups. It runs after a later backup.", set.Label)
 		}
 		return
 	}
@@ -213,7 +213,7 @@ func (d *Daemon) deviceMaintain(ctx context.Context, r *restic.Restic, l *setLiv
 func (d *Daemon) deviceRetention(ctx context.Context, r *restic.Restic, set state.BackupSet, repo restic.Repo) {
 	// Step 2.
 	if err := r.UnlockAll(ctx, repo); err != nil {
-		d.log.Warn("restic unlock --remove-all failed on a device set", "set_id", set.ID, "err", err)
+		d.log.Warn("restic unlock --remove-all failed on a client set", "set_id", set.ID, "err", err)
 	}
 	// Steps 3 and 4.
 	snaps := d.updateArrivals(ctx, r, set)
@@ -238,12 +238,12 @@ func (d *Daemon) deviceRetention(ctx context.Context, r *restic.Restic, set stat
 	// Step 6.
 	if len(forget) > 0 {
 		if err := r.Forget(ctx, repo, forget); err != nil {
-			d.log.Warn("restic forget failed on a device set", "set_id", set.ID, "err", err)
+			d.log.Warn("restic forget failed on a client set", "set_id", set.ID, "err", err)
 			d.event(evDevices, "", set.Label, "Applying the retention of %s failed: %s", set.Label, err)
 			return
 		}
 		if err := r.Prune(ctx, repo); err != nil {
-			d.log.Warn("restic prune failed on a device set", "set_id", set.ID, "err", err)
+			d.log.Warn("restic prune failed on a client set", "set_id", set.ID, "err", err)
 			d.event(evDevices, "", set.Label, "Applying the retention of %s failed: %s", set.Label, err)
 			return
 		}
@@ -256,7 +256,7 @@ func (d *Daemon) deviceRetention(ctx context.Context, r *restic.Restic, set stat
 		run.LastPruneAt, run.Snapshots, run.SizeBytes, run.PrunePostponedAt = at, snapsN, size, time.Time{}
 		return nil
 	})
-	d.log.Info("device set retention applied", "set_id", set.ID, "label", set.Label, "forgotten", len(forget), "snapshots", snapsN)
+	d.log.Info("client set retention applied", "set_id", set.ID, "label", set.Label, "forgotten", len(forget), "snapshots", snapsN)
 	if len(forget) > 0 {
 		// Only when it removed something: a set without a device runs
 		// its retention every day and mostly forgets nothing.
@@ -292,7 +292,7 @@ func (d *Daemon) deviceSetObservations(st *state.State, b state.BackupSet, obs [
 				if !dv.LastSeenAt.IsZero() {
 					seen = dv.LastSeenAt.Format("2006-01-02")
 				}
-				o.Message = fmt.Sprintf("%s has not backed up to this box for %d days (last backup %s; last seen %s). %s",
+				o.Message = fmt.Sprintf("%s has not backed up to this server for %d days (last backup %s; last seen %s). %s",
 					dv.Name, int(now.Sub(base)/d.timing.HoldDay), base.Format("2006-01-02"), seen, b.Run.LastError)
 			}
 		}
@@ -308,7 +308,7 @@ func clearDeviceAlert(s *state.State, setID, name string, now time.Time) {
 		return
 	}
 	_, _ = applySetAlerts(s, b, []alert.Observation{{Key: alert.Key{Condition: alert.DeviceBackupOld, Repository: setID},
-		Reading: alert.Off, Message: "Resolved: " + name + " was removed from this box"}}, now)
+		Reading: alert.Off, Message: "Resolved: " + name + " was removed from this server"}}, now)
 }
 
 // deviceTag marks a device's snapshots (§24.9.2).
@@ -343,7 +343,7 @@ func (d *Daemon) backdateDeviceSnapshots(ctx context.Context, setID string, only
 	repo.NoLock = true
 	snaps, err := r.Snapshots(ctx, repo)
 	if err != nil {
-		d.log.Warn("could not list a device set's snapshots to set their times", "set_id", setID, "err", err)
+		d.log.Warn("could not list a client set's snapshots to set their times", "set_id", setID, "err", err)
 		return
 	}
 	now := d.now()
@@ -357,7 +357,7 @@ func (d *Daemon) backdateDeviceSnapshots(ctx context.Context, setID string, only
 			n++
 		}
 	}
-	d.log.Info("set the arrival times of fetched device snapshots", "set_id", setID, "snapshots", n)
+	d.log.Info("set the arrival times of fetched client snapshots", "set_id", setID, "snapshots", n)
 }
 
 // consistentArrival is §24.10 step 4: A − DeviceSnapshotLag ≤ C ≤ A +

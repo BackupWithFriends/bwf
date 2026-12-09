@@ -213,7 +213,7 @@ func TestConnectThroughObservedAddresses(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !dg.Rendezvous.Reachable || len(dg.Rendezvous.EchoPorts) != 2 {
-		t.Fatalf("rendezvous = %+v", dg.Rendezvous)
+		t.Fatalf("meeting point = %+v", dg.Rendezvous)
 	}
 	portB := b.status().Box.UDPPort
 	wantObs := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), portB).String()
@@ -226,7 +226,7 @@ func TestConnectThroughObservedAddresses(t *testing.T) {
 	}
 	if len(dg.Partners) != 1 || dg.Partners[0].Connection != localapi.Connected || dg.Partners[0].Message != "" ||
 		dg.Partners[0].Endpoint != netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), portA).String() {
-		t.Fatalf("partners = %+v", dg.Partners)
+		t.Fatalf("friends = %+v", dg.Partners)
 	}
 	// Each box records its own events; the partner's addresses are
 	// installed by at least one of them (the other may be reached first).
@@ -282,7 +282,7 @@ func TestNotConnectedExplanation(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(dg.Partners) != 1 || !strings.HasPrefix(dg.Partners[0].Message, "Could not connect to Bob. ") {
-		t.Fatalf("diagnose partners = %+v", dg.Partners)
+		t.Fatalf("diagnose friends = %+v", dg.Partners)
 	}
 }
 

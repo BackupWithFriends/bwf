@@ -79,7 +79,7 @@ func TestAddDeviceExpires(t *testing.T) {
 		`{"name":"laptop-c","expires_seconds":-5}`,
 	} {
 		code, out := box.rawCall(http.MethodPost, "/v1/devices", body)
-		if code != http.StatusBadRequest || !strings.Contains(out, "a device code lasts from 600 seconds (10 minutes) to 86400 seconds (24 hours)") {
+		if code != http.StatusBadRequest || !strings.Contains(out, "a connection code lasts from 600 seconds (10 minutes) to 86400 seconds (24 hours)") {
 			t.Errorf("%s: %d %s", body, code, out)
 		}
 	}
@@ -100,8 +100,8 @@ func TestDeviceJoinsAtOnce(t *testing.T) {
 	dev := w.newBox("laptop-a", deviceConfig)
 	dv := enrolDevice(t, box, dev, "laptop-a")
 	waitFor(t, 10*time.Second, "the join event", func() bool {
-		return hasEvent(t, box, "laptop-a ("+dv.OS+"/"+dv.Arch+") joined this box with its device code. Its backups go to the set laptop-a (home only).") &&
-			hasEvent(t, box, `Not yours? Remove it: bwf device revoke "laptop-a"`)
+		return hasEvent(t, box, "laptop-a ("+dv.OS+"/"+dv.Arch+") joined this server with its connection code. Its backups go to the set laptop-a (home only).") &&
+			hasEvent(t, box, `Not yours? Remove it: bwf client revoke "laptop-a"`)
 	})
 }
 
@@ -117,27 +117,27 @@ func TestBoxOfflineJoinsLater(t *testing.T) {
 	dev := w.newBox("laptop-a", deviceConfig)
 	de, en := pendingDevice(t, box, dev, "laptop-a")
 	if want := de.CreatedAt.Add(DefaultTiming().EnrolWait); !de.ExpiresAt.Equal(want) {
-		t.Errorf("device link ends %v, want %v", de.ExpiresAt, want)
+		t.Errorf("client link ends %v, want %v", de.ExpiresAt, want)
 	}
 	if pe, ok := box.d.store.Get().PendingEnrolmentByID(en.ID); !ok || !pe.ExpiresAt.Equal(en.ExpiresAt) {
-		t.Fatalf("the stopped box's pending enrolment: %+v %v", pe, ok)
+		t.Fatalf("the stopped server's pending connection: %+v %v", pe, ok)
 	}
 	dev.stop()
 	dev.start()
 	if s, err := dev.api.EnrolStatus(ctx); err != nil || s.State != state.LinkWaitingBox || !s.ExpiresAt.Equal(de.ExpiresAt) || s.Words != de.Words {
-		t.Fatalf("device after a restart: %+v %v", s, err)
+		t.Fatalf("client after a restart: %+v %v", s, err)
 	}
 	box.start()
 	var done localapi.Enrolment
-	waitFor(t, 30*time.Second, "the box reads the answer", func() bool {
+	waitFor(t, 30*time.Second, "the server reads the answer", func() bool {
 		var err error
 		done, err = box.api.Enrolment(ctx, en.ID)
 		return err == nil && done.State == localapi.EnrolDone
 	})
 	if done.Words != de.Words {
-		t.Errorf("words: box %q, device %q", done.Words, de.Words)
+		t.Errorf("words: server %q, client %q", done.Words, de.Words)
 	}
-	waitFor(t, 30*time.Second, "the device link is active", func() bool {
+	waitFor(t, 30*time.Second, "the client link is active", func() bool {
 		s, err := dev.api.EnrolStatus(ctx)
 		return err == nil && s.State == state.LinkActive
 	})
@@ -170,7 +170,7 @@ func TestCodeExpiresUnused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, 20*time.Second, "the box deletes the mailbox", func() bool {
+	waitFor(t, 20*time.Second, "the server deletes the mailbox", func() bool {
 		_, err := rv.GetMailbox(ctx, mb, rendezvous.SlotA, 0)
 		return errors.Is(err, rendezvous.ErrGone)
 	})
@@ -195,13 +195,13 @@ func TestDeviceWaitsForTheBox(t *testing.T) {
 	dclk.shift(MaxEnrolCode + time.Minute) // past the longest code
 	time.Sleep(1500 * time.Millisecond)    // a sweep tick
 	if s, err := dev.api.EnrolStatus(ctx); err != nil || s.State != state.LinkWaitingBox {
-		t.Fatalf("the device stopped waiting before EnrolWait: %+v %v", s, err)
+		t.Fatalf("the client stopped waiting before EnrolWait: %+v %v", s, err)
 	}
 	dclk.shift(DefaultTiming().EnrolWait - MaxEnrolCode)
-	waitFor(t, 10*time.Second, "the device gives up", func() bool {
+	waitFor(t, 10*time.Second, "the client gives up", func() bool {
 		return dev.d.store.Get().DeviceLink == nil
 	})
-	if !hasEvent(t, dev, "This device could not connect to Home; ask the box for a new code and enter it here.") {
+	if !hasEvent(t, dev, "This computer could not connect to Home; ask the server for a new code and enter it here.") {
 		t.Error("no event")
 	}
 }
@@ -216,19 +216,19 @@ func TestJoinNotice(t *testing.T) {
 	box := w.newBox("Home", deviceBoxConfig)
 	dev := w.newBox("laptop-a", deviceConfig)
 	dv := enrolDevice(t, box, dev, "laptop-a")
-	want := "laptop-a (" + dv.OS + "/" + dv.Arch + ") connected on " + fmtDate(dv.EnrolledAt) + `. Not yours? Remove it: bwf device revoke "laptop-a"`
+	want := "laptop-a (" + dv.OS + "/" + dv.Arch + ") connected on " + fmtDate(dv.EnrolledAt) + `. Not yours? Remove it: bwf client revoke "laptop-a"`
 	if dv.JoinNotice != want {
 		t.Fatalf("notice %q, want %q", dv.JoinNotice, want)
 	}
 	st := box.status()
 	if len(st.Devices) != 1 || st.Devices[0].JoinNotice != want {
-		t.Errorf("status devices %+v", st.Devices)
+		t.Errorf("status clients %+v", st.Devices)
 	}
 	by, ids, _ := doctorChecks(t, box)
 	c := by[localapi.DoctorDevices]
 	if c.Status != localapi.DoctorWarn || !strings.Contains(c.Message, "laptop-a") || !c.At.Equal(dv.EnrolledAt) ||
-		!strings.Contains(c.Fix, `bwf device revoke "laptop-a"`) || !strings.Contains(c.Fix, `bwf device dismiss "laptop-a"`) {
-		t.Errorf("doctor devices %+v (%v)", c, ids)
+		!strings.Contains(c.Fix, `bwf client revoke "laptop-a"`) || !strings.Contains(c.Fix, `bwf client dismiss "laptop-a"`) {
+		t.Errorf("doctor clients %+v (%v)", c, ids)
 	}
 	after, err := box.api.UpdateDevice(ctx, dv.ID, localapi.DeviceUpdate{DismissJoinNotice: true})
 	if err != nil || after.JoinNotice != "" {
@@ -240,7 +240,7 @@ func TestJoinNotice(t *testing.T) {
 	if by, _, _ := doctorChecks(t, box); by[localapi.DoctorDevices].ID != "" {
 		t.Errorf("doctor still warns: %+v", by[localapi.DoctorDevices])
 	}
-	if !hasEvent(t, box, "The notice that laptop-a joined this box was dismissed.") {
+	if !hasEvent(t, box, "The notice that laptop-a joined this server was dismissed.") {
 		t.Error("no event")
 	}
 }
@@ -258,15 +258,15 @@ func reattachDevice(t *testing.T, box, dev1, dev2 *testBox) (localapi.Device, st
 			t.Fatal(err)
 		}
 		if run := deviceBackup(t, dev1, 0); run.Result != state.RunResultOK {
-			t.Fatalf("old laptop's backup %+v", run)
+			t.Fatalf("old client's backup %+v", run)
 		}
 	}
 	// An ordinary device needs no confirmation.
 	if old.ConfirmNeeded || !old.ConfirmBy.IsZero() || old.ContinuesSet != "" {
-		t.Fatalf("ordinary device %+v", old)
+		t.Fatalf("ordinary client %+v", old)
 	}
 	if code, body := box.rawCall(http.MethodPost, "/v1/devices/"+old.ID+"/confirm", `{"words_match":true}`); code != http.StatusConflict {
-		t.Fatalf("confirming an ordinary device: %d %s", code, body)
+		t.Fatalf("confirming an ordinary client: %d %s", code, body)
 	}
 	if _, err := box.api.RevokeDevice(ctx, old.ID, "laptop-a"); err != nil {
 		t.Fatal(err)
@@ -275,7 +275,7 @@ func reattachDevice(t *testing.T, box, dev1, dev2 *testBox) (localapi.Device, st
 	if dv.SetID != old.SetID || !dv.ConfirmNeeded || dv.ContinuesSet != "laptop-a" ||
 		!strings.Contains(dv.JoinNotice, "It waits for your confirmation") || !dv.ConfirmBy.Equal(dv.EnrolledAt.AddDate(0, 0, 7)) ||
 		dv.Words == "" || !strings.Contains(dv.JoinNotice, "its six words are "+dv.Words) {
-		t.Fatalf("reattached device %+v", dv)
+		t.Fatalf("reattached client %+v", dv)
 	}
 	return dv, old.SetID
 }
@@ -288,7 +288,7 @@ func awaiting(t *testing.T, dev *testBox) bool {
 		return false
 	}
 	for _, w := range self.Warnings {
-		if w.Code == "box_confirm" && strings.HasPrefix(w.Message, "Waiting for Home to confirm this laptop.") {
+		if w.Code == "box_confirm" && strings.HasPrefix(w.Message, "Waiting for Home to confirm this computer.") {
 			return self.Link.AwaitingConfirm
 		}
 	}
@@ -307,11 +307,11 @@ func TestReattachNeedsConfirm(t *testing.T) {
 	dev1 := w.newBox("laptop-old", deviceConfig)
 	dev2 := w.newBox("laptop-new", deviceConfig)
 	dv, _ := reattachDevice(t, box, dev1, dev2)
-	waitFor(t, 30*time.Second, "the laptop says it waits", func() bool { return awaiting(t, dev2) })
+	waitFor(t, 30*time.Second, "the client says it waits", func() bool { return awaiting(t, dev2) })
 	if _, err := dev2.d.openSession(ctx, control.DeviceSessionBackup, false); !errors.Is(err, errAwaitingConfirm) {
 		t.Fatalf("a session before the confirmation: %v", err)
 	}
-	if !hasEvent(t, box, `It gets nothing from that set until you confirm it: bwf device confirm "laptop-a"`) {
+	if !hasEvent(t, box, `It gets nothing from that set until you confirm it: bwf client confirm "laptop-a"`) {
 		t.Error("no join event")
 	}
 	// Nothing about the set's history either, and the notice stays.
@@ -319,10 +319,10 @@ func TestReattachNeedsConfirm(t *testing.T) {
 		t.Errorf("status before the confirmation: %+v %v", s, err)
 	}
 	if code, body := box.rawCall(http.MethodPut, "/v1/devices/"+dv.ID, `{"dismiss_join_notice":true}`); code != http.StatusConflict {
-		t.Errorf("dismissing a waiting device: %d %s", code, body)
+		t.Errorf("dismissing a waiting client: %d %s", code, body)
 	}
 	by, _, _ := doctorChecks(t, box)
-	if c := by[localapi.DoctorDevices]; c.Status != localapi.DoctorTodo || !strings.Contains(c.Fix, `bwf device confirm "laptop-a"`) {
+	if c := by[localapi.DoctorDevices]; c.Status != localapi.DoctorTodo || !strings.Contains(c.Fix, `bwf client confirm "laptop-a"`) {
 		t.Errorf("doctor %+v", c)
 	}
 
@@ -334,7 +334,7 @@ func TestReattachNeedsConfirm(t *testing.T) {
 	if d, _ := box.d.store.Get().DeviceByID(dv.ID); d == nil || !d.ConfirmNeeded {
 		t.Fatalf("after a restart: %+v", d)
 	}
-	waitFor(t, 60*time.Second, "the laptop says it waits after a restart", func() bool { return awaiting(t, dev2) })
+	waitFor(t, 60*time.Second, "the client says it waits after a restart", func() bool { return awaiting(t, dev2) })
 
 	// A backup asked for now waits; nothing is recorded as failed.
 	if _, err := dev2.api.UpdateDeviceSettings(ctx, localapi.DeviceSettingsRequest{Sources: &[]string{sourceDir(t, "new")}}); err != nil {
@@ -360,7 +360,7 @@ func TestReattachNeedsConfirm(t *testing.T) {
 	if err != nil || after.ConfirmNeeded || after.JoinNotice != "" {
 		t.Fatalf("confirm: %+v %v", after, err)
 	}
-	waitFor(t, 30*time.Second, "the laptop learns it is confirmed", func() bool { return !awaiting(t, dev2) && !dev2.d.dev.awaiting.Load() })
+	waitFor(t, 30*time.Second, "the client learns it is confirmed", func() bool { return !awaiting(t, dev2) && !dev2.d.dev.awaiting.Load() })
 	if os.Getenv("BWF_RESTIC") != "" {
 		var h localapi.DeviceHistory
 		waitFor(t, 90*time.Second, "the waiting backup runs", func() bool {
@@ -375,7 +375,7 @@ func TestReattachNeedsConfirm(t *testing.T) {
 			return err == nil && bs.Run.Snapshots == 2
 		})
 	}
-	if !hasEvent(t, box, "laptop-a was confirmed. It continues the set laptop-a.") || !hasEvent(t, dev2, "Home confirmed this laptop.") {
+	if !hasEvent(t, box, "laptop-a was confirmed. It continues the set laptop-a.") || !hasEvent(t, dev2, "Home confirmed this computer.") {
 		t.Error("no confirm events")
 	}
 	// A second confirmation, like one of an ordinary device, is 409.
@@ -402,7 +402,7 @@ func TestReattachUnconfirmedRevoked(t *testing.T) {
 		t.Fatal("revoked before 7 days")
 	}
 	bclk.shift(2 * time.Hour)
-	waitFor(t, 20*time.Second, "the unconfirmed device is revoked", func() bool {
+	waitFor(t, 20*time.Second, "the unconfirmed client is revoked", func() bool {
 		_, ok := box.d.store.Get().DeviceByID(dv.ID)
 		return !ok
 	})
@@ -431,7 +431,7 @@ func TestReattachReject(t *testing.T) {
 	if _, err := box.api.RevokeDevice(ctx, dv.ID, "laptop-a"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, 60*time.Second, "the laptop learns it was rejected", func() bool {
+	waitFor(t, 60*time.Second, "the client learns it was rejected", func() bool {
 		self, err := dev2.api.DeviceSelf(ctx)
 		return err == nil && self.Link.State == state.LinkRevoked
 	})
@@ -439,6 +439,6 @@ func TestReattachReject(t *testing.T) {
 		t.Fatalf("set %+v %v", b, ok)
 	}
 	if code, _ := box.rawCall(http.MethodPost, "/v1/devices/"+dv.ID+"/confirm", `{"words_match":true}`); code != http.StatusNotFound {
-		t.Errorf("confirming a rejected device: %d", code)
+		t.Errorf("confirming a rejected client: %d", code)
 	}
 }

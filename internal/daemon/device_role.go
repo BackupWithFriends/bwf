@@ -99,7 +99,7 @@ type deviceSide struct {
 
 // awaitingText says that the box's owner has not confirmed this device
 // (contracts §29.12).
-func awaitingText(box string) string { return "Waiting for " + box + " to confirm this laptop" }
+func awaitingText(box string) string { return "Waiting for " + box + " to confirm this computer" }
 
 // pollConfirm asks the box again, at most every DeviceConfirmPoll,
 // whether its owner confirmed this device.
@@ -119,7 +119,7 @@ func (d *Daemon) pollConfirm(ctx context.Context) {
 	if cfg, err := d.control.DeviceConfig(cctx, tunnel.DeriveAddress(l.BoxPublicKey)); err == nil {
 		d.dev.awaiting.Store(cfg.AwaitingConfirm)
 		if !cfg.AwaitingConfirm {
-			d.event(evDevice, "", l.BoxName, "%s confirmed this laptop. Backups continue its set.", l.BoxName)
+			d.event(evDevice, "", l.BoxName, "%s confirmed this computer. Backups continue its set.", l.BoxName)
 		}
 	}
 }
@@ -159,7 +159,7 @@ func (d *Daemon) pendingLinkEnd(l *state.DeviceLink) time.Time {
 func (d *Daemon) handleEnrolStatus(_ http.ResponseWriter, _ *http.Request) (any, error) {
 	l := d.store.Get().DeviceLink
 	if l == nil {
-		return nil, notFound("this device is not enrolled with a box (bwf enrol CODE)")
+		return nil, notFound("this computer is not connected with a server (bwf connect CODE)")
 	}
 	return d.linkView(l), nil
 }
@@ -189,7 +189,7 @@ func (d *Daemon) handleEnrol(_ http.ResponseWriter, r *http.Request) (any, error
 	// 2. The rendezvous from the code.
 	addr, err := rendezvous.ParseAddress(code.HostPort())
 	if err != nil {
-		return nil, pairingFailed("the code's rendezvous address is invalid: " + err.Error())
+		return nil, pairingFailed("the code's meeting point address is invalid: " + err.Error())
 	}
 	if ours, _, err := d.ownRendezvous(); err == nil && ours.Host == addr.Host && ours.Port == addr.Port {
 		addr = ours // the device's own setting decides http (tests, a private rendezvous)
@@ -204,19 +204,19 @@ func (d *Daemon) handleEnrol(_ http.ResponseWriter, r *http.Request) (any, error
 	body, err := rv.GetMailbox(ctx, mailbox, rendezvous.SlotA, 0)
 	switch {
 	case errors.Is(err, rendezvous.ErrNotFound):
-		return nil, pairingFailed("device code not found: it may have been used already, cancelled or expired, or a character is wrong; make a new one on the box")
+		return nil, pairingFailed("connection code not found: it may have been used already, cancelled or expired, or a character is wrong; make a new one on the server")
 	case errors.Is(err, rendezvous.ErrGone):
-		return nil, pairingFailed("this device code has already been used, cancelled or has expired")
+		return nil, pairingFailed("this connection code has already been used, cancelled or has expired")
 	case err != nil:
 		return nil, rendezvousError(err)
 	}
 	// 4.
 	msg, err := pairing.OpenEnrolMessage(key, mailbox, pairing.SlotA, body)
 	if err != nil {
-		return nil, pairingFailed("could not read the box's message; check the code")
+		return nil, pairingFailed("could not read the server's message; check the code")
 	}
 	if msg.PublicKey == d.ownPub {
-		return nil, pairingFailed("the box's message carries this device's own key")
+		return nil, pairingFailed("the server's message carries this computer's own key")
 	}
 	share, err := pairing.NewSecretShare()
 	if err != nil {
@@ -233,12 +233,12 @@ func (d *Daemon) handleEnrol(_ http.ResponseWriter, r *http.Request) (any, error
 	}
 	if verr != nil {
 		_ = rv.PutMailbox(ctx, mailbox, rendezvous.SlotB, msgB)
-		return nil, pairingFailed("the box speaks no common enrolment protocol version; update the older side")
+		return nil, pairingFailed("the server speaks no common connection protocol version; update the older side")
 	}
 	// 6.
 	ds, err := pairing.DeriveDeviceSecret(share, pairing.SlotB, msg.KeyShare)
 	if err != nil {
-		return nil, pairingFailed("the box's message is invalid")
+		return nil, pairingFailed("the server's message is invalid")
 	}
 	// 7.
 	now := d.now().UTC()
@@ -266,10 +266,10 @@ func (d *Daemon) handleEnrol(_ http.ResponseWriter, r *http.Request) (any, error
 		d.answerPosted()
 	case errors.Is(err, rendezvous.ErrConflict), errors.Is(err, rendezvous.ErrGone):
 		_ = d.store.Update(func(s *state.State) error { s.DeviceLink = nil; return nil })
-		return nil, pairingFailed("this device code has already been used")
+		return nil, pairingFailed("this connection code has already been used")
 	default:
 		d.spawn(func() { d.retrySlotB(d.runCtx, rv, mailbox, msgB) })
-		return nil, rendezvousError(errors.New("saved; bwfd keeps trying to reach the rendezvous"))
+		return nil, rendezvousError(errors.New("saved; bwfd keeps trying to reach the meeting point"))
 	}
 	// 9.
 	return d.linkView(d.store.Get().DeviceLink), nil
@@ -301,7 +301,7 @@ func (d *Daemon) answerPosted() {
 	if err != nil {
 		return
 	}
-	d.event(evDevice, "", box, "Connecting to %s: this device answered its code.", box)
+	d.event(evDevice, "", box, "Connecting to %s: this computer answered its code.", box)
 	d.startBoxLink()
 }
 
@@ -349,13 +349,13 @@ func pendingLink(l *state.DeviceLink) bool {
 func enrolConflict(l *state.DeviceLink) error {
 	box := l.BoxName
 	if box == "" {
-		box = "its box"
+		box = "its server"
 	}
 	if pendingLink(l) {
-		return conflict("this device is still connecting to " + box + " (since " + l.CreatedAt.UTC().Format(time.RFC3339) +
-			"): to use a new code, cancel that first: bwf enrol --cancel, or Cancel and start again in bwf")
+		return conflict("this computer is still connecting to " + box + " (since " + l.CreatedAt.UTC().Format(time.RFC3339) +
+			"): to use a new code, cancel that first: bwf connect --cancel, or Cancel and start again in bwf")
 	}
-	return conflict("this device is already connected to " + box + "; to connect it to another box, run bwf enrol --forget first")
+	return conflict("this computer is already connected to " + box + "; to connect it to another server, run bwf connect --forget first")
 }
 
 // endPending removes an enrolment in progress, as cancel does, and
@@ -376,7 +376,7 @@ func (d *Daemon) endPending() (state.DeviceLink, error) {
 	}
 	d.stopBoxLink()
 	_ = d.tun.RemovePeer(link.BoxPublicKey)
-	d.event(evDevice, "", link.BoxName, "The enrolment with %s was cancelled.", link.BoxName)
+	d.event(evDevice, "", link.BoxName, "The connection with %s was cancelled.", link.BoxName)
 	return link, nil
 }
 
@@ -388,10 +388,10 @@ func (d *Daemon) handleEnrolCancel(_ http.ResponseWriter, r *http.Request) (any,
 	}
 	l := d.store.Get().DeviceLink
 	if l == nil {
-		return nil, notFound("there is no enrolment")
+		return nil, notFound("there is no connection")
 	}
 	if !pendingLink(l) {
-		return nil, conflict("the enrolment is finished; to disconnect from " + l.BoxName + ", use bwf enrol --forget (or Forget this box in bwf's Settings)")
+		return nil, conflict("the connection is finished; to disconnect from " + l.BoxName + ", use bwf connect --forget (or Forget this server in bwf's Settings)")
 	}
 	if _, err := d.endPending(); err != nil && !errors.Is(err, errNoChange) {
 		return nil, err
@@ -409,7 +409,7 @@ func (d *Daemon) handleEnrolForget(_ http.ResponseWriter, r *http.Request) (any,
 	}
 	l := d.store.Get().DeviceLink
 	if l == nil {
-		return nil, conflict("this device is not connected to a box; there is nothing to forget")
+		return nil, conflict("this computer is not connected to a server; there is nothing to forget")
 	}
 	if pendingLink(l) {
 		if _, err := d.endPending(); err != nil && !errors.Is(err, errNoChange) {
@@ -421,7 +421,7 @@ func (d *Daemon) handleEnrolForget(_ http.ResponseWriter, r *http.Request) (any,
 	err := d.store.Update(func(s *state.State) error {
 		l := s.DeviceLink
 		if l == nil {
-			return conflict("this device is not connected to a box; there is nothing to forget")
+			return conflict("this computer is not connected to a server; there is nothing to forget")
 		}
 		link = *l
 		s.DeviceLink = nil
@@ -432,7 +432,7 @@ func (d *Daemon) handleEnrolForget(_ http.ResponseWriter, r *http.Request) (any,
 	}
 	d.stopBoxLink()
 	_ = d.tun.RemovePeer(link.BoxPublicKey)
-	d.event(evDevice, "", link.BoxName, "This device forgot %s. Its folders and schedule are kept for a new enrolment.", link.BoxName)
+	d.event(evDevice, "", link.BoxName, "This computer forgot %s. Its folders and schedule are kept for a new connection.", link.BoxName)
 	return nil, nil
 }
 
@@ -453,7 +453,7 @@ func (d *Daemon) startBoxLink() {
 	}
 	keys := d.boxKeys(l)
 	if err := d.tun.AddPeer(tunnel.PeerConfig{PublicKey: l.BoxPublicKey, PresharedKey: keys.WireGuardPSK, PersistentKeepalive: -1}); err != nil {
-		d.log.Warn("could not add the box's peer", "err", err)
+		d.log.Warn("could not add the server's peer", "err", err)
 		return
 	}
 	rv, err := d.clientFor(l.Rendezvous)
@@ -526,7 +526,7 @@ func (d *Daemon) installBoxCandidates(ctx context.Context, l *state.DeviceLink) 
 	// Turning the keepalive on from off kicks a handshake (§24.5.6).
 	_ = d.tun.SetPeerKeepalive(l.BoxPublicKey, 0)
 	_ = d.tun.SetPeerKeepalive(l.BoxPublicKey, deviceKeepalive)
-	d.log.Debug("trying the box at its addresses", "addresses", set)
+	d.log.Debug("trying the server at its addresses", "addresses", set)
 }
 
 type boxLink struct {
@@ -663,7 +663,7 @@ func (b *boxLink) fetch(ctx context.Context) time.Duration {
 	}
 	blob, err := pairing.OpenEndpointBlob(b.keys.SealKey(pairing.SlotA), b.keys.PairID, pairing.SlotA, body, deviceBlobOpts)
 	if err != nil {
-		d.log.Debug("ignoring the box's endpoint blob", "err", err)
+		d.log.Debug("ignoring the server's endpoint blob", "err", err)
 		return 0
 	}
 	l := d.store.Get().DeviceLink
@@ -725,12 +725,12 @@ func (d *Daemon) onRevoked(counter uint64) {
 		d.dev.linkStop() // the loops end; stopBoxLink is not called from inside them
 	}
 	d.dev.mu.Unlock()
-	d.log.Warn("the box removed this device", "box", link.BoxName)
+	d.log.Warn("the server removed this computer", "box", link.BoxName)
 	d.event(evDevice, "", link.BoxName, "%s", revokedMessage(link.BoxName))
 }
 
 func revokedMessage(box string) string {
-	return box + " removed this device. Its backups stay on " + box + ". To back up again, ask for a new device code and run bwf enrol --forget, then bwf enrol CODE."
+	return box + " removed this computer. Its backups stay on " + box + ". To back up again, ask for a new connection code and run bwf connect --forget, then bwf connect CODE."
 }
 
 // helloLoop pings the box (liveness, §18.2) and completes the link at its
@@ -781,7 +781,7 @@ func (b *boxLink) hello(ctx context.Context, timeout time.Duration, event bool) 
 			d.dev.connected = false
 		}
 		down := wasUp && !d.dev.connected
-		d.dev.lastErr = "no answer from the box: " + err.Error()
+		d.dev.lastErr = "no answer from the server: " + err.Error()
 		d.dev.mu.Unlock()
 		if down {
 			d.dev.mu.Lock()
@@ -863,7 +863,7 @@ func (d *Daemon) onBoxConnected(ctx context.Context, b *boxLink) {
 		return nil
 	})
 	if first {
-		d.event(evDevice, "", boxName, "This device is now backed up by %s.", boxName)
+		d.event(evDevice, "", boxName, "This computer is now backed up by %s.", boxName)
 	} else {
 		d.event(evDevice, "", boxName, "Connected to %s.", boxName)
 	}
@@ -1047,7 +1047,7 @@ func (d *Daemon) deviceSelf() localapi.DeviceSelf {
 		out.Warnings = append(out.Warnings, localapi.Warning{Code: code, Message: msg})
 	}
 	if l == nil {
-		warn("not_enrolled", "This device is not connected to a box yet. Ask your box for a device code.")
+		warn("not_enrolled", "This computer is not connected to a server yet. Ask your server for a connection code.")
 		return out
 	}
 	out.SetID = l.SetID
@@ -1065,9 +1065,9 @@ func (d *Daemon) deviceSelf() localapi.DeviceSelf {
 	}
 	switch l.State {
 	case state.LinkConfirmNeeded:
-		warn("enrol_pending", "Connecting to "+l.BoxName+": sending this device's answer to its code.")
+		warn("enrol_pending", "Connecting to "+l.BoxName+": sending this computer's answer to its code.")
 	case state.LinkWaitingBox:
-		warn("enrol_pending", "Connecting to "+l.BoxName+". If it does not connect, ask the box for a new code and start again: bwf enrol --cancel, or Cancel and start again in bwf.")
+		warn("enrol_pending", "Connecting to "+l.BoxName+". If it does not connect, ask the server for a new code and start again: bwf connect --cancel, or Cancel and start again in bwf.")
 	case state.LinkRevoked:
 		warn("revoked", revokedMessage(l.BoxName))
 	case state.LinkActive:
@@ -1079,20 +1079,20 @@ func (d *Daemon) deviceSelf() localapi.DeviceSelf {
 		}
 	}
 	if unsupported {
-		warn("box_unsupported", l.BoxName+" runs a bwf that does not support devices yet; update it.")
+		warn("box_unsupported", l.BoxName+" runs a bwf that does not support clients yet; update it.")
 	}
 	if paused {
-		warn("box_paused", l.BoxName+"'s owner paused this device's backups.")
+		warn("box_paused", l.BoxName+"'s owner paused this computer's backups.")
 	}
 	if l.State == state.LinkActive && d.dev.awaiting.Load() {
-		warn("box_confirm", awaitingText(l.BoxName)+". Its owner confirms it on the box: bwf device confirm "+strconv.Quote(l.DeviceName)+", or Devices in the box's web page.")
+		warn("box_confirm", awaitingText(l.BoxName)+". Its owner confirms it on the server: bwf client confirm "+strconv.Quote(l.DeviceName)+", or Clients in the server's web page.")
 	}
 	if view != nil && view.StoreFull != "" {
 		// The box refused an upload for lack of space (contracts §25.2).
 		warn("box_full", boxFullText(l.BoxName, view.StoreFull, view.QuotaBytes, view.UsedBytes))
 	}
 	if view != nil && slices.Contains(view.Warnings, "device_snapshot_time") {
-		warn("time_mismatch", "This laptop's clock seems wrong; check its date and time.")
+		warn("time_mismatch", "This computer's clock seems wrong; check its date and time.")
 	}
 	days := 7
 	d.dev.mu.Lock()
@@ -1106,7 +1106,7 @@ func (d *Daemon) deviceSelf() localapi.DeviceSelf {
 			base = l.FirstConnectedAt
 		}
 		if !base.IsZero() && d.now().Sub(base) > time.Duration(days)*24*time.Hour {
-			warn("backup_old", fmt.Sprintf("This device has not backed up to %s for more than %d days.", l.BoxName, days))
+			warn("backup_old", fmt.Sprintf("This computer has not backed up to %s for more than %d days.", l.BoxName, days))
 		}
 	}
 	if !rs.Available {
@@ -1206,7 +1206,7 @@ func (d *Daemon) handleDeviceRun(w http.ResponseWriter, r *http.Request) (any, e
 	}
 	l := d.store.Get().DeviceLink
 	if l == nil || l.State != state.LinkActive {
-		return nil, conflict("this device is not enrolled with a box yet")
+		return nil, conflict("this computer is not connected with a server yet")
 	}
 	d.dev.mu.Lock()
 	if d.dev.running {
@@ -1397,7 +1397,7 @@ func (d *Daemon) runDeviceBackup(ctx context.Context, kind string) {
 	d.spawn(func() { d.fetchBoxView(d.runCtx) })
 }
 
-var errBusyGaveUp = errors.New("the box stayed busy")
+var errBusyGaveUp = errors.New("the server stayed busy")
 
 // errAwaitingConfirm: the box's owner has not confirmed this device yet
 // (contracts §29.12). A run that meets it is not a failure: it waits.
@@ -1435,7 +1435,7 @@ type session struct {
 func (d *Daemon) openSession(ctx context.Context, kind string, retryBusy bool) (*session, error) {
 	l := d.store.Get().DeviceLink
 	if l == nil || l.State != state.LinkActive {
-		return nil, errors.New("this device is not enrolled with a box")
+		return nil, errors.New("this computer is not connected with a server")
 	}
 	box := tunnel.DeriveAddress(l.BoxPublicKey)
 	deadline := time.Now().Add(deviceBusyRetryFor)
@@ -1450,7 +1450,7 @@ func (d *Daemon) openSession(ctx context.Context, kind string, retryBusy bool) (
 			d.dev.mu.Lock()
 			d.dev.unsupported = true
 			d.dev.mu.Unlock()
-			return nil, errors.New(l.BoxName + " runs a bwf without device support; update it")
+			return nil, errors.New(l.BoxName + " runs a bwf without client support; update it")
 		}
 		var re *control.ResponseError
 		if errors.As(err, &re) && re.Status == http.StatusConflict && re.Code == "awaiting_confirm" {
@@ -1461,7 +1461,7 @@ func (d *Daemon) openSession(ctx context.Context, kind string, retryBusy bool) (
 			d.dev.mu.Lock()
 			d.dev.boxPaused = true
 			d.dev.mu.Unlock()
-			return nil, errors.New(l.BoxName + "'s owner paused this device's backups")
+			return nil, errors.New(l.BoxName + "'s owner paused this computer's backups")
 		}
 		ra := control.DeviceRetryAfter(err)
 		if ra == 0 || !retryBusy || time.Now().Add(ra).After(deadline) {
@@ -1494,11 +1494,11 @@ func (d *Daemon) openSession(ctx context.Context, kind string, retryBusy bool) (
 		},
 		Ready:      d.boxConnected,
 		Token:      token,
-		DownReason: "bwf tunnel to the box is down",
+		DownReason: "bwf tunnel to the server is down",
 		Logger:     d.log,
 	})
 	if err != nil {
-		_ = d.control.DeviceEnd(context.Background(), box, s.ID, control.DeviceSessionEnd{Result: state.RunResultFailed, Error: "the device could not open its forwarder"})
+		_ = d.control.DeviceEnd(context.Background(), box, s.ID, control.DeviceSessionEnd{Result: state.RunResultFailed, Error: "the client could not open its forwarder"})
 		return nil, err
 	}
 	rctx, cancel := context.WithCancel(ctx)
@@ -1588,7 +1588,7 @@ func (d *Daemon) deviceBackupOnce(ctx context.Context, kind string) (deviceRunRe
 		}
 		out.result = state.RunResultFailed
 		out.err = boxFullText(name, fullStatus.StoreFull, fullStatus.QuotaBytes, fullStatus.UsedBytes) +
-			" (the backup was stopped when the box refused an upload: 507 Insufficient Storage)"
+			" (the backup was stopped when the server refused an upload: 507 Insufficient Storage)"
 	case berr != nil:
 		out.result, out.err = state.RunResultFailed, se.redact(berr.Error())
 		if strings.Contains(out.err, "507") {
@@ -1644,7 +1644,7 @@ func (d *Daemon) watchBoxFull(ctx context.Context, stop context.CancelFunc) <-ch
 func (d *Daemon) boxFullMessage(ctx context.Context, resticErr string) string {
 	l := d.store.Get().DeviceLink
 	if l == nil {
-		return "the box has no more space for this laptop. restic: " + resticErr
+		return "the server has no more space for this computer. restic: " + resticErr
 	}
 	var st control.DeviceStatus
 	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -1660,23 +1660,23 @@ func (d *Daemon) boxFullMessage(ctx context.Context, resticErr string) string {
 // for laptops ("cap"), or, when the box did not say, plainly.
 func boxFullText(box, why string, quota, used uint64) string {
 	if box == "" {
-		box = "the box"
+		box = "the server"
 	}
 	switch {
 	case why == control.StoreFullQuota && quota > 0:
-		return fmt.Sprintf("%s has no more space for this laptop: its storage limit there is %s and %s is used. Ask %s's owner to raise it.",
+		return fmt.Sprintf("%s has no more space for this computer: its storage limit there is %s and %s is used. Ask %s's owner to raise it.",
 			box, localapi.FormatQuota(quota), localapi.FormatQuota(used), box)
 	case why == control.StoreFullCap:
-		return fmt.Sprintf("%s's space for laptops is full. Ask %s's owner to make room or raise the limit.", box, box)
+		return fmt.Sprintf("%s's space for clients is full. Ask %s's owner to make room or raise the limit.", box, box)
 	}
-	return fmt.Sprintf("%s has no more space for this laptop. Ask %s's owner to make room.", box, box)
+	return fmt.Sprintf("%s has no more space for this computer. Ask %s's owner to make room.", box, box)
 }
 
 // ---- Snapshots, browsing, restore (§24.9.6)
 
 func (d *Daemon) withReadSession(ctx context.Context, fn func(r *restic.Restic, se *session) error) error {
 	if !d.boxConnected() {
-		return conflict("the box is not connected; try again when it is")
+		return conflict("the server is not connected; try again when it is")
 	}
 	r, err := d.resticFor(ctx)
 	if err != nil {
@@ -1836,11 +1836,11 @@ func (d *Daemon) handleDeviceRestore(_ http.ResponseWriter, r *http.Request) (an
 		return nil, err
 	}
 	if !d.boxConnected() {
-		return nil, conflict("the box is not connected; try again when it is")
+		return nil, conflict("the server is not connected; try again when it is")
 	}
 	l := d.store.Get().DeviceLink
 	if l == nil || l.State != state.LinkActive {
-		return nil, conflict("this device is not enrolled with a box")
+		return nil, conflict("this computer is not connected with a server")
 	}
 	id, err := state.NewID()
 	if err != nil {
@@ -1918,7 +1918,7 @@ func (d *Daemon) deviceRoutes(handle func(string, func(http.ResponseWriter, *htt
 // startDeviceRole starts the device's loops (Run, device role).
 func (d *Daemon) startDeviceRole(ctx context.Context) {
 	if d.convertedToDevice {
-		d.event(evDevice, "", "", "This data directory was an empty box; it is now a device.")
+		d.event(evDevice, "", "", "This data directory was an empty server; it is now a client.")
 	}
 	d.endUnpostedLink()
 	// Expire links whose answer was never posted or that never connected.
@@ -1945,7 +1945,7 @@ func (d *Daemon) endUnpostedLink() {
 		return nil
 	})
 	if err == nil {
-		d.event(evDevice, "", box, "The connection to %s was interrupted before this device answered its code; enter the code again, or ask the box for a new one.", box)
+		d.event(evDevice, "", box, "The connection to %s was interrupted before this computer answered its code; enter the code again, or ask the server for a new one.", box)
 	}
 }
 
@@ -1961,9 +1961,9 @@ func (d *Daemon) linkSweepLoop(ctx context.Context) {
 		var msg string
 		switch {
 		case l.State == state.LinkConfirmNeeded && !now.Before(l.ExpiresAt):
-			msg = "This device could not send its answer to " + l.BoxName + " in time; enter the code again, or ask the box for a new one."
+			msg = "This computer could not send its answer to " + l.BoxName + " in time; enter the code again, or ask the server for a new one."
 		case l.State == state.LinkWaitingBox && !now.Before(d.pendingLinkEnd(l)):
-			msg = "This device could not connect to " + l.BoxName + "; ask the box for a new code and enter it here."
+			msg = "This computer could not connect to " + l.BoxName + "; ask the server for a new code and enter it here."
 		default:
 			continue
 		}
