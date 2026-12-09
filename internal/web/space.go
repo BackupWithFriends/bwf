@@ -49,7 +49,30 @@ func (sp spaceInfo) quotaDefault() string {
 	if sp.Suggest != "" {
 		return sp.Suggest
 	}
+	if sp.Free != "" {
+		return localapi.QuotaField(defaultOffer(sp.FreeBytes))
+	}
 	return defaultQuota
+}
+
+// defaultOffer is the offer prefilled when there is no suggestion and the
+// free space is known: half of the free space, rounded down to 1, 2 or 5
+// times a power of ten bytes, at most 500 GB and at least 1 GB.
+func defaultOffer(free uint64) uint64 {
+	const max, min = 500e9, 1e9
+	half := float64(free / 2)
+	if half >= max {
+		return max
+	}
+	best := float64(min)
+	for p := float64(1e9); p <= max; p *= 10 {
+		for _, m := range []float64{1, 2, 5} {
+			if v := m * p; v <= half && v > best {
+				best = v
+			}
+		}
+	}
+	return uint64(best)
 }
 
 // overFree reports whether quota is more than the free space on this

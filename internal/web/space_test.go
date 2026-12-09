@@ -9,6 +9,23 @@ import (
 	"github.com/bwf/bwf/internal/localapi"
 )
 
+func TestDefaultOffer(t *testing.T) {
+	for _, c := range []struct{ free, want uint64 }{
+		{0, 1e9}, {1.5e9, 1e9}, {5e9, 2e9}, {20e9, 10e9}, {100e9, 50e9},
+		{999e9, 200e9}, {1e12, 500e9}, {50e12, 500e9},
+	} {
+		if got := defaultOffer(c.free); got != c.want {
+			t.Errorf("defaultOffer(%d) = %d, want %d", c.free, got, c.want)
+		}
+	}
+	if got := (spaceInfo{}).quotaDefault(); got != "500G" {
+		t.Errorf("unknown free space: %q", got)
+	}
+	if got := (spaceInfo{Free: "100 GB", FreeBytes: 100e9}).quotaDefault(); got != "50 GB" {
+		t.Errorf("100 GB free: %q", got)
+	}
+}
+
 // TestInviteSuggestsQuota: the invite form is filled with the suggested
 // space and says why; an offer above the free space is asked once
 // (contracts §32.3).

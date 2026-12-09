@@ -22941,7 +22941,10 @@ each other the same is fair"). Nothing is added to the invite or the
 pairing message.
 
 - Web: `/invite` and the wizard's invite form are filled with the
-  suggestion (else `500G`) and say "Your backups on this server take about
+  suggestion (else the default offer: half of the free space of the data
+  folder's disk, rounded down to 1, 2 or 5 times a power of ten, at least
+  1 GB and at most `500G`; `500G` when the free space is unknown;
+  `defaultOffer` in `internal/web/space.go`) and say "Your backups on this server take about
   X. With room to grow, ask your friend to offer you about Y". The
   accept form is filled the same way. Both show "Free on this server now:
   Z." An offer above the free space answers 409 with the problem and a

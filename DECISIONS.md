@@ -1478,3 +1478,7 @@ The "middle way". It amends "Destinations are always chosen, never defaulted" (2
 - **CLI at a terminal:** the question in `bwf set create` and `bwf client add` offers that friend as the default answer: Enter accepts it, `none` keeps the backups on this server only, `all` and names work as before. The end of input is still none.
 - **No terminal, `--json`, or a script:** unchanged. No friend unless a flag names one (`--to`, `--all-friends`); the home-only notice of §31.6 stays. Scripts and agents must still pass a friend flag.
 - The "One friend: copy to that friend by default" request of the 2026-12-09 section above is still not built as a silent default; this is its pre-selected form.
+
+### Default offer follows the free space (contracts §32.3)
+
+The invite and accept offer fields (and the wizard's) were filled with `500G` when there was no suggestion, even on a small disk. Now, with the free space of the data folder's disk known, the fallback is half of it, rounded down to 1, 2 or 5 times a power of ten, at least 1 GB, at most 500 GB; with the free space unknown it stays 500G. A suggestion from the backups still wins and is not capped (the "Offer it anyway" check covers it). The CLI prompt without a suggestion is unchanged.
