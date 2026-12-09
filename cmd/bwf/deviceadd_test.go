@@ -16,7 +16,7 @@ func addFake(t *testing.T, life time.Duration) (*localapitest.Server, map[string
 	f := localapitest.New(t)
 	at := time.Date(2026, 12, 9, 14, 0, 0, 0, time.UTC)
 	f.Set("POST /v1/devices", 200, localapi.Enrolment{ID: "e1", Name: "Laptop A", State: localapi.EnrolWaiting,
-		Code: "k7qpm-x2rta@rv.example.org", CreatedAt: at, ExpiresAt: at.Add(life), HomeOnly: true})
+		Code: "bwfdev1:ibaueq2eivdeoscjjjfuytkoj5ifcustkrkvmv2ylfnfwxc5lzpq@rv.example.org", CreatedAt: at, ExpiresAt: at.Add(life), HomeOnly: true})
 	return f, map[string]string{"BWF_SOCKET": f.Socket}
 }
 
@@ -37,11 +37,11 @@ func TestDeviceAddReturnsAtOnce(t *testing.T) {
 		t.Fatalf("exit %d %q", code, errs)
 	}
 	for _, want := range []string{
-		"Device code for Laptop A: k7qpm-x2rta@rv.example.org\n",
+		"Device code for Laptop A: bwfdev1:ibaueq2eivdeoscjjjfuytkoj5ifcustkrkvmv2ylfnfwxc5lzpq@rv.example.org\n",
 		"(in 24 hours).\n",
 		"Copies: ",
 		"Storage limit: none.\n",
-		"On the laptop, choose \"Connect to a box…\" in the bwf tray menu and type the code, or run: bwf enrol k7qpm-x2rta@rv.example.org\n",
+		"On the laptop, choose \"Connect to a box…\" in the bwf tray menu and type the code, or run: bwf enrol bwfdev1:ibaueq2eivdeoscjjjfuytkoj5ifcustkrkvmv2ylfnfwxc5lzpq@rv.example.org\n",
 		"When the laptop shows six words, confirm them here with: bwf device confirm \"Laptop A\" (or on the Devices page of the web UI).\n",
 	} {
 		if !strings.Contains(out, want) {
@@ -60,7 +60,7 @@ func TestDeviceAddReturnsAtOnce(t *testing.T) {
 	}
 	// --json prints the enrolment, as --json --no-wait did.
 	code, out, _ = runCLI(t, env, "", "device", "add", "Laptop A", "--home-only", "--json")
-	if code != 0 || !strings.HasPrefix(strings.TrimSpace(out), "{") || !strings.Contains(out, `"code": "k7qpm-x2rta@rv.example.org"`) {
+	if code != 0 || !strings.HasPrefix(strings.TrimSpace(out), "{") || !strings.Contains(out, `"code": "bwfdev1:ibaueq2eivdeoscjjjfuytkoj5ifcustkrkvmv2ylfnfwxc5lzpq@rv.example.org"`) {
 		t.Errorf("--json: %d %q", code, out)
 	}
 }

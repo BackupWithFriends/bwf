@@ -1,14 +1,15 @@
 package pairing
 
-// Device enrolment (contracts §24.3): the short code a box shows when its
-// owner adds a device (a laptop), its key schedule, and the two sealed
-// messages the box and the device exchange through a rendezvous mailbox.
+// Device enrolment (contracts §24.3, §29): the device code a box shows
+// when its owner adds a device (a laptop), its key schedule, and the two
+// sealed messages the box and the device exchange through a rendezvous
+// mailbox.
 //
-// The code is 50 random bits. It is stretched with Argon2id before any key
-// is derived, so that a rendezvous operator who sees the mailbox id and the
-// sealed slot a must pay one Argon2id evaluation (64 MiB) per guess. Both
-// users then compare the six verification words of the two WireGuard keys
-// (VerificationPhrase), which is what actually binds the device to the box.
+// A device code is like a box invite (§3): a 256-bit secret from
+// crypto/rand and the box's rendezvous, "bwfdev1:<52 base32>@host[:port]".
+// The rendezvous only ever sees a mailbox id derived from the secret, and
+// cannot guess the secret, so the six verification words of the two
+// WireGuard keys are shown for information and need not block (§29).
 
 import (
 	"crypto/ecdh"
@@ -19,24 +20,21 @@ import (
 	"io"
 	"log/slog"
 	"regexp"
+	"strconv"
 	"strings"
-
-	"golang.org/x/crypto/argon2"
 
 	"github.com/bwf/bwf/internal/tunnel"
 )
 
-// Constants of the enrolment protocol (contracts §24.3, §24.18). They are
+// Constants of the enrolment protocol (contracts §24.3, §29). They are
 // part of the protocol: both ends must use the same values.
 const (
-	// EnrolCodeChars is the length of an enrolment code, without the group
-	// separator or the host part.
-	EnrolCodeChars = 10
-	// EnrolAlphabet is Crockford's base32 alphabet in lowercase: no i, l,
-	// o or u. Character k encodes the value k.
-	EnrolAlphabet = "0123456789abcdefghjkmnpqrstvwxyz"
+	// DeviceCodePrefix starts every device code.
+	DeviceCodePrefix = "bwfdev1:"
+	// DeviceCodeSecretSize is the length of a device code's secret.
+	DeviceCodeSecretSize = 32
 
-	enrolSalt       = "bwf-enrol-salt-v1"
+	infoEnrolRoot   = "bwf-enrol-root-v2"
 	infoEnrolMailbx = "bwf-enrol-mailbox-id-v1"
 	infoEnrolKey    = "bwf-enrol-key-v1"
 	infoDevice      = "bwf-device-v1"
@@ -49,170 +47,194 @@ const (
 	EnrolRoleDevice = "device"
 	// EnrolKind is the "kind" of every enrolment message.
 	EnrolKind = "enrol"
+
+	// deviceCodeSecretChars is the length of the encoded secret: 32 bytes
+	// give 52 characters, the last holding 1 data bit and 4 zero bits.
+	deviceCodeSecretChars = 52
 )
 
 // EnrolProtoVersions lists the enrolment protocol versions this build
-// supports (contracts §24.3.4). Version 1 fixes the key schedule, the
-// messages and the device-link control routes. Treat it as read-only.
+// supports (contracts §24.3.4). Version 1 fixes the key schedule (§29),
+// the messages and the device-link control routes. Treat it as read-only.
 var EnrolProtoVersions = []int{1}
 
-// EnrolKDFParams are the Argon2id parameters that stretch an enrolment
-// code. Production always uses DefaultEnrolKDF; tests may pass lighter
-// parameters to both ends.
-type EnrolKDFParams struct {
-	Time      uint32
-	MemoryKiB uint32
-	Threads   uint8
-}
-
-// DefaultEnrolKDF are the protocol's Argon2id parameters (contracts
-// §24.3.3): 3 passes over 64 MiB with 4 lanes, the same as the web UI's
-// password hashing. The result does not depend on the number of CPUs.
-var DefaultEnrolKDF = EnrolKDFParams{Time: 3, MemoryKiB: 64 * 1024, Threads: 4}
-
-// Errors of ParseEnrolCode. Neither ever contains the input.
+// Errors of ParseDeviceCode. None ever contains the secret part of the
+// input.
 var (
-	// ErrNotEnrolCode: the text is not a device code.
-	ErrNotEnrolCode = errors.New("this is not a device code: it has 10 letters and digits, like k7qpm-x2rta")
+	// ErrNotDeviceCode: the text is not a device code.
+	ErrNotDeviceCode = errors.New("this is not a device code; it should start with bwfdev1:")
+	// ErrInvalidDeviceCode: the text starts like a device code but is
+	// damaged. Errors that wrap it add a fixed reason.
+	ErrInvalidDeviceCode = errors.New("this device code is not valid; check that it was copied completely")
+	// ErrOldDeviceCode: a 10-character code of an older bwf.
+	ErrOldDeviceCode = errors.New("this is a device code from an older version of bwf; update bwf on the box, then make a new code there")
 	// ErrIsInvite: the text is a pairing invite (bwf1:...), not a device code.
 	ErrIsInvite = errors.New("this is an invite for pairing two boxes, not a device code. Enter it on a box (bwf accept), or ask your box for a device code (Devices, Add a device)")
 )
 
-// EnrolCode is an enrolment code: 10 characters of EnrolAlphabet in their
-// canonical (lowercase) form. It is a secret (contracts §0.3): every
-// formatting path prints a placeholder; Display and SecretString give the
-// real value, for showing to the user only.
-type EnrolCode [EnrolCodeChars]byte
+// DeviceCodeVersionError is returned for a device code with another
+// format number, for example "bwfdev2:".
+type DeviceCodeVersionError struct{ Got int }
 
-const (
-	redactedEnrolCode = "(enrolment code)"
-	redactedEnrolRoot = "(enrolment root)"
-)
-
-// IsZero reports whether c is unset.
-func (c EnrolCode) IsZero() bool { return c == EnrolCode{} }
-
-// String returns a fixed placeholder.
-func (c EnrolCode) String() string { return redactedEnrolCode }
-
-// Format implements fmt.Formatter so that every verb prints the placeholder.
-func (c EnrolCode) Format(f fmt.State, verb rune) { io.WriteString(f, redactedEnrolCode) }
-
-// LogValue implements slog.LogValuer with the placeholder.
-func (c EnrolCode) LogValue() slog.Value { return slog.StringValue(redactedEnrolCode) }
-
-// MarshalText implements encoding.TextMarshaler with the placeholder.
-func (c EnrolCode) MarshalText() ([]byte, error) { return []byte(redactedEnrolCode), nil }
-
-// SecretString returns the canonical code: 10 lowercase characters, no
-// separator.
-//
-// WARNING: it is the secret. Show it to the user; never log it.
-func (c EnrolCode) SecretString() string { return string(c[:]) }
-
-// Display returns the code as shown to the user (contracts §24.3.2): two
-// groups of five joined by "-", followed by "@host[:port]" unless host is
-// "" or the default rendezvous on port 443.
-//
-// WARNING: it contains the secret.
-func (c EnrolCode) Display(host string, port uint16) string {
-	s := string(c[:5]) + "-" + string(c[5:])
-	if host == "" || (host == DefaultRendezvousHost && port == DefaultRendezvousPort) {
-		return s
+func (e *DeviceCodeVersionError) Error() string {
+	who := "this device"
+	if e.Got < 1 {
+		who = "the box that made the code"
 	}
-	if port == 0 {
-		port = DefaultRendezvousPort
-	}
-	return s + "@" + Invite{Host: host, Port: port}.HostPort()
+	return fmt.Sprintf("this device code uses format %d, but this version of bwf understands format 1; update bwf on %s", e.Got, who)
 }
 
-// NewEnrolCode draws 50 random bits from crypto/rand and writes them as 10
-// characters, the first character most significant.
-func NewEnrolCode() (EnrolCode, error) {
-	var b [8]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return EnrolCode{}, fmt.Errorf("pairing: read random code: %w", err)
+func invalidDeviceCode(reason string) error {
+	return fmt.Errorf("%w (%s)", ErrInvalidDeviceCode, reason)
+}
+
+// DeviceCodeSecret is a device code's secret (contracts §0.3).
+type DeviceCodeSecret [DeviceCodeSecretSize]byte
+
+const (
+	redactedDeviceCodeSecret = "(device code secret)"
+	redactedEnrolRoot        = "(enrolment root)"
+)
+
+// IsZero reports whether s is unset.
+func (s DeviceCodeSecret) IsZero() bool { return s == DeviceCodeSecret{} }
+
+// String returns a fixed placeholder.
+func (s DeviceCodeSecret) String() string { return redactedDeviceCodeSecret }
+
+// Format implements fmt.Formatter so that every verb prints the placeholder.
+func (s DeviceCodeSecret) Format(f fmt.State, verb rune) { io.WriteString(f, redactedDeviceCodeSecret) }
+
+// LogValue implements slog.LogValuer with the placeholder.
+func (s DeviceCodeSecret) LogValue() slog.Value { return slog.StringValue(redactedDeviceCodeSecret) }
+
+// MarshalText implements encoding.TextMarshaler with the placeholder.
+func (s DeviceCodeSecret) MarshalText() ([]byte, error) { return []byte(redactedDeviceCodeSecret), nil }
+
+// DeviceCode is a parsed device code (contracts §29):
+//
+//	bwfdev1:<52 base32 characters>@host[:port]
+//
+// It follows the redaction pattern of Invite: String, Format, LogValue and
+// MarshalText print "bwfdev1:(secret)@host[:port]"; only SecretString
+// returns the real string.
+type DeviceCode struct {
+	Secret DeviceCodeSecret
+	Host   string // lowercase, no brackets, no trailing dot
+	Port   uint16 // 443 when the string had no port
+}
+
+// NewDeviceCode makes a device code with a fresh random secret for the
+// given rendezvous host and port (validated as in invites, §3.1).
+func NewDeviceCode(host string, port uint16) (DeviceCode, error) {
+	h, err := normalizeHost(asciiLower(host))
+	if err != nil {
+		return DeviceCode{}, fmt.Errorf("pairing: cannot make a device code for rendezvous host %q: not a valid DNS name or IP address", host)
 	}
-	var v uint64
-	for _, x := range b {
-		v = v<<8 | uint64(x)
+	if port == 0 {
+		return DeviceCode{}, errors.New("pairing: cannot make a device code for rendezvous port 0")
 	}
-	v &= 1<<50 - 1
-	var c EnrolCode
-	for i := EnrolCodeChars - 1; i >= 0; i-- {
-		c[i] = EnrolAlphabet[v&31]
-		v >>= 5
+	var c DeviceCode
+	if _, err := rand.Read(c.Secret[:]); err != nil {
+		return DeviceCode{}, fmt.Errorf("pairing: read random device code: %w", err)
 	}
+	c.Host, c.Port = h, port
 	return c, nil
 }
 
-// enrolCodeFromCanonical checks that s is exactly 10 characters of the
-// alphabet and returns the code.
-func enrolCodeFromCanonical(s string) (EnrolCode, bool) {
-	var c EnrolCode
-	if len(s) != EnrolCodeChars {
-		return c, false
-	}
-	for i := 0; i < len(s); i++ {
-		if strings.IndexByte(EnrolAlphabet, s[i]) < 0 {
-			return c, false
-		}
-		c[i] = s[i]
-	}
-	return c, true
-}
+// oldCodeRE is the shape of the 10-character code of earlier builds.
+var oldCodeRE = regexp.MustCompile(`^[0-9a-z]{10}(@.*)?$`)
 
-// ParseEnrolCode parses what the user typed (contracts §24.3.2). It removes
-// white space, "-" and zero-width characters anywhere; splits at the first
-// "@" (the host part, grammar as in invites); lowercases the code part;
-// maps i and l to 1 and o to 0; and then needs exactly 10 characters of the
-// alphabet. host is "" (and port 0) when the code names no host: the
-// default rendezvous. No error ever contains the input.
-func ParseEnrolCode(s string) (EnrolCode, string, uint16, error) {
+// ParseDeviceCode parses a device code (contracts §29): case, white space
+// and zero-width characters are ignored anywhere; everything else is
+// strict, as for invites (§3.2). No error contains the secret part.
+func ParseDeviceCode(s string) (DeviceCode, error) {
 	s = strings.Map(func(r rune) rune {
-		if isInviteJunk(r) || r == '-' {
+		if isInviteJunk(r) {
 			return -1
 		}
 		return r
 	}, s)
-	if len(s) >= len(InvitePrefix) && asciiLower(s[:len(InvitePrefix)]) == InvitePrefix {
-		return EnrolCode{}, "", 0, ErrIsInvite
+	low := asciiLower(s)
+	switch {
+	case strings.HasPrefix(low, InvitePrefix):
+		return DeviceCode{}, ErrIsInvite
+	case strings.HasPrefix(low, DeviceCodePrefix):
+	case strings.HasPrefix(low, "bwfdev"):
+		digits, _, ok := strings.Cut(low[len("bwfdev"):], ":")
+		if ok && isDecimal(digits) && len(digits) <= 9 && (len(digits) == 1 || digits[0] != '0') {
+			if n, err := strconv.Atoi(digits); err == nil {
+				return DeviceCode{}, &DeviceCodeVersionError{Got: n}
+			}
+		}
+		return DeviceCode{}, ErrNotDeviceCode
+	case oldCodeRE.MatchString(strings.ReplaceAll(low, "-", "")):
+		return DeviceCode{}, ErrOldDeviceCode
+	default:
+		return DeviceCode{}, ErrNotDeviceCode
 	}
-	codePart, hostPart, hasHost := strings.Cut(s, "@")
-	for i := 0; i < len(s); i++ {
-		if s[i] >= 0x80 {
-			return EnrolCode{}, "", 0, ErrNotEnrolCode
+	rest := s[len(DeviceCodePrefix):]
+	for i := 0; i < len(rest); i++ {
+		if rest[i] >= 0x80 {
+			return DeviceCode{}, invalidDeviceCode("it contains characters that do not belong in a device code")
 		}
 	}
-	codePart = strings.Map(func(r rune) rune {
-		switch r {
-		case 'i', 'l':
-			return '1'
-		case 'o':
-			return '0'
-		}
-		return r
-	}, asciiLower(codePart))
-	c, ok := enrolCodeFromCanonical(codePart)
+	secretPart, hostPart, ok := strings.Cut(rest, "@")
 	if !ok {
-		return EnrolCode{}, "", 0, ErrNotEnrolCode
-	}
-	if !hasHost {
-		return c, "", 0, nil
+		return DeviceCode{}, invalidDeviceCode("the @ before the box's rendezvous is missing")
 	}
 	if hostPart == "" {
-		return EnrolCode{}, "", 0, fmt.Errorf("%w (the box's rendezvous after @ is missing)", ErrNotEnrolCode)
+		return DeviceCode{}, invalidDeviceCode("the box's rendezvous after @ is missing")
 	}
+	var c DeviceCode
+	if len(secretPart) != deviceCodeSecretChars {
+		return DeviceCode{}, invalidDeviceCode(fmt.Sprintf("the secret part must be %d characters long", deviceCodeSecretChars))
+	}
+	upper := strings.ToUpper(secretPart)
+	b, err := inviteEncoding.DecodeString(upper)
+	if err != nil || len(b) != DeviceCodeSecretSize || inviteEncoding.EncodeToString(b) != upper {
+		return DeviceCode{}, invalidDeviceCode("the secret part is damaged")
+	}
+	copy(c.Secret[:], b)
 	host, port, err := parseInviteHostPort(asciiLower(hostPart))
 	if err != nil {
-		// parseInviteHostPort's errors name a reason, never the input.
-		return EnrolCode{}, "", 0, fmt.Errorf("%w (the rendezvous after @ is not valid)", ErrNotEnrolCode)
+		// Its reasons never contain the input, but they speak of invites.
+		return DeviceCode{}, invalidDeviceCode("the box's rendezvous after @ is not valid")
 	}
-	return c, host, port, nil
+	c.Host, c.Port = host, port
+	return c, nil
 }
 
-// EnrolRoot is the Argon2id output of an enrolment code: the key material
-// the mailbox id and the message key come from. A secret (contracts §0.3).
+// HostPort returns "host[:port]" as in invites: ":443" omitted, IPv6
+// bracketed.
+func (c DeviceCode) HostPort() string { return Invite{Host: c.Host, Port: c.Port}.HostPort() }
+
+// SecretString returns the canonical device code: lowercase, ":443"
+// omitted.
+//
+// WARNING: it contains the secret. Show it to the user; never log it.
+func (c DeviceCode) SecretString() string {
+	return DeviceCodePrefix + strings.ToLower(inviteEncoding.EncodeToString(c.Secret[:])) + "@" + c.HostPort()
+}
+
+// IsZero reports whether c is the zero DeviceCode.
+func (c DeviceCode) IsZero() bool { return c == DeviceCode{} }
+
+// String returns the code with the secret replaced by "(secret)".
+func (c DeviceCode) String() string { return DeviceCodePrefix + "(secret)@" + c.HostPort() }
+
+// Format implements fmt.Formatter so that every verb prints String.
+func (c DeviceCode) Format(f fmt.State, verb rune) { io.WriteString(f, c.String()) }
+
+// LogValue implements slog.LogValuer with the redacted form.
+func (c DeviceCode) LogValue() slog.Value { return slog.StringValue(c.String()) }
+
+// MarshalText implements encoding.TextMarshaler with the redacted form.
+func (c DeviceCode) MarshalText() ([]byte, error) { return []byte(c.String()), nil }
+
+// EnrolRoot is the key material an enrolment's mailbox id and message key
+// come from: HKDF(device code secret, "bwf-enrol-root-v2"). A secret
+// (contracts §0.3). The box stores it instead of the code.
 type EnrolRoot [32]byte
 
 // IsZero reports whether r is unset.
@@ -230,13 +252,11 @@ func (r EnrolRoot) LogValue() slog.Value { return slog.StringValue(redactedEnrol
 // MarshalText implements encoding.TextMarshaler with the placeholder.
 func (r EnrolRoot) MarshalText() ([]byte, error) { return []byte(redactedEnrolRoot), nil }
 
-// StretchEnrolCode returns Argon2id(canonical code, salt
-// "bwf-enrol-salt-v1") with the given parameters (contracts §24.3.3). It
-// takes 0.1 to 1 s with DefaultEnrolKDF: call it outside every lock.
-func StretchEnrolCode(c EnrolCode, p EnrolKDFParams) EnrolRoot {
+// DeriveEnrolRoot derives an enrolment's root from its device code's
+// secret (contracts §29).
+func DeriveEnrolRoot(s DeviceCodeSecret) EnrolRoot {
 	var r EnrolRoot
-	out := argon2.IDKey(c[:], []byte(enrolSalt), p.Time, p.MemoryKiB, p.Threads, uint32(len(r)))
-	copy(r[:], out)
+	derive(r[:], s[:], infoEnrolRoot)
 	return r
 }
 
@@ -502,16 +522,4 @@ func OpenEnrolMessage(key PairingKey, mailbox MailboxID, slot Slot, body []byte)
 		return EnrolMessage{}, err
 	}
 	return m, nil
-}
-
-// EnrolCodeHostPort is a helper for callers that store a rendezvous: it
-// returns "host[:port]" as in invites (":443" omitted, IPv6 bracketed).
-func EnrolCodeHostPort(host string, port uint16) string {
-	if host == "" {
-		return ""
-	}
-	if port == 0 {
-		port = DefaultRendezvousPort
-	}
-	return Invite{Host: host, Port: port}.HostPort()
 }

@@ -130,7 +130,7 @@ func TestAppFollowupsAddDeviceForm(t *testing.T) {
 	if code.Status != 200 {
 		t.Fatalf("POST /devices/new = %d %s", code.Status, code.notice())
 	}
-	m := regexp.MustCompile(`[0-9a-hjkmnp-tv-z]{5}-[0-9a-hjkmnp-tv-z]{5}@127\.0\.0\.1:\d+`).FindString(code.visibleText())
+	m := regexp.MustCompile(`bwfdev1:[a-z2-7]{52}@127\.0\.0\.1:\d+`).FindString(code.visibleText())
 	if m == "" {
 		t.Fatalf("the code page shows no code: %s", code.visibleText())
 	}

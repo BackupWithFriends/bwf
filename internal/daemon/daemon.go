@@ -209,9 +209,6 @@ type Config struct {
 	// ModeSource is how Mode was asked for, "flag" or "env" (for the
 	// message of a data directory of the other role, contracts §28.1.2).
 	ModeSource string
-	// EnrolKDF replaces the enrolment code's Argon2id parameters (tests
-	// only; both ends must set the same; never set by a flag).
-	EnrolKDF *pairing.EnrolKDFParams
 	// OldBoxWire plays a box older than device support towards devices
 	// (tests only, contracts §24.18): the device routes of the control API
 	// answer 404 unknown_api, while the device's hello still answers.

@@ -14,13 +14,14 @@ import (
 	"github.com/bwf/bwf/internal/tunnel"
 )
 
-// Known answers of contracts §24.19.4. If the implementation disagrees,
-// the contract says to stop and report rather than change the vectors.
+// Known answers of contracts §29.6 (the device code) and §24.19.4 (the
+// device secret). If the implementation disagrees, the contract says to
+// stop and report rather than change the vectors.
 const (
-	vecEnrolRoot    = "d521b14dd86ed02805f3bee3d48cce842221eba785fa2f056fa33bd17daf0254"
-	vecEnrolMailbox = "16ec50d341736179db319be733550e021509b94bc8e5c696dc0ee8a75400fa54"
-	vecEnrolKey     = "b9f1b17b2d3c175395c26090f87adda03224bc75095f9863879cc3e3178e37f2"
-	vecZZRoot       = "18bf0a655e05a62118c9bdc81a5329d7cf59b6454c4bb7c736c495bdbd6b8ea8"
+	vecDeviceCode   = "bwfdev1:ibaueq2eivdeoscjjjfuytkoj5ifcustkrkvmv2ylfnfwxc5lzpq@rv.backupwithfriends.com"
+	vecEnrolRoot    = "3dbe7709e4679a7a73d4fd97a94a99e15749682de7655387e4068b0567ff8f43"
+	vecEnrolMailbox = "5c198441eb9eb3e9e107574b96eb19f55aeae24a4470912ef87459638cff4711"
+	vecEnrolKey     = "6ade9b83d6adbada64d09a9168793f8ac086e315358bf83adc699ff7f11c1a06"
 	vecEnrolShareA  = "675dd574ed7789310b3d2e7681f3790b466c773b1521fecf36577958371ea52f"
 	vecEnrolShareB  = "605a725d2a4adfeeb1a29e17edd621c1b7593ee8cdbc44ac6c4ab6e2f805d23c"
 	vecDevSecret    = "0cac9036aa7b5609e6210b98af2517d52b0fd1eb17a1a42adff6e8de30b9775a"
@@ -31,28 +32,41 @@ const (
 	vecPairContrast = "3a4161116446ac40e4da1442f2547babc9ca387cb4800aa7b18927318aaaa51b"
 )
 
-// lightKDF keeps the other tests fast; only the vector test pays the real
-// 64 MiB Argon2id.
-var lightKDF = EnrolKDFParams{Time: 1, MemoryKiB: 64, Threads: 1}
+// vecSecret is the vector's secret: the bytes 0x40 to 0x5f.
+func vecSecret() DeviceCodeSecret {
+	var s DeviceCodeSecret
+	copy(s[:], counting(0x40, 32))
+	return s
+}
 
-func mustCode(t *testing.T, s string) EnrolCode {
+func mustCode(t *testing.T, s string) DeviceCode {
 	t.Helper()
-	c, _, _, err := ParseEnrolCode(s)
+	c, err := ParseDeviceCode(s)
 	if err != nil {
-		t.Fatalf("ParseEnrolCode: %v", err)
+		t.Fatalf("ParseDeviceCode: %v", err)
 	}
 	return c
 }
 
-func TestEnrolVectors(t *testing.T) {
-	for _, typed := range []string{"k7qpm-x2rta", "K7QPM X2RTA", "k7qpm-x2rta@rv.backupwithfriends.com"} {
-		c := mustCode(t, typed)
-		if c.SecretString() != "k7qpmx2rta" {
-			t.Fatalf("canonical of %q = %q", typed, c.SecretString())
-		}
+// testKeys are the keys of a fresh code.
+func testKeys(t *testing.T) (MailboxID, PairingKey) {
+	t.Helper()
+	c, err := NewDeviceCode("rv.example.org", 443)
+	if err != nil {
+		t.Fatal(err)
 	}
-	c := mustCode(t, "k7qpm-x2rta")
-	root := StretchEnrolCode(c, DefaultEnrolKDF)
+	return DeriveEnrolKeys(DeriveEnrolRoot(c.Secret))
+}
+
+func TestEnrolVectors(t *testing.T) {
+	c := DeviceCode{Secret: vecSecret(), Host: DefaultRendezvousHost, Port: 443}
+	if c.SecretString() != vecDeviceCode {
+		t.Fatalf("code %s", c.SecretString())
+	}
+	if got := mustCode(t, strings.ToUpper(vecDeviceCode)); got != c {
+		t.Fatalf("parsed %+v", got)
+	}
+	root := DeriveEnrolRoot(c.Secret)
 	if got := hex.EncodeToString(root[:]); got != vecEnrolRoot {
 		t.Fatalf("enrolment root %s, want %s", got, vecEnrolRoot)
 	}
@@ -64,20 +78,26 @@ func TestEnrolVectors(t *testing.T) {
 		t.Fatalf("enrol_key %s", got)
 	}
 	// The independent HKDF reference (the info strings are spelt out here).
+	sec := vecSecret()
+	if got := refHKDF(t, sec[:], "bwf-enrol-root-v2", 32); !bytes.Equal(got, root[:]) {
+		t.Fatal("root info string differs from the contract")
+	}
 	if got := refHKDF(t, root[:], "bwf-enrol-mailbox-id-v1", 32); !bytes.Equal(got, mb[:]) {
 		t.Fatal("mailbox info string differs from the contract")
 	}
 	if got := refHKDF(t, root[:], "bwf-enrol-key-v1", 32); !bytes.Equal(got, key[:]) {
 		t.Fatal("enrol key info string differs from the contract")
 	}
+	// A device code's mailbox never equals an invite's of the same bytes.
+	var inv InviteSecret
+	copy(inv[:], sec[:])
+	if imb, _ := DeriveInviteKeys(inv); imb == mb {
+		t.Fatal("device code and invite share a mailbox")
+	}
 	ad := enrolAD(mb, SlotA)
 	wantAD := mustHex(t, "6277662d656e726f6c2d6d7367"+"00"+"01"+"61"+vecEnrolMailbox)
 	if len(ad) != 48 || !bytes.Equal(ad, wantAD) {
 		t.Fatalf("ad %x", ad)
-	}
-	zz := StretchEnrolCode(mustCode(t, "00000000zz"), DefaultEnrolKDF)
-	if got := hex.EncodeToString(zz[:]); got != vecZZRoot {
-		t.Fatalf("root of 00000000zz %s", got)
 	}
 }
 
@@ -134,105 +154,105 @@ func mustPairSecretHex(t *testing.T, a, b SecretShare) string {
 	return hex.EncodeToString(ps[:])
 }
 
-func TestParseEnrolCode(t *testing.T) {
+func TestParseDeviceCode(t *testing.T) {
+	secret := strings.SplitN(strings.TrimPrefix(vecDeviceCode, DeviceCodePrefix), "@", 2)[0]
 	ok := []struct {
-		in, code, host string
-		port           uint16
+		in, host string
+		port     uint16
 	}{
-		{"k7qpm-x2rta", "k7qpmx2rta", "", 0},
-		{"  K7QPM\tX2RTA \n", "k7qpmx2rta", "", 0},
-		{"k7qpm\u200bx2rta", "k7qpmx2rta", "", 0},
-		{"k7qpm\ufeff-x2rta", "k7qpmx2rta", "", 0},
-		{"I1Lo0-abcde", "11100abcde", "", 0},
-		{"k7qpm-x2rta@rv.example.org", "k7qpmx2rta", "rv.example.org", 443},
-		{"k7qpm-x2rta@RV.Example.org:8443", "k7qpmx2rta", "rv.example.org", 8443},
-		{"k7qpm-x2rta@[2001:db8::1]:8443", "k7qpmx2rta", "2001:db8::1", 8443},
-		{"k7qpm-x2rta@[2001:db8::1]", "k7qpmx2rta", "2001:db8::1", 443},
-		{"k7qpm-x2rta@127.0.0.1:9000", "k7qpmx2rta", "127.0.0.1", 9000},
+		{vecDeviceCode, DefaultRendezvousHost, 443},
+		{"  " + strings.ToUpper(vecDeviceCode) + "\n", DefaultRendezvousHost, 443},
+		{"bwfdev1:" + secret[:20] + "\u200b" + secret[20:] + "@rv.example.org", "rv.example.org", 443},
+		{"bwfdev1:" + secret + "@RV.Example.org:8443", "rv.example.org", 8443},
+		{"bwfdev1:" + secret + "@[2001:db8::1]:8443", "2001:db8::1", 8443},
+		{"bwfdev1:" + secret + "@127.0.0.1:9000", "127.0.0.1", 9000},
 	}
 	for _, c := range ok {
-		code, host, port, err := ParseEnrolCode(c.in)
-		if err != nil || code.SecretString() != c.code || host != c.host || port != c.port {
-			t.Errorf("ParseEnrolCode(%q) = %q %q %d %v", c.in, code.SecretString(), host, port, err)
+		code, err := ParseDeviceCode(c.in)
+		if err != nil || code.Secret != vecSecret() || code.Host != c.host || code.Port != c.port {
+			t.Errorf("ParseDeviceCode(%q) = %+v %v", c.in, code, err)
 		}
 	}
-	bad := []string{
-		"", "k7qpm-x2rt", "k7qpm-x2rtaa", "k7qpm-x2rtu", "k7qpm_x2rta", "k7qpm-x2rt\u00e9",
-		"k7qpm-x2rta@", "k7qpm-x2rta@bad_host", "k7qpm-x2rta@2001:db8::1", "k7qpm-x2rta@host:0",
-		"k7qpm-x2rta@host:99999",
+	bad := map[string]error{
+		"":                                  ErrNotDeviceCode,
+		"hello":                             ErrNotDeviceCode,
+		"bwfdev1:" + secret:                 ErrInvalidDeviceCode,
+		"bwfdev1:" + secret + "@":           ErrInvalidDeviceCode,
+		"bwfdev1:" + secret[1:] + "@host":   ErrInvalidDeviceCode,
+		"bwfdev1:" + secret[:51] + "r@host": ErrInvalidDeviceCode, // a non-canonical last character
+		"bwfdev1:" + secret + "@bad_host":   ErrInvalidDeviceCode,
+		"bwfdev1:" + secret + "@host:99999": ErrInvalidDeviceCode,
+		"bwfdev1:" + secret + "\u00e9@host": ErrInvalidDeviceCode,
+		"k7qpm-x2rta":                       ErrOldDeviceCode,
+		"k7qpm-x2rta@rv.example.org":        ErrOldDeviceCode,
+		"bwf1:abc@host":                     ErrIsInvite,
+		" BWF1:XYZ@rv.example.org":          ErrIsInvite,
 	}
-	for _, in := range bad {
-		_, _, _, err := ParseEnrolCode(in)
-		if !errors.Is(err, ErrNotEnrolCode) {
-			t.Errorf("ParseEnrolCode(%q) = %v, want ErrNotEnrolCode", in, err)
+	for in, want := range bad {
+		_, err := ParseDeviceCode(in)
+		if !errors.Is(err, want) {
+			t.Errorf("ParseDeviceCode(%q) = %v, want %v", in, err, want)
 			continue
 		}
-		code := strings.ReplaceAll(strings.SplitN(in, "@", 2)[0], "-", "")
-		if code != "" && strings.Contains(err.Error(), code) {
+		if strings.Contains(err.Error(), secret[:10]) || strings.Contains(err.Error(), "bad_host") || strings.Contains(err.Error(), "99999") {
 			t.Errorf("error for %q contains the input: %v", in, err)
 		}
-		if strings.Contains(err.Error(), "bad_host") || strings.Contains(err.Error(), "99999") {
-			t.Errorf("error for %q contains the host: %v", in, err)
-		}
 	}
-	for _, in := range []string{"bwf1:abc@host", "BWF1:XYZ@rv.example.org", " bwf1:x"} {
-		if _, _, _, err := ParseEnrolCode(in); !errors.Is(err, ErrIsInvite) {
-			t.Errorf("ParseEnrolCode(%q) = %v, want ErrIsInvite", in, err)
-		}
+	var ve *DeviceCodeVersionError
+	if _, err := ParseDeviceCode("bwfdev2:" + secret + "@host"); !errors.As(err, &ve) || ve.Got != 2 ||
+		!strings.Contains(err.Error(), "update bwf on this device") {
+		t.Errorf("bwfdev2: %v", err)
 	}
 	// A device code is not an invite on the box side either.
-	if _, err := ParseInvite("k7qpm-x2rta"); !errors.Is(err, ErrNotInvite) {
+	if _, err := ParseInvite(vecDeviceCode); !errors.Is(err, ErrNotInvite) {
 		t.Fatalf("ParseInvite(device code) = %v", err)
 	}
 }
 
-func TestEnrolCodeRoundTrip(t *testing.T) {
-	seen := map[string]bool{}
+func TestDeviceCodeRoundTrip(t *testing.T) {
+	seen := map[DeviceCodeSecret]bool{}
 	for range 200 {
-		c, err := NewEnrolCode()
-		if err != nil {
-			t.Fatal(err)
-		}
 		for _, hp := range []struct {
 			h string
 			p uint16
-		}{{"", 0}, {DefaultRendezvousHost, 443}, {"rv.example.org", 443}, {"rv.example.org", 8443}, {"2001:db8::1", 9000}} {
-			d := c.Display(hp.h, hp.p)
-			got, host, port, err := ParseEnrolCode(d)
+		}{{DefaultRendezvousHost, 443}, {"rv.example.org", 8443}, {"2001:db8::1", 9000}} {
+			c, err := NewDeviceCode(hp.h, hp.p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := ParseDeviceCode(c.SecretString())
 			if err != nil || got != c {
-				t.Fatalf("round trip of a code with %s: %v", hp.h, err)
+				t.Fatalf("round trip with %s: %v", hp.h, err)
 			}
-			wantHost, wantPort := hp.h, hp.p
-			if hp.h == DefaultRendezvousHost && hp.p == 443 {
-				wantHost, wantPort = "", 0
-			}
-			if host != wantHost || port != wantPort {
-				t.Fatalf("host %q %d, want %q %d (display %s)", host, port, wantHost, wantPort, d)
-			}
+			seen[c.Secret] = true
 		}
-		if !strings.Contains(c.Display("", 0), "-") || len(c.Display("", 0)) != 11 {
-			t.Fatalf("display form %q", c.Display("", 0))
-		}
-		seen[c.SecretString()] = true
 	}
-	if len(seen) < 199 {
-		t.Fatalf("codes repeat: %d distinct of 200", len(seen))
+	if len(seen) != 600 {
+		t.Fatalf("codes repeat: %d distinct of 600", len(seen))
+	}
+	if _, err := NewDeviceCode("bad_host", 443); err == nil {
+		t.Fatal("a code for a bad host")
 	}
 }
 
 func TestEnrolSecretsRedacted(t *testing.T) {
-	c := mustCode(t, "k7qpm-x2rta")
-	r := StretchEnrolCode(c, lightKDF)
-	for _, v := range []any{c, r, &c, &r} {
+	c := mustCode(t, vecDeviceCode)
+	r := DeriveEnrolRoot(c.Secret)
+	secret := strings.SplitN(strings.TrimPrefix(vecDeviceCode, DeviceCodePrefix), "@", 2)[0]
+	for _, v := range []any{c, c.Secret, r, &c, &r} {
 		var buf bytes.Buffer
 		l := slog.New(slog.NewTextHandler(&buf, nil))
 		l.Info("x", "v", v)
 		js, _ := json.Marshal(v)
 		for _, out := range []string{fmt.Sprint(v), fmt.Sprintf("%v %+v %#v %s %x %q", v, v, v, v, v, v), buf.String(), string(js)} {
-			if strings.Contains(out, "k7qpm") || strings.Contains(out, "x2rta") || strings.Contains(out, hex.EncodeToString(r[:4])) {
+			if strings.Contains(out, secret[:12]) || strings.Contains(strings.ToLower(out), "4041424344") ||
+				strings.Contains(out, hex.EncodeToString(r[:4])) {
 				t.Fatalf("secret leaked: %s", out)
 			}
 		}
+	}
+	if c.String() != "bwfdev1:(secret)@rv.backupwithfriends.com" {
+		t.Fatalf("String %q", c.String())
 	}
 }
 
@@ -260,7 +280,7 @@ func tunnelKey(t *testing.T) tunnel.PublicKey {
 }
 
 func TestEnrolMessages(t *testing.T) {
-	mb, key := DeriveEnrolKeys(StretchEnrolCode(mustCode(t, "k7qpm-x2rta"), lightKDF))
+	mb, key := testKeys(t)
 	a, b := enrolPair(t)
 	bodyA, err := SealEnrolMessage(key, mb, SlotA, a)
 	if err != nil {
@@ -282,7 +302,7 @@ func TestEnrolMessages(t *testing.T) {
 	if _, err := OpenEnrolMessage(key, mb, SlotB, bodyA); !errors.Is(err, ErrDecrypt) {
 		t.Fatalf("slot a read as b: %v", err)
 	}
-	other, okey := DeriveEnrolKeys(StretchEnrolCode(mustCode(t, "00000000zz"), lightKDF))
+	other, okey := testKeys(t)
 	if _, err := OpenEnrolMessage(okey, mb, SlotA, bodyA); !errors.Is(err, ErrDecrypt) {
 		t.Fatalf("wrong key: %v", err)
 	}
@@ -353,7 +373,7 @@ func TestEnrolMessages(t *testing.T) {
 // TestEnrolAndPairingLabels: a pairing message never opens as an enrolment
 // message under the same key, mailbox and slot, and the reverse.
 func TestEnrolAndPairingLabels(t *testing.T) {
-	mb, key := DeriveEnrolKeys(StretchEnrolCode(mustCode(t, "k7qpm-x2rta"), lightKDF))
+	mb, key := testKeys(t)
 	a, _ := enrolPair(t)
 	enrolBody, err := SealEnrolMessage(key, mb, SlotA, a)
 	if err != nil {

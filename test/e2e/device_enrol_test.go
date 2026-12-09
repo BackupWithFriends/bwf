@@ -22,17 +22,16 @@ import (
 )
 
 // codeShape is the displayed code with the rendezvous this world uses
-// (§24.3.2: "k7qpm-x2rta@host:port" when the rendezvous is not the
-// default).
-var codeShape = regexp.MustCompile(`^[0-9a-hjkmnp-tv-z]{5}-[0-9a-hjkmnp-tv-z]{5}@127\.0\.0\.1:\d+$`)
+// (§29: "bwfdev1:<52 base32>@host:port").
+var codeShape = regexp.MustCompile(`^bwfdev1:[a-z2-7]{52}@127\.0\.0\.1:\d+$`)
 
 // squash collapses runs of white space, for comparing words in output.
 func squash(s string) string { return strings.Join(strings.Fields(s), " ") }
 
-// canonicalCode is the code without its group separator and host.
+// canonicalCode is the code's secret part, without prefix and host.
 func canonicalCode(display string) string {
 	c, _, _ := strings.Cut(display, "@")
-	return strings.ReplaceAll(c, "-", "")
+	return strings.TrimPrefix(c, pairing.DeviceCodePrefix)
 }
 
 // TestDeviceEnrolWithWords is the whole enrolment through the real CLI on
@@ -52,7 +51,7 @@ func TestDeviceEnrolWithWords(t *testing.T) {
 	out := a.mustCLI("", "device", "add", "Laptop A", "--no-wait")
 	m := codeLine.FindStringSubmatch(out)
 	if m == nil || !codeShape.MatchString(m[1]) {
-		t.Fatalf("bwf device add printed no code like k7qpm-x2rta@127.0.0.1:PORT:\n%s", out)
+		t.Fatalf("bwf device add printed no code like bwfdev1:...@127.0.0.1:PORT:\n%s", out)
 	}
 	code := m[1]
 	if len(a.devices()) != 0 {

@@ -23,21 +23,15 @@ import (
 
 	"github.com/bwf/bwf/internal/control"
 	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/pairing"
 	"github.com/bwf/bwf/internal/state"
 	"github.com/bwf/bwf/internal/tunnel"
 )
-
-// lightKDF keeps the code stretching fast in tests (both sides must use
-// the same parameters).
-var lightKDF = &pairing.EnrolKDFParams{Time: 1, MemoryKiB: 64, Threads: 1}
 
 func deviceBoxConfig(c *Config) {
 	fastConfig(c)
 	// Liveness in seconds, so that a revoke is seen quickly.
 	c.Timing.LivenessInterval = time.Second
 	c.Timing.LivenessTimeout = time.Second
-	c.EnrolKDF = lightKDF
 }
 
 // tokenRE matches a session URL's credentials (contracts §24.5.2).

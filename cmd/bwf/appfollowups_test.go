@@ -15,7 +15,6 @@ import (
 
 	"github.com/bwf/bwf/internal/daemon"
 	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/pairing"
 )
 
 // Owner follow-ups after laptop app slice 1 (contracts §25), CLI side.
@@ -27,7 +26,6 @@ func TestDeviceAddCLIDefaults(t *testing.T) {
 	rv := testRendezvous(t)
 	socket, _ := startDaemonWith(t, func(c *daemon.Config) {
 		c.Rendezvous = rv
-		c.EnrolKDF = &pairing.EnrolKDFParams{Time: 1, MemoryKiB: 64, Threads: 1}
 	})
 	env := map[string]string{"BWF_SOCKET": socket}
 	code, out, errs := runCLI(t, env, "", "device", "add", "Laptop A", "--no-wait")

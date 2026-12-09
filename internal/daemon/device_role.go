@@ -135,7 +135,7 @@ func (d *Daemon) handleEnrol(_ http.ResponseWriter, r *http.Request) (any, error
 	}
 	ctx := r.Context()
 	// 1.
-	code, host, port, err := pairing.ParseEnrolCode(req.Code)
+	code, err := pairing.ParseDeviceCode(req.Code)
 	if err != nil {
 		return nil, pairingFailed(err.Error())
 	}
@@ -150,11 +150,7 @@ func (d *Daemon) handleEnrol(_ http.ResponseWriter, r *http.Request) (any, error
 		}
 	}
 	// 2. The rendezvous from the code.
-	rvText := pairing.EnrolCodeHostPort(host, port)
-	if host == "" {
-		rvText = pairing.DefaultRendezvousHost
-	}
-	addr, err := rendezvous.ParseAddress(rvText)
+	addr, err := rendezvous.ParseAddress(code.HostPort())
 	if err != nil {
 		return nil, pairingFailed("the code's rendezvous address is invalid: " + err.Error())
 	}
@@ -166,7 +162,7 @@ func (d *Daemon) handleEnrol(_ http.ResponseWriter, r *http.Request) (any, error
 		return nil, err
 	}
 	// 3.
-	root := pairing.StretchEnrolCode(code, d.enrolKDF())
+	root := pairing.DeriveEnrolRoot(code.Secret)
 	mailbox, key := pairing.DeriveEnrolKeys(root)
 	body, err := rv.GetMailbox(ctx, mailbox, rendezvous.SlotA, 0)
 	switch {

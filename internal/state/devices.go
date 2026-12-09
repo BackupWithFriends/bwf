@@ -79,8 +79,8 @@ const (
 	HistoryRetry     = "retry"
 )
 
-// EnrolRoot is the Argon2id output of an enrolment code (contracts
-// §24.3.3), kept by the box instead of the code. A secret (§0.3); it
+// EnrolRoot is the HKDF output of a device code's secret (contracts §29),
+// kept by the box instead of the code. A secret (§0.3); it
 // mirrors pairing.EnrolRoot (internal/state may not import pairing).
 type EnrolRoot [32]byte
 

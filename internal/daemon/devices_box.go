@@ -179,13 +179,6 @@ func isHex(s string) bool {
 
 // ---- Enrolment (contracts §24.3.5)
 
-func (d *Daemon) enrolKDF() pairing.EnrolKDFParams {
-	if d.cfg.EnrolKDF != nil {
-		return *d.cfg.EnrolKDF
-	}
-	return pairing.DefaultEnrolKDF
-}
-
 // handleAddDevice is POST /v1/devices.
 func (d *Daemon) handleAddDevice(_ http.ResponseWriter, r *http.Request) (any, error) {
 	var req localapi.DeviceAddRequest
@@ -293,12 +286,12 @@ func (d *Daemon) handleAddDevice(_ http.ResponseWriter, r *http.Request) (any, e
 	if err := d.checkRendezvous(ctx, rv, addr); err != nil {
 		return nil, err
 	}
-	// Step 7: the code and its keys, outside every lock.
-	code, err := pairing.NewEnrolCode()
+	// Step 7: the code and its keys (contracts §29).
+	code, err := pairing.NewDeviceCode(addr.Host, addr.Port)
 	if err != nil {
 		return nil, err
 	}
-	root := pairing.StretchEnrolCode(code, d.enrolKDF())
+	root := pairing.DeriveEnrolRoot(code.Secret)
 	mailbox, key := pairing.DeriveEnrolKeys(root)
 	share, err := pairing.NewSecretShare()
 	if err != nil {
@@ -346,7 +339,7 @@ func (d *Daemon) handleAddDevice(_ http.ResponseWriter, r *http.Request) (any, e
 	d.log.Info("device code made", "enrolment", id, "name", name, "expires_at", pe.ExpiresAt)
 	d.event(evDevices, "", "", "A device code for %s was made; it is valid until %s.", name, pe.ExpiresAt.Local().Format("2006-01-02 15:04"))
 	out := enrolmentView(d.store.Get(), pe)
-	out.Code = code.Display(displayHost(addr))
+	out.Code = code.SecretString()
 	return out, nil
 }
 
@@ -363,12 +356,6 @@ func countNewSets(s *state.State) int {
 		}
 	}
 	return n
-}
-
-// displayHost is the code's @host[:port] part (§24.3.2): empty for the
-// default rendezvous on port 443.
-func displayHost(addr rendezvous.Address) (string, uint16) {
-	return addr.Host, addr.Port // Display leaves out the default
 }
 
 func removeEnrolment(s *state.State, id string) bool {

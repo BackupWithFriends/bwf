@@ -63,6 +63,11 @@ func TestRedaction(t *testing.T) {
 	inv := Invite{Secret: inviteSecret, Host: "backupwithfriends.com", Port: 443}
 	msg := testMessage(t)
 	msg.KeyShare = shareA.KeyShare()
+	dc, err := NewDeviceCode("backupwithfriends.com", 443)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := DeriveEnrolRoot(dc.Secret)
 
 	cases := []struct {
 		name        string
@@ -78,6 +83,9 @@ func TestRedaction(t *testing.T) {
 		{"MailboxID", mailbox, mailbox[:], "(mailbox id)"},
 		{"PairID", keys.PairID, keys.PairID[:], "(pair id)"},
 		{"Invite", inv, inviteSecret[:], "bwf1:(secret)@backupwithfriends.com"},
+		{"DeviceCodeSecret", dc.Secret, dc.Secret[:], "(device code secret)"},
+		{"DeviceCode", dc, dc.Secret[:], "bwfdev1:(secret)@backupwithfriends.com"},
+		{"EnrolRoot", root, root[:], "(enrolment root)"},
 		{"PairKeys/PairID", keys, keys.PairID[:], "(pair keys)"},
 		{"PairKeys/AToB", keys, keys.EndpointKeyAToB[:], "(pair keys)"},
 		{"PairKeys/BToA", keys, keys.EndpointKeyBToA[:], "(pair keys)"},

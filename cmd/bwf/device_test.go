@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/bwf/bwf/internal/daemon"
-	"github.com/bwf/bwf/internal/pairing"
 	"github.com/bwf/bwf/internal/rendezvous"
 )
 
@@ -29,7 +28,6 @@ func TestDeviceCommandsOnABox(t *testing.T) {
 	rv := testRendezvous(t)
 	socket, _ := startDaemonWith(t, func(c *daemon.Config) {
 		c.Rendezvous = rv
-		c.EnrolKDF = &pairing.EnrolKDFParams{Time: 1, MemoryKiB: 64, Threads: 1}
 	})
 	env := map[string]string{"BWF_SOCKET": socket}
 	code, out, errs := runCLI(t, env, "", "device", "list")
@@ -37,7 +35,7 @@ func TestDeviceCommandsOnABox(t *testing.T) {
 		t.Fatalf("device list: %d %q %q", code, out, errs)
 	}
 	code, out, errs = runCLI(t, env, "", "device", "add", "laptop-a", "--no-wait")
-	if code != 0 || !strings.Contains(out, "Device code for laptop-a:") || !regexp.MustCompile(`bwf enrol [0-9a-z]{5}-[0-9a-z]{5}@`).MatchString(out) {
+	if code != 0 || !strings.Contains(out, "Device code for laptop-a:") || !regexp.MustCompile(`bwf enrol bwfdev1:[a-z2-7]{52}@`).MatchString(out) {
 		t.Fatalf("device add: %d %q %q", code, out, errs)
 	}
 	code, out, _ = runCLI(t, env, "", "devices")

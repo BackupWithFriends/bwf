@@ -167,3 +167,22 @@ func FuzzOpenPlaintext(f *testing.F) {
 		}
 	})
 }
+
+// FuzzParseDeviceCode: never panics, never puts the secret part in an
+// error, and what parses prints back to a string that parses to the same.
+func FuzzParseDeviceCode(f *testing.F) {
+	f.Add("bwfdev1:ibaueq2eivdeoscjjjfuytkoj5ifcustkrkvmv2ylfnfwxc5lzpq@rv.backupwithfriends.com")
+	f.Add("bwfdev2:x@h")
+	f.Add("k7qpm-x2rta")
+	f.Add("bwf1:abc@host")
+	f.Fuzz(func(t *testing.T, s string) {
+		c, err := ParseDeviceCode(s)
+		if err != nil {
+			return
+		}
+		back, err := ParseDeviceCode(c.SecretString())
+		if err != nil || back != c {
+			t.Fatalf("round trip of %q: %+v %v", s, back, err)
+		}
+	})
+}

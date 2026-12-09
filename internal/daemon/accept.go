@@ -49,8 +49,8 @@ func (d *Daemon) acceptWith(ctx context.Context, req localapi.AcceptRequest) (lo
 	if err != nil {
 		msg := err.Error()
 		if errors.Is(err, pairing.ErrNotInvite) {
-			if _, _, _, derr := pairing.ParseEnrolCode(inviteStr); derr == nil {
-				// A device code typed on the box (contracts §24.3.2).
+			if _, derr := pairing.ParseDeviceCode(inviteStr); derr == nil {
+				// A device code typed on the box (contracts §29).
 				msg += ". A device code is entered on the device (bwf enrol)."
 			}
 		}
