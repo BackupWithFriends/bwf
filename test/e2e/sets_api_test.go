@@ -420,7 +420,9 @@ func TestSetsCLI(t *testing.T) {
 	}
 	// show by label, by prefix and by id agree.
 	sh := decodeJSON(t, a.mustCLI("", "set", "show", "docs", "--json"))
-	if sh["id"] != id || dump(sh) != dump(set) {
+	// next_round_at is when the copy runs next: it may move between the
+	// two reads, so it is left out of the comparison.
+	if sh["id"] != id || dump(withoutKey(sh, "next_round_at")) != dump(withoutKey(set, "next_round_at")) {
 		t.Errorf("show by label:\n%s\nwant\n%s", dump(sh), dump(set))
 	}
 	if sh2 := decodeJSON(t, a.mustCLI("", "set", "show", id[:6], "--json")); sh2["id"] != id {
@@ -537,4 +539,26 @@ func mapKeys(m map[string]any) []string {
 		ks = append(ks, k)
 	}
 	return ks
+}
+
+// withoutKey returns a copy of v with every map entry named key removed,
+// at any depth.
+func withoutKey(v any, key string) any {
+	switch x := v.(type) {
+	case map[string]any:
+		m := make(map[string]any, len(x))
+		for k, e := range x {
+			if k != key {
+				m[k] = withoutKey(e, key)
+			}
+		}
+		return m
+	case []any:
+		l := make([]any, len(x))
+		for i, e := range x {
+			l[i] = withoutKey(e, key)
+		}
+		return l
+	}
+	return v
 }
