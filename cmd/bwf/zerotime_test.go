@@ -21,9 +21,9 @@ func chicago(t *testing.T) {
 	if err != nil {
 		t.Skip("no zone database: " + err.Error())
 	}
-	old := time.Local
-	time.Local = loc
-	t.Cleanup(func() { time.Local = old })
+	old := displayZone
+	displayZone = loc
+	t.Cleanup(func() { displayZone = old })
 }
 
 func TestFormatTimeZero(t *testing.T) {

@@ -1305,5 +1305,13 @@ func formatLayout(t time.Time, layout string, zero ...string) string {
 		}
 		return "never"
 	}
+	if displayZone != nil {
+		return t.In(displayZone).Format(layout)
+	}
 	return t.Local().Format(layout)
 }
+
+// displayZone, when set, replaces the local zone in formatLayout. Only
+// tests set it: changing time.Local races with other goroutines that
+// read the clock.
+var displayZone *time.Location
