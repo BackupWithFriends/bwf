@@ -180,6 +180,26 @@ Binding a laptop was hard: `bwf device add` had to stay open until the laptop an
 
 **Plan §15 still holds.** §15.1: the rendezvous never receives the code's secret, only a mailbox id derived from it. §15.7: a device code, like an invite, is single-use and expires. The plan file is not edited; this entry and contracts §29 record the change, and `docs/threat-model.md` says what a stolen code gives.
 
+## Owner decision: terminology (2026-12-09)
+
+The owner chose new words for everything people read (contracts §30):
+
+| Old | New |
+|---|---|
+| box | server ("home server" in explanations) |
+| device, laptop (a machine that backs up to a server) | client ("this computer" when the person at it is addressed) |
+| partner | friend |
+| enrol, enrolment | connect, connection |
+| device code, enrolment code | connection code |
+| rendezvous (prose for people) | meeting point |
+
+The product in one sentence: "Your clients back up to your server; your server keeps a copy at a friend's server."
+
+- **Why.** "Box" and "laptop" confused people: a box is not obviously a computer that keeps backups, and many clients are desktops, not laptops. Client and server are the standard words, and they say what happens: the client uses the server's backup and key services. Friend is the server-to-server relationship, the word the product already used for the people.
+- **What changed.** `bwfd --mode server|client`; the commands `bwf client ...`, `bwf clients`, `bwf connect ...` and `bwf friend ...`; the settings flags `--client-cap`, `--client-default-quota` and `--alert-client-backup-old`; the default display name "bwf server"; the web paths `/clients...`, `/clients/connections/{id}`, `/welcome/connect...`, `/settings/clients` and `/settings/server`; the labels of the web UI and the tray ("Clients", "Add a client", "Connection code", "Connect to a server…", "Forget this server", "Meeting point"); every message, and the documents: the user guide, the README, `docs/clients.md` (was `docs/laptops.md`), the threat model, self-hosting, building, the agent guides (files renamed) and the website. Contracts §30 lists them all.
+- **What kept its name, and why.** Everything a program reads: the state file and its fields, the local and control API paths, JSON fields and enum values (the role is still `"box"` or `"device"`; alert kinds such as `device_backup_old`), the protocol and its labels, Go identifiers, the code prefix `bwfdev1:`, HTML form field names and ids. Renaming them would change formats and the wire for no gain to anyone reading the program's words, and would break state files and tests. `docs/protocol.md` keeps the protocol's names and maps them in one paragraph. The flag `--rendezvous`, `BWF_RENDEZVOUS`, the program `bwf-rendezvous` and the host `rv.backupwithfriends.com` keep theirs: they are names people type or that are deployed. `docs/design/product-model.md` and the earlier contracts sections keep the words of their time, with a note.
+- **Compatibility.** The old command and flag names, `--mode box|device` and the old web paths (GET redirects with 308, POST is still served) keep working as hidden aliases. Nothing is released, so no other compatibility is promised.
+
 ## Public deployment (2026-12-04)
 
 - **Host:** the owner's server at `backupwithfriends.com` (Ubuntu 24.04, 1 vCPU, 1 GB RAM), which already runs nginx and certbot for other sites. The website (apex, `www` redirect) and the rendezvous (`rv`) share it. Files and steps are in `deploy/`.

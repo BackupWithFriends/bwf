@@ -13230,6 +13230,8 @@ is a contract edit, not a §15 change. The first five matter most.
 
 ## 24. Laptop app, slice 1: device mode
 
+> **Superseded in part by §30 (terminology):** the words people see are now server, client, friend, connection and meeting point; this section keeps the words of its time.
+
 Owner decisions that bind this section: `docs/design/product-model.md`
 §11.3 and §12; `DECISIONS.md` "Owner decisions after M6 (2026-12-05)"
 (laptops may connect to the home box away from home, which reverses the
@@ -16754,6 +16756,8 @@ goes beyond the 2026-12-07 decisions):
 ## 26. Every set's destinations chosen; laptop app slice 2: bwf-tray
 
 > **Superseded in part by §28.6:** desktop notifications are built ("Out of scope" below).
+>
+> **Superseded in part by §30 (terminology):** the words people see are now server, client, friend, connection and meeting point; this section keeps the words of its time.
 
 Owner decisions that bind this section: `DECISIONS.md` "Owner decisions
 after the laptop follow-ups (2026-12-07)": destinations are always
@@ -22514,3 +22518,136 @@ so its earlier history is not mixed with a stranger's files.
 **Known gaps.** The laptop learns of a confirmation within a minute (the
 poll), not at once. A run already waiting when the box revokes the
 device is dropped with the link.
+
+## 30. Terminology
+
+Owner decision of 2026-12-09 (`DECISIONS.md`, "Owner decision:
+terminology (2026-12-09)"). It supersedes the words, not the design, of
+the earlier sections: §24 to §29 keep the words of their time and are
+read with the mapping in §30.2.
+
+### 30.1 The words people see
+
+| Old | New |
+|---|---|
+| box | server ("home server" in explanations) |
+| device, laptop (a machine that backs up to a server) | client ("this computer" in sentences addressed to the person at it) |
+| partner | friend |
+| enrol, enrolment | connect, connection |
+| device code, enrolment code | connection code |
+| rendezvous (prose for people) | meeting point |
+
+The product in one sentence: "Your clients back up to your server; your
+server keeps a copy at a friend's server." *Client* and *server* are the
+standard words: a client uses its server's backup and key services.
+*Friend* is the relationship between two servers (and the people who run
+them).
+
+### 30.2 Internals keep their names
+
+Nothing that a program, a file or the other side of a connection reads
+is renamed. With the mapping role `box` = server, role `device` =
+client, partner = friend, enrolment = connection, rendezvous = meeting
+point, these keep their names:
+
+- the state file and its fields (`role`, `devices`, `partners`,
+  `pending_enrolments`, ...) and the state schema version;
+- the local API and the control API: paths (`/v1/devices`, `/v1/enrol`,
+  `/v1/partners/...`, `/v1/device/...`), JSON field names and enum
+  values (the role `"box"`/`"device"`, `waiting_box`, a client set's
+  `source: "device"`, alert kinds such as `device_backup_old`, event
+  kinds, doctor check ids such as `rendezvous` and `devices`);
+- the protocol (`docs/protocol.md` keeps box, device, partner,
+  enrolment and rendezvous, with one paragraph that maps them), its
+  message names, HKDF labels and the code prefix `bwfdev1:`;
+- Go identifiers, package and file names;
+- HTML form field names and element ids;
+- the flag `--rendezvous`, the variable `BWF_RENDEZVOUS`, the program
+  `bwf-rendezvous` and the host `rv.backupwithfriends.com`.
+
+### 30.3 What was renamed
+
+**`bwfd`.** `--mode server|client` (and `BWF_MODE=server|client`). The
+stored role is still `box` or `device`. The systemd units run `bwfd
+--mode server` and `--mode client`; the tray starts `bwfd --mode
+client`. The default display name of a new server is "bwf server".
+
+**`bwf` commands.**
+
+| New | Old name, kept as a hidden alias |
+|---|---|
+| `bwf client add\|cancel\|dismiss\|confirm\|list\|show\|rename\|edit\|revoke` | `bwf device ...` |
+| `bwf clients` | `bwf devices` |
+| `bwf connect CODE\|status\|--cancel\|--forget` | `bwf enrol ...`, `bwf enroll ...` |
+| `bwf friend REF ...` | `bwf partner REF ...` |
+
+**`bwf settings` flags.**
+
+| New | Old name, kept as a hidden alias |
+|---|---|
+| `--client-cap SIZE\|none` | `--device-cap` |
+| `--client-default-quota SIZE\|none` | `--device-default-quota` |
+| `--alert-client-backup-old DAYS` | `--alert-device-backup-old` |
+
+The usage and `bwf help` name only the new commands and flags
+(`cmd/bwf/aliases_test.go`). `bwf status` starts with "This server:" or
+"This client:"; `bwf doctor` with "this server" or "this computer".
+
+**Web paths.**
+
+| New | Old (GET answers 308 to the new path; POST is still handled) |
+|---|---|
+| `/clients` | `/devices` |
+| `/clients/new` | `/devices/new` |
+| `/clients/{id}` (and `/edit`, `/dismiss`, `/confirm`, `/revoke`) | `/devices/{id}...` |
+| `/clients/connections/{id}` (and `/cancel`) | `/devices/enrolments/{id}...` |
+| `/welcome/connect` (and `/cancel`), on a client | `/welcome/enrol...` |
+| `POST /settings/clients` | `POST /settings/devices` |
+| `POST /settings/server` | `POST /settings/box` |
+
+Sign-in link destinations accept both the new and the old paths.
+
+**Web labels.** Clients (menu and page), "Add a client", "Make a
+connection code", "Connection code for NAME", "Connection code", "Enter
+a connection code", "Connect this client to your server", "Next: see
+when the client joins", "Back to the clients", "Remove the client",
+"Copy this client's backups to these friends", "Continue an earlier
+client's backups", "Forget this server", "Set up this server", "Name this server", "Name of this server (your
+friends see it)", "Meeting point", "Meeting point address", "Replace
+FRIEND's server", "Block FRIEND's server (lost or stolen)", "Space for
+all clients' backups together", "Storage limit for each new client",
+"Waiting for SERVER to confirm this computer", "On the server".
+
+**Tray.** "Connect to a server…", "Connecting to SERVER…", "Not
+connected to a server yet", "Waiting for SERVER to confirm this
+computer", "No backup sets on this server", "your server" (when the
+name is not known yet); the connect step it opens is
+`/welcome/connect`.
+
+**Messages.** The texts of the libraries, the daemon, the local API,
+`bwf`, the web UI and the tray say server, client (this computer),
+friend, connection code and meeting point (passes of 2026-12-09:
+commits "Messages in the libraries", "bwfd: --mode server|client",
+"bwf: client, connect and friend commands", "Web UI in the new words",
+"Tray in the new words").
+
+**Documents.** `docs/laptops.md` is now `docs/clients.md` (the package
+documentation lists, the user unit's `Documentation=` line and
+`bwf-tray`'s macOS message follow). The README, the user guide,
+`docs/clients.md`, the threat model, self-hosting, building, the agent
+guides (renamed `01-set-up-a-server.md`,
+`04-connect-a-client-from-the-server.md`,
+`05-connect-a-client-from-the-client.md`,
+`06-edit-backups-on-a-server.md`, `07-edit-backups-on-a-client.md`) and
+the website use the new words; the user guide's sections are "A server
+with Docker", "A server with a .deb or .rpm package" and "A client".
+The example names are Server A, Server B and Alex's laptop. The
+container acceptance test uses the guide's "Server A".
+`docs/design/product-model.md` keeps its words, with a note.
+
+### 30.4 Compatibility
+
+Kept: the hidden command and flag aliases above, `--mode box|device`
+and `BWF_MODE=box|device`, and the old web paths (GET 308, POST
+served). Nothing is released, so no other compatibility is promised:
+the aliases may be removed before the first release.
