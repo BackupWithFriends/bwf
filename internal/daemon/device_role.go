@@ -352,7 +352,7 @@ func enrolConflict(l *state.DeviceLink) error {
 		box = "its server"
 	}
 	if pendingLink(l) {
-		return conflict("this computer is still connecting to " + box + " (since " + l.CreatedAt.UTC().Format(time.RFC3339) +
+		return conflict("this computer is still connecting to " + box + " (since " + l.CreatedAt.UTC().Format("2006-01-02 15:04 MST") +
 			"): to use a new code, cancel that first: bwf connect --cancel, or Cancel and start again in bwf")
 	}
 	return conflict("this computer is already connected to " + box + "; to connect it to another server, run bwf connect --forget first")

@@ -98,7 +98,7 @@ reached: the client keeps trying until the code would have expired (up to
 The client joins, and `awaiting_confirm` is true. It shows "Waiting for
 SERVER to confirm this computer" and runs **no backup** until the server's owner
 confirms (`bwf client confirm NAME` on the server, task 04). It learns within
-a minute. Tell the human; do not try to confirm from the client.
+a few minutes (it asks every minute; 2 to 4 minutes were seen). Tell the human; do not try to confirm from the client.
 
 ### Then choose folders
 
