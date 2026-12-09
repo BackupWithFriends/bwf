@@ -374,7 +374,7 @@ func (l *filterListener) Accept() (net.Conn, error) {
 				if d := l.s.deviceFor(ap.Addr()); d != nil {
 					dc, ok := d.track(c)
 					if !ok {
-						l.s.log.Debug("storage connection over the per-device limit closed", "device_id", d.id)
+						l.s.log.Debug("storage connection over the per-client limit closed", "device_id", d.id)
 						c.Close()
 						continue
 					}
@@ -389,7 +389,7 @@ func (l *filterListener) Accept() (net.Conn, error) {
 		}
 		tc, ok := repo.track(c)
 		if !ok {
-			l.s.log.Debug("storage connection over the per-partner limit closed", "partner_id", repo.id)
+			l.s.log.Debug("storage connection over the per-friend limit closed", "partner_id", repo.id)
 			c.Close()
 			continue
 		}

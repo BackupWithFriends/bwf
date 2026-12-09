@@ -433,8 +433,8 @@ func (a *App) act(ctx context.Context, id ItemID) {
 	a.notice, a.noticeAt = notice, a.clock.Now()
 }
 
-// connectPage is the page of "Connect to a box…" or "Connecting
-// to BOX…", read from the model last applied (contracts §28.4.2).
+// connectPage is the page of "Connect to a server…" or "Connecting
+// to SERVER…", read from the model last applied (contracts §28.4.2).
 func (a *App) connectPage() string {
 	if a.shown.Items[ItemConnect].Title == titleConnect {
 		return pageWelcome

@@ -842,7 +842,14 @@ func (d *Daemon) rendezvous() (rendezvous.Address, string, error) {
 	}
 	addr, err := rendezvous.ParseAddress(s)
 	if err != nil {
-		return rendezvous.Address{}, "", fmt.Errorf("meeting point address (%s): %w", source, err)
+		where := source
+		switch source {
+		case "enrolment":
+			where = "from the connection code"
+		case "state":
+			where = "the stored setting"
+		}
+		return rendezvous.Address{}, "", fmt.Errorf("meeting point address (%s): %w", where, err)
 	}
 	return addr, source, nil
 }
