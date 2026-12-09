@@ -1,17 +1,18 @@
-# 06. Edit backups on a box
+# 06. Edit backups on a server
 
-**Purpose.** Create, inspect and change **backup sets** on a box: what is
+**Purpose.** Create, inspect and change **backup sets** on a server: what is
 backed up, to which friends, when, and how long it is kept.
 
-**Where it runs.** On the box.
+**Where it runs.** On the server.
 
 - Docker: `docker exec bwf bwf ...`
 - Package: `bwf ...`
 - Archive: `bwf --data DIR ...`
 
-A laptop's backup set (it has `source: "device"` in `set list --json`)
+A client's backup set (it has `source: "device"` in `set list --json`; the
+JSON keeps that value)
 cannot have its folders, excludes, schedule or label changed here: they are
-chosen on the laptop (task 07). The box may change its friends, pause it and
+chosen on the client (task 07). The server may change its friends, pause it and
 its retention.
 
 ## Preconditions: check first (read-only)
@@ -33,17 +34,17 @@ bwf doctor --json
   ambiguous.
 - Friends: `status --json` `partners[]` (`name`, `status: "active"`,
   `connection`). `--to` takes a friend's `name` as `bwf status` shows it.
-- **Sources must exist on the box.** In Docker the paths are inside the
+- **Sources must exist on the server.** In Docker the paths are inside the
   container: only folders mounted with `-v` exist. Adding a mount means
   recreating the container: human only. Check the folder is readable by
-  the box's user (user guide 2.2, 3.6).
+  the server's user (user guide 2.2, 3.6).
 - A set that needs its copy brought home (`fetch_needed: true`) must be
   fetched first (`bwf set fetch SET --from FRIEND --wait`) before it is
   resumed.
 
 Ask the human: the label, the folders, the friends (or home only), how
 often and when, and what to leave out. **A set that goes to no friend is
-lost with the box**: say so.
+lost with the server**: say so.
 
 ## Create a set
 
@@ -61,7 +62,7 @@ bwf set create --label Photos --source /srv/photos --exclude '*.tmp' \
   (every friend, present and future) or `--home-only`. With none, and no
   terminal, the set is silently home only.
 - Schedule: `--every` (`1h` to `12h`: 1, 2, 3, 4, 6, 8 or 12 hours; or `1d`
-  to `7d`), `--at HH:MM` (local time of the box; Docker uses `TZ`),
+  to `7d`), `--at HH:MM` (local time of the server; Docker uses `TZ`),
   `--jitter` (0 to 1h). Default: once a day.
 - Retention: `--keep-daily N` and the other three. Defaults 7, 4, 12, 3.
 - `--paused` creates it stopped.
@@ -146,12 +147,12 @@ What a change does:
 | `--every: use for example 6h, 24h, 1d or 7d` (2) | bad duration | use a listed value |
 | `schedule: interval must be 1, 2, 3, 4, 6, 8, 12 or 24 hours, or 2 to 7 whole days` (1) | bad interval | fix |
 | `schedule: jitter must be whole seconds from 0 to 1 hour` (1) | | fix |
-| `sources: /x does not exist on this box` / `cannot be read` / `is a symbolic link ... Give the real path: P` / `is bwf's data directory` (1) | path problems | the real path; in Docker a mounted one |
+| `sources: /x does not exist on this server` / `cannot be read` / `is a symbolic link ... Give the real path: P` / `is bwf's data directory` (1) | path problems | the real path; in Docker a mounted one |
 | `label: another backup set is already called "X"` (1) | name taken | another label |
-| `this box already has N backup sets, the most it allows` (1) | limit | report |
+| `this server already has N backup sets, the most it allows` (1) | limit | report |
 | `destinations: ...` (1) | unknown friend or listed twice | check `partners[].name` |
-| `set on the device: its folders and schedule are chosen there` (1) | device set | task 07 on the laptop |
-| `rename the device instead: bwf device rename` (1) | label of a device set | `device rename` |
+| `set on the client: its folders and schedule are chosen there` (1) | client set | task 07 on the client |
+| `rename the client instead: bwf client rename` (1) | label of a client set | `client rename` |
 | `"X" matches more than one backup set: ...; use the ID` (1) | ambiguous | use the ID |
 | `bring the copy home first: bwf set fetch NAME --from FRIEND` (1) | adopted set | human decides |
 

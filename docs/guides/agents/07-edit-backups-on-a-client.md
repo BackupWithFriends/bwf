@@ -1,11 +1,11 @@
-# 07. Edit backups on a laptop
+# 07. Edit backups on a client
 
-**Purpose.** Choose which folders a laptop backs up to its home box, what
+**Purpose.** Choose which folders a client backs up to its home server, what
 it leaves out, and when. Folders and schedule are set **only on the
-laptop**; the box cannot choose which files a laptop sends. A new laptop
+client**; the server cannot choose which files a client sends. A new client
 backs up **nothing** until folders are chosen.
 
-**Where it runs.** On the laptop, as the user whose files they are.
+**Where it runs.** On the client, as the user whose files they are.
 
 - Linux package, Windows, macOS: `bwf ...` (`bwf.exe` on Windows)
 - Archive: `bwf --data DIR ...`
@@ -20,7 +20,7 @@ bwf doctor --json
 
 - `status --json`: `role` is `"device"`; `device.link.state` is `active`
   (task 05 first if it is not).
-- `backup --json` is the laptop's `DeviceSelf`:
+- `backup --json` is the client's `DeviceSelf`:
   - `sources[]`, `excludes[]`
   - `schedule` (`interval_s`, `at` as `HH:MM`, `jitter_s`)
   - `paused`
@@ -33,7 +33,7 @@ bwf doctor --json
   - `restic`, `warnings[]`
 - Without `--json`, `bwf backup` also prints the **suggested folders** when
   none are chosen yet.
-- `link.awaiting_confirm: true`: the box owner must confirm this laptop
+- `link.awaiting_confirm: true`: the server owner must confirm this client
   first (task 04). Folder changes still save; no backup runs until then.
 
 Ask the human which folders to back up. Suggestions per system (what
@@ -56,10 +56,10 @@ bwf backup
 bwf backup edit --suggested
 ```
 
-Careful: when the laptop has **no folders yet**, this saves them **and starts
+Careful: when the client has **no folders yet**, this saves them **and starts
 a backup at once** (the command is taken as the confirmation). Output:
 `Backing up: FOLDERS (leaving out caches and the trash).` then `Backup
-started.` or `The backup waits for the box; it starts as soon as the box
+started.` or `The backup waits for the server; it starts as soon as the server
 is connected.` `--suggested` cannot be combined with `--source`,
 `--exclude` or `--no-excludes`. With `--json` it prints the `DeviceSelf`.
 
@@ -81,10 +81,10 @@ bwf backup edit --source ~/Documents --source ~/Pictures --exclude '*.tmp' --jso
 | `--json` | print the new state |
 
 Default schedule: once a day, starting within an hour of a random time
-between 10:00 and 15:59. A laptop that was off during its window backs up
-once when it is on again. A backup that cannot reach the box waits for it.
+between 10:00 and 15:59. A client that was off during its window backs up
+once when it is on again. A backup that cannot reach the server waits for it.
 Only the flags you give change; saving does not start a backup (except
-`--suggested` on a laptop with no folders).
+`--suggested` on a client with no folders).
 
 Read it back, always:
 
@@ -124,13 +124,13 @@ Other views: `bwf backup history --json` (last 50 runs: `kind`, `result`,
 | `There is no folder to suggest on this computer; choose them with --source FOLDER` (1) | nothing to suggest | ask the human |
 | `schedule: interval must be 1, 2, 3, 4, 6, 8, 12 or 24 hours, or 2 to 7 whole days` (1) | | fix |
 | `schedule: the backup window must be from 0 to 12 hours` (1) | | shorten it |
-| `Connect this device to a box first: bwf enrol CODE` (printed) | not enrolled | task 05 |
-| a wrong-role error | this is a box | task 06 instead |
+| `Connect this computer to a server first: bwf connect CODE (ask your server for a connection code)` (printed) | not connected | task 05 |
+| `This is a server. Run this on the client.` (wrong role) | this is a server | task 06 instead |
 
 ## Idempotent or not
 
-`backup edit` with the values the laptop already has is safe. Reading
-(`backup`, `status`, `backup history`) is safe. `--suggested` on a laptop
+`backup edit` with the values the client already has is safe. Reading
+(`backup`, `status`, `backup history`) is safe. `--suggested` on a client
 with no folders starts a backup each time it is the first save, so run it once.
 
 ## Human-in-the-loop

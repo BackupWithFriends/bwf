@@ -7,18 +7,18 @@ a separate step, and the human's.
 
 **Where it runs.**
 
-- **Box**: restores any set, from the box's own copy (`--from local`, the
+- **Server**: restores any set, from the server's own copy (`--from local`, the
   default) or from a **friend's copy** (`--from FRIEND`, read-only). A
-  laptop's set is restored on the box by its label, for example
-  `bwf restore "Laptop A" ...`.
+  client's set is restored on the server by its label, for example
+  `bwf restore "Alex's laptop" ...`.
   Docker: `docker exec bwf bwf ...`; package: `bwf ...`;
   archive: `bwf --data DIR ...`.
-- **Laptop**: restores only from its home box, as the laptop's user.
-  A laptop cannot read a friend's copy (see README, Gaps found).
+- **Client**: restores only from its home server, as the client's user.
+  A client cannot read a friend's copy (see README, Gaps found).
 
 ## Preconditions: check first (read-only)
 
-Box:
+Server:
 
 ```
 bwf status --json
@@ -29,11 +29,11 @@ bwf doctor --json
 ```
 
 - `snapshots --json`: `from`, `snapshots[]` (`id`, `time`, `paths[]`,
-  `tags_label`, and for a laptop's set `arrived_at`, `consistent`),
+  `tags_label`, and for a client's set `arrived_at`, `consistent`),
   `warnings[]`. The default is `local`. A **friend's copy** needs
   `partners[].connection: "connected"`; if the friend is not connected
   the read fails (`reading the copy on NAME: ...`).
-  Read `warnings[]`: for example the newest snapshot this box copied is
+  Read `warnings[]`: for example the newest snapshot this server copied is
   missing from the friend's copy.
 - Choose the snapshot with the human (`latest` is the default). An older
   one: `--snapshot ID`.
@@ -50,7 +50,7 @@ bwf doctor --json
 - **Never restore into the original folders.** Restore into the new folder
   and let the human compare.
 
-Laptop:
+Client:
 
 ```
 bwf status --json
@@ -59,15 +59,15 @@ bwf ls latest PATH --json
 ```
 
 - `role` `"device"`, `link.state` `active`, `box.connection` `connected`,
-  and the laptop is not waiting for confirmation. If the box is out of
-  reach: `the box is not connected; try again when it is` (1).
+  and the client is not waiting for confirmation. If the server is out of
+  reach: `the server is not connected; try again when it is` (1).
 - `ls SNAPSHOT [PATH] --json`: `path`, `entries[]` (`name`, `type`
   `file` or `dir`, `size`, `mtime`), `truncated`. One folder level at a
   time; `SNAPSHOT` may be `latest` or an ID.
 
-## Steps: restore on a box
+## Steps: restore on a server
 
-Ask the human: which set, which snapshot, from the box or from a friend,
+Ask the human: which set, which snapshot, from the server or from a friend,
 which files (all, or `--include`), and where to put them.
 
 ```
@@ -98,7 +98,7 @@ the new folder can be opened only by that user; the human takes them over
 with `sudo chown -R "$USER" /srv/bwf-restore/photos-1`. A package restore
 is owned by the account `bwf`.
 
-## Steps: restore on a laptop
+## Steps: restore on a client
 
 ```
 timeout 7200 bwf restore --target ~/restored --include ~/Documents/report.odt --wait --json
@@ -106,8 +106,8 @@ timeout 7200 bwf restore --target ~/restored --include ~/Documents/report.odt --
 
 `--snapshot ID` for an older one (default latest); `--include PATH`
 repeatable; the target is absolute, new or empty. Same job fields and
-exit codes. (Give no `SET` on a laptop: with one, `bwf` sends a box command, which a
-laptop refuses. `--from` is silently ignored.)
+exit codes. (Give no `SET` on a client: with one, `bwf` sends a server command, which a
+client refuses. `--from` is silently ignored.)
 
 ## Verify
 
@@ -142,11 +142,11 @@ overwrites live files. Say what would be replaced, show a dry-run listing
 | `reading the copy on NAME: ...` (1) | friend unreachable or the copy unreadable | `bwf diagnose --json`; try the local copy; report |
 | `restic is not available: ...` (1) | restic | `doctor` |
 | `the set is busy (a backup, retention or check is running); try again when it has ended` (1) | listing snapshots while busy | wait 30 s, retry a few times |
-| `a restore is already running (ID); one at a time` (laptop, 1) | | wait or `--cancel` with the human's OK |
+| `a restore is already running (ID); one at a time` (client, 1) | | wait or `--cancel` with the human's OK |
 | `the restore failed: ...` (1) | failed job | show `error`; read-only errors: Docker needs the `/restore` mount; package: not under `/home` or `/tmp` |
-| `this box has no household key: ...` (1) | key missing | not a restore task: lost-box recovery is human work |
+| `this server has no household key: ...` (1) | key missing | not a restore task: lost-server recovery is human work |
 
-If the box itself is lost, this is not an agent task: it needs the recovery
+If the server itself is lost, this is not an agent task: it needs the recovery
 sheet (`docs/user-guide.md` section 8.1). Tell the human.
 
 ## Idempotent or not
@@ -159,4 +159,4 @@ writes inside the target and never changes the backups.
 
 Which snapshot and files; the target folder (and making it with `sudo`);
 `chown` of restored files; **moving restored files over existing ones**;
-`--cancel`; the lost-box recovery with the sheet.
+`--cancel`; the lost-server recovery with the sheet.

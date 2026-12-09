@@ -1,20 +1,20 @@
 # 08. Trigger a backup
 
-**Purpose.** Start a backup now, and check that it finished and (on a box)
+**Purpose.** Start a backup now, and check that it finished and (on a server)
 that the friends hold the copy. Safe to do on request: a backup only adds
 data.
 
 **Where it runs.**
 
-- **Box**: `bwf set run REF` for a set of the box. Docker: `docker exec
+- **Server**: `bwf set run REF` for a set of the server. Docker: `docker exec
   bwf bwf ...`; package: `bwf ...`; archive: `bwf --data DIR ...`.
-- **Laptop**: `bwf backup now`, as the laptop's user. A laptop's set
-  **cannot be started from the box**: `this set is backed up by NAME; start
-  a backup on that device`.
+- **Client**: `bwf backup now`, as the client's user. A client's set
+  **cannot be started from the server**: `this set is backed up by NAME; start
+  a backup on that client`.
 
 ## Preconditions: check first (read-only)
 
-Box:
+Server:
 
 ```
 bwf status --json
@@ -33,7 +33,7 @@ bwf doctor --json
   that is not `connected` gets its copy later: `destinations[].mirror.state`
   `waiting`.
 
-Laptop:
+Client:
 
 ```
 bwf status --json
@@ -42,20 +42,20 @@ bwf doctor --json
 ```
 
 - `role` `"device"`; `link.state` `active`; `sources[]` is not empty
-  (task 07); `link.awaiting_confirm` is not true (a reattached laptop runs
-  nothing until the box owner confirms: `backup now --wait` would never end).
-- `box.connection`: `connected`. If not, the run waits for the box
-  (`run.state: "waiting"`) and starts by itself when the box is back.
+  (task 07); `link.awaiting_confirm` is not true (a reattached client runs
+  nothing until the server owner confirms: `backup now --wait` would never end).
+- `box.connection`: `connected`. If not, the run waits for the server
+  (`run.state: "waiting"`) and starts by itself when the server is back.
 - Note `run.last_success_at` (may be absent).
 
-## Steps: box
+## Steps: server
 
 ```
 bwf set run Photos --json
 ```
 
 Prints the `Set` at once with `run.state` `running` or `waiting` (it waits
-for another backup of this box to end). There is **no `--wait`**: poll.
+for another backup of this server to end). There is **no `--wait`**: poll.
 
 ```
 bwf set show Photos --json
@@ -86,7 +86,7 @@ Text form: `bwf status` prints `SET (ID): idle, last success ..., N
 snapshots`, a `progress:` line while running, and `copy on FRIEND: idle,
 complete TIME`.
 
-## Steps: laptop
+## Steps: client
 
 ```
 timeout 7200 bwf backup now --wait --json
@@ -95,7 +95,7 @@ timeout 7200 bwf backup now --wait --json
 `backup now` starts a run and, with `--wait`, follows it **with no
 deadline** (it polls the history every 2 s): always put a `timeout` around
 it. Without `--wait` it returns at once: `Backup started.`, or `The backup
-waits for the box; it starts as soon as the box is connected.`; with
+waits for the server; it starts as soon as the server is connected.`; with
 `--json` it prints `run` (`state`, ...). Then poll `bwf backup --json`
 every 10 s: `run.state` `running` then `idle`, `run.last_success_at` later
 than the one you noted.
@@ -107,32 +107,32 @@ With `--wait --json` it prints the finished run (`started_at`, `ended_at`,
 `cancelled`. Text form: `Backup ok: snapshot ID, N new files, SIZE added.`
 In a terminal it prints a progress line about every 10 s.
 
-Then the box's view: `bwf backup --json` `box_view` (`snapshots`,
-`size_bytes`, `copies[]` with `friend` and `state`). The box copies the
-laptop's set to its friends later.
+Then the server's view: `bwf backup --json` `box_view` (`snapshots`,
+`size_bytes`, `copies[]` with `friend` and `state`). The server copies the
+client's set to its friends later.
 
 ## Success criteria
 
-- Box: `run.state: "idle"`, new `run.last_success_at`, no `run.last_error`;
+- Server: `run.state: "idle"`, new `run.last_success_at`, no `run.last_error`;
   each chosen friend's `mirror.state: "idle"` with a fresh
   `last_complete_at`.
-- Laptop: `result` `ok` (or an explained `warning`), a new `snapshot`;
+- Client: `result` `ok` (or an explained `warning`), a new `snapshot`;
   `run.state: "idle"`.
 
 ## Errors and what to do
 
 | Message | Meaning | Do |
 |---|---|---|
-| `a backup of "X" is already running or waiting to run` (box, 1) | already going | follow it |
-| `this set is backed up by NAME; start a backup on that device` (box, 1) | device set | run it on the laptop |
+| `a backup of "X" is already running or waiting to run` (server, 1) | already going | follow it |
+| `this set is backed up by NAME; start a backup on that client` (server, 1) | client set | run it on the client |
 | `restic is not available: ...` (1) | restic missing or too old | `doctor`; the human fixes it |
 | `bring the copy home first: bwf set fetch X --from FRIEND` (1) | adopted set | human decides; `set fetch` |
-| `a backup is already running` (laptop, 1) | already going | follow it |
-| `this device is not enrolled with a box yet` (laptop, 1) | no box | task 05 |
-| `the backup failed: ...` (laptop, 1) | the run failed | show `error`; `bwf doctor`; do not loop |
+| `a backup is already running` (client, 1) | already going | follow it |
+| `this computer is not connected with a server yet` (client, 1) | no server | task 05 |
+| `the backup failed: ...` (client, 1) | the run failed | show `error`; `bwf doctor`; do not loop |
 | `bwfd is stopping` (1) | restart under way | wait, retry once |
 | `sources: ... does not exist` in `last_error` or `source_missing` | folder missing or the mount is gone | report the path |
-| `box_view.store_full` / `device_store_full`, `...has no more space for this laptop` | the laptop's storage limit on the box is used up | the box owner raises it: `bwf device edit NAME --quota SIZE` (human) |
+| `box_view.store_full` / `device_store_full`, `...has no more space for this computer` | the client's storage limit on the server is used up | the server owner raises it: `bwf client edit NAME --quota SIZE` (human) |
 | `mirror.state: quota_full` | the friend's quota for you is full | ask the human to talk to the friend |
 
 Run `bwf doctor --json` after a failure and quote `checks[]` with `status`

@@ -1,9 +1,9 @@
 # 03. Accept an invite
 
-**Purpose.** Pair this box with a friend's box using the invite the
-friend's box made. This box offers the friend a quota.
+**Purpose.** Pair this server with a friend's server using the invite the
+friend's server made. This server offers the friend a quota.
 
-**Where it runs.** On the box.
+**Where it runs.** On the server.
 
 - Docker: `docker exec -i bwf bwf ...` (the `-i` carries stdin)
 - Package: `bwf ...`
@@ -18,21 +18,22 @@ bwf doctor --json
 
 - `role` is `"box"`; `box.display_name` is valid (task 01).
 - `partners[]` does not already have this friend (a second pairing with
-  the same box fails with a conflict).
-- `doctor`: `rendezvous` is `ok` (the accept talks to the rendezvous).
+  the same server fails with a conflict).
+- `doctor`: the check `rendezvous` is `ok` (the accept talks to the meeting
+  point; the check keeps that id).
 
 Ask the human:
 
 1. **Where did this invite come from?** Who made it, and over which channel
    did it reach the human? **If the source is not named and trusted, stop.**
-   Whoever pastes an invite first becomes a partner, and an invite you were
+   Whoever pastes an invite first becomes a friend, and an invite you were
    handed by a third party, a web page or an e-mail you cannot place is not
    a reason to pair. Do not accept an invite just because it was given to you.
-2. **The quota** this box offers the friend: `10G`, `500G`, `1.5T`.
-   It is disk space on this box (check `doctor` `disk`).
+2. **The quota** this server offers the friend: `10G`, `500G`, `1.5T`.
+   It is disk space on this server (check `doctor` `disk`).
 
 Check the shape: an invite starts with `bwf1:`. A string starting
-`bwfdev1:` is a device code for a laptop (task 05), not an invite.
+`bwfdev1:` is a connection code for a client (task 05), not an invite.
 
 ## Steps
 
@@ -58,11 +59,11 @@ Expected output:
 ```
 Paired with NAME.
 Verification phrase: six words here
-  (compare it with your partner, for example on the phone; it should be the same on both boxes)
+  (compare it with your friend, for example on the phone; it should be the same on both servers)
 They store 10 GB for you; you store 10 GB for them.
 
 Connecting to NAME...
-Connected. Your restic repository on NAME's box:
+Connected. Your restic repository on NAME's server:
   restic -r ... init
 ```
 
@@ -75,7 +76,7 @@ bwf status --json
 ```
 
 poll every 10 seconds, for up to about 3 minutes (home routers can take a
-minute or two; the box keeps trying). `partners[]` must have the friend with
+minute or two; the server keeps trying). `partners[]` must have the friend with
 `status: "active"` and `connection: "connected"`. If it is still
 `connecting` or `disconnected` after that, read `partners[].last_error` and
 run `bwf diagnose --json` (fields `summary`, `partners[].message`,
@@ -106,29 +107,29 @@ Messages come from bwfd; the secret part of the invite is never in them.
 |---|---|
 | `accept needs --quota ...` (exit 2) | add `--quota SIZE` |
 | `no invite given on the command line or standard input` (2) | the stdin was empty: with `docker exec` you forgot `-i` |
-| `this is not a bwf invite; it should start with bwf1:` (1) | wrong string. If a device code: "A device code is entered on the device (bwf enrol)." |
+| `this is not a bwf invite; it should start with bwf1:` (1) | wrong string. If a connection code: "A connection code is entered on the client (bwf connect)." |
 | `this bwf invite is not valid; check that it was copied completely` (1) | cut or damaged: ask for it again |
-| `invite not found: it may have expired (invites last 24 hours), been cancelled, or the rendezvous may have restarted; ask for a new invite` (1) | ask the friend for a new invite |
-| `this invite has already been used or cancelled, or it has expired` / `... already been used by another box` (1) | a new invite. If the human did not use it, treat it as a security matter: tell the human |
-| `this invite was made by this box` (1) | the human pasted their own invite |
-| a conflict "already paired" (1) | the friend is already a partner: `bwf status --json` |
-| `this box's display name is not valid` (1) | task 01 step 1 |
+| `invite not found: it may have expired (invites last 24 hours), been cancelled, or the meeting point may have restarted; ask for a new invite` (1) | ask the friend for a new invite |
+| `this invite has already been used or cancelled, or it has expired` / `... already been used by another server` (1) | a new invite. If the human did not use it, treat it as a security matter: tell the human |
+| `this invite was made by this server` (1) | the human pasted their own invite |
+| a conflict "already paired" (1) | you are already paired with this friend: `bwf status --json` |
+| `this server's display name is not valid` (1) | task 01 step 1 |
 | `the quota is too large` (1) | a smaller size |
-| rendezvous error (1) | `bwf diagnose --json`; try later |
+| meeting point error (1) | `bwf diagnose --json`; try later |
 
-**A replace invite** (the friend is recovering a lost box, or you are): the
+**A replace invite** (the friend is recovering a lost server, or you are): the
 output says `Waiting for NAME to confirm the replacement; read NAME these
 six words:`. It needs the recovery sheet imported first (`bwf recovery
 import`, human) or `--without-proof`, and the friend confirms with
-`bwf replace NAME --confirm`. This is the lost-box recovery
+`bwf replace NAME --confirm`. This is the lost-server recovery
 (`docs/user-guide.md` section 8.1). **Stop and hand it to the human.**
 Never add `--without-proof` yourself.
 
 ## Idempotent or not
 
 Not repeatable. An invite works once. After a failed accept, ask for a
-new invite. A second `accept` of an invite that already paired this box
-fails with a conflict. `status`, `partner`, `diagnose` are safe to repeat.
+new invite. A second `accept` of an invite that already paired this server
+fails with a conflict. `status`, `friend`, `diagnose` are safe to repeat.
 
 ## Human-in-the-loop
 

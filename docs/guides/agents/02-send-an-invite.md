@@ -1,9 +1,9 @@
 # 02. Send an invite
 
-**Purpose.** Make a one-time invite string so that a friend's box can pair
-with this box. This box offers the friend a quota (disk space on this box).
+**Purpose.** Make a one-time invite string so that a friend's server can pair
+with this server. This server offers the friend a quota (disk space on this server).
 
-**Where it runs.** On the box.
+**Where it runs.** On the server.
 
 - Docker: `docker exec bwf bwf ...`
 - Package: `bwf ...`
@@ -21,15 +21,15 @@ bwf doctor --json
 - `pending_invites[]` (`id`, `quota_bytes`, `expires_at`, `state`): at most
   10 may wait. Cancel an old, unused one first (below).
 - `partners[]`: is the friend already there (`name`, `status`)? A second
-  pairing with the same box fails.
-- The friend has accepted nothing yet. The friend needs their own box
+  pairing with the same server fails.
+- The friend has accepted nothing yet. The friend needs their own server
   running (task 01) and a way to receive the invite from the human.
 
 Ask the human (do not guess):
 
-1. **The quota**: how much disk space this box offers the friend (`10G`,
+1. **The quota**: how much disk space this server offers the friend (`10G`,
    `500G`, `1.5T`; decimal units; `200GiB` is binary). It is space on the
-   box's disk. Check `doctor` `disk` first.
+   server's disk. Check `doctor` `disk` first.
 2. **How the invite reaches the friend**: a channel the human trusts (a
    chat, a message). Not you, unless the human tells you to.
 
@@ -42,7 +42,7 @@ bwf invite --quota 10G
 Output (the invite is the single line that starts with `bwf1:`):
 
 ```
-Send this invite to your partner (it works once, until TIME):
+Send this invite to your friend (it works once, until TIME):
 
 bwf1:...
 
@@ -71,7 +71,7 @@ invite lives 24 hours). Done when `pending_invites[]` no longer has the ID
 and `partners[]` has a new entry (its `status` is `active`). Then read:
 
 ```
-bwf partner FRIEND --json
+bwf friend FRIEND --json
 ```
 
 Fields: `verification_phrase` (six words), `connection` (`connecting`,
@@ -110,22 +110,22 @@ the human wants it or it is stale. A used invite cannot be cancelled.
 | `--quota: ...` (exit 2) | bad size, like `10 GB` or a minus | use `10G`, `500GB`, `1.5T`, `200GiB` |
 | `the quota is too large` (1) | over the maximum | a smaller size |
 | `N invites are already waiting; cancel one first (bwf invite --cancel ID)` (1) | 10 pending | cancel stale ones |
-| `this box's display name is not valid; set one with: bwf settings --display-name NAME` (1) | no good name | ask the human, task 01 |
-| rendezvous error (1) | the rendezvous cannot be reached | `bwf diagnose --json`; retry later |
+| `this server's display name is not valid; set one with: bwf settings --display-name NAME` (1) | no good name | ask the human, task 01 |
+| meeting point error (1) | the meeting point cannot be reached | `bwf diagnose --json`; retry later |
 | `pairing failed: ...` (only with `--wait`) | the friend's attempt failed | make a new invite |
 | `the invite expired` / `cancelled` (only with `--wait`) | ended | make a new invite |
 
 The friend's side reports these when the invite is bad: `invite not found:
 it may have expired (invites last 24 hours), been cancelled, or the
-rendezvous may have restarted; ask for a new invite`, `this invite has
+meeting point may have restarted; ask for a new invite`, `this invite has
 already been used or cancelled, or it has expired`, `this invite has
-already been used by another box`. All mean: make a new invite.
+already been used by another server`. All mean: make a new invite.
 
 ## Idempotent or not
 
 Not idempotent: each call makes a new invite (up to 10 waiting). An invite
 is **single use** and lasts 24 hours; a used or expired one is dead. Reads
-(`status`, `partner`) are safe to repeat.
+(`status`, `friend`) are safe to repeat.
 
 ## Human-in-the-loop
 
