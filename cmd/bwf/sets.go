@@ -38,6 +38,8 @@ type setFlags struct {
 	paused                              *bool
 	asJSON                              *bool
 	noExcludes, homeOnly, pause, resume *bool // edit only
+
+	preset, keep *string // contracts §32.4 (easy.go)
 }
 
 func (c *cli) newSetFlags(name string, g *globals, edit bool) *setFlags {
@@ -60,6 +62,7 @@ func (c *cli) newSetFlags(name string, g *globals, edit bool) *setFlags {
 	// --home-only on create too (contracts §26.2.4): say it without the
 	// question at a terminal.
 	f.homeOnly = fs.Bool("home-only", false, "the set goes to no friend")
+	f.addEasyFlags()
 	if edit {
 		f.noExcludes = fs.Bool("no-excludes", false, "remove every exclude pattern")
 		f.pause = fs.Bool("pause", false, "pause the set")
@@ -167,7 +170,7 @@ func (f *setFlags) request() (localapi.SetRequest, error) {
 	if given["resume"] && *f.resume {
 		req.Paused = ptrTo(false)
 	}
-	return req, nil
+	return req, f.applyKeep(&req)
 }
 
 func ptrTo[T any](v T) *T { return &v }
@@ -217,12 +220,16 @@ func (c *cli) setCreate(g globals, args []string) error {
 	if req.Label == nil {
 		return usagef("set create needs --label")
 	}
-	if req.Sources == nil {
-		return usagef("set create needs at least one --source")
+	if req.Sources == nil && !f.hasPreset() {
+		return usagef("set create needs at least one --source (or --preset)")
 	}
 	if err := c.connect(g); err != nil {
 		return err
 	}
+	if err := c.applyPreset(f, &req); err != nil {
+		return err
+	}
+	c.printSourceSizes(*req.Sources, *f.asJSON)
 	// Where the set goes (contracts §26.2.4): asked when nothing says
 	// and a person can answer, as bwf device add does; else home only.
 	given := map[string]bool{}
@@ -344,10 +351,13 @@ func (c *cli) setEdit(g globals, args []string) error {
 	if err != nil {
 		return err
 	}
-	if req == (localapi.SetRequest{}) {
+	if req == (localapi.SetRequest{}) && !f.hasPreset() {
 		return usagef("set edit: nothing to change")
 	}
 	if err := c.connect(g); err != nil {
+		return err
+	}
+	if err := c.applyPreset(f, &req); err != nil {
 		return err
 	}
 	cx, cancel := ctx()

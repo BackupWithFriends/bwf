@@ -39,6 +39,8 @@ Commands:
                                      --json prints one JSON object and nothing else;
                                      --wait prints the invite, then waits (status 124
                                      when --timeout ends the wait)
+                                     at a terminal without --quota it asks, with
+                                     the space your backups need as the default
   invite --cancel ID                 cancel a pending invite
   accept [INVITE|-] --quota SIZE [--no-wait] [--without-proof] [--json]
                                      pair using a friend's invite; with no INVITE
@@ -46,6 +48,7 @@ Commands:
                                      a replace invite needs the recovery sheet
                                      imported first (or --without-proof when the
                                      friend's server cannot check it)
+                                     at a terminal it shows the free space here
   friend REF [--json]                details, verification phrase, restic commands
   friend REF replace|unpair          the same as bwf replace|unpair REF
   friend REF dismiss-removal         hide the notice that the friend removed
@@ -100,12 +103,18 @@ Commands:
                                      which friends, when, how long to keep);
                                      with no friend chosen it is asked at a
                                      terminal, else the set stays home only
+  set create --label L --preset photos|documents|home|docker
+             [--keep standard|lean] [other flags of create]
+                                     the folders of that kind on this server,
+                                     with their exclusions; at a terminal the
+                                     folders' size is shown first
   set list [--json]                  the backup sets
   set show REF [--json]              one set (REF: label, ID or ID prefix)
   set edit REF [flags of create] [--no-excludes] [--home-only]
            [--all-friends=false] [--pause] [--resume] [--json]
                                      change a set; --source, --exclude and --to
-                                     replace their lists
+                                     replace their lists; --preset replaces the
+                                     folders and exclusions with the preset's
   set delete REF [--purge-friends] [--json]
                                      remove a set's definition (no data is
                                      deleted here; with --purge-friends the
@@ -763,7 +772,15 @@ func (c *cli) invite(g globals, args []string) error {
 		return nil
 	}
 	if *quotaStr == "" {
-		return usagef("invite needs --quota, the space you offer the friend (for example --quota 500G)")
+		// At a terminal, ask with the suggested space (contracts §32.4).
+		q, err := c.askQuota(g, *asJSON)
+		if err != nil {
+			return err
+		}
+		if q == "" {
+			return usagef("invite needs --quota, the space you offer the friend (for example --quota 500G)")
+		}
+		*quotaStr = q
 	}
 	quota, err := localapi.ParseQuota(*quotaStr)
 	if err != nil {
@@ -771,6 +788,9 @@ func (c *cli) invite(g globals, args []string) error {
 	}
 	if err := c.connect(g); err != nil {
 		return err
+	}
+	if sp, ok := c.spaceAtTerminal(*asJSON); ok {
+		c.printFreeSpace(sp, quota)
 	}
 	cx, cancel := ctx()
 	defer cancel()
@@ -868,6 +888,9 @@ func (c *cli) accept(g globals, args []string) error {
 	}
 	if err := c.connect(g); err != nil {
 		return err
+	}
+	if sp, ok := c.spaceAtTerminal(*asJSON); ok {
+		c.printFreeSpace(sp, quota)
 	}
 	cx, cancel := ctx()
 	defer cancel()
