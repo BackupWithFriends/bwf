@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- The invite is in this page's address after the #. A browser never sends
+     that part to the web server; invite.js reads it here, in the browser,
+     and sends it nowhere. The web server sends the same policy as a header
+     (deploy/nginx); this copy holds when the page is served without it. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>A friend sent you a Backup With Friends invite</title>
+<meta name="description" content="A friend asks you to keep an encrypted copy of their backups, and offers to keep yours.">
+<meta property="og:title" content="A Backup With Friends invite">
+<meta property="og:description" content="A friend asks you to keep an encrypted copy of their backups, and offers to keep yours.">
+<meta property="og:type" content="website">
+<link rel="stylesheet" href="/style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='11' cy='16' r='8' fill='%232f6f5e'/%3E%3Ccircle cx='21' cy='16' r='8' fill='%23d98e3a' fill-opacity='.85'/%3E%3C/svg%3E">
+<script src="/i/invite.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+
+<header class="top">
+  <div class="wrap bar">
+    <a class="brand" href="/"><span class="mark" aria-hidden="true"><span></span><span></span></span>Backup With Friends</a>
+    <nav aria-label="Site">
+      <a href="/#how">How it works</a>
+      <a href="/#safe">Safety</a>
+      <a href="/#faq">Questions</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+<section class="hero wrap">
+  <h1>A friend sent you an invite</h1>
+  <p class="lede">They are asking you to keep an encrypted copy of their backups on your home server, and offering to keep a copy of yours on theirs. Neither of you can read the other's files.</p>
+  <p>Their message says how much space their server offers you. You choose how much you offer them when you accept. Backup With Friends is free software with no accounts: the two servers talk to each other directly.</p>
+
+  <div id="nojs" class="note">
+    <p><strong>This page needs JavaScript to read the invite from the link.</strong> Turn JavaScript on and reload, or copy the invite from your friend's message instead: it is the text that starts with <code>bwf1:</code>. Then follow the steps below.</p>
+  </div>
+  <div id="noinvite" class="note" hidden>
+    <p><strong>There is no invite in this link</strong>, or it was cut off. Open the link from your friend's message again, or copy the invite from the message: the text that starts with <code>bwf1:</code>.</p>
+  </div>
+
+  <div id="invite-box" hidden>
+    <p><label for="invite">The invite</label></p>
+    <textarea id="invite" rows="3" readonly autocomplete="off" autocapitalize="none" spellcheck="false"></textarea>
+    <p class="actions"><button type="button" id="copy-invite">Copy the invite</button> <span id="copied" role="status"></span></p>
+    <p class="muted">It names the meeting point that helps the two servers find each other: <code id="meeting-point"></code>.</p>
+  </div>
+</section>
+
+<section id="have" class="wrap band">
+  <h2>I already have a bwf server</h2>
+  <ol>
+    <li>Accept the invite on your server. Either open your server's page with the invite filled in:
+      <div id="open-box" hidden>
+        <p><label for="server">Your server's address</label><br>
+        <input id="server" type="url" value="https://localhost:8420" autocomplete="off" autocapitalize="none" spellcheck="false"></p>
+        <p class="actions"><button type="button" id="open-server">Open my server's page</button> <span id="server-error" role="alert"></span></p>
+        <p class="muted">This opens Accept an invite on your server, with the invite in the address after the #, which your browser does not send even to your own server. Sign in if it asks; the invite is still filled in. Nothing is accepted until you press Accept and pair there.</p>
+      </div>
+      or paste it on your server's page under Friends, Accept an invite, or run this on the server, paste the invite, press Enter, then Ctrl-D:
+      <pre><code>bwf accept - --quota 500G</code></pre>
+      (with the space you offer instead of 500G; in Docker, <code>docker exec -i bwf bwf accept - --quota 500G</code>).</li>
+    <li>Choose how much space you offer your friend, and accept.</li>
+    <li><strong>Call your friend and compare the six words</strong> both servers show on the friend's page. If they match, nobody got in between. If they do not, end the pairing and tell your friend.</li>
+  </ol>
+</section>
+
+<section id="nothave" class="wrap">
+  <h2>I don't have one yet</h2>
+  <p>You need a computer that stays on, such as a NAS, a Raspberry Pi with a disk or an old PC, with some spare disk space. <a href="/#how">How it works</a> says what to install; <a href="/#fit">Is it for me?</a> helps you decide.</p>
+  <p><strong>Keep this link</strong> until your server is running, then come back to it. The invite works once and expires 24 hours after your friend made it (their message says when). If it has expired, ask your friend for a new one: an old invite does no harm.</p>
+</section>
+
+<section id="safety" class="wrap band">
+  <h2>Before you accept</h2>
+  <ul>
+    <li>Accept only an invite from someone you know, sent to you by them. Whoever uses an invite first becomes their friend, so do not post or forward this link.</li>
+    <li>The six words are what proves that the server you paired with is your friend's: compare them by phone or in person, not in the same chat as the link.</li>
+    <li>This page reads the invite in your browser and sends it nowhere. Your friend's backups reach you encrypted; you cannot read them, and they cannot read yours. See <a href="/#safe">what a friend can and cannot do</a> and the <a href="/#faq">questions</a>.</li>
+    <li>You can stop at any time: ending the pairing keeps their data read-only for a grace period, then removes it.</li>
+  </ul>
+</section>
+</main>
+
+<footer class="wrap">
+  <p>Backup With Friends &middot; free software, MIT licence</p>
+</footer>
+</body>
+</html>
