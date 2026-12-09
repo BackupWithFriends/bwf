@@ -3,59 +3,216 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Backup With Friends</title>
-<meta name="description" content="Off-site backups on a friend's computer. You store theirs, they store yours. Encrypted end to end, no cloud account, no port forwarding.">
+<title>Backup With Friends: off-site backups at a friend's house</title>
+<meta name="description" content="Keep your backups at a friend's house, and theirs at yours. Encrypted before it leaves, safe from ransomware, no cloud account, no port forwarding. Free software.">
+<meta property="og:title" content="Backup With Friends">
+<meta property="og:description" content="Off-site backups at a friend's house. You keep theirs, they keep yours. Encrypted, no cloud, no port forwarding.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://backupwithfriends.com/">
 <link rel="stylesheet" href="/style.css">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='11' cy='16' r='8' fill='%232f6f5e'/%3E%3Ccircle cx='21' cy='16' r='8' fill='%23d98e3a' fill-opacity='.85'/%3E%3C/svg%3E">
 </head>
 <body>
-<header class="wrap">
-  <p class="mark" aria-hidden="true"><span></span><span></span></p>
-  <h1>Backup With Friends</h1>
-  <p class="lede">Off-site backups on a friend's computer. You keep a copy of their data, they keep a copy of yours.</p>
-  <p class="status">In development. Not ready for your data yet.</p>
+<a class="skip" href="#main">Skip to the content</a>
+
+<header class="top">
+  <div class="wrap bar">
+    <a class="brand" href="/"><span class="mark" aria-hidden="true"><span></span><span></span></span>Backup With Friends</a>
+    <nav aria-label="On this page">
+      <a href="#how">How it works</a>
+      <a href="#laptops">Laptops</a>
+      <a href="#safe">Safety</a>
+      <a href="#faq">Questions</a>
+      <a href="#status">Status</a>
+    </nav>
+  </div>
 </header>
 
-<main class="wrap">
-  <section>
-    <h2>The idea</h2>
-    <p>A backup in your own house does not survive a fire, a flood or a burglary. Cloud storage costs money every month and keeps your data with a company. Most people already know someone with a spare disk.</p>
-    <p>Backup With Friends pairs two small boxes, one at your home and one at your friend's, over an encrypted tunnel. Each side offers the other some space. Your backups go to their box; theirs go to yours.</p>
-  </section>
+<main id="main">
+<section class="hero wrap">
+  <p class="status"><span class="dot" aria-hidden="true"></span>In testing. Not released yet: please do not trust it with your only copy.</p>
+  <h1>Keep your backups at a friend's house. Keep theirs at yours.</h1>
+  <p class="lede">A backup in your own home does not survive a fire, a flood or a burglary. Backup With Friends sends an encrypted copy to someone you trust, and keeps theirs in return. No cloud account, no monthly bill, no port forwarding.</p>
+  <p class="cta"><a class="button" href="#how">See how it works</a> <a class="button ghost" href="#fit">Is it for me?</a></p>
 
-  <section>
-    <h2>How it works</h2>
-    <ol class="steps">
-      <li><strong>Run the box.</strong> One program, <code>bwfd</code>, on a computer that stays on: a home server, a NAS or a Raspberry Pi.</li>
-      <li><strong>Exchange one invite.</strong> You create an invite string and send it to your friend. They paste it in and choose how much space to offer. You both check a six-word phrase.</li>
-      <li><strong>Back up with restic.</strong> Your box shows a repository address. Point <a href="https://restic.net/">restic</a> at it, and your backups land on your friend's box.</li>
-    </ol>
-  </section>
+  <figure class="diagram">
+    <svg viewBox="0 0 640 268" role="img" aria-labelledby="dg-t dg-d">
+      <title id="dg-t">Two homes, each backing up to the other</title>
+      <desc id="dg-d">Your home has a box and a laptop. The laptop backs up to your box. Your box and your friend's box are joined by an encrypted tunnel and each keeps the other's backups. A small meeting point on the internet only helps the two boxes find each other; your data never passes through it.</desc>
+      <defs>
+        <marker id="arr-g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="head-g"/></marker>
+        <marker id="arr-a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="head-a"/></marker>
+      </defs>
+      <g class="rv">
+        <rect x="130" y="8" width="380" height="40" rx="8"/>
+        <text x="320" y="33" text-anchor="middle"><tspan class="label">meeting point</tspan><tspan class="small hint" dx="8">helps the boxes find each other</tspan></text>
+        <path d="M200 48 L160 108 M440 48 L480 108" class="dash"/>
+      </g>
+      <g class="home you">
+        <path d="M40 120 L130 70 L220 120 V240 H40 Z"/>
+        <text x="130" y="148" text-anchor="middle" class="label">Your home</text>
+        <rect x="112" y="168" width="60" height="42" rx="6" class="box"/>
+        <text x="142" y="194" text-anchor="middle" class="small">box</text>
+        <rect x="58" y="180" width="36" height="24" rx="3" class="laptop"/>
+        <path d="M52 208 H100" class="laptop-base"/>
+        <path d="M98 192 H110" class="flow" marker-end="url(#arr-g)"/>
+      </g>
+      <g class="home friend">
+        <path d="M420 120 L510 70 L600 120 V240 H420 Z"/>
+        <text x="510" y="148" text-anchor="middle" class="label">Friend's home</text>
+        <rect x="480" y="168" width="60" height="42" rx="6" class="box"/>
+        <text x="510" y="194" text-anchor="middle" class="small">box</text>
+      </g>
+      <path d="M174 180 C 300 140, 340 140, 476 180" class="tunnel" marker-end="url(#arr-g)"/>
+      <path d="M478 200 C 340 240, 300 240, 176 200" class="tunnel back" marker-end="url(#arr-a)"/>
+      <text x="320" y="130" text-anchor="middle" class="small tl">your backups, encrypted</text>
+      <text x="320" y="260" text-anchor="middle" class="small tl">their backups, encrypted</text>
+    </svg>
+  </figure>
+</section>
 
-  <section>
-    <h2>What your friend can and cannot see</h2>
-    <ul>
-      <li>restic encrypts your data on your own machine before it leaves. Your friend stores files they cannot read.</li>
-      <li>Storage is append-only, so ransomware on your computer cannot delete the backups on your friend's box. Removing old snapshots needs your friend to open a 24-hour pruning window.</li>
-      <li>Each friend gets their own space with a quota, and can reach only that space.</li>
-      <li>The boxes talk over WireGuard, directly to each other. No port forwarding is needed on most home connections.</li>
-    </ul>
-  </section>
+<section id="fit" class="wrap band">
+  <h2>Is it for me?</h2>
+  <p>It suits you if:</p>
+  <ul class="checks">
+    <li>you have a computer that stays on: a NAS, a home server, a Raspberry Pi with a disk, or an old PC;</li>
+    <li>you know someone who has one too, or would set one up, and has some spare disk space;</li>
+    <li>you would rather not pay a cloud company every month to hold your family's photos.</li>
+  </ul>
+  <p>Each of you offers the other a share of disk space, say 500 GB. You can pair with more than one friend, and your laptops back up through your own box.</p>
+</section>
 
-  <section>
-    <h2>This server</h2>
-    <p><code>rv.backupwithfriends.com</code> is the public meeting point. It helps two boxes find each other: it holds small encrypted messages (pairing messages for a day, each box's current address for up to 30 days, in memory only) and tells each box what address the internet sees it at. It never sees your backups, your keys or what is inside the messages.</p>
-    <p>You do not have to trust it: the meeting point is a single small program that anyone can run, and an invite names the server it uses.</p>
-  </section>
+<section id="how" class="wrap">
+  <h2>How it works</h2>
+  <ol class="steps">
+    <li>
+      <h3>Run a box</h3>
+      <p>Install bwf on the computer that stays on: a Docker image, a Debian, Ubuntu or Fedora package, or a single program. It has a web page you open in your browser to manage it.</p>
+    </li>
+    <li>
+      <h3>Pair with your friend</h3>
+      <p>Your box makes an invite. Send it to your friend however you like; they paste it into their box and choose how much space to offer. Then you call each other and read out six words. If the words match, nobody got in between.</p>
+    </li>
+    <li>
+      <h3>Choose what to back up</h3>
+      <p>Pick folders on the box, and which friends keep a copy. Backups run on a schedule. Everything is encrypted on your box before it leaves, so your friend stores files they cannot read.</p>
+    </li>
+    <li>
+      <h3>Get your files back</h3>
+      <p>Browse your backups by date in the web page and restore a file, a folder or everything, from your own box or from your friend's copy. If your box is lost, a printed recovery sheet lets a new box take over your backups from your friend.</p>
+    </li>
+  </ol>
+</section>
 
-  <section>
-    <h2>Open source</h2>
-    <p>Backup With Friends is free software under the MIT licence. The source code, the protocol description and the threat model will be published before the first release.</p>
-  </section>
+<section id="laptops" class="wrap band">
+  <h2>Laptops and desktops</h2>
+  <p>A laptop backs up to the box at home, and the box passes the copy on to your friends. No terminal needed:</p>
+  <ul>
+    <li><strong>Install and connect.</strong> Install bwf on Windows, macOS or Linux. The icon in the system tray offers <em>Connect to a box</em>: enter the code from your box, compare a few words, done.</li>
+    <li><strong>Folders already suggested.</strong> Documents, Desktop and Pictures are ticked for you. Change them if you like, then confirm.</li>
+    <li><strong>See what it is doing.</strong> The tray shows the progress of a backup, warns you when backups fail or stop, and tells you why in plain words.</li>
+    <li><strong>Restore from the tray.</strong> <em>Restore files</em> opens your backups in the browser.</li>
+    <li><strong>Check everything at once.</strong> <code>bwf doctor</code> runs a checklist and says how to fix whatever is wrong.</li>
+  </ul>
+  <p>At home, the laptop talks to the box over your own network; away from home, over the internet, the same way the boxes do.</p>
+</section>
+
+<section id="safe" class="wrap">
+  <h2>What your friend can and cannot do</h2>
+  <div class="grid">
+    <div>
+      <h3>They cannot read your files</h3>
+      <p>Your data is encrypted with <a href="https://restic.net/">restic</a> before it leaves your box. The keys stay with you.</p>
+    </div>
+    <div>
+      <h3>Ransomware cannot wipe the copy</h3>
+      <p>Storage on your friend's box only accepts new data. Old backups can be removed only while your friend opens a pruning window, and what you delete is held for 30 days.</p>
+    </div>
+    <div>
+      <h3>Each friend gets a fenced space</h3>
+      <p>A friend reaches only their own space, up to the quota you chose, and nothing else on your network.</p>
+    </div>
+    <div>
+      <h3>No middleman sees your data</h3>
+      <p>The boxes talk to each other directly over WireGuard. The public meeting point only passes small encrypted messages so they can find each other.</p>
+    </div>
+  </div>
+  <p class="more">The full threat model covers a curious friend, a compromised friend's box, ransomware at home, a hostile meeting point and someone watching the network.</p>
+</section>
+
+<section id="invited" class="wrap band">
+  <h2>A friend sent you an invite?</h2>
+  <p>They are asking you to keep an encrypted copy of their backups, and offering to keep yours. You will need a computer that stays on and some spare disk space. Set up a box (step 1 above), paste their invite, choose how much space to offer them, and compare the six words on the phone. You can stop at any time: ending the pairing keeps their data read-only for a grace period, then removes it.</p>
+</section>
+
+<section id="compare" class="wrap">
+  <h2>How it compares</h2>
+  <div class="table">
+  <table>
+    <thead><tr><th scope="col"></th><th scope="col">Backup With Friends</th><th scope="col">Cloud backup</th><th scope="col">Do it yourself (VPN, restic, cron)</th><th scope="col">Folder sync (Syncthing)</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Monthly cost</th><td>None</td><td>Yes</td><td>None</td><td>None</td></tr>
+      <tr><th scope="row">Off-site copy</th><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+      <tr><th scope="row">Old versions kept</th><td>Yes</td><td>Yes</td><td>Yes</td><td>Limited</td></tr>
+      <tr><th scope="row">Safe from ransomware at home</th><td>Yes, append-only</td><td>Depends on the service</td><td>If you set it up</td><td>No, changes are synced</td></tr>
+      <tr><th scope="row">Port forwarding or VPN</th><td>Not needed</td><td>Not needed</td><td>Needed</td><td>Not needed</td></tr>
+      <tr><th scope="row">Set up by a non-expert</th><td>The goal</td><td>Yes</td><td>Hard</td><td>Fairly easy</td></tr>
+      <tr><th scope="row">Your data with a company</th><td>No</td><td>Yes</td><td>No</td><td>No</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section id="faq" class="wrap band">
+  <h2>Questions</h2>
+  <details>
+    <summary>What if my friend's box is off or offline?</summary>
+    <p>Your backups still run and are kept on your own box. The copy to your friend catches up when their box is back, and your box tells you if it has been unreachable for too long.</p>
+  </details>
+  <details>
+    <summary>What if my friend wants to stop?</summary>
+    <p>Either of you can end the pairing. Your data on their box stays read-only for a grace period, so you have time to pair with someone else, and is then deleted. Your own box still has your backups.</p>
+  </details>
+  <details>
+    <summary>What if my house burns down?</summary>
+    <p>Your friend's box has an encrypted copy. With the recovery sheet you printed (or saved somewhere safe), a new box takes over your backups from your friend and you restore from there.</p>
+  </details>
+  <details>
+    <summary>How much space do I need?</summary>
+    <p>Enough for your own backups on your box, plus the space you offer your friend. Backups are deduplicated and compressed, so later backups only add what changed.</p>
+  </details>
+  <details>
+    <summary>Do I have to open ports on my router?</summary>
+    <p>Not on most home connections. The boxes find each other through the meeting point and connect directly. If both of you are behind very strict networks, the diagnostics page says so and what to try.</p>
+  </details>
+  <details>
+    <summary>Do I have to trust the meeting point?</summary>
+    <p>No. It never sees your backups, your keys or what is inside the messages it passes. It holds pairing messages for a day and each box's current address for up to 30 days, in memory only. It is one small program that anyone can run, and an invite names the meeting point it uses.</p>
+  </details>
+  <details>
+    <summary>What does it run on?</summary>
+    <p>Boxes: Linux on x86 or ARM (Docker, Debian/Ubuntu and Fedora packages, or a single program). Laptops: Windows, macOS and Linux, with a tray icon. It uses restic for backups, and restic comes with it.</p>
+  </details>
+</section>
+
+<section id="status" class="wrap">
+  <h2>Where it stands</h2>
+  <ul class="timeline">
+    <li class="done"><strong>Built.</strong> Pairing, the tunnel, backups and restores, the recovery sheet, the web page, laptops and the tray, and installers for every platform.</li>
+    <li class="done"><strong>Tested between real homes.</strong> In December 2026 two boxes on different networks and a Windows laptop backed up to each other through this meeting point, and every copy restored correctly. The bugs it found are fixed.</li>
+    <li><strong>Next: version 0.1.0.</strong> Testing on macOS and on more Windows computers, then the first release.</li>
+  </ul>
+  <p>Backup With Friends is free software under the MIT licence. The source code, the protocol description and the threat model will be published with the first release.</p>
+</section>
+
+<section id="server" class="wrap band">
+  <h2>About this server</h2>
+  <p><code>rv.backupwithfriends.com</code> is the public meeting point. It helps two boxes find each other: it holds small encrypted messages and tells each box what address the internet sees it at. It never sees your backups, your keys or what is inside the messages.</p>
+</section>
 </main>
 
 <footer class="wrap">
-  <p>Backup With Friends &middot; MIT licence</p>
+  <p>Backup With Friends &middot; free software, MIT licence</p>
 </footer>
 </body>
 </html>
