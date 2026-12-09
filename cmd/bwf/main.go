@@ -493,6 +493,9 @@ func (c *cli) status(g globals, args []string) error {
 	fmt.Fprintln(c.out, setsLine(s.Sets))
 	for _, set := range s.Sets {
 		fmt.Fprintf(c.out, "  %s (%s): %s\n", set.Label, shortRef(set), runLine(set))
+		if p := set.Run.Progress; p != nil && set.Run.State == localapi.RunRunning {
+			fmt.Fprintf(c.out, "    progress: %s\n", localapi.ProgressText(*p))
+		}
 		for _, d := range set.Destinations {
 			fmt.Fprintf(c.out, "    copy on %s: %s\n", d.Partner, mirrorLine(d.Mirror))
 		}

@@ -264,7 +264,7 @@ func deriveDevice(m *Model, in Input) (last, next time.Time) {
 	case L == "confirm_needed" || L == "waiting_box":
 		m.Icon, head = icons.Warning, "Connecting to "+box+": finish in bwf"
 	case R.State == "running":
-		m.Icon, head = icons.Busy, "Backing up now"
+		m.Icon, head = icons.Busy, backingUp(R.Progress)
 	case R.State == "unavailable":
 		m.Icon, head = icons.Error, "Cannot back up: "+clean(R.LastError, maxText)
 	case R.LastError != "":
@@ -284,6 +284,21 @@ func deriveDevice(m *Model, in Input) (last, next time.Time) {
 	m.Items[ItemWarnings] = label(warningsLine(W))
 
 	active := L == "active"
+	// The backup's progress, or how long the box has been away
+	// (contracts §28.5.5, rows 5 and 10).
+	switch {
+	case !active:
+	case R.State == "running" && R.Progress != nil:
+		detail := localapi.ProgressFiles(*R.Progress)
+		if left := localapi.ProgressLeft(*R.Progress); left != "" {
+			detail += ", " + left
+		}
+		m.Items[ItemDetail] = label(detail)
+	case R.State == "waiting" && !B.LastSeenAt.IsZero():
+		m.Items[ItemDetail] = label(box + " not reachable since " + when(B.LastSeenAt, in.Now, in.Loc))
+	case R.State == "waiting":
+		m.Items[ItemDetail] = label(box + " has not been reachable yet")
+	}
 	pause := titlePause
 	if dv.Paused {
 		pause = titleResume
@@ -334,6 +349,16 @@ func deriveDevice(m *Model, in Input) (last, next time.Time) {
 	}
 	m.Items[ItemConn] = label(conn)
 	return last, next
+}
+
+// backingUp is a running backup's headline: "Backing up: 2.1 GB of 8.4
+// GB", "Backing up: 2.1 GB so far" while the total is not known, and
+// "Backing up now" before the first progress (contracts §28.5.5).
+func backingUp(p *localapi.RunProgress) string {
+	if p == nil {
+		return "Backing up now"
+	}
+	return "Backing up: " + localapi.ProgressBytes(*p)
 }
 
 // warningsLine is ItemWarnings for warnings alone.
@@ -398,7 +423,9 @@ func deriveBox(m *Model, in Input) (last, next time.Time) {
 	case len(running) > 0:
 		s := running[0]
 		m.Icon = icons.Busy
-		if op := s.Run.Operation; op == "" || op == "backup" {
+		if op := s.Run.Operation; (op == "" || op == "backup") && s.Run.Progress != nil {
+			head = "Backing up " + clean(s.Label, maxName) + ": " + localapi.ProgressBytes(*s.Run.Progress)
+		} else if op == "" || op == "backup" {
 			head = "Backing up now (" + clean(s.Label, maxName) + ")"
 		} else {
 			head = "Working on " + clean(s.Label, maxName) + " (" + clean(op, maxName) + ")"

@@ -14,6 +14,9 @@
 <section aria-labelledby="h-run">
 <h2 id="h-run">Backups</h2>
 <p id="run-state" data-state="{{.Run.State}}">{{devRunWord .Run}}{{with .Run.Operation}} ({{.}}){{end}}</p>
+{{if eq .Run.State "running"}}{{with .Run.Progress}}<p id="run-progress">{{progressText .}}</p>
+{{if .BytesTotal}}<p><progress value="{{.BytesDone}}" max="{{.BytesTotal}}">{{progressPct .}}%</progress></p>{{end}}{{end}}{{end}}
+{{if eq .Run.State "waiting"}}<p id="run-waiting">Waiting for {{.Box.Name}}: {{if isZero .Box.LastSeenAt}}it has not been reachable yet{{else}}not reachable since {{template "time" .Box.LastSeenAt}}{{end}}. The backup starts as soon as it is.</p>{{end}}
 <p>Last successful backup: {{template "time" .Run.LastSuccessAt}}.{{if not (isZero .Run.NextRunAt)}} Next: {{template "time" .Run.NextRunAt}}.{{end}}</p>
 {{with .Run.LastError}}<p class="problem-text"><strong>Problem:</strong> {{plainError .}}</p>{{end}}
 {{with .Run.Warning}}<p class="warning-text"><strong>Warning:</strong> {{.}}</p>{{end}}

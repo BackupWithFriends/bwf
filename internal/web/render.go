@@ -197,10 +197,23 @@ func (s *Server) funcs() template.FuncMap {
 		// (contracts §23.2.5).
 		"pendingRemoval": pendingRemoval,
 		// Devices (contracts §24.13).
-		"enrolWord":     enrolWord,
-		"linkWord":      linkWord,
-		"devConnWord":   devConnWord,
-		"devRunWord":    devRunWord,
+		"enrolWord":   enrolWord,
+		"linkWord":    linkWord,
+		"devConnWord": devConnWord,
+		"devRunWord":  devRunWord,
+		// A running backup's progress (contracts §28.5.5).
+		"progressText": func(p *localapi.RunProgress) string {
+			if p == nil {
+				return ""
+			}
+			return localapi.ProgressText(*p)
+		},
+		"progressPct": func(p *localapi.RunProgress) int {
+			if p == nil {
+				return 0
+			}
+			return localapi.ProgressPercent(*p)
+		},
 		"resultWord":    resultWord,
 		"devicesWarned": devicesWithWarnings,
 		// inconsistent: a device snapshot whose own time is far from its

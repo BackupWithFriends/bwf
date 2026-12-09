@@ -36,6 +36,21 @@ var stdinIsTerminal = func(r io.Reader) bool {
 	return err == nil && fi.Mode()&os.ModeCharDevice != 0
 }
 
+// stdoutIsTerminal reports whether w is a terminal (progress lines are
+// for a person watching); a test replaces it.
+var stdoutIsTerminal = func(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	if !ok {
+		return false
+	}
+	fi, err := f.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+}
+
+// progressPrintEvery is the least time between two progress lines of
+// bwf backup now --wait (contracts §28.5.5).
+var progressPrintEvery = 10 * time.Second
+
 // ---- Box role
 
 func (c *cli) device(g globals, args []string) error {
@@ -818,6 +833,12 @@ func (c *cli) printDeviceSelf(s localapi.DeviceSelf) {
 	}
 	w("schedule", "%s", deviceScheduleText(s.Schedule))
 	w("state", "%s", s.Run.State)
+	if p := s.Run.Progress; p != nil && s.Run.State == localapi.DeviceRunRunning {
+		w("progress", "%s", localapi.ProgressText(*p))
+	}
+	if s.Run.State == localapi.DeviceRunWaiting {
+		w("waiting", "%s", waitingText(s))
+	}
 	w("next run", "%s", formatTimeOr(s.Run.NextRunAt, "not planned"))
 	w("last success", "%s", formatTime(s.Run.LastSuccessAt))
 	if s.Run.LastError != "" {
@@ -832,6 +853,26 @@ func (c *cli) printDeviceSelf(s localapi.DeviceSelf) {
 	for _, x := range s.Warnings {
 		fmt.Fprintf(c.out, "warning: %s\n", x.Message)
 	}
+}
+
+// waitingText is the "waiting" line of a device that waits for its box:
+// "for BOX since WHEN (BOX not reachable since WHEN)".
+func waitingText(s localapi.DeviceSelf) string {
+	box := s.Box.Name
+	if box == "" {
+		box = s.Link.BoxName
+	}
+	if box == "" {
+		box = "the box"
+	}
+	out := "for " + box
+	if !s.Run.WaitingSince.IsZero() {
+		out += " since " + formatTime(s.Run.WaitingSince)
+	}
+	if s.Box.LastSeenAt.IsZero() {
+		return out + " (" + box + " has not been reachable yet)"
+	}
+	return out + " (" + box + " not reachable since " + formatTime(s.Box.LastSeenAt) + ")"
 }
 
 func (c *cli) backupNow(g globals, args []string) error {
@@ -861,10 +902,22 @@ func (c *cli) backupNow(g globals, args []string) error {
 		fmt.Fprintln(c.out, runStartedText(info))
 		return nil
 	}
+	// A person watching gets a progress line now and then.
+	showProgress := !*asJSON && stdoutIsTerminal(c.out)
+	var printedAt time.Time
+	lastLine := ""
 	for {
 		time.Sleep(enrolPoll)
 		wx, wcancel := context.WithTimeout(context.Background(), 30*time.Second)
 		h, err := c.api.DeviceHistory(wx)
+		if err == nil && showProgress && time.Since(printedAt) >= progressPrintEvery {
+			if s, serr := c.api.DeviceSelf(wx); serr == nil && s.Run.State == localapi.DeviceRunRunning && s.Run.Progress != nil {
+				if line := localapi.ProgressText(*s.Run.Progress); line != lastLine {
+					fmt.Fprintln(c.out, "Backing up: "+line)
+					printedAt, lastLine = time.Now(), line
+				}
+			}
+		}
 		wcancel()
 		if err != nil {
 			return err

@@ -375,6 +375,9 @@ func (c *cli) printRun(s localapi.Set) {
 	if r.Operation != "" {
 		fmt.Fprintf(c.out, "  running            %s\n", r.Operation)
 	}
+	if r.Progress != nil && r.State == localapi.RunRunning {
+		fmt.Fprintf(c.out, "  progress           %s\n", localapi.ProgressText(*r.Progress))
+	}
 	fmt.Fprintf(c.out, "  last run           %s\n", formatTime(r.LastRunAt))
 	fmt.Fprintf(c.out, "  last success       %s\n", formatTime(r.LastSuccessAt))
 	fmt.Fprintf(c.out, "  next run           %s\n", formatTimeOr(r.NextRunAt, "not planned"))
