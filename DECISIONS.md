@@ -1396,7 +1396,7 @@ Bugs 1 and 3 passed every test here because the Windows code was only compiled, 
 Verified:
 - Box A's set and the laptop's set backed up and copied to box B.
 - Both restored from box B's copy on box A: the laptop's set equal to a restore of box A's own copy, box A's set equal to the original folder.
-- The laptop restored its own data on the laptop.
+- The laptop restored its own data on the laptop, from the tray's "Restore files…" (contracts §28.4) through the web UI's restore pages: the first run of the new tray item on Windows.
 - Both boxes upgraded in place (box A by recreating the container on the same volume, box B by swapping binaries) with sets, history and the pairing kept; `bwf doctor` clean on both.
 
 Lessons:
