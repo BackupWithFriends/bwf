@@ -173,7 +173,7 @@ that code, within those friends' quotas). They get **none of your data**:
 not your box's sets, not other laptops' sets, not your friends' data,
 not the household key. The box tells you at once: an event, and a notice
 for seven days in `bwf status`, `bwf doctor` and the web pages, "Laptop
-X (windows/amd64) joined this box on DATE. Not yours? Remove it: bwf
+X (windows/amd64) connected on DATE. Not yours? Remove it: bwf
 device revoke "Laptop X"". Your real laptop's attempt fails, which is a
 second sign. The six words are still shown on both screens, for
 information: the rendezvous cannot guess the code, so only someone who

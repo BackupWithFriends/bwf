@@ -214,7 +214,7 @@ func TestJoinNotice(t *testing.T) {
 	box := w.newBox("Home", deviceBoxConfig)
 	dev := w.newBox("laptop-a", deviceConfig)
 	dv := enrolDevice(t, box, dev, "laptop-a")
-	want := "laptop-a (" + dv.OS + "/" + dv.Arch + ") joined this box on " + fmtDate(dv.EnrolledAt) + `. Not yours? Remove it: bwf device revoke "laptop-a"`
+	want := "laptop-a (" + dv.OS + "/" + dv.Arch + ") connected on " + fmtDate(dv.EnrolledAt) + `. Not yours? Remove it: bwf device revoke "laptop-a"`
 	if dv.JoinNotice != want {
 		t.Fatalf("notice %q, want %q", dv.JoinNotice, want)
 	}

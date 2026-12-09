@@ -256,8 +256,8 @@ small as possible, option 3.
    - **As built (slice 1, contracts §24):** the app is `bwfd` in device
      mode (`bwfd --mode device`) with the `bwf` command and its own web
      pages on loopback; no tray yet (slice 2). A laptop is enrolled
-     with a 10-character code from the box and six words compared on
-     both screens; it is a WireGuard peer of its box, found through the
+     with a code from the box (since 2026-12-09 a 256-bit `bwfdev1:`
+     code used with no confirmation, contracts §29); it is a WireGuard peer of its box, found through the
      rendezvous or directly on the home LAN, and backs up from anywhere
      into one device set on the box. The device can only add to that
      set (session-gated, append-only); the box plans its retention over
@@ -306,7 +306,10 @@ tested; macOS and Windows build). Shape: a background `bwfd`, the
 pages, on 127.0.0.1 only (plain HTTP there since the 2026-12-07
 follow-ups, contracts §25.1); the tray is later work (slice 2). Away from home: built (§24.5). Enrolment: built as proposed, with
 the code stretched by Argon2id and the six words confirmed on both
-sides (§24.3).
+sides (§24.3). *Changed 2026-12-09 (contracts §29):* the code is now a
+256-bit secret like a box invite (`bwfdev1:…`), lasts up to 24 hours,
+and is used with no confirmation; the six words are shown for
+information, and the box tells its owner when a device joins.
 
 **As built (slice 2, contracts §26):** a separate tray program,
 `bwf-tray`, over the owner-approved `fyne.io/systray`: pure Go on Linux

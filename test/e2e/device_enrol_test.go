@@ -139,11 +139,20 @@ func TestDeviceEnrolWithWords(t *testing.T) {
 		t.Errorf("no join event:\n%s", ev)
 	}
 	// The join notice: in bwf status until the owner hides it.
-	if so := a.mustCLI("", "status"); !strings.Contains(so, "notice: Laptop A ("+runtime.GOOS+"/"+runtime.GOARCH+") joined this box on ") {
+	if so := a.mustCLI("", "status"); !strings.Contains(so, "notice: Laptop A ("+runtime.GOOS+"/"+runtime.GOARCH+") connected on ") {
 		t.Errorf("bwf status shows no join notice:\n%s", so)
 	}
+	// And in bwf doctor, as a warning with the way out.
+	if do, _, _ := a.cli("", "doctor"); !strings.Contains(do, "Laptop A ("+runtime.GOOS+"/"+runtime.GOARCH+") joined this box with its device code") ||
+		!strings.Contains(do, `bwf device dismiss "Laptop A"`) {
+		t.Errorf("bwf doctor shows no join check:\n%s", do)
+	}
+	// The laptop's bwf enrol status shows the same words.
+	if es := d.mustCLI("", "enrol", "status"); !strings.Contains(squash(es), words) {
+		t.Errorf("bwf enrol status does not show the words:\n%s", es)
+	}
 	a.mustCLI("", "device", "dismiss", "Laptop A")
-	if so := a.mustCLI("", "status"); strings.Contains(so, "joined this box") {
+	if so := a.mustCLI("", "status"); strings.Contains(so, "notice: Laptop A") {
 		t.Errorf("bwf status shows a dismissed notice:\n%s", so)
 	}
 	// The old confirm command and routes say confirmation is gone.

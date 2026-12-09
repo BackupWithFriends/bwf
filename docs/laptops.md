@@ -154,7 +154,7 @@ to each other.
 
 **If someone else uses your code.** Box A tells you whenever a laptop
 joins: `bwf status`, `bwf doctor` and the box's web pages show "Laptop A
-(windows/amd64) joined this box on DATE. Not yours? Remove it: bwf device
+(windows/amd64) connected on DATE. Not yours? Remove it: bwf device
 revoke "Laptop A"" for seven days, or until you hide it (`bwf device
 dismiss "Laptop A"`, or "It is mine: hide this" on the web page). Your
 own laptop's attempt then fails (the code was used already). A stranger who used

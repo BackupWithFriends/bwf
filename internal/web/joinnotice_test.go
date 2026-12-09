@@ -20,7 +20,7 @@ func TestJoinNotice(t *testing.T) {
 	e := newEnv(t, envOpts{fakeData: f})
 	b := e.browser()
 	e.login(b)
-	want := `Laptop X (windows/amd64) joined this box on 2026-12-09 10:00. Not yours? Remove it: bwf device revoke &#34;Laptop X&#34;`
+	want := `Laptop X (windows/amd64) connected on 2026-12-09 10:00. Not yours? Remove it: bwf device revoke &#34;Laptop X&#34;`
 	for _, c := range []struct{ path, back, to string }{
 		{"/", "home", "/"}, {"/devices", "devices", "/devices"}, {"/devices/" + deviceID, "device", "/devices/" + deviceID},
 	} {
@@ -43,7 +43,7 @@ func TestJoinNotice(t *testing.T) {
 	}
 	f.status.Devices[0].JoinNotice = ""
 	f.device.JoinNotice = ""
-	if p := b.Get("/"); strings.Contains(p.Body, "joined this box") {
+	if p := b.Get("/"); strings.Contains(p.Body, "connected on 2026") {
 		t.Errorf("a dismissed notice shows")
 	}
 }

@@ -14810,6 +14810,8 @@ time (§24.15).
 
 #### 24.11.2 Box role
 
+> **Superseded in part by §29:** `expires_seconds` on `POST /v1/devices`; the confirm route answers `410 gone`; `Device` gains `words` and `join_notice`; `DeviceUpdate` gains `dismiss_join_notice` (§29.4, §29.6).
+
 > **Superseded in part by §25.3:** `DeviceAddRequest.all_friends` no longer defaults to true; without destinations the set is home only.
 
 | Method and path | Request | Response |
@@ -14925,6 +14927,8 @@ set adds `arrived_at` and `consistent` to each entry. `Client` gains
 
 #### 24.11.3 Device role
 
+> **Superseded in part by §29:** `POST /v1/enrol/confirm` answers `410 gone`; `confirm_needed` means "answer not posted yet" (§29.5).
+
 > **Superseded in part by §26.4:** `bwf-tray` uses `GET /v1/status`, `POST /v1/device/run`, `PUT /v1/device` (`paused`), `POST /v1/web/signin-link` and `GET /v1/web`.
 
 > **Superseded in part by §28.9:** `POST /v1/enrol/forget` also ends a pending enrolment; `POST /v1/enrol` `replace_pending`; `DeviceEnrolment.created_at`; `GET /v1/device/suggestions`; `DeviceRunInfo.progress` and `waiting_since`; `GET /v1/doctor`.
@@ -15022,6 +15026,8 @@ memory (`box_view`; lost on restart). `Client` gains `Enrol`,
 
 ### 24.12 CLI (`cmd/bwf`)
 
+> **Superseded in part by §29:** `bwf device add` returns at once (`--wait`, `--expires`), `bwf device confirm` only prints that it is no longer needed, `bwf device dismiss` is new, `bwf enrol CODE` asks nothing (§29.8).
+
 > **Superseded in part by §28.1.3, §28.3.4 and §28.7:** `bwf enrol` asks about a pending enrolment; `bwf backup edit --suggested`; `bwf doctor`; zero times print as words (§28.1.1).
 
 **Box role:**
@@ -15069,6 +15075,8 @@ box likewise. The CLI decides nothing by role itself, except that
 routes.
 
 ### 24.13 Web UI
+
+> **Superseded in part by §29:** no confirm forms or routes; "The code works for"; the join notice with "It is mine: hide this" (§29.8).
 
 #### 24.13.1 Listening and security
 
@@ -15171,6 +15179,8 @@ device serves no Let's Encrypt. With an empty stored listen address a
 device falls back to `127.0.0.1:8420`, a box to `:8420`.
 
 ### 24.14 State schema v8
+
+> **Superseded in part by §29:** schema v10 adds `devices[].join_notice_dismissed_at` and drops old pending enrolments and unfinished links; a `confirm_needed` link's `expires_at` is now `EnrolPost` (§29.5, §29.7).
 
 **Decision: this work takes v8.** v8 grows additively only within this
 work and its review, and is frozen when it is done.
@@ -15353,6 +15363,8 @@ Constants: `SchemaVersion = 8`, `RoleBox = "box"`, `RoleDevice =
   open makes no new backup. The older fixture tests now expect v8.
 
 ### 24.15 Alerts, warnings, events
+
+> **Superseded in part by §29:** the events of enrolment and the `enrol_pending` texts (§29.4, §29.5).
 
 **Alert condition (box):** `device_backup_old`, per device set
 (`repository` = the set id, `partner_id` ""), through the existing
@@ -17073,7 +17085,7 @@ row gives the icon and the headline:
 | 1 | the last poll failed: `NotRunningError` / other error | error | "bwfd is not running" / "bwfd does not answer" |
 | 2 | `L == "none"` | error | "Not connected to a box yet" |
 | 3 | `L == "revoked"` | error | "Removed from BOX" |
-| 4 | `L` is `confirm_needed` or `waiting_box` | warning | "Connecting to BOX: finish in bwf" |
+| 4 | `L` is `confirm_needed` or `waiting_box` | warning (*§29: busy*) | "Connecting to BOX: finish in bwf" (*§29: "Connecting to BOX"*) |
 | 5 | `R.State == "running"` | busy | "Backing up now" (a device's run is always a backup: `runDeviceBackup` sets `operation` `backup`) |
 | 6 | `R.State == "unavailable"` | error | "Cannot back up: " + `clean(R.LastError)` |
 | 7 | `R.LastError != ""` | error | "Last backup failed" (set only when a run that started failed, cleared by the next success; a box that is out of reach makes `waiting`, not an error: `runDeviceBackup`, `deviceRunnerLoop`) |
@@ -20887,6 +20899,8 @@ laptop section's short form).
 
 ### 28.4 Tray menu for device users [tray]
 
+> **Superseded in part by §29:** the item for a pending link is "Connecting to BOX…" (§29.5).
+
 This slice relies on §28.2 (the link's destination). It adds
 `ItemConnect`, `ItemFolders` and `ItemRestore` at the positions of
 §28.0.1. `SeparatorBefore` then moves to `ItemConnect`.
@@ -21470,6 +21484,8 @@ Built as above, with these departures and details (also in
 ### 28.7 bwf doctor [doctor]
 
 #### 28.7.1 The checklist
+
+> **Superseded in part by §29:** a box adds a `devices` check per device whose join notice shows, after `friends` (§29.6).
 
 `bwf doctor [--json]` works in both roles. It prints an ordered list.
 Each line has a status and a message, and a fix when something is to be
@@ -22215,7 +22231,7 @@ unchanged; the root, mailbox and key rows there belong to the old code.
 ### 29.6 Words, notice, API
 
 - `localapi.Device` gains `words` (the six words, for information) and
-  `join_notice`: "NAME (OS/ARCH) joined this box on DATE. Not yours?
+  `join_notice`: "NAME (OS/ARCH) connected on DATE. Not yours?
   Remove it: bwf device revoke "NAME"" (`localapi.JoinNoticeText`, DATE
   in the box's local time, `2006-01-02 15:04`), set while the device
   joined less than `state.JoinNoticeDays` (7) days ago and the notice is
@@ -22313,6 +22329,10 @@ itself. `POST /welcome/enrol/confirm` is no longer a route.
 | §24.13 | the confirm forms and routes (§29.8) |
 | §24.16.1, §24.16.2 | §29.10 |
 | §24.18 | `EnrolCode` 24 h; `EnrolConfirm` becomes `EnrolPost` 1 h; `EnrolWait` 25 h 10 min; no `DefaultEnrolKDF` |
+| §24.14 | schema v10; `confirm_needed`'s `expires_at` (§29.7) |
+| §24.15 | the enrolment events and `enrol_pending` texts (§29.5) |
+| §26.5.3 row 4, §28.0.1, §28.4 | the tray: headline "Connecting to BOX" with the busy icon; item "Connecting to BOX…" (§29.5) |
+| §28.7.1 | the box's `devices` check (§29.6) |
 | §24.19.4 | the root, mailbox and key rows (§29.3) |
 | §28.1.3 | the `enrol_pending` text for `waiting_box` (§29.5) |
 

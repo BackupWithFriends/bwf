@@ -197,7 +197,7 @@ func TestJoinNoticeCLI(t *testing.T) {
 	f.Set("GET /v1/status", 200, localapi.Status{Role: "box", Sets: []localapi.Set{}, Warnings: []localapi.Warning{},
 		Devices: []localapi.Device{{ID: "d1", Name: "Laptop X", JoinNotice: notice}}})
 	code, out, errs := runCLI(t, env, "", "status")
-	want := `  notice: Laptop X (windows/amd64) joined this box on 2026-12-09 10:00. Not yours? Remove it: bwf device revoke "Laptop X". Yours? Hide this: bwf device dismiss "Laptop X"` + "\n"
+	want := `  notice: Laptop X (windows/amd64) connected on 2026-12-09 10:00. Not yours? Remove it: bwf device revoke "Laptop X". Yours? Hide this: bwf device dismiss "Laptop X"` + "\n"
 	if code != 0 || !strings.Contains(out, want) {
 		t.Errorf("status: %d %q %q", code, out, errs)
 	}
