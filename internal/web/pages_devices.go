@@ -155,7 +155,7 @@ func (s *Server) deviceNewPage(w http.ResponseWriter, r *http.Request, c *reqCtx
 	}
 	p := s.newPage(c, "Add a client", "devices")
 	s.withStatus(p, st)
-	p.Data = deviceNewForm(st, "", false, quota, "", nil)
+	p.Data = deviceNewForm(st, "", false, quota, "", preselected(st.Partners))
 	s.render(w, http.StatusOK, "device_new.html", p)
 }
 

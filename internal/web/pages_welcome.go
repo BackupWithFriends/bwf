@@ -96,10 +96,11 @@ func (s *Server) welcomeFoldersPage(w http.ResponseWriter, r *http.Request, c *r
 	p := s.newPage(c, "Choose folders", "")
 	s.withStatus(p, st)
 	p.SetupUnfinished = false
-	// Nothing ticked: the owner chooses (contracts §26.2.2).
+	// Nothing ticked, except the only friend when there is exactly one
+	// (contracts §26.2.2).
 	p.Script = true
 	p.Data = welcomeFoldersData{
-		Step: 2, Label: "Home", Friends: friendChoices(st.Partners, nil),
+		Step: 2, Label: "Home", Friends: friendChoices(st.Partners, preselected(st.Partners)),
 		ImportOffered: !st.Recovery.Initialized && len(st.Sets) == 0,
 		FormExtras:    s.extras(ctx, welcomeFoldersAction, "", nil),
 		KeepSel:       keepSel(localapi.KeepStandard),
