@@ -174,10 +174,12 @@ func TestTrayDevice(t *testing.T) {
 		}
 		return ""
 	})
+	// "Backing up now", or "Backing up: N of M" once restic reported
+	// progress (contracts §28.5.5).
 	sawBusy, sawNotice := false, false
 	r.mu.Lock()
 	for _, m := range r.models {
-		sawBusy = sawBusy || (m.Icon == icons.Busy && m.Items[tray.ItemHeadline].Title == "Backing up now")
+		sawBusy = sawBusy || (m.Icon == icons.Busy && strings.HasPrefix(m.Items[tray.ItemHeadline].Title, "Backing up"))
 		sawNotice = sawNotice || m.Items[tray.ItemNotice].Title == "Backup started."
 	}
 	r.mu.Unlock()

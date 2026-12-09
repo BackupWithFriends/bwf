@@ -34,6 +34,12 @@ func TestDeriveProgress(t *testing.T) {
 			d.Run.State = "waiting"
 			d.Box.Connection = "connecting"
 		}},
+		// Waiting under another headline still says why (a departure
+		// from row 10 alone, contracts §28.5 as built).
+		{"10 under paused", "Backups paused", "Home Box has not been reachable yet", func(d *localapi.DeviceSelf) {
+			d.Run.State = "waiting"
+			d.Paused = true
+		}},
 		{"idle", "Backups are up to date", "", nil},
 	} {
 		m := derive(devStatus(), c.mut)

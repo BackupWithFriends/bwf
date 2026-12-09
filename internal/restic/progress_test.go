@@ -78,7 +78,7 @@ func TestBackupProgressReal(t *testing.T) {
 	ctx := context.Background()
 	base := t.TempDir()
 	src := filepath.Join(base, "src")
-	const files, size = 8, 24 << 20
+	const files, size = 8, 32 << 20
 	for i := range files {
 		writeRandom(t, filepath.Join(src, fmt.Sprintf("f%d.bin", i)), size)
 	}
