@@ -48,6 +48,9 @@ Commands:
                                      friend's server cannot check it)
   friend REF [--json]                details, verification phrase, restic commands
   friend REF replace|unpair          the same as bwf replace|unpair REF
+  friend rename FRIEND NEW [--json]  call a friend NEW on this server (their own
+                                     name for themselves is not changed; FRIEND
+                                     is a name or an id; the id stays the same)
   friend REF dismiss-removal         hide the notice that the friend removed
                                      your data on their server
   unpair FRIEND [--yes] [--json]     end the pairing (the data on both servers is
@@ -958,6 +961,11 @@ func (c *cli) printPairing(p localapi.Partner) {
 func (c *cli) partner(g globals, args []string) error {
 	// bwf partner REF unpair|replace [flags]: aliases of bwf unpair|replace
 	// REF [flags] (contracts §22.12).
+	if len(args) >= 1 && args[0] == "rename" {
+		if countPositional(args[1:]) == 2 {
+			return c.friendRename(g, args[1:])
+		}
+	}
 	if len(args) >= 2 && !strings.HasPrefix(args[0], "-") {
 		rest := append([]string{args[0]}, args[2:]...)
 		switch args[1] {
