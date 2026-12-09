@@ -22779,7 +22779,7 @@ Every local API change is an additive route; no state schema change.
   folder and the system folders and folders it cannot read. A count stops
   at **1,000,000 files or 30 seconds** and is then "capped" ("more than").
   `Sizer` runs at most **2 counts at a time** in the daemon's goroutines
-  (stopped with it), keeps results **15 minutes**, at most 256 entries.
+  (stopped with it), keeps results **2 minutes**, at most 256 entries.
   Excludes are not applied: a size is the folders' size before
   exclusions.
 

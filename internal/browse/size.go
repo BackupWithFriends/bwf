@@ -21,8 +21,10 @@ const (
 const (
 	MaxFiles = 1_000_000
 	MaxTime  = 30 * time.Second
-	// CacheFor is how long a finished count is reused.
-	CacheFor = 15 * time.Minute
+	// CacheFor is how long a finished count is reused: long enough for
+	// one visit of a form (its page asks again for about a minute), short
+	// enough that files added since show up the next time.
+	CacheFor = 2 * time.Minute
 	// MaxCounts is how many counts run at the same time.
 	MaxCounts = 2
 	// maxCached bounds the cache; the oldest finished entries go first.

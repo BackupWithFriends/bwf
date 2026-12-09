@@ -196,6 +196,22 @@ func TestWalk(t *testing.T) {
 	}
 }
 
+// TestWalkParent: a folder that holds no file of its own counts the files
+// of the folders inside it (a home folder with Documents and Pictures).
+func TestWalkParent(t *testing.T) {
+	root := tree(t, []string{"Desktop", "Documents", "Pictures/2026"}, map[string]int{"Documents/a": 150, "Documents/b": 150, "Pictures/2026/c": 300})
+	r := Rules{DataDir: filepath.Join(t.TempDir(), "data")}
+	parent := Walk(context.Background(), root, r, MaxFiles, nil)
+	var bytes, files uint64
+	for _, d := range []string{"Desktop", "Documents", "Pictures"} {
+		c := Walk(context.Background(), filepath.Join(root, d), r, MaxFiles, nil)
+		bytes, files = bytes+c.Bytes, files+c.Files
+	}
+	if parent.State != SizeDone || parent.Bytes != 600 || parent.Files != 3 || parent.Bytes != bytes || parent.Files != files {
+		t.Errorf("parent %+v, children %d bytes in %d files", parent, bytes, files)
+	}
+}
+
 // TestSizer: a count starts on the first Get, its result is cached, a
 // data folder path is an error, and the cache expires.
 func TestSizer(t *testing.T) {
