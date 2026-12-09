@@ -1,53 +1,58 @@
-# Backing up laptops
+# Backing up clients
 
-A box can back up the laptops of its household, at home and from
-anywhere. Each laptop runs `bwfd` in **device mode**: it backs up the
-folders you choose to its home box, which keeps the backups and copies
-them to your friends' boxes like any other backup set.
+Your clients back up to your server; your server keeps a copy at a
+friend's server.
 
-This page uses neutral names: the box is "Box A", the laptop "Laptop A".
+A client is a laptop or desktop of your household. Your home server backs
+it up at home and from anywhere. Each client runs `bwfd` in **client
+mode**: it backs up the folders you choose to its home server, which
+keeps the backups and copies them to your friends' servers like any other
+backup set.
+
+This page uses neutral names: the server is "Server A", the client
+"Alex's laptop".
 
 ## What it does, and what it does not
 
-- Laptop A backs up to Box A only. It has no friends of its own, and its
-  backups reach friends only as Box A's copies.
+- Alex's laptop backs up to Server A only. It has no friends of its own, and its
+  backups reach friends only as Server A's copies.
 - It works at home (directly over the LAN, even without internet) and
-  away (through the rendezvous, as boxes find each other).
-- Laptop A can add backups and read them back. **It can never delete or
-  change a backup on the box**, not even a stolen laptop. Old backups
-  are thinned out by Box A itself (by the time each backup *arrived*,
-  which the laptop cannot fake).
-- The laptop does not store the backup password. It gets it from the
-  box, inside the encrypted tunnel, for each run.
-- Laptops are managed with the `bwf` command or the web UI. On the box,
-  the web UI has a Devices page; on the laptop, `bwfd` serves its own
+  away (through the meeting point, as servers find each other).
+- Alex's laptop can add backups and read them back. **It can never delete or
+  change a backup on the server**, not even a stolen client. Old backups
+  are thinned out by Server A itself (by the time each backup *arrived*,
+  which the client cannot fake).
+- The client does not store the backup password. It gets it from the
+  server, inside the encrypted tunnel, for each run.
+- Clients are managed with the `bwf` command or the web UI. On the server,
+  the web UI has a Clients page; on a client, `bwfd` serves its own
   pages at `http://127.0.0.1:8420/`, for this computer only (see "The
-  laptop's web page" below).
+  client's web page" below).
 - There are no battery or Wi-Fi rules: backups run on a schedule (daily
-  by default) whenever the laptop is on and can reach the box. Open
+  by default) whenever the client is on and can reach the server. Open
   files on Windows may be skipped (the run then ends with a warning).
 - `bwf-tray` shows the backup status in the system tray (see "The tray
   icon" below).
 
-## Installing on the laptop
+## Installing on the client
 
-Install the package for the laptop's system (docs/user-guide.md says
+Install the package for this computer's system (docs/user-guide.md says
 where the files are and how to check them). Each package holds `bwfd`,
 `bwf`, the tray `bwf-tray` and restic, which `bwfd` finds next to itself:
 you need not install restic.
 
-- **Linux (`.deb` or `.rpm`):** the same package serves a box and a
-  laptop, and installing it starts nothing. On a laptop, start `bwfd` as
+- **Linux (`.deb` or `.rpm`):** the same package serves a server and a
+  client, and installing it starts nothing. On a client, start `bwfd` as
   yourself, now and at every login:
 
   ```sh
   systemctl --user enable --now bwfd
   ```
 
-  It runs `bwfd --mode device` with your data directory
+  It runs `bwfd --mode client` with your data directory
   (`~/.local/share/bwf`); `journalctl --user -u bwfd` shows its log. Do
-  not also enable the box service (`sudo systemctl enable bwfd`) on a
-  laptop. Start the tray from the menu ("bwf"); its "Start at login"
+  not also enable the server service (`sudo systemctl enable bwfd`) on a
+  client. Start the tray from the menu ("bwf"); its "Start at login"
   starts the tray only, the user service starts `bwfd`.
 - **Windows (`.msi`):** installs for your account only, without
   administrator rights, into `%LocalAppData%\Programs\bwf`, adds that
@@ -72,12 +77,12 @@ tray then shows "bwf is stopped" and starts it again only when you choose
 "Start bwf", or at your next login. On Linux the same items stop and
 start the user unit (`systemctl --user stop bwfd`); the tray shows them
 only when that unit is installed. A tray that watches a `bwfd` it did not
-start and no unit runs (one you started by hand, or a box) has no "Stop
+start and no unit runs (one you started by hand, or a server) has no "Stop
 bwf".
 
 **A computer shared by several people:** each person backs up their own
-files with their own `bwfd`, enrolled as a separate device. There is
-nothing to set up for this: when a laptop's `bwfd` makes its data
+files with their own `bwfd`, connected as a separate client. There is
+nothing to set up for this: when a client's `bwfd` makes its data
 directory, it chooses its own ports and keeps them. The UDP port is a
 random free one between 49152 and 65535, and the web page gets the first
 free address from `127.0.0.1:8420` on (`127.0.0.1:8421` for the second
@@ -95,7 +100,7 @@ Two cases need a hand:
   Give it another one: `bwf settings --web-listen 127.0.0.1:8421`, then
   restart `bwfd` (on Windows and macOS: "Stop bwf", then "Start bwf" in
   the tray; on Linux: `systemctl --user restart bwfd`).
-- A laptop set up with an older version of bwf keeps its ports, UDP
+- A client set up with an older version of bwf keeps its ports, UDP
   41820 and `127.0.0.1:8420`. If the second person's `bwfd` was set up
   with an older version too, change theirs:
   `bwf settings --udp-port 0 --web-listen 127.0.0.1:8421` (0: a new
@@ -107,10 +112,10 @@ You need `bwfd`, `bwf` and restic 0.18.0 or later (the static archives
 hold no restic). Start `bwfd` by hand as the user whose files it backs
 up (it must be able to read them):
 
-- **Linux and macOS:** `bwfd --mode device` (or set `BWF_MODE=device`).
+- **Linux and macOS:** `bwfd --mode client` (or set `BWF_MODE=client`).
   The data directory is the usual per-user one (`~/.local/share/bwf` on
   Linux, `~/Library/Application Support/bwf` on macOS).
-- **Windows:** `bwfd.exe --mode device` in a terminal of your account.
+- **Windows:** `bwfd.exe --mode client` in a terminal of your account.
   The data directory is `%LocalAppData%\bwf`.
 
 restic is found through `BWF_RESTIC` (a full path), next to `bwfd`, or on
@@ -118,65 +123,66 @@ restic is found through `BWF_RESTIC` (a full path), next to `bwfd`, or on
 answers, as the Windows and macOS packages do.
 
 `--mode` matters only for a new data directory. If you already started
-`bwfd` without it, `--mode device` converts the empty box it made into a
-device. A box with friends, sets or devices is never converted, and a
-device never becomes a box: use another `--data` directory instead.
+`bwfd` without it, `--mode client` converts the empty server it made into a
+client. A server with friends, sets or clients is never converted, and a
+client never becomes a server: use another `--data` directory instead.
 
-## Adding Laptop A
+## Adding Alex's laptop
 
-1. **On Box A**: `bwf device add "Laptop A"`. Box A shows a device code
+1. **On Server A**: `bwf client add "Alex's laptop"`. Server A shows a connection code
    such as
    `bwfdev1:ibaueq2eivdeoscjjjfuytkoj5ifcustkrkvmv2ylfnfwxc5lzpq@rv.backupwithfriends.com`
    and returns. The code works once, for 24 hours (`--expires 1h` for
    less, from 10 minutes). At a terminal it first asks to which friends
-   the laptop's backups are copied (names, `all`, or Enter for none);
+   the client's backups are copied (names, `all`, or Enter for none);
    nothing is chosen for you. With no friend chosen the backups stay on
-   Box A only, and are lost with it, until you add friends with `bwf set
-   edit "Laptop A" --to FRIEND`. In a script, pass `--to FRIEND`
+   Server A only, and are lost with it, until you add friends with `bwf set
+   edit "Alex's laptop" --to FRIEND`. In a script, pass `--to FRIEND`
    (repeatable), `--all-friends` or `--home-only`. `--quota 200G` gives
-   the laptop a storage limit on Box A; without it the laptop gets the
-   box's default for new laptops (`bwf settings --device-default-quota
-   200G`; none unless you set one). `--wait` stays until the laptop has
+   the client a storage limit on Server A; without it the client gets the
+   server's default for new clients (`bwf settings --client-default-quota
+   200G`; none unless you set one). `--wait` stays until the client has
    joined and connected.
-2. **Send the code to Laptop A** in any way you like: copy and paste it
+2. **Send the code to Alex's laptop** in any way you like: copy and paste it
    in a message to yourself, for example. Keep it private: until it is
    used, whoever has it can use it.
-3. **On Laptop A**: choose **Connect to a box…** in the tray and paste
-   the code, or run `bwf enrol CODE`. Laptop A joins Box A at once and
-   connects as soon as Box A is online, usually within a minute. There
+3. **On Alex's laptop**: choose **Connect to a server…** in the tray and paste
+   the code, or run `bwf connect CODE`. Alex's laptop joins Server A at
+   once and connects as soon as Server A is online, usually within a
+   minute. There
    is nothing to confirm on either side.
 
-Both machines show the same **six words** (on the laptop after `bwf
-enrol`, on the box in `bwf device show "Laptop A"` and on the laptop's
+Both machines show the same **six words** (on the client after `bwf
+connect`, on the server in `bwf client show "Alex's laptop"` and on the client's
 page). They are for information: they are computed from the two
-machines' keys, so they match when Box A and Laptop A are really talking
+machines' keys, so they match when Server A and Alex's laptop are really talking
 to each other.
 
-**If someone else uses your code.** Box A tells you whenever a laptop
-joins: `bwf status`, `bwf doctor` and the box's web pages show "Laptop A
-(windows/amd64) connected on DATE. Not yours? Remove it: bwf device
-revoke "Laptop A"" for seven days, or until you hide it (`bwf device
-dismiss "Laptop A"`, or "It is mine: hide this" on the web page). Your
-own laptop's attempt then fails (the code was used already). A stranger who used
-your code gets only an empty backup space of their own on Box A, up to
-the laptop's storage limit, and nothing of yours. Revoke it and make a
-new code. A code that continues an earlier laptop's set (`--set`) is different:
-that laptop gets nothing from the set until you confirm it on Box A (see
-"A new laptop, a reinstalled laptop, a new box" below).
+**If someone else uses your code.** Server A tells you whenever a client
+joins: `bwf status`, `bwf doctor` and the server's web pages show "Alex's laptop
+(windows/amd64) connected on DATE. Not yours? Remove it: bwf client
+revoke "Alex's laptop"" for seven days, or until you hide it (`bwf client
+dismiss "Alex's laptop"`, or "It is mine: hide this" on the web page). Your
+own client's attempt then fails (the code was used already). A stranger who used
+your code gets only an empty backup space of their own on Server A, up to
+the client's storage limit, and nothing of yours. Revoke it and make a
+new code. A code that continues an earlier client's set (`--set`) is different:
+that client gets nothing from the set until you confirm it on Server A (see
+"A new client, a reinstalled client, a new server" below).
 
-**With the web UI instead of the command line:** on Box A open Devices,
-"Add a device" (tick the friends that get copies, none are ticked for
-you; the storage limit is filled in with the box's default; choose how
+**With the web UI instead of the command line:** on Server A open Clients,
+"Add a client" (tick the friends that get copies, none are ticked for
+you; the storage limit is filled in with the server's default; choose how
 long the code works, 24 hours or 1 hour). The page shows the code once;
-the next page shows when the laptop has joined. On Laptop A choose
-**Connect to a box…** in the tray (or open its own web page, next
-section): it starts with "Connect this device to your box", where you
+the next page shows when the client has joined. On Alex's laptop choose
+**Connect to a server…** in the tray (or open its own web page, next
+section): it starts with "Connect this client to your server", where you
 paste the code, then check the suggested folders (see "Choosing folders
 and the schedule").
 
-## The laptop's web page
+## The client's web page
 
-`bwfd` in device mode serves its own pages at `http://127.0.0.1:8420/`,
+`bwfd` in client mode serves its own pages at `http://127.0.0.1:8420/`,
 or the next free port when another `bwfd` on the computer already has
 that one (the address is in its log and in `bwf web`). It listens on this
 computer only, so it uses plain HTTP: there is no certificate and no
@@ -184,20 +190,20 @@ browser warning. Its address can be another port on `127.0.0.1` or
 `[::1]` (`bwf settings --web-listen 127.0.0.1:8421`, or `off`), never a
 network address.
 
-If you really need the laptop's pages from another computer, start
-`bwfd --mode device --web 0.0.0.0:8420 --web-allow-remote`: it then
+If you really need the client's pages from another computer, start
+`bwfd --mode client --web 0.0.0.0:8420 --web-allow-remote`: it then
 uses HTTPS with a certificate it made itself (the browser warns once;
 `bwf web` shows the fingerprint to compare) and logs a warning at every
 start. The flag is not stored, and it changes nothing with a
 `127.0.0.1` or `[::1]` address: the pages then stay plain HTTP on this
 computer, and `bwf web` does not warn.
 
-A storage limit shown in a form field of the box's web pages (adding a
-device, a device's page, Settings) is written exactly, for example
+A storage limit shown in a form field of the server's web pages (adding a
+client, a client's page, Settings) is written exactly, for example
 `1 GiB` or `1.25 TB`, so saving the form unchanged keeps the limit.
 
 One thing to know about plain HTTP on this computer: browsers send the
-laptop's sign-in cookie to every page served from `localhost` or
+client's sign-in cookie to every page served from `localhost` or
 `127.0.0.1`, whatever the port. Sign out when you are done, and do not
 use the same browser for local web servers you do not trust.
 
@@ -207,26 +213,26 @@ needed: only your account can ask `bwfd` for that link. The password
 keeps other accounts on a shared computer out: the restore page writes
 files where it is told. If you open the page some other way (by typing
 its address, say), it asks for the one-time setup token from the log (or
-from `bwf web token`) and a password, as on a box. Then the pages are:
+from `bwf web token`) and a password, as on a server. Then the pages are:
 
-- **Home:** the box and its connection, the last backup, the next one,
-  "Back up now", and what the box holds (size, copies on friends).
+- **Home:** the server and its connection, the last backup, the next one,
+  "Back up now", and what the server holds (size, copies on friends).
   While a backup runs it shows how far it is, for example "2.1 GB of
   8.4 GB (25%), 1,234 of 5,678 files, about 12 minutes left", with a
-  bar. While the backup waits for the box it says so: "Waiting for Home:
+  bar. While the backup waits for the server it says so: "Waiting for Home:
   not reachable since today at 08:50. The backup starts as soon as it
   is." The page reloads by itself in both cases.
 - **Backup:** folders, what to leave out, the schedule, pause.
 - **History:** the last 50 runs.
-- **Snapshots:** each backup on the box; open one to browse its folders,
+- **Snapshots:** each backup on the server; open one to browse its folders,
   tick files or folders and restore them into a folder of this computer.
-- **Settings:** "Forget this box", the UDP port, the web address and the
+- **Settings:** "Forget this server", the UDP port, the web address and the
   admin password.
 
 ## The tray icon (bwf-tray)
 
 `bwf-tray` puts an icon in the system tray (the notification area on
-Windows, the menu bar on macOS) that says whether the laptop's backups
+Windows, the menu bar on macOS) that says whether the client's backups
 work. Start it as the same user as `bwfd`: `bwf-tray`, with `--data DIR`
 or `--socket PATH` when you give them to `bwf` too (it reads
 `BWF_DATA` and `BWF_SOCKET` the same way). `--log-file PATH` keeps its
@@ -239,38 +245,38 @@ The icon has four states, which differ by shape as well as by colour:
 - **green tick:** backups are up to date (or none has run yet);
 - **blue arrow:** a backup is running;
 - **yellow "!":** something needs a look: backups are paused, there are
-  warnings, or the laptop is still being connected to its box;
-- **red "×":** backups do not work: the last one failed, the laptop is
-  not connected to a box (or was removed), or `bwfd` is not running.
+  warnings, or the client is still being connected to its server;
+- **red "×":** backups do not work: the last one failed, the client is
+  not connected to a server (or was removed), or `bwfd` is not running.
 
 The tooltip says the same in words. The menu shows the state, the last
-backup ("today at 14:05"), the next one, the box's connection and the
+backup ("today at 14:05"), the next one, the server's connection and the
 warnings, then the next step you need. Each of these opens a page of
-the laptop's web UI already signed in, as "Open bwf" does below (on
+the client's web UI already signed in, as "Open bwf" does below (on
 first run, the page first asks you to choose a password):
 
-- **Connect to a box…** shows while the laptop is not connected to a
-  box. It opens the step where you paste the code from your box. It is
+- **Connect to a server…** shows while the client is not connected to a
+  server. It opens the step where you paste the code from your server. It is
   the first item of the menu.
-- **Connecting to BOX…** shows while the laptop has used its code and
+- **Connecting to SERVER…** shows while the client has used its code and
   is not connected yet. It opens the same step, which says so (and has
   "Cancel and start again").
-- **Choose folders…** shows once the laptop is connected but no folder
+- **Choose folders…** shows once the client is connected but no folder
   is chosen. It opens the folder step, filled in with suggested folders.
   Nothing is backed up until you save.
-- **Restore files…** shows once the laptop is connected. It opens the
-  list of backups, where you pick files to bring back. If the box is
+- **Restore files…** shows once the client is connected. It opens the
+  list of backups, where you pick files to bring back. If the server is
   out of reach the page says so. While `bwfd` does not answer, the item
   stays in the menu but cannot be chosen.
 
-After a laptop is removed from its box, none of these show: "Open bwf"
+After a client is removed from its server, none of these show: "Open bwf"
 says what to do. The other items:
 
-- **Back up now** starts a backup (if the box is out of reach it starts
-  when the box is back);
+- **Back up now** starts a backup (if the server is out of reach it starts
+  when the server is back);
 - **Pause backups** / **Resume backups** stops or restarts the schedule
   ("Back up now" still works while paused);
-- **Open bwf** opens the laptop's web page **already signed in**: the
+- **Open bwf** opens the client's web page **already signed in**: the
   tray asks `bwfd` for a one-time sign-in link and opens it in your
   default browser. The link works once, for one minute, and only from
   this computer; on Linux also only in a browser of the account that
@@ -308,22 +314,22 @@ for example "Backing up: 2.1 GB of 8.4 GB", and the line below it the
 files and the time left: "1,234 of 5,678 files, about 12 minutes left".
 In the first seconds restic is still counting the files, so the total
 can grow ("Backing up: 2.1 GB so far"). A backup that ends within a
-second or two only shows "Backing up now". **While the box is out of
-reach**, the menu says "Waiting for BOX" and below it "BOX not
-reachable since today at 08:50" (or "BOX has not been reachable yet").
-The backup starts by itself when the box is back.
+second or two only shows "Backing up now". **While the server is out of
+reach**, the menu says "Waiting for SERVER" and below it "SERVER not
+reachable since today at 08:50" (or "SERVER has not been reachable yet").
+The backup starts by itself when the server is back.
 
-**Notifications.** On a laptop the tray tells you only about the
+**Notifications.** On a client the tray tells you only about the
 changes that matter, each once:
 
-- **First backup done:** the first backup reached the box;
+- **First backup done:** the first backup reached the server;
 - **Backup failed:** a backup failed, or bwf cannot back up at all. You
   are told once when it starts failing, not at every try; after a good
   backup the next failure is told again;
-- **No backup for 3 days:** nothing reached the box for 3 days while
+- **No backup for 3 days:** nothing reached the server for 3 days while
   backups are on (not while paused, and not before you chose folders).
   You are told once; the next time needs a new backup first;
-- **Removed from BOX:** the box no longer takes this laptop's backups.
+- **Removed from SERVER:** the server no longer takes this computer's backups.
 
 Untick **Notifications** in the menu to turn them off. To change it, or
 the number of days, from a terminal (no tray is shown; a running tray
@@ -349,8 +355,8 @@ can post its own. On **Linux** they need the desktop's notification
 service, which GNOME, KDE Plasma, Xfce and most others have; without
 one the tray logs "cannot show a notification" and goes on.
 
-On a box, `bwf-tray` shows the box's status (its sets, friends, warnings
-and alerts) and "Open bwf", without "Back up now" or "Pause": a box has
+On a server, `bwf-tray` shows the server's status (its sets, friends, warnings
+and alerts) and "Open bwf", without "Back up now" or "Pause": a server has
 several sets, which its web pages manage.
 
 `bwf web open` does what "Open bwf" does from a terminal: it opens the
@@ -377,30 +383,30 @@ a copy built elsewhere for macOS only prints how to build it.
 
 **First, run `bwf doctor`.** It checks, in order, whether `bwfd` runs
 (and which folder and socket it uses), whether restic is found and runs,
-whether the laptop is connected to its box and how the box is reached
+whether the client is connected to its server and how the server is reached
 (your local network, or the internet; bwf connects directly, there is no
-relay server in between), whether the rendezvous answered, whether the
+relay server in between), whether the meeting point answered, whether the
 chosen folders exist, how old the last backup is, whether the web page
 answers, and how much disk space is free. Each line starts with a word:
 
 | Word | Meaning |
 |---|---|
 | OK | It works. |
-| TODO | Not set up yet (a new laptop, no folders). The next line says what to do next. |
+| TODO | Not set up yet (a new client, no folders). The next line says what to do next. |
 | WARN | It works, but look at it. |
 | FAIL | It is broken. The next line says what to do. |
 | SKIP | Not checked, because `bwfd` is not running. |
 
 ```
-bwf doctor: this laptop (data folder C:\Users\you\AppData\Local\bwf)
+bwf doctor: this computer (data folder C:\Users\you\AppData\Local\bwf)
   OK    bwfd is running (data folder C:\Users\you\AppData\Local\bwf)
   OK    restic 0.18.1 (bundled) at C:\Program Files\bwf\restic.exe
-  TODO  Not connected to a box yet
-        Next: ask your box for a device code, then run: bwf enrol CODE
+  TODO  Not connected to a server yet
+        Next: ask your server for a connection code, then run: bwf connect CODE
 ```
 
 `bwf doctor` exits with status 1 when a line says FAIL, and 0 otherwise
-(TODO and WARN are not failures; a new laptop gives 0). `bwf doctor --json`
+(TODO and WARN are not failures; a new client gives 0). `bwf doctor --json`
 prints the same for a program to read. If `bwfd` does not run, `bwf
 doctor` says why where it can (the last lines `bwfd` wrote when it
 stopped) and how to start it. The same list, without the two lines about
@@ -428,7 +434,7 @@ red headline it gives a reason and where to look:
   the headline is the reason `bwfd` gave, for example that a port is in
   use. The tray tries again after a while.
 - "**bwf cannot start**": `bwfd` cannot run here and starting it again
-  will not help (see "belongs to a box" below), or `bwfd` is not
+  will not help (see "belongs to a server" below), or `bwfd` is not
   installed next to `bwf-tray`: install bwf again. After you fix the
   cause, choose **Start bwf**.
 - "**bwfd runs but does not answer**": it may be busy or stuck. Choose
@@ -447,35 +453,35 @@ The last line of the menu says where the log is:
 | Windows | `%LocalAppData%\bwf\bwfd.log` |
 | macOS | `~/Library/Application Support/bwf/bwfd.log` |
 
-**"This data directory belongs to a box, not a laptop".** `bwfd` was
-started as a laptop (`--mode device`), but its folder holds a box. The
+**"This data directory belongs to a server, not a client".** `bwfd` was
+started as a client (`--mode client`), but its folder holds a server. The
 message says what the folder holds, for example "2 friends and 3 backup
 sets". Nothing was changed. Choose one:
 
-- If this computer *is* that box, start `bwfd` without `--mode device`
-  (on a box installed from a package: `sudo systemctl start bwfd`).
-- If this computer is a laptop and you do not need that box, stop bwf,
-  rename the folder the message names (for example add `-box-old` to its
+- If this computer *is* that server, start `bwfd` without `--mode client`
+  (on a server installed from a package: `sudo systemctl start bwfd`).
+- If this computer is a client and you do not need that server, stop bwf,
+  rename the folder the message names (for example add `-server-old` to its
   name), then start bwf again. bwf makes a new, empty folder for the
-  laptop. The old folder stays until you delete it.
+  client. The old folder stays until you delete it.
 
-The other way round ("belongs to a laptop, not a box") means a box
-service was pointed at a laptop's folder: start `bwfd` with `--mode
-device` (the tray and the user service do), or rename the folder.
+The other way round ("belongs to a client, not a server") means a server
+service was pointed at a client's folder: start `bwfd` with `--mode
+client` (the tray and the user service do), or rename the folder.
 `bwfd` exits with status 3 for both, and the tray then stops starting it
 until you choose **Start bwf**.
 
-**Connecting is stuck.** The laptop stays at "Connecting to BOX" until
-the box is online and reads its answer; a box that was off when you
-entered the code still takes the laptop when it starts again, until the
-code would have expired. If the box's owner cancelled the code, or the
-box could not add the laptop, it never connects. There is one way out.
-On the laptop's web page, at "Connect this device to your box", choose
-**Cancel and start again**, then enter a new code from the box (also
-under Settings, "Cancel connecting to BOX"). At a terminal: `bwf enrol
---forget` asks "This device is still connecting to BOX. Cancel it?" and
-ends the attempt (`bwf enrol --cancel` does the same). Typing a new code
-with `bwf enrol CODE` while an attempt is in progress offers to cancel
+**Connecting is stuck.** The client stays at "Connecting to SERVER" until
+the server is online and reads its answer; a server that was off when you
+entered the code still takes the client when it starts again, until the
+code would have expired. If the server's owner cancelled the code, or the
+server could not add the client, it never connects. There is one way out.
+On the client's web page, at "Connect this client to your server", choose
+**Cancel and start again**, then enter a new code from the server (also
+under Settings, "Cancel connecting to SERVER"). At a terminal: `bwf connect
+--forget` asks "This computer is still connecting to SERVER. Cancel it?" and
+ends the attempt (`bwf connect --cancel` does the same). Typing a new code
+with `bwf connect CODE` while an attempt is in progress offers to cancel
 the old one first.
 
 **A time that never happened** is shown as "never" (for example "last run:
@@ -483,7 +489,7 @@ never" for a set that has not run), not as a date.
 
 ## Choosing folders and the schedule
 
-**Suggested folders.** A new laptop has no folders yet, and nothing is
+**Suggested folders.** A new client has no folders yet, and nothing is
 backed up until you say so. The web page's folder step (and `bwf backup`
 in a terminal) suggests what most people want:
 
@@ -506,116 +512,116 @@ On macOS, the first backup of Desktop, Documents and Pictures makes the
 system ask for permission for bwf: allow it. If you do not, those folders
 are skipped, with a warning.
 
-To choose other folders, on Laptop A:
+To choose other folders, on Alex's laptop:
 
 ```
 bwf backup edit --source ~/Documents --source ~/Pictures
 bwf backup edit --exclude '*.tmp' --every 24h --window 22:00-01:30
-bwf backup            # what is backed up, when, the last run, the box's view
+bwf backup            # what is backed up, when, the last run, the server's view
 bwf backup now --wait # back up now
 bwf backup history    # the last 50 runs
 ```
 
-Folders and the schedule are set **only on the laptop**: Box A cannot
-choose which files a laptop sends. The default schedule is once a day,
+Folders and the schedule are set **only on the client**: Server A cannot
+choose which files a client sends. The default schedule is once a day,
 starting within an hour of a random time between 10:00 and 15:59. You
 can choose the window the backup starts in, up to 12 hours long and
 past midnight if you like (`--window 22:00-01:30`, or "Start between
 ... and ..." on the Backup page); `--at` and `--jitter` still work. A
-laptop that was off or asleep during its window backs up once when it
-is on again. A backup that cannot reach the box waits for it.
+client that was off or asleep during its window backs up once when it
+is on again. A backup that cannot reach the server waits for it.
 
 `bwf backup` and `bwf status` show a running backup's `progress` line,
-and while it waits for the box a `waiting` line: "for Home since
+and while it waits for the server a `waiting` line: "for Home since
 2026-12-08 09:00 CET (Home not reachable since 2026-12-08 08:50 CET)".
 `bwf backup now --wait` prints the progress about every 10 seconds while
 it follows the backup in a terminal.
 
 ## Backing up from away
 
-Away from home, Laptop A and Box A find each other through the
-rendezvous. When both are behind ordinary home or hotel routers this
-takes up to about a minute after the laptop wakes up or changes network,
-because Box A checks for its laptops' new addresses every 30 to 60
+Away from home, Alex's laptop and Server A find each other through the
+meeting point. When both are behind ordinary home or hotel routers this
+takes up to about a minute after the client wakes up or changes network,
+because Server A checks for its clients' new addresses every 30 to 60
 seconds. A port forward on the home router (UDP port 41820, or the one in
-Box A's `bwf settings`, to Box A) makes it a matter of seconds.
+Server A's `bwf settings`, to Server A) makes it a matter of seconds.
 
-If Box A runs in Docker with bridge networking, tell it its LAN address
-for laptops (and for friends' boxes on the same network): `bwf settings --local-endpoint 192.168.1.20:41820`.
+If Server A runs in Docker with bridge networking, tell it its LAN address
+for clients (and for friends' servers on the same network): `bwf settings --local-endpoint 192.168.1.20:41820`.
 
 ## Restoring files
 
-On Laptop A, while it is connected to Box A:
+On Alex's laptop, while it is connected to Server A:
 
 ```
-bwf snapshots                                   # the laptop's backups on the box
+bwf snapshots                                   # the client's backups on the server
 bwf ls latest ~/Documents                       # one folder of a backup
 bwf restore --target ~/restored --include ~/Documents/report.odt --wait
 ```
 
-The target must be a new or empty folder. Box A's owner can also restore
-the laptop's backups on the box (`bwf restore "Laptop A" --target ...`),
-from the box or from a friend's copy.
+The target must be a new or empty folder. Server A's owner can also restore
+the client's backups on the server (`bwf restore "Alex's laptop" --target ...`),
+from the server or from a friend's copy.
 
-## When a laptop is lost or stolen
+## When a client is lost or stolen
 
-**Remove it from the box at once:** `bwf device revoke "Laptop A"`. From then on the laptop cannot connect,
-read or add anything; its backups stay on Box A as the set "Laptop A",
-which you can restore from, keep or delete. While you keep it, Box A
+**Remove it from the server at once:** `bwf client revoke "Alex's laptop"`. From then on the client cannot connect,
+read or add anything; its backups stay on Server A as the set "Alex's laptop",
+which you can restore from, keep or delete. While you keep it, Server A
 goes on thinning out its old backups and checking it, and goes on
 copying it to friends.
 
-Until you remove it, whoever has the laptop and can read its disk can
-read the laptop's backup history on the box, **including files you had
-deleted from the laptop**, and can add junk backups. They can never
+Until you remove it, whoever has the client and can read its disk can
+read the client's backup history on the server, **including files you had
+deleted from the client**, and can add junk backups. They can never
 delete or change your existing backups. Use full-disk encryption on
-laptops (FileVault, BitLocker, LUKS): then a thief cannot read the
-laptop's disk at all.
+clients (FileVault, BitLocker, LUKS): then a thief cannot read the
+client's disk at all.
 
-To limit how much a laptop can add, give it a storage limit on the box
-(`bwf device edit "Laptop A" --quota 200G`, or a default for new laptops
-with `bwf settings --device-default-quota 200G`) or cap all laptops
-together (`bwf settings --device-cap 1T`). There is no practical limit
-on the number of laptops per box (up to 1024 laptops' backup sets).
+To limit how much a client can add, give it a storage limit on the server
+(`bwf client edit "Alex's laptop" --quota 200G`, or a default for new clients
+with `bwf settings --client-default-quota 200G`) or cap all clients
+together (`bwf settings --client-cap 1T`). There is no practical limit
+on the number of clients per server (up to 1024 clients' backup sets).
 
-When a laptop reaches its limit, its backup fails and the laptop says
-so in plain words, for example "Box A has no more space for this laptop:
-its storage limit there is 200 GB and 199.8 GB is used. Ask Box A's
-owner to raise it." (`bwf backup` and the laptop's Home page show it as
+When a client reaches its limit, its backup fails and the client says
+so in plain words, for example "Server A has no more space for this computer:
+its storage limit there is 200 GB and 199.8 GB is used. Ask Server A's
+owner to raise it." (`bwf backup` and the client's Home page show it as
 a warning). It goes away when the owner raises the limit and a backup
 succeeds.
 
 ## Alerts
 
-Box A raises the alert `device_backup_old` when a laptop has not backed
-up for 7 days (`bwf settings --alert-device-backup-old 14`, or per
-laptop with `bwf device edit "Laptop A" --backup-old-days 3|off`). It is
-sent like the box's other alerts (webhook, e-mail). The laptop itself
+Server A raises the alert `device_backup_old` when a client has not backed
+up for 7 days (`bwf settings --alert-client-backup-old 14`, or per
+client with `bwf client edit "Alex's laptop" --backup-old-days 3|off`). It is
+sent like the server's other alerts (webhook, e-mail). The client itself
 shows warnings in `bwf status` and `bwf backup`.
 
-If Box A reports snapshots whose time "does not match when they reached
-the box", the laptop's clock is probably wrong. Such backups are kept
-and never thinned out. If the laptop was stolen, revoke it.
+If Server A reports snapshots whose time "does not match when they reached
+the server", the client's clock is probably wrong. Such backups are kept
+and never thinned out. If the client was stolen, revoke it.
 
-## A new laptop, a reinstalled laptop, a new box
+## A new client, a reinstalled client, a new server
 
-- **A lost or stolen laptop replaced, a reinstalled laptop, or a laptop
+- **A lost or stolen client replaced, a reinstalled client, or a client
   removed by mistake:** revoke the old one if it is still listed
-  (`bwf device revoke "Laptop A"`). On the box,
-  `bwf device add "Laptop A" --set "Laptop A"` makes a code that
-  continues the old set. On the new laptop, `bwf enrol --forget` (if it
-  was enrolled), then `bwf enrol CODE`. The laptop joins but shows
-  "Waiting for Box A to confirm this laptop" and backs up nothing yet.
-  Then confirm it on Box A: `bwf device confirm "Laptop A"` (it shows the
-  six words; check the laptop shows the same and answer `y`), or Confirm
-  on the laptop's page in Box A's web page, with the admin password.
+  (`bwf client revoke "Alex's laptop"`). On the server,
+  `bwf client add "Alex's laptop" --set "Alex's laptop"` makes a code that
+  continues the old set. On the new client, `bwf connect --forget` (if it
+  was connected), then `bwf connect CODE`. The client joins but shows
+  "Waiting for Server A to confirm this computer" and backs up nothing yet.
+  Then confirm it on Server A: `bwf client confirm "Alex's laptop"` (it shows the
+  six words; check the client shows the same and answer `y`), or Confirm
+  on the client's page in Server A's web page, with the admin password.
   Once confirmed it can restore the old backups and its backups continue
-  the set. Not yours? `bwf device revoke "Laptop A"`. Unconfirmed, it is
+  the set. Not yours? `bwf client revoke "Alex's laptop"`. Unconfirmed, it is
   removed after seven days; the set stays and you can make a new code.
-- **Moving Box A to new hardware:** copy its data directory **with the
+- **Moving Server A to new hardware:** copy its data directory **with the
   files' times** (`cp -a` or `rsync -a`, not `cp -r`). Without them every
-  laptop backup looks as if it arrived on the day of the copy; nothing is
+  client backup looks as if it arrived on the day of the copy; nothing is
   lost, but old backups are no longer thinned out until you delete them.
-- **Box A lost:** recover it with the household sheet onto a new box,
-  adopt the laptop's set from a friend's copy (it is recognised as a
-  laptop's set), bring it home, then enrol the laptop again with `--set`.
+- **Server A lost:** recover it with the household sheet onto a new server,
+  adopt the client's set from a friend's copy (it is recognised as a
+  client's set), bring it home, then connect the client again with `--set`.
