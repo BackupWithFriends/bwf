@@ -140,8 +140,8 @@ done
 SHOWNHOME=/home
 rules() {
 	ws rule "$BIN/restic" /usr/libexec/bwf/restic
-	ws rule "$(hostname)" alexs-laptop.example.lan
-	ws rule "re:\\b$(hostname -s)\\b" alexs-laptop
+	ws rule "$(hostname)" my-computer.example.lan
+	ws rule "re:\\b$(hostname -s)\\b" my-computer
 	ws rule "$WORK/a/data" /var/lib/bwf
 	ws rule "$WORK/b/data" /var/lib/bwf
 	ws rule "$WORK/l1/data" "$SHOWNHOME/alex/.local/share/bwf"
@@ -158,16 +158,26 @@ rules() {
 	ws rule "$L2IP:$L2WEB" 127.0.0.1:8420
 	ws rule "$AIP:$FWD" 127.0.0.1:8431
 	ws rule "$BIP:$FWD" 127.0.0.1:8431
-	ws rule "$LAN:$AUDP" 203.0.113.10:41820
-	ws rule "$LAN:$BUDP" 203.0.113.11:41820
+	ws rule "$LAN:$AUDP" 192.168.1.10:41820
+	ws rule "$LAN:$BUDP" 192.168.1.11:41820
+	ws rule "$LAN:$L1UDP" 192.168.1.20:41820
+	ws rule "$LAN:$L2UDP" 192.168.1.21:41820
 	ws rule "$AIP" 192.168.1.10
 	ws rule "$BIP" 192.168.1.11
-	ws rule "re:$LAN:[0-9]+" 203.0.113.10:41820
-	ws rule "$LAN" 203.0.113.10
+	ws rule "re:$LAN:[0-9]+" 192.168.1.10:41820
+	ws rule "$LAN" 192.168.1.10
 	for lit in $HOSTADDRS; do
 		case $lit in
 		*:*) ws rule "$lit" 2001:db8::10 ;;
-		*) ws rule "$lit" 203.0.113.10 ;;
+		*)
+			# The machines may reach each other at any address of this
+			# computer: show each one's own.
+			ws rule "$lit:$AUDP" 192.168.1.10:41820
+			ws rule "$lit:$BUDP" 192.168.1.11:41820
+			ws rule "$lit:$L1UDP" 192.168.1.20:41820
+			ws rule "$lit:$L2UDP" 192.168.1.21:41820
+			ws rule "$lit" 203.0.113.10
+			;;
 		esac
 	done
 	ws rule "re:\\[[0-9a-f]{1,4}:[0-9a-f:]*[0-9a-f]\\](:[0-9]+)?" "[2001:db8::10]:41820"
@@ -299,6 +309,19 @@ run() {
 	} >>"$WORK/tx/$TXF.txt"
 }
 
+# runin MACHINE INPUT ARGS...: the same with INPUT pasted on standard input,
+# shown as a terminal shows it (the pasted line, then Ctrl-D).
+runin() {
+	local m=$1 in=$2
+	shift 2
+	{
+		printf '$ bwf %s\n%s\n^D\n' "$(qa "$@")" "$in"
+		printf '%s\n' "$in" | "$BIN/bwf" --socket "$(sock "$m")" "$@" 2>&1
+		echo "$?" >"$WORK/rc"
+		echo
+	} >>"$WORK/tx/$TXF.txt"
+}
+
 # runtty MACHINE ARGS...: the same on a terminal (progress lines).
 runtty() {
 	local m=$1
@@ -393,6 +416,11 @@ task "1. Set up a server"
 netset a "$AIP" "$AUDP"
 netset b "$BIP" "$BUDP"
 
+# What a browser that has no sign-in link sees first (a server in Docker,
+# or another computer): the setup token and the password.
+ws anon b "https://$BIP:$BWEB" >/dev/null
+page b /setup server-first-run-token "The first-run page of a server opened in a browser without a sign-in link (as with Docker): the setup token from the log, then the admin password"
+
 newtx server-first-start "Server A: the one-time link that opens the first-run password page (bwf web open), then bwf recovery status and bwf status"
 run a web open
 signin a
@@ -438,7 +466,7 @@ ws clean "$WORK/tx/$TXF.txt"
 task "3. Accept an invite"
 page b /accept server-accept-form "The Accept an invite page of Server B, filled in (the invite string is a placeholder)" invite="bwf1:EXAMPLE-INVITE@rendezvous.example.org" quota=10G
 newtx server-accept "Server B: bwf accept, then bwf status and bwf friend (the six words)"
-run b accept "$INVITE" --quota 10G
+runin b "$INVITE" accept --quota 10G
 wait_for 90 "Server A and Server B to connect" sh -c "'$BIN/bwf' --socket '$(sock a)' status | grep -q ' connected '"
 sleep 3
 run b status
@@ -448,8 +476,10 @@ run a status
 run a friend "Server B"
 BID=$(bw a status --json | ws json partners.0.id)
 AID=$(bw b status --json | ws json partners.0.id)
-page a "/friends/$BID" server-friend-phrase-a "Server A's page for Server B: the six-word verification phrase, to compare with the friend"
-page b "/friends/$AID" server-friend-phrase-b "Server B's page for Server A: the same six words"
+page a "/friends/$BID" server-friend-phrase-a "Server A's page for Server B: the six-word verification phrase, to compare with the friend (the top of the page)"
+ws crop "$IMGN" 820
+page b "/friends/$AID" server-friend-phrase-b "Server B's page for Server A: the same six words (the top of the page)"
+ws crop "$IMGN" 820
 page b /friends server-friends-b "Server B's Friends page: Server A, connected"
 
 # ======================================================================
@@ -481,14 +511,14 @@ post l1 /setup - "" password="$PW" password2="$PW" >/dev/null
 page l1 /welcome client-enter-code "The client's page for the connection code (the code is a placeholder here)" code="bwfdev1:EXAMPLE-CONNECTION-CODE@rendezvous.example.org"
 post l1 /welcome/connect client-connecting "The client connecting: the six words, for information" code="$ALEXCODE" >/dev/null
 run l1 connect status
-wait_for 180 "Alex's laptop to connect" sh -c "'$BIN/bwf' --socket '$(sock l1)' status | grep -q 'link  *active'"
+wait_for 180 "Alex's laptop to connect" sh -c "'$BIN/bwf' --socket '$(sock l1)' connect status --json | grep -q '\"state\": *\"active\"'"
 page l1 /welcome/folders client-folders-suggested "The folders step: the suggested folders of this computer"
 run l1 status
 
 newtx client-connect-cli "Sam's laptop: bwf connect CODE in the terminal (the code is a placeholder here)"
 run l2 connect "$SAMCODE"
 run l2 connect status
-wait_for 180 "Sam's laptop to connect" sh -c "'$BIN/bwf' --socket '$(sock l2)' status | grep -q 'link  *active'"
+wait_for 180 "Sam's laptop to connect" sh -c "'$BIN/bwf' --socket '$(sock l2)' connect status --json | grep -q '\"state\": *\"active\"'"
 run l2 status
 
 newtx server-client-joined "Server A: the notice that a client joined (status, doctor, client list)"
@@ -612,7 +642,7 @@ run l1 ls "$SNAP" "$WORK/home/alex"
 run l1 restore --target "$WORK/home/alex/restored" --wait
 plain ls "$WORK/home/alex/restored$WORK/home/alex"
 page l1 /snapshots client-snapshots "The client's Snapshots page"
-page l1 "/snapshots/$SNAP" client-browse "Browsing one snapshot"
+page l1 "/snapshots/$SNAP?path=$WORK/home/alex/Documents" client-browse "Browsing one snapshot: the Documents folder, with one file ticked" include="$WORK/home/alex/Documents/letter-1.odt"
 page l1 /restore client-restore-form "The restore form (a new folder to restore into)" target="$WORK/home/alex/restored-web"
 LJOB=$(post l1 /restore - "" snapshot=latest target="$WORK/home/alex/restored-web")
 sleep 8
@@ -632,9 +662,11 @@ newtx client-status-doctor "Alex's laptop: bwf status and bwf doctor"
 run l1 status
 run l1 doctor
 page a / server-home "The server's home page: friends, sets and clients"
-page a /diagnostics server-diagnostics "The Diagnostics page (what bwf doctor checks)"
+page a /diagnostics server-diagnostics "The Diagnostics page: its checklist, the same as bwf doctor (the top of the page)"
+ws crop "$IMGN" 760
 page l1 / client-home-final "The client's home page after backups and a restore"
-page l1 /diagnostics client-diagnostics "The client's Diagnostics page"
+page l1 /diagnostics client-diagnostics "The client's Diagnostics page: its checklist (the top of the page)"
+ws crop "$IMGN" 570
 
 # ======================================================================
 # Finish: placeholders, leak gate, screenshots, README
@@ -671,9 +703,10 @@ connection codes (`bwfdev1:EXAMPLE-CONNECTION-CODE@...`), setup tokens, sign-in
 links and passwords are placeholders; addresses of the machine the script
 ran on are documentation addresses (203.0.113.x, 192.168.1.x, 2001:db8::)
 and the default ports (8420, 41820, 8431); folders are under `/srv` and
-Alex's home folder; the computer's name is `alexs-laptop`. Times are the real
-times of the run. The tunnel and public keys are real keys of the
-throwaway world.
+Alex's and Sam's home folders; the computer's name (the default name of
+a new server or client) is `my-computer`. Times are the real times of
+the run. The tunnel and public keys are real keys of the throwaway
+world. Long pages (a friend's page, Diagnostics) are cut to their top.
 
 The world is a test world: the two servers reach each other through the
 computer's own address because `bwfd` does not install a loopback address

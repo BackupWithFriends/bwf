@@ -14,6 +14,7 @@ The script keeps its state in a work directory (argument --work):
 Commands (all print what they did on one line):
 
   signin   MACHINE BASE LINKFILE   use a one-time sign-in link (first line of LINKFILE)
+  anon     MACHINE BASE            a session that is not signed in (what a new browser sees)
   get      MACHINE PATH NAME [k=v ...]    fetch a page, save it as NAME
   form     MACHINE PATH NAME k=v ...      fetch a form page, fill it in, save it
   post     MACHINE PATH NAME k=v ...      post a form (with the CSRF token), save the page it ends on
@@ -21,6 +22,7 @@ Commands (all print what they did on one line):
   leak     LITERAL                        remember something that must not appear
   clean    FILE...                        replace secrets and machine details in text files
   render   OUTDIR                         screenshot every saved page into OUTDIR/NAME.png
+  crop     NAME HEIGHT                    keep only the top HEIGHT pixels of NAME.png
   gate     FILE...                        fail if a file holds a secret or a leak
 """
 import glob
@@ -86,6 +88,43 @@ def clean_text(s):
         else:
             s = s.replace(a, b)
     return s
+
+
+TABLE_HEAD = re.compile(r"^( *)[A-Z]+(?: [A-Z]+)*(?: {2,}[A-Z]+(?: [A-Z]+)*)+ *$")
+
+
+def clean_tables(t):
+    """clean_text for a transcript, keeping its tables aligned: a table (a
+    header line in capitals, then rows up to a blank line) is cut into
+    cells at the header's columns, each cell is cleaned, and the columns
+    are laid out again, since a placeholder is rarely as long as what it
+    replaces."""
+    lines = t.split("\n")
+    out = []
+    i = 0
+    while i < len(lines):
+        m = TABLE_HEAD.match(lines[i])
+        if not m:
+            out.append(clean_text(lines[i]))
+            i += 1
+            continue
+        indent = len(m.group(1))
+        head = lines[i].rstrip()
+        starts = [indent] + [x.end() for x in re.finditer(r" {2,}", head[indent:])]
+        starts = [indent] + [indent + x for x in starts[1:]]
+        rows = []
+        while i < len(lines) and lines[i].strip():
+            l = lines[i]
+            cells = []
+            for k, st in enumerate(starts):
+                end = starts[k + 1] if k + 1 < len(starts) else len(l)
+                cells.append(clean_text(l[st:end]).strip())
+            rows.append(cells)
+            i += 1
+        widths = [max(len(r[k]) for r in rows) for k in range(len(starts))]
+        for r in rows:
+            out.append((" " * indent + "".join(c.ljust(w + 2) for c, w in zip(r[:-1], widths)) + r[-1]).rstrip())
+    return "\n".join(out)
 
 
 def leaks():
@@ -287,7 +326,11 @@ def trim(path, margin=24):
     if not box:
         return
     h = min(im.size[1], box[3] + margin)
-    im.crop((0, 0, im.size[0], h)).save(path, optimize=True)
+    for name, most in read_pairs("crops.tsv"):
+        if os.path.basename(path) == name + ".png":
+            h = min(h, int(most))
+    # 256 colours are plenty for a page and keep the file small.
+    im.crop((0, 0, im.size[0], h)).quantize(256).save(path, optimize=True)
 
 
 def firefox():
@@ -453,6 +496,10 @@ def main(argv):
         print("signed in %s: %d" % (m, st))
         if st != 200:
             die("the sign-in link was refused (%d)" % st)
+    elif cmd == "anon":
+        m, base = a
+        save_session(m, {"base": base, "cookie": {}, "csrf": ""})
+        print("session of %s without sign-in" % m)
     elif cmd == "get" or cmd == "form":
         m, path, name = a[:3]
         vals = kv(a[3:])
@@ -482,6 +529,9 @@ def main(argv):
         v, ph = a
         with open(p("secrets.tsv"), "a") as f:
             f.write("%s\t%s\n" % (v, ph))
+    elif cmd == "crop":
+        with open(p("crops.tsv"), "a") as f:
+            f.write("%s\t%s\n" % (a[0], a[1]))
     elif cmd == "rule":
         with open(p("rules.tsv"), "a") as f:
             f.write("%s\t%s\n" % (a[0], a[1]))
@@ -493,7 +543,7 @@ def main(argv):
             with open(fn) as f:
                 t = f.read()
             with open(fn, "w") as f:
-                f.write(clean_text(t))
+                f.write(clean_tables(t))
     elif cmd == "gate":
         for fn in a:
             with open(fn) as f:
