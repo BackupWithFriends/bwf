@@ -409,7 +409,14 @@ func (r *Restic) run(ctx context.Context, op string, repo Repo, onLine func([]by
 // operations that report restic's warnings (lines on standard error of a
 // run that succeeded).
 func (r *Restic) runWith(ctx context.Context, op string, repo Repo, onLine func([]byte), stderr *errCollector, args ...string) (exitCode int, err error) {
+	return r.runEnv(ctx, op, repo, onLine, stderr, nil, args...)
+}
+
+// runEnv is runWith with extra variables (never a secret) appended to the
+// child's environment.
+func (r *Restic) runEnv(ctx context.Context, op string, repo Repo, onLine func([]byte), stderr *errCollector, extraEnv []string, args ...string) (exitCode int, err error) {
 	cmd := r.command(ctx, repo, args...)
+	cmd.Env = append(cmd.Env, extraEnv...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return -1, &Error{Op: op, ExitCode: -1, Message: err.Error()}
@@ -468,6 +475,22 @@ type BackupOptions struct {
 	// a directory holding such a file is left out (but for the file).
 	ExcludeIfPresent []string
 	Sources          []string // after "--"
+	// Progress, when not nil, is called for each status line, on the
+	// goroutine that reads restic's output; it must not block. It also
+	// adds RESTIC_PROGRESS_FPS=1 to restic's environment, so that restic
+	// writes about one status line a second (contracts §28.5.1).
+	Progress func(BackupProgress)
+}
+
+// BackupProgress is one status line of restic backup --json (contracts
+// §28.5.2). restic leaves out a field that is zero. current_files is
+// never read: no path of the user's files enters progress.
+type BackupProgress struct {
+	FilesDone, FilesTotal uint64
+	BytesDone, BytesTotal uint64
+	SecondsElapsed        int64
+	SecondsRemaining      int64 // 0: unknown
+	Errors                int64
 }
 
 // BackupResult is what a backup reported.
@@ -519,16 +542,38 @@ func (r *Restic) Backup(ctx context.Context, repo Repo, o BackupOptions) (Backup
 			FilesNew     int64  `json:"files_new"`
 			FilesChanged int64  `json:"files_changed"`
 			DataAdded    int64  `json:"data_added"`
+			// status lines
+			FilesDone        uint64 `json:"files_done"`
+			TotalFiles       uint64 `json:"total_files"`
+			BytesDone        uint64 `json:"bytes_done"`
+			TotalBytes       uint64 `json:"total_bytes"`
+			SecondsElapsed   int64  `json:"seconds_elapsed"`
+			SecondsRemaining int64  `json:"seconds_remaining"`
+			ErrorCount       int64  `json:"error_count"`
 		}
 		if json.Unmarshal(line, &m) != nil {
 			return
 		}
-		if m.MessageType == "summary" {
+		switch m.MessageType {
+		case "summary":
 			res.SnapshotID, res.FilesNew, res.FilesChanged, res.DataAdded = m.SnapshotID, m.FilesNew, m.FilesChanged, m.DataAdded
+		case "status":
+			if o.Progress != nil {
+				o.Progress(BackupProgress{
+					FilesDone: m.FilesDone, FilesTotal: m.TotalFiles,
+					BytesDone: m.BytesDone, BytesTotal: m.TotalBytes,
+					SecondsElapsed: m.SecondsElapsed, SecondsRemaining: m.SecondsRemaining,
+					Errors: m.ErrorCount,
+				})
+			}
 		}
 	}
 	ec := &errCollector{}
-	code, err := r.runWith(ctx, "backup", repo, onLine, ec, args...)
+	var extraEnv []string
+	if o.Progress != nil {
+		extraEnv = []string{"RESTIC_PROGRESS_FPS=1"}
+	}
+	code, err := r.runEnv(ctx, "backup", repo, onLine, ec, extraEnv, args...)
 	var re *Error
 	if errors.As(err, &re) && code == ExitPartial {
 		res.Partial, err = true, nil

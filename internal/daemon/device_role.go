@@ -1196,7 +1196,7 @@ func (d *Daemon) handleDeviceRun(w http.ResponseWriter, r *http.Request) (any, e
 	d.kickRun(state.HistoryNow)
 	if !d.boxConnected() {
 		d.dev.mu.Lock()
-		d.dev.run.State = localapi.DeviceRunWaiting
+		d.setDevRunStateLocked(localapi.DeviceRunWaiting)
 		info := d.dev.run
 		d.dev.mu.Unlock()
 		writeJSON(w, http.StatusAccepted, info)
@@ -1273,10 +1273,10 @@ func (d *Daemon) deviceRunnerLoop(ctx context.Context) {
 			}
 			d.dev.mu.Lock()
 			if pending != "" {
-				d.dev.run.State = localapi.DeviceRunWaiting
+				d.setDevRunStateLocked(localapi.DeviceRunWaiting)
 				d.dev.waiting = pending
 			} else if !d.dev.running {
-				d.dev.run.State = localapi.DeviceRunIdle
+				d.setDevRunStateLocked(localapi.DeviceRunIdle)
 			}
 			d.dev.mu.Unlock()
 			if pending != "" {
@@ -1313,13 +1313,15 @@ func (d *Daemon) runDeviceBackup(ctx context.Context, kind string) {
 	rctx, cancel := context.WithCancel(ctx)
 	d.dev.mu.Lock()
 	d.dev.running, d.dev.runStop = true, cancel
-	d.dev.run.State, d.dev.run.Operation = localapi.DeviceRunRunning, "backup"
+	d.setDevRunStateLocked(localapi.DeviceRunRunning)
+	d.dev.run.Operation, d.dev.run.Progress = "backup", nil
 	d.dev.mu.Unlock()
 	defer func() {
 		cancel()
 		d.dev.mu.Lock()
 		d.dev.running, d.dev.runStop = false, nil
-		d.dev.run.State, d.dev.run.Operation = localapi.DeviceRunIdle, ""
+		d.setDevRunStateLocked(localapi.DeviceRunIdle) // also clears the progress
+		d.dev.run.Operation = ""
 		d.dev.mu.Unlock()
 	}()
 	d.event(evDevice, "", "", "Backup started (%s).", kind)
@@ -1357,6 +1359,18 @@ func (d *Daemon) runDeviceBackup(ctx context.Context, kind string) {
 }
 
 var errBusyGaveUp = errors.New("the box stayed busy")
+
+// deviceProgress is the Progress callback of a device backup: it stores
+// the progress in the run state while the backup runs (contracts §28.5.4).
+func (d *Daemon) deviceProgress() func(restic.BackupProgress) {
+	return progressRecorder(d.now, func(p localapi.RunProgress) {
+		d.dev.mu.Lock()
+		if d.dev.running {
+			d.dev.run.Progress = &p
+		}
+		d.dev.mu.Unlock()
+	})
+}
 
 type deviceRunResult struct {
 	result, snapshot, err, warning     string
@@ -1509,6 +1523,7 @@ func (d *Daemon) deviceBackupOnce(ctx context.Context, kind string) (deviceRunRe
 		ExcludeIfPresent: []string{dataMarkerName + ":bwf data directory: never backed up"},
 		Excludes:         append(d.dataExcludes(), cfg.Excludes...),
 		Sources:          cfg.Sources,
+		Progress:         d.deviceProgress(),
 	})
 	bcancel()
 	fullStatus := <-full

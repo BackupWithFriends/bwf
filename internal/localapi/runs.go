@@ -52,6 +52,10 @@ type SetRun struct {
 	// PrunePostponedAt is when the retention was first postponed because
 	// a copy to a friend held the set (zero once it ran).
 	PrunePostponedAt time.Time `json:"prune_postponed_at,omitzero"`
+	// Progress is a backup's progress while it runs and restic has
+	// reported (contracts §28.5); forget, prune, check and restore report
+	// none.
+	Progress *RunProgress `json:"progress,omitempty"`
 }
 
 // Mirror states of one destination (MirrorState.State).

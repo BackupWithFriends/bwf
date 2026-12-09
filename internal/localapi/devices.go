@@ -250,6 +250,12 @@ type DeviceRunInfo struct {
 	LastError      string    `json:"last_error,omitempty"`
 	Warning        string    `json:"warning,omitempty"`
 	MissingSources []string  `json:"missing_sources,omitempty"`
+	// Progress is the backup's progress while State is "running" and
+	// restic has reported (contracts §28.5).
+	Progress *RunProgress `json:"progress,omitempty"`
+	// WaitingSince is since when State is "waiting" (memory only: it
+	// starts again when bwfd restarts).
+	WaitingSince time.Time `json:"waiting_since,omitzero"`
 }
 
 // DeviceBoxView is the box's last answer to GET /v1/device/status.

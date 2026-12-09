@@ -106,6 +106,9 @@ type setLive struct {
 	next      time.Time
 	schedKey  string // the schedule next was computed for
 	mirrors   map[string]*mirrorLive
+	// progress is a running backup's progress (contracts §28.5); every
+	// change of state or operation clears it.
+	progress *localapi.RunProgress
 }
 
 // live returns the live state of set id, creating it.
@@ -123,7 +126,7 @@ func (d *Daemon) live(id string) *setLive {
 // setLiveState sets a set's state and operation.
 func (d *Daemon) setLiveState(l *setLive, st, op string) {
 	d.runner.mu.Lock()
-	l.state, l.operation = st, op
+	l.state, l.operation, l.progress = st, op, nil
 	d.runner.mu.Unlock()
 }
 
@@ -729,11 +732,26 @@ func (d *Daemon) backupSet(ctx context.Context, r *restic.Restic, st *state.Stat
 		ExcludeIfPresent: []string{dataMarkerName + ":" + dataMarkerHeader},
 		Excludes:         excludes,
 		Sources:          b.Sources,
+		Progress:         d.setProgress(b.ID),
 	})
 	// restic's own "does not exist, skipping" lines and the check above
 	// name the same paths; keep each once, in the sources' order.
 	res.Missing = mergeMissing(b.Sources, missing, res.Missing)
 	return res, err
+}
+
+// setProgress is the Progress callback of set id's backup: it stores the
+// progress in the set's live view while the backup runs (contracts
+// §28.5.4).
+func (d *Daemon) setProgress(id string) func(restic.BackupProgress) {
+	l := d.live(id)
+	return progressRecorder(d.now, func(p localapi.RunProgress) {
+		d.runner.mu.Lock()
+		if l.state == localapi.RunRunning && l.operation == "backup" {
+			l.progress = &p
+		}
+		d.runner.mu.Unlock()
+	})
 }
 
 // mergeMissing returns the sources found missing by either list, once
@@ -948,6 +966,10 @@ func (d *Daemon) runView(b state.BackupSet) localapi.SetRun {
 	d.runner.mu.Lock()
 	if l := d.runner.sets[b.ID]; l != nil {
 		v.State, v.Operation = l.state, l.operation
+		if l.state == localapi.RunRunning && l.operation == "backup" && l.progress != nil {
+			p := *l.progress
+			v.Progress = &p
+		}
 		if l.state == localapi.RunIdle && !b.Paused {
 			v.NextRunAt = l.next
 		}
