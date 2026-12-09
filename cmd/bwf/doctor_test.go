@@ -2,8 +2,12 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -216,17 +220,82 @@ func TestDoctorWebProbe(t *testing.T) {
 }
 
 // TestDoctorWebProbeTLS: a self-signed certificate on a loopback address
-// is accepted; for another host the probe verifies it.
+// is accepted; for another host the probe accepts the certificate bwfd
+// reports (its SHA-256), else verifies it.
 func TestDoctorWebProbeTLS(t *testing.T) {
 	hs := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	defer hs.Close()
-	if code, err := probePage(context.Background(), hs.URL+"/login"); err != nil || code != 200 {
+	if code, err := probePage(context.Background(), hs.URL+"/login", ""); err != nil || code != 200 {
 		t.Errorf("loopback https: %d, %v", code, err)
+	}
+	cert := hs.Certificate()
+	sum := sha256.Sum256(cert.Raw)
+	var parts []string
+	for _, b := range sum {
+		parts = append(parts, fmt.Sprintf("%02X", b))
+	}
+	pin := strings.Join(parts, ":")
+	cs := tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
+	var ce *certError
+	for _, tc := range []struct {
+		host, pin string
+		ok        bool
+	}{
+		{"127.0.0.1", "", true},
+		{"192.168.1.5", pin, true},
+		{"192.168.1.5", strings.ToLower(strings.ReplaceAll(pin, ":", "")), true},
+		{"192.168.1.5", "", false},      // self-signed: unknown authority
+		{"192.168.1.5", "AA:BB", false}, // not the certificate bwfd reports
+		{"example.com", "", false},      // in the certificate, but not trusted
+		{"bwf.example.org", pin, true},  // a DNS name: the pin is enough
+	} {
+		err := verifyPeer(tc.host, tc.pin)(cs)
+		if tc.ok != (err == nil) || (err != nil && !errors.As(err, &ce)) {
+			t.Errorf("verifyPeer(%q, %q): %v", tc.host, tc.pin, err)
+		}
+	}
+	// Through the whole probe, with a name that is not taken for
+	// loopback ("localhost." with the dot) but reaches the test server.
+	if _, err := net.DefaultResolver.LookupHost(context.Background(), "localhost."); err == nil {
+		u := strings.Replace(hs.URL, "127.0.0.1", "localhost.", 1) + "/login"
+		if code, err := probePage(context.Background(), u, pin); err != nil || code != 200 {
+			t.Errorf("pinned: %d, %v", code, err)
+		}
+		if _, err := probePage(context.Background(), u, ""); !errors.As(err, &ce) {
+			t.Errorf("not pinned: %v", err)
+		}
 	}
 	for h, want := range map[string]bool{"localhost": true, "127.0.0.1": true, "::1": true, "example.org": false, "192.168.1.5": false, "localhost.": false} {
 		if isLoopbackHost(h) != want {
 			t.Errorf("isLoopbackHost(%q) = %v", h, !want)
 		}
+	}
+}
+
+// TestDoctorWebProbePin: on an address that is not loopback the probe
+// gets the fingerprint bwfd reports; a certificate it does not accept is
+// a warning (something answers), not a failure.
+func TestDoctorWebProbePin(t *testing.T) {
+	webDoc := localapi.Doctor{Role: "box", DataDir: "/data", Checks: []localapi.DoctorCheck{
+		check("web", "ok", "bwf's pages are served", "")}}
+	ws := localapi.WebStatus{Enabled: true, Scheme: "https", Addresses: []string{"192.168.1.5:8420"},
+		URLs: []string{"https://192.168.1.5:8420/"}, CertSHA256: "3A:7F", CertSelfSigned: true}
+	sock := doctorDaemon(t, webDoc, ws)
+	var gotURL, gotPin string
+	var answer error
+	h := &doctorHooks{get: func(_ context.Context, u, pin string) (int, error) {
+		gotURL, gotPin = u, pin
+		return 200, answer
+	}}
+	code, out, _ := doctorCLI(t, nil, h, "--socket", sock, "doctor")
+	if code != 0 || gotURL != "https://192.168.1.5:8420/login" || gotPin != "3A:7F" ||
+		!strings.Contains(out, "  OK    bwf's pages answer at https://192.168.1.5:8420/\n") {
+		t.Errorf("pinned: exit %d, %s %s\n%s", code, gotURL, gotPin, out)
+	}
+	answer = &certError{errors.New("x509: certificate signed by unknown authority")}
+	code, out, _ = doctorCLI(t, nil, h, "--socket", sock, "doctor")
+	if code != 0 || !strings.Contains(out, "  WARN  Something answers at https://192.168.1.5:8420/, but its certificate is not bwfd's: x509: certificate signed by unknown authority\n        Fix: if you put a proxy") {
+		t.Errorf("other certificate: exit %d\n%s", code, out)
 	}
 }
 

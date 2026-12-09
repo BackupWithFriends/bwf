@@ -302,8 +302,10 @@ WireGuard (§24.16.3).
   sign in, show folder names, the box's name and addresses, and what
   restic's error said, never a key, password, token or link. `bwf doctor`
   asks the web page for `/login` and sends nothing else. For `https` on
-  this computer it does not check the page's own certificate; for any
-  other address it does.
+  this computer it does not check the page's own certificate. For any
+  other address it accepts only the certificate `bwfd` says it serves
+  (by its SHA-256) or one that is valid for the address; with any other
+  it warns that something else answers there.
 - The recovery sheet is the household key in 42 words: anyone holding it
   can read all your backups wherever they obtain a copy; it alone does not
   give them any copy (§22.6).

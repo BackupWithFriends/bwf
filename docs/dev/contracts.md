@@ -21457,7 +21457,7 @@ exits 2. A new, unenrolled device therefore exits 0 (its items are
 | `rendezvous` | daemon | "The rendezvous ADDR is reachable" | warn "The rendezvous ADDR is not usable: ERR" (from the last discovery; no new probe); fix "Check this computer's internet connection; bwf diagnose checks again". A device takes its rendezvous from its link: with no link, `skip` "Not checked: not connected to a box yet" |
 | `folders` | daemon | "N folders, all present" | none: todo "No folders chosen", fix "Run bwf backup to see the suggested folders, then: bwf backup edit --suggested"; missing: warn "Missing: PATH, PATH" (at most 3, then "and N more"), fix "Create them, or change the list: bwf backup edit --source …" |
 | `last_backup` | daemon | "Last backup" with `at` | link not `active` or no folders: `skip` "Not checked: nothing to back up yet"; `R.LastError`: fail "The last backup failed: MSG", fix "bwf backup now --wait tries again; bwf backup history shows earlier runs"; never: todo "No backup yet", fix "bwf backup now"; older than the device's alert days (the box's setting, else 7): warn "No backup for more than N days", fix as `box` |
-| `web` | daemon, then client | "bwf's pages answer at URL" | off: skip "The web pages are off"; daemon error: fail "The web pages are not listening: ERR", fix "Choose another address: bwf settings --web-listen 127.0.0.1:PORT, then restart bwf"; the client's probe fails: fail "bwfd listens at URL, but nothing answers there: ERR" |
+| `web` | daemon, then client | "bwf's pages answer at URL" | off: skip "The web pages are off"; daemon error: fail "The web pages are not listening: ERR", fix "Choose another address: bwf settings --web-listen 127.0.0.1:PORT, then restart bwf"; the client's probe fails: fail "bwfd listens at URL, but nothing answers there: ERR"; a certificate that is not bwfd's: warn (§28.7.5) |
 | `disk` | daemon | "FREE free on the disk of DATA" | warn when free < 5 GB or < 5 % of the disk; fail when free < 1 GB: "Only FREE free on the disk of DATA", fix "Free some space: restic's cache and bwf's state live there" |
 
 **Box role:** `bwfd`, `restic`, then `friends` (each active partner:
@@ -21580,9 +21580,17 @@ bwf doctor: this laptop (data folder DATA)
   at." (warn only).
 - `--json` prints `DoctorReport`.
 - The web probe: `GET` on `WebPlainAddress` + "login", 3 s. Any answer
-  below 500 is ok. For `https` on a loopback literal the certificate is
-  not verified (the self-signed one), and nothing is sent but the
-  request line; for any other host it is verified.
+  below 500 is ok. Nothing is sent but the request line. For `https` on
+  a loopback literal the certificate is not verified (the self-signed
+  one). For any other host the certificate is accepted when its SHA-256
+  is `WebStatus.CertSHA256` (the one `bwfd` serves for an address, its
+  self-signed or own certificate), else it is verified for the host. A
+  certificate neither accepts is a warn, not a fail (something answers):
+  "Something answers at URL, but its certificate is not bwfd's: ERR",
+  fix "If you put a proxy in front of bwf, give it a valid certificate;
+  else check which program listens at this address". (Review after
+  §28.7: verifying alone failed every specific address that is not
+  loopback, as `bwf settings --web-listen 192.168.1.5:8420`.)
 
 #### 28.7.6 The web's `/diagnostics`
 

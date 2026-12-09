@@ -8,7 +8,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -41,8 +44,9 @@ type doctorHooks struct {
 	run func(ctx context.Context, name string, args ...string) (string, error)
 	// free is diskfree.Free.
 	free func(path string) (free, total uint64, err error)
-	// get asks a web page: its HTTP status.
-	get func(ctx context.Context, rawURL string) (int, error)
+	// get asks a web page: its HTTP status. pin is the SHA-256 of the
+	// certificate bwfd serves ("" in plain HTTP).
+	get func(ctx context.Context, rawURL, pin string) (int, error)
 }
 
 func (c *cli) hooks() doctorHooks {
@@ -73,17 +77,19 @@ func runProgram(ctx context.Context, name string, args ...string) (string, error
 }
 
 // probePage is the web probe (contracts §28.7.5): GET, no redirect
-// followed, nothing sent but the request. For https on a loopback host
-// the certificate is not checked (it is bwf's own, self-signed); for any
-// other host it is.
-func probePage(ctx context.Context, rawURL string) (int, error) {
+// followed, nothing sent but the request. For https the certificate
+// is accepted on a loopback host (it is bwf's own, self-signed), when
+// its SHA-256 is pin (the one bwfd reports it serves, "3A:7F:..."), or
+// when it verifies for the URL's host; else the error is a *certError.
+func probePage(ctx context.Context, rawURL, pin string) (int, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return 0, err
 	}
 	tr := &http.Transport{Proxy: nil, DisableKeepAlives: true}
-	if u.Scheme == "https" && isLoopbackHost(u.Hostname()) {
-		tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // loopback, self-signed
+	if u.Scheme == "https" {
+		// Checked by VerifyConnection instead.
+		tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true, VerifyConnection: verifyPeer(u.Hostname(), pin)} //nolint:gosec // see verifyPeer
 	}
 	hc := &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	defer tr.CloseIdleConnections()
@@ -101,6 +107,42 @@ func probePage(ctx context.Context, rawURL string) (int, error) {
 	}
 	resp.Body.Close()
 	return resp.StatusCode, nil
+}
+
+// certError: something answered the probe, but with a certificate that
+// is neither the one bwfd reports nor valid for the host.
+type certError struct{ err error }
+
+func (e *certError) Error() string { return "its certificate is not bwfd's: " + e.err.Error() }
+func (e *certError) Unwrap() error { return e.err }
+
+// verifyPeer checks the server's certificate for probePage: any on a
+// loopback host, the one whose SHA-256 is pin, else one that verifies
+// for host with the system's roots.
+func verifyPeer(host, pin string) func(tls.ConnectionState) error {
+	return func(cs tls.ConnectionState) error {
+		if isLoopbackHost(host) {
+			return nil
+		}
+		if len(cs.PeerCertificates) == 0 {
+			return &certError{errors.New("no certificate")}
+		}
+		leaf := cs.PeerCertificates[0]
+		if pin != "" {
+			sum := sha256.Sum256(leaf.Raw)
+			if strings.EqualFold(hex.EncodeToString(sum[:]), strings.ReplaceAll(pin, ":", "")) {
+				return nil
+			}
+		}
+		opts := x509.VerifyOptions{DNSName: host, Intermediates: x509.NewCertPool()}
+		for _, c := range cs.PeerCertificates[1:] {
+			opts.Intermediates.AddCert(c)
+		}
+		if _, err := leaf.Verify(opts); err != nil {
+			return &certError{err}
+		}
+		return nil
+	}
 }
 
 func isLoopbackHost(h string) bool {
@@ -286,8 +328,19 @@ func (c *cli) probeWeb(h doctorHooks) localapi.DoctorCheck {
 	}
 	pc, pcancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer pcancel()
-	code, err := h.get(pc, addr+"login")
+	pin := ""
+	if strings.HasPrefix(addr, "https:") {
+		pin = ws.CertSHA256
+	}
+	code, err := h.get(pc, addr+"login", pin)
+	var ce *certError
 	switch {
+	case errors.As(err, &ce):
+		// Something answers, but not with bwfd's certificate: most
+		// likely a proxy in front of bwf, or another program.
+		ck.Status = localapi.DoctorWarn
+		ck.Message = "Something answers at " + addr + ", but " + ce.Error()
+		ck.Fix = "If you put a proxy in front of bwf, give it a valid certificate; else check which program listens at this address"
 	case err != nil:
 		ck.Status = localapi.DoctorFail
 		ck.Message = "bwfd listens at " + addr + ", but nothing answers there: " + err.Error()
