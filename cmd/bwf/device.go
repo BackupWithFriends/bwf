@@ -369,13 +369,30 @@ func (c *cli) askFriends(in *bufio.Reader, noun string, asJSON, activeOnly bool)
 		names[i] = p.Name
 	}
 	fmt.Fprintf(c.out, "Your friends: %s.\n", strings.Join(names, ", "))
+	// With exactly one friend that friend is the default answer: Enter
+	// accepts it, "none" keeps the backups on this server only (owner
+	// decision of 2026-12-09). Nothing is chosen without a person: the end
+	// of input is still none.
+	sole, hasSole := localapi.SoleFriend(partners)
 	for {
-		fmt.Fprintf(c.out, "Copy %s to which friends? Names separated by commas, \"all\" for every friend, or Enter for this server only: ", noun)
+		if hasSole {
+			fmt.Fprintf(c.out, "Copy %s to which friends? Enter for %s, \"none\" for this server only, \"all\" for every friend, or names separated by commas [%s]: ", noun, sole.Name, sole.Name)
+		} else {
+			fmt.Fprintf(c.out, "Copy %s to which friends? Names separated by commas, \"all\" for every friend, or Enter for this server only: ", noun)
+		}
 		line, err := in.ReadString('\n')
 		if err != nil && line == "" {
 			return false, nil // end of input: home only
 		}
 		line = strings.TrimSpace(line)
+		if hasSole {
+			if line == "" {
+				return false, []string{sole.ID}
+			}
+			if strings.EqualFold(line, "none") {
+				return false, nil
+			}
+		}
 		if strings.EqualFold(line, "all") {
 			return true, nil
 		}
