@@ -157,8 +157,9 @@ while it can.
 you; the storage limit is filled in with the box's default); the page
 shows the code once, and the next page shows
 the six words when the laptop has answered, with the box to tick and
-your admin password to confirm. On Laptop A open its own web page (next
-section): it starts with "Connect this device to your box", where you
+your admin password to confirm. On Laptop A choose **Connect to a
+box…** in the tray (or open its own web page, next section): it starts
+with "Connect this device to your box", where you
 type the code, compare the words ("They match"), then check the
 suggested folders (see "Choosing folders and the schedule").
 
@@ -233,7 +234,7 @@ the laptop's web UI already signed in, as "Open bwf" does below (on
 first run, the page first asks you to choose a password):
 
 - **Connect to a box…** shows while the laptop is not connected to a
-  box. It opens the step where you paste the code from your box. It is
+  box. It opens the step where you type the code from your box. It is
   the first item of the menu.
 - **Finish connecting to BOX…** shows while a connection waits for you
   or for the box. It opens the same step, where you see what is left to
