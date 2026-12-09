@@ -287,7 +287,7 @@ says what to do. The other items:
 - **Stop bwf** / **Start bwf**, where the tray manages `bwfd`: the
   `bwfd` it starts (Windows and macOS) or the systemd user unit (Linux).
   "Stop bwf" stops `bwfd` (asked to stop, ended after 30 seconds if it
-  has not); the tray then says "bwf is stopped: no backups run" and does
+  has not; ended at once if it does not answer at all); the tray then says "bwf is stopped: no backups run" and does
   not start it again until you choose "Start bwf";
 - **Quit tray** closes the icon only. **`bwfd` keeps running** and keeps
   backing up.
@@ -421,7 +421,11 @@ red headline it gives a reason and where to look:
   installed next to `bwf-tray`: install bwf again. After you fix the
   cause, choose **Start bwf**.
 - "**bwfd runs but does not answer**": it may be busy or stuck. Choose
-  **Stop bwf**, then **Start bwf**.
+  **Stop bwf**, then **Start bwf**. "Stop bwf" ends a stuck `bwfd` that
+  the tray started (or, on Linux, the unit's). If the menu offers only
+  "Start bwf", that `bwfd` was started some other way: end `bwfd` in
+  Task Manager (Windows) or Activity Monitor (macOS), and the tray
+  starts it again.
 - "**bwf may not use this bwfd**": this account may not open its socket.
 
 The last line of the menu says where the log is:

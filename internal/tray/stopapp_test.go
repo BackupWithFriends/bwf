@@ -3,6 +3,7 @@ package tray
 import (
 	"context"
 	"errors"
+	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -124,6 +125,72 @@ func TestStopFailedLauncher(t *testing.T) {
 	api.Down()
 	h.tick(time.Minute)
 	h.waitModel("a start", func(m Model) bool { return rec.count() == 1 })
+}
+
+// hang makes the fake's status poll wait until the client gives up: bwfd
+// runs but does not answer.
+func hang(api *localapitest.Server) {
+	api.Handle("GET /v1/status", func(_ http.ResponseWriter, r *http.Request, _ []byte) { <-r.Context().Done() })
+}
+
+// TestStopStuckLauncher: the bwfd the launcher started runs but does not
+// answer. The menu offers "Stop bwf"; that bwfd does not answer the stop
+// either, so it is ended. "Start bwf" then starts it again.
+func TestStopStuckLauncher(t *testing.T) {
+	t.Parallel()
+	api := deviceAPI(t)
+	exe, _ := install(t, true)
+	rec := &recorder{}
+	l := NewLauncher(LauncherConfig{Executable: exe, DataDir: t.TempDir(), Start: rec.start, GOOS: "linux"})
+	h := startWith(t, api, func(c *Config) { c.Launcher = l }, func(a *App) {
+		a.stop = func(context.Context) (StopResult, error) {
+			api.Down() // once ended, nothing listens
+			return 0, context.DeadlineExceeded
+		}
+	})
+	// The first poll told the tray it is a device (the shorter status
+	// timeout); then bwfd goes and the launcher starts its own.
+	api.Down()
+	h.tick(time.Minute)
+	h.waitModel("a start", func(Model) bool { return rec.count() == 1 })
+	h.settle()
+	hang(api)
+	api.Up()
+	h.tick(time.Minute) // waits deviceStatusTimeout
+	h.waitModel("Stop bwf while stuck", func(m Model) bool {
+		return itemIs(ItemStartStop, "Stop bwf", true)(m) &&
+			m.Items[ItemDetail].Title == "It may be busy or stuck: choose Stop bwf, then Start bwf"
+	})
+	h.click(ItemStartStop)
+	h.waitModel("ended", func(m Model) bool {
+		return itemIs(ItemStartStop, "Start bwf", true)(m) && m.Items[ItemHeadline].Title == headStopped &&
+			m.Items[ItemNotice].Title == noticeEnded
+	})
+	h.settle()
+	if rec.count() != 1 {
+		t.Fatalf("%d starts before Start bwf", rec.count())
+	}
+	h.click(ItemStartStop)
+	h.waitModel("started again", func(Model) bool { return rec.count() == 2 })
+}
+
+// TestStopStuckUnit: the unit's bwfd runs but does not answer: "Stop bwf"
+// is offered and stops the unit (systemctl stops a stuck process too).
+func TestStopStuckUnit(t *testing.T) {
+	t.Parallel()
+	api := deviceAPI(t)
+	u := &fakeUnit{api: api}
+	h := startWith(t, api, func(c *Config) { c.Unit = u }, nil)
+	hang(api)
+	h.tick(time.Minute) // waits deviceStatusTimeout
+	h.waitModel("Stop bwf while stuck", itemIs(ItemStartStop, "Stop bwf", true))
+	h.click(ItemStartStop)
+	h.waitModel("stopped", func(m Model) bool {
+		return itemIs(ItemStartStop, "Start bwf", true)(m) && m.Items[ItemNotice].Title == noticeStopped
+	})
+	if got := u.called(); got != "stop" {
+		t.Errorf("unit calls %q", got)
+	}
 }
 
 // fakeUnit is a systemd user unit whose stop and start act on the fake.

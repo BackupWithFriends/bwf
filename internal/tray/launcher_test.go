@@ -47,6 +47,15 @@ type fakeProc struct{ status chan int }
 
 func (p *fakeProc) Wait() int { return <-p.status }
 
+// Kill makes Wait return -1 (unless a status is already waiting).
+func (p *fakeProc) Kill() error {
+	select {
+	case p.status <- -1:
+	default:
+	}
+	return nil
+}
+
 // recorder is a StartFunc that records each start.
 type recorder struct {
 	mu     sync.Mutex
@@ -402,4 +411,29 @@ func goCmd(goos string, args ...string) ([]byte, error) {
 	cmd := exec.Command("go", args...)
 	cmd.Env = append(os.Environ(), "GOOS="+goos, "CGO_ENABLED=0")
 	return cmd.CombinedOutput()
+}
+
+// TestLauncherEnder: Ender ends the running child only; its exit comes
+// through Exits as usual, and then there is nothing to end.
+func TestLauncherEnder(t *testing.T) {
+	l, _, _ := newWriterLauncher(t, "")
+	if l.Ender() != nil || l.Running() {
+		t.Fatal("an ender before any start")
+	}
+	now := time.Now()
+	l.Unreachable(now)
+	end := l.Ender()
+	if end == nil || !l.Running() {
+		t.Fatal("no ender for the running child")
+	}
+	if err := end(); err != nil {
+		t.Fatal(err)
+	}
+	if st := <-l.Exits(); st != -1 {
+		t.Fatalf("status %d", st)
+	}
+	l.Exited(now, -1)
+	if l.Ender() != nil || l.Running() {
+		t.Error("an ender after the exit")
+	}
 }

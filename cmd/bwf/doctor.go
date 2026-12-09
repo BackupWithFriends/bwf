@@ -220,7 +220,7 @@ func (c *cli) doctorReport(g globals, h doctorHooks) localapi.DoctorReport {
 		first.Message = pe.Error()
 	case errors.Is(err, context.DeadlineExceeded):
 		first.Message = "bwfd runs but does not answer within 5 seconds"
-		first.Fix = "Stop and start bwf (tray: Stop bwf, then Start bwf; Linux: systemctl --user restart bwfd)"
+		first.Fix = stuckFix(h.goos, rep.Role)
 	case errors.As(err, &ae) && ae.Code == localapi.CodeUnknownAPI:
 		first.Message = "bwfd does not know bwf doctor: it is an older version than bwf (" + version.Software() + ")"
 		first.Fix = "Update bwfd to the same version as bwf, then restart it"
@@ -230,6 +230,21 @@ func (c *cli) doctorReport(g globals, h doctorHooks) localapi.DoctorReport {
 	rep.Checks = append(rep.Checks, first)
 	rep.Checks = append(rep.Checks, c.doctorLocal(h, rep.DataDir, rep.Role)...)
 	return rep
+}
+
+// stuckFix is the fix when bwfd runs but does not answer. The tray's
+// "Stop bwf" ends only the bwfd it started; one started some other way
+// is ended by hand.
+func stuckFix(goos, role string) string {
+	switch {
+	case goos == "windows":
+		return "Restart bwfd: in the tray, choose Stop bwf, then Start bwf\nIf the tray offers no Stop bwf, end bwfd in Task Manager, then start bwf from the Start menu"
+	case goos == "darwin":
+		return "Restart bwfd: in the tray, choose Stop bwf, then Start bwf\nIf the tray offers no Stop bwf, end bwfd in Activity Monitor, then open bwf from Applications"
+	case role == state.RoleBox:
+		return "Restart it: sudo systemctl restart bwfd"
+	}
+	return "Restart it: systemctl --user restart bwfd (or in the tray, Stop bwf, then Start bwf)"
 }
 
 // doctorDataDir is the data folder bwfd would use: --data, BWF_DATA, the

@@ -44,9 +44,11 @@ const (
 
 // Process is a started bwfd. Wait blocks until it exits and returns its
 // exit status (-1 when it did not exit normally, for example killed by a
-// signal).
+// signal). Kill ends it at once (SIGKILL, TerminateProcess on Windows);
+// it may be called from any goroutine.
 type Process interface {
 	Wait() int
+	Kill() error
 }
 
 // StartFunc starts program with args, standard input the null device and
@@ -64,6 +66,7 @@ type Launcher struct {
 	exits chan int // a started child's exit status
 
 	running    bool      // a child we started has not exited
+	proc       Process   // that child, while running
 	starts     int       // starts since the last reset
 	waitFrom   time.Time // the back-off counts from here: the last exit or failed start
 	upSince    time.Time // bwfd has answered since then; zero: it does not answer
@@ -200,7 +203,7 @@ func (l *Launcher) Unreachable(now time.Time) string {
 		l.log.Error("tray: cannot start bwfd", "program", l.program, "err", err)
 		return "Cannot start bwfd: " + err.Error()
 	}
-	l.running = true
+	l.running, l.proc = true, p
 	l.log.Info("tray: starting bwfd", "program", l.program, "log", l.logPath)
 	go func() { l.exits <- p.Wait() }()
 	return "Starting bwfd."
@@ -209,7 +212,7 @@ func (l *Launcher) Unreachable(now time.Time) string {
 // Exited: the child exited with status at now; returns the notice ("" when
 // it was stopped with "Stop bwf", which has its own).
 func (l *Launcher) Exited(now time.Time, status int) string {
-	l.running = false
+	l.running, l.proc = false, nil
 	l.waitFrom = now
 	msg := fmt.Sprintf("bwfd exited with status %d; see %s", status, l.logPath)
 	l.log.Info("tray: " + msg)
@@ -226,6 +229,20 @@ func (l *Launcher) Exited(now time.Time, status int) string {
 		return ""
 	}
 	return fmt.Sprintf("bwfd stopped (status %d); see %s", status, l.logPath)
+}
+
+// Running reports whether a bwfd the launcher started has not exited.
+func (l *Launcher) Running() bool { return l.running }
+
+// Ender returns a func that ends the bwfd the launcher started, for "Stop
+// bwf" when it does not answer; nil when no child of the launcher runs.
+// The func may be called from any goroutine; the exit reaches Exits as
+// usual.
+func (l *Launcher) Ender() func() error {
+	if !l.running || l.proc == nil {
+		return nil
+	}
+	return l.proc.Kill
 }
 
 // Hold: "Stop bwf" was chosen; bwfd is not started again until Release.
@@ -276,3 +293,5 @@ func (p execProcess) Wait() int {
 	p.cmd.Wait()
 	return p.cmd.ProcessState.ExitCode()
 }
+
+func (p execProcess) Kill() error { return p.cmd.Process.Kill() }

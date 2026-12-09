@@ -103,6 +103,21 @@ type Control struct {
 	Stopped bool
 	// ByUnit: bwfd is run by the systemd user unit, not by the launcher.
 	ByUnit bool
+	// CanEnd: the tray can stop a bwfd that does not answer: the unit's
+	// (systemctl stops a stuck one too), or the one the launcher started
+	// and that still runs (it is ended). Not one started some other way.
+	CanEnd bool
+}
+
+// offersStop reports whether the item is "Stop bwf" (else "Start bwf"):
+// bwfd answers, or it runs without answering and the tray can stop it.
+// Derive and App.startStop both use it, so the click does what the item
+// says.
+func offersStop(in Input) bool {
+	if in.Err == nil && in.Status != nil {
+		return true
+	}
+	return in.Err != nil && !in.Control.Stopped && in.Control.CanEnd && Classify(in.Err) == NotAnswering
 }
 
 // Fixed titles.
@@ -188,7 +203,7 @@ func Derive(in Input) Model {
 			m.Items[ItemStartStop] = Item{Title: titleStopping, Visible: true}
 		case c.Busy == busyStarting:
 			m.Items[ItemStartStop] = Item{Title: titleStarting, Visible: true}
-		case reachable:
+		case offersStop(in):
 			m.Items[ItemStartStop] = Item{Title: titleStop, Visible: true, Enabled: true}
 		default:
 			m.Items[ItemStartStop] = Item{Title: titleStart, Visible: true, Enabled: true}
@@ -236,8 +251,12 @@ func unreachableRows(in Input) (head, detail string) {
 	case reason == NoPermission:
 		return "bwf may not use this bwfd", "Permission denied on its socket: run bwf doctor in a terminal"
 	case reason == NotAnswering:
-		if in.Control.Shown {
+		switch {
+		case in.Control.Shown && in.Control.CanEnd:
 			return "bwfd runs but does not answer", "It may be busy or stuck: choose Stop bwf, then Start bwf"
+		case in.Control.Shown:
+			// Not the launcher's child: the tray cannot end it.
+			return "bwfd runs but does not answer", "It may be stuck: end bwfd in Task Manager or Activity Monitor; bwf then starts it again"
 		}
 		return "bwfd runs but does not answer", "It may be busy or stuck: restart bwfd"
 	}

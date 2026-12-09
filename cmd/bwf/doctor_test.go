@@ -447,3 +447,18 @@ func TestDoctorPermission(t *testing.T) {
 		t.Errorf("exit %d:\n%s", code, out)
 	}
 }
+
+// TestDoctorStuckFix: when bwfd does not answer, the fix names what works
+// on that system; the tray's Stop bwf only where the tray may lack it.
+func TestDoctorStuckFix(t *testing.T) {
+	for _, c := range []struct{ goos, role, want string }{
+		{"windows", "device", "end bwfd in Task Manager"},
+		{"darwin", "device", "end bwfd in Activity Monitor"},
+		{"linux", "device", "Restart it: systemctl --user restart bwfd"},
+		{"linux", "box", "Restart it: sudo systemctl restart bwfd"},
+	} {
+		if got := stuckFix(c.goos, c.role); !strings.Contains(got, c.want) {
+			t.Errorf("%s %s: %q", c.goos, c.role, got)
+		}
+	}
+}

@@ -281,17 +281,24 @@ func (a *App) clickable(id ItemID) bool {
 	return it.Visible && it.Enabled
 }
 
+// input is what Derive gets now.
+func (a *App) input(now time.Time) Input {
+	byUnit := a.launch == nil && a.unit != nil
+	return Input{Status: a.status, Alerts: a.alerts, Err: a.err, Role: a.role,
+		Now: now, Loc: a.loc, Notice: a.notice, Autostart: a.autoOn,
+		Control: Control{Shown: a.manages(), Busy: a.ctlBusy, Stopped: a.userStopped, ByUnit: byUnit,
+			CanEnd: byUnit || (a.launch != nil && a.launch.Running())},
+		Launch: a.launchState(), LogHint: a.logHint,
+		Notifier: a.notifier != nil, NotifyOn: a.settings.cur.Notify.On}
+}
+
 // apply derives the model and gives it to the backend if it changed.
 func (a *App) apply() {
 	now := a.clock.Now()
 	if a.notice != "" && now.Sub(a.noticeAt) >= noticeLifetime {
 		a.notice = ""
 	}
-	m := Derive(Input{Status: a.status, Alerts: a.alerts, Err: a.err, Role: a.role,
-		Now: now, Loc: a.loc, Notice: a.notice, Autostart: a.autoOn,
-		Control: Control{Shown: a.manages(), Busy: a.ctlBusy, Stopped: a.userStopped, ByUnit: a.launch == nil && a.unit != nil},
-		Launch:  a.launchState(), LogHint: a.logHint,
-		Notifier: a.notifier != nil, NotifyOn: a.settings.cur.Notify.On})
+	m := Derive(a.input(now))
 	if a.hasShown && m == a.shown {
 		return
 	}
@@ -474,7 +481,7 @@ func (a *App) startStop(ctx context.Context) string {
 	if !a.manages() || a.ctlBusy != "" {
 		return ""
 	}
-	if a.status == nil { // not answering: "Start bwf"
+	if !offersStop(a.input(a.clock.Now())) { // "Start bwf"
 		a.userStopped = false
 		if a.launch != nil {
 			// The poll right after this action starts it.
@@ -495,11 +502,13 @@ func (a *App) startStop(ctx context.Context) string {
 	// "Stop bwf".
 	a.ctlBusy = busyStopping
 	a.userStopped = true
+	var end func() error // ends the launcher's child (taken here: the launcher is the loop's)
 	if a.launch != nil {
 		a.launch.Hold()
+		end = a.launch.Ender()
 	}
 	unit, stop, api := a.unit, a.stop, a.api
-	go func() { a.ctlDone <- stopBwfd(ctx, unit, stop, api) }()
+	go func() { a.ctlDone <- stopBwfd(ctx, unit, stop, api, end) }()
 	return ""
 }
 
@@ -513,13 +522,15 @@ type ctlResult struct {
 // Notices of "Stop bwf".
 const (
 	noticeStopped    = "bwf is stopped."
+	noticeEnded      = "bwf did not answer and was ended."
 	noticeNotByUnit  = "bwfd still runs: it was not started by systemctl --user; stop it where it was started."
 	stopFailedPrefix = "Could not stop bwf: "
 )
 
 // stopBwfd stops bwfd (through unit when there is one) and says how it
-// went. Run off the loop's goroutine.
-func stopBwfd(ctx context.Context, unit Unit, stop func(context.Context) (StopResult, error), api *localapi.Client) ctlResult {
+// went. Without a unit, a bwfd that does not answer is ended with end
+// (the launcher's child; nil: none). Run off the loop's goroutine.
+func stopBwfd(ctx context.Context, unit Unit, stop func(context.Context) (StopResult, error), api *localapi.Client, end func() error) ctlResult {
 	if unit != nil {
 		if err := unit.Stop(ctx); err != nil {
 			return ctlResult{stopFailedPrefix + err.Error(), true}
@@ -529,12 +540,19 @@ func stopBwfd(ctx context.Context, unit Unit, stop func(context.Context) (StopRe
 		cx, cancel := context.WithTimeout(ctx, deviceStatusTimeout)
 		_, err := api.Status(cx)
 		cancel()
-		if err == nil {
+		if err == nil || Classify(err) == NotAnswering {
 			return ctlResult{noticeNotByUnit, true}
 		}
 		return ctlResult{notice: noticeStopped}
 	}
 	res, err := stop(ctx)
+	if err != nil && end != nil && Classify(err) == NotAnswering {
+		// It does not answer even the request to stop: end it.
+		if kerr := end(); kerr != nil {
+			return ctlResult{stopFailedPrefix + kerr.Error(), true}
+		}
+		return ctlResult{notice: noticeEnded}
+	}
 	var ae *localapi.APIError
 	switch {
 	case errors.As(err, &ae):

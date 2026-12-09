@@ -19787,9 +19787,21 @@ ports of §27.19.4 were stored already).
     stopped, the notice says it was not started by `systemctl --user`;
   - never for another socket (a box's system socket included) or a
     `bwfd` started by hand without a unit.
-  Titles: "Stop bwf" (enabled) while `bwfd` answers; "Start bwf"
-  (enabled) while it does not; "Stopping bwf…" / "Starting bwf…"
-  (disabled) while one runs. After a stop: headline "bwf is stopped: no
+  Titles: "Stop bwf" (enabled) while `bwfd` answers, and also while it
+  runs but does not answer (a timeout, §28.1.4 row 1h) when the tray can
+  stop it (`Control.CanEnd`: the unit's `bwfd`, or the launcher's child
+  that has not exited) and the user has not stopped it; "Start bwf"
+  (enabled) otherwise; "Stopping bwf…" / "Starting bwf…" (disabled)
+  while one runs. `offersStop(Input)` decides the title, and the click
+  does what the title says. With the launcher, a `bwfd` that does not
+  answer the stop request either (a timeout) is ended at once
+  (`Process.Kill`, through `Launcher.Ender`): notice "bwf did not answer
+  and was ended."; its exit reaches `Launcher.Exited` as usual. After a
+  unit stop, a `bwfd` that still accepts but does not answer was not
+  started by the unit (the notice as for one that answers). (Review
+  after §28: the detail of row 1h named "Stop bwf", which was never
+  offered while `bwfd` did not answer, and "Start bwf" did nothing for a
+  stuck `bwfd`.) After a stop: headline "bwf is stopped: no
   backups run", warning icon, notice "bwf is stopped." (or "bwf did not
   stop within 30s and was ended."); a failed stop: "Could not stop bwf:
   MESSAGE", the launcher released. The stopped state ends when `bwfd`
@@ -20303,7 +20315,7 @@ hidden label is not shown. In these rows `ItemLast`, `ItemNext`,
 | 1e | `NotRunning`, the tray manages `bwfd` | error | "bwfd is not running" | launcher: "Starting it again…"; unit: "Choose Start bwf to start it" |
 | 1f | `NotRunning` | error | "bwfd is not running" | "Start bwfd; this menu updates when it runs" |
 | 1g | `NoPermission` | error | "bwf may not use this bwfd" | "Permission denied on its socket: run bwf doctor in a terminal" |
-| 1h | `NotAnswering` | error | "bwfd runs but does not answer" | manages: "It may be busy or stuck: choose Stop bwf, then Start bwf"; else "It may be busy or stuck: restart bwfd" |
+| 1h | `NotAnswering` | error | "bwfd runs but does not answer" | manages and `Control.CanEnd`: "It may be busy or stuck: choose Stop bwf, then Start bwf"; manages without `CanEnd`: "It may be stuck: end bwfd in Task Manager or Activity Monitor; bwf then starts it again"; else "It may be busy or stuck: restart bwfd" |
 | 1i | `BadAnswer` | error | "bwfd does not answer" | `clean(err.Error(), 120)` |
 
 - `ItemHelp` shows `LogHint` in rows 1b to 1i, and is hidden otherwise.
@@ -20358,7 +20370,9 @@ hidden label is not shown. In these rows `ItemLast`, `ItemNext`,
 
 - `bwfdlog.ExitRoleMismatch` (3) is defined in `internal/bwfdlog` (the tray may not import the daemon); `daemon.RoleMismatchError`, `daemon.ExitStatusRoleMismatch` and `daemon.Config.ModeSource` ("flag" or "env", for the "(--mode device)" or "(BWF_MODE=device)" text) are in `internal/daemon`. `cmd/bwfd`'s `printFatal` writes the lines.
 - `tray.Unit` has `Failure(ctx) (UnitFailure, error)` with `UnitFailure{Text string; Fatal bool}` instead of `(string, error)`, so that one systemd call gives the text and the status 3 flag. `packaging/linux/bwfd.user.service` has `RestartPreventExitStatus=3`.
-- `Control` has a new field `ByUnit` (row 1e's two details). `Input.Launch` and `Input.LogHint` are as written; the App fills them from the launcher, or from the unit's last answer (asked at most once a minute while nothing listens). Detail and help lines are cut at 120 runes (`maxDetail`); the launcher's failure at 400 bytes.
+- `Control` has a new field `ByUnit` (row 1e's two details), and
+  `CanEnd` (row 1h, §27.19.2: the tray can stop a `bwfd` that does not
+  answer). `Input.Launch` and `Input.LogHint` are as written; the App fills them from the launcher, or from the unit's last answer (asked at most once a minute while nothing listens). Detail and help lines are cut at 120 runes (`maxDetail`); the launcher's failure at 400 bytes.
 - `tray.ItemID` has `ItemDetail` and `ItemHelp` at their final places and `SeparatorBefore()`; `NumItems` is 14 until §28.4 and §28.6 are built (`TestItemOrder`).
 - A revoked link can still be replaced by `POST /v1/enrol` (as before): the contract's "revoked" `409` text is not used (see `DECISIONS.md`). `POST /v1/enrol` parses the code before it ends a pending enrolment.
 - `bwf enrol CODE` and `bwf enrol --forget` read `GET /v1/enrol` first to ask the question. `formatLayout` takes an optional word for a zero time.
@@ -21551,8 +21565,13 @@ does (`localapi.ResolveSocket`, `DefaultDataDir`), and then:
 - **Permission:** fail with `PermissionError`'s text (it names the group
   `bwf`).
 - **Timeout** (5 s): fail "bwfd runs but does not answer within 5
-  seconds"; fix "Stop and start bwf (tray: Stop bwf, then Start bwf;
-  Linux: systemctl --user restart bwfd)".
+  seconds"; the fix by system (`stuckFix`): Windows "Restart bwfd: in
+  the tray, choose Stop bwf, then Start bwf", then "If the tray offers no
+  Stop bwf, end bwfd in Task Manager, then start bwf from the Start
+  menu"; macOS the same with Activity Monitor and "open bwf from
+  Applications"; a box "Restart it: sudo systemctl restart bwfd";
+  otherwise "Restart it: systemctl --user restart bwfd (or in the tray,
+  Stop bwf, then Start bwf)".
 - Then, client-side only:
   - `restic`: `restic.Locate("", os.Getenv)` from `bwf`'s own folder,
     which holds the bundled copy as `bwfd`'s does, then `restic version`

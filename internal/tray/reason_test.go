@@ -150,6 +150,40 @@ func TestClassify(t *testing.T) {
 	}
 }
 
+// TestStopItemNotAnswering: the item says "Stop bwf" whenever its detail
+// line tells the user to choose it, and offersStop (what a click does)
+// agrees with the title in every case.
+func TestStopItemNotAnswering(t *testing.T) {
+	nr := &localapi.NotRunningError{SocketPath: "/s"}
+	st := &localapi.Status{Role: "device"}
+	for _, c := range []struct {
+		name string
+		in   Input
+		want string
+	}{
+		{"answers", Input{Status: st, Control: Control{Shown: true}}, titleStop},
+		{"stuck, the launcher's child", Input{Err: context.DeadlineExceeded, Control: Control{Shown: true, CanEnd: true}}, titleStop},
+		{"stuck, the unit's", Input{Err: context.DeadlineExceeded, Control: Control{Shown: true, ByUnit: true, CanEnd: true}}, titleStop},
+		{"stuck, started some other way", Input{Err: context.DeadlineExceeded, Control: Control{Shown: true}}, titleStart},
+		{"stuck after Stop bwf", Input{Err: context.DeadlineExceeded, Control: Control{Shown: true, CanEnd: true, Stopped: true}}, titleStart},
+		{"not running", Input{Err: nr, Control: Control{Shown: true, CanEnd: true}}, titleStart},
+		{"bad answer", Input{Err: errors.New("EOF"), Control: Control{Shown: true, CanEnd: true}}, titleStart},
+	} {
+		c.in.Now, c.in.Loc = now, zone
+		m := Derive(c.in)
+		it := m.Items[ItemStartStop]
+		if !it.Visible || !it.Enabled || it.Title != c.want {
+			t.Errorf("%s: item %+v, want %q", c.name, it, c.want)
+		}
+		if offersStop(c.in) != (c.want == titleStop) {
+			t.Errorf("%s: offersStop = %v", c.name, !(c.want == titleStop))
+		}
+		if strings.Contains(m.Items[ItemDetail].Title, "choose Stop bwf") && it.Title != titleStop {
+			t.Errorf("%s: the detail names Stop bwf, the item is %q", c.name, it.Title)
+		}
+	}
+}
+
 // TestDeriveUnreachable: one case per row 1a to 1i of contracts §28.1.4.
 func TestDeriveUnreachable(t *testing.T) {
 	nr := &localapi.NotRunningError{SocketPath: "/run/bwfd.sock"}
@@ -168,7 +202,8 @@ func TestDeriveUnreachable(t *testing.T) {
 		{"1e unit", Input{Err: nr, Control: Control{Shown: true, ByUnit: true}, LogHint: "Log: journalctl --user -u bwfd"}, "bwfd is not running", "Choose Start bwf to start it", "Log: journalctl --user -u bwfd"},
 		{"1f", Input{Err: nr, LogHint: "Details: run bwf doctor in a terminal"}, "bwfd is not running", "Start bwfd; this menu updates when it runs", "Details: run bwf doctor in a terminal"},
 		{"1g", Input{Err: &localapi.PermissionError{SocketPath: "/s"}, LogHint: "Details: run bwf doctor in a terminal"}, "bwf may not use this bwfd", "Permission denied on its socket: run bwf doctor in a terminal", "Details: run bwf doctor in a terminal"},
-		{"1h manages", Input{Err: context.DeadlineExceeded, Control: Control{Shown: true}, LogHint: "Log: /l"}, "bwfd runs but does not answer", "It may be busy or stuck: choose Stop bwf, then Start bwf", "Log: /l"},
+		{"1h manages", Input{Err: context.DeadlineExceeded, Control: Control{Shown: true, CanEnd: true}, LogHint: "Log: /l"}, "bwfd runs but does not answer", "It may be busy or stuck: choose Stop bwf, then Start bwf", "Log: /l"},
+		{"1h manages, not its own", Input{Err: context.DeadlineExceeded, Control: Control{Shown: true}, LogHint: "Log: /l"}, "bwfd runs but does not answer", "It may be stuck: end bwfd in Task Manager or Activity Monitor; bwf then starts it again", "Log: /l"},
 		{"1h", Input{Err: context.DeadlineExceeded, LogHint: "Log: /l"}, "bwfd runs but does not answer", "It may be busy or stuck: restart bwfd", "Log: /l"},
 		{"1i", Input{Err: errors.New("talking to bwfd:\n EOF"), LogHint: "Log: /l"}, "bwfd does not answer", "talking to bwfd: EOF", "Log: /l"},
 		{"long hint", Input{Err: nr, LogHint: "Log: " + long}, "bwfd is not running", "Start bwfd; this menu updates when it runs", ""},
