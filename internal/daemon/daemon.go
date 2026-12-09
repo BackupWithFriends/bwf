@@ -290,6 +290,7 @@ type Daemon struct {
 	fetches         fetchState        // fetch and merge jobs (fetch.go)
 	identityWarned  map[string]bool   // pairings whose identity conflict was logged in this run
 	restores        restoreState      // restore jobs (restore.go)
+	browse          browseState       // folder picker, sizes and presets (browse.go)
 	web             webState          // the web UI (web.go)
 	limits          setLimits         // the partners' status requests (followups.go)
 	removals        removalState      // the partners' removal notices (removal.go)

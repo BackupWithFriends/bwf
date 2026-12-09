@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bwf/bwf/internal/browse"
 	"github.com/bwf/bwf/internal/household"
 	"github.com/bwf/bwf/internal/localapi"
 	"github.com/bwf/bwf/internal/state"
@@ -584,7 +585,7 @@ func (d *Daemon) checkSources(in []string) ([]string, error) {
 		if err != nil {
 			return nil, badRequest(fmt.Sprintf("sources: %s cannot be resolved: %v", p, err))
 		}
-		if real == dataDir || strings.HasPrefix(real, dataDir+string(filepath.Separator)) {
+		if browse.Inside(real, dataDir) {
 			return nil, badRequest(fmt.Sprintf("sources: %s is bwf's data directory or inside it, which holds the keys; it is never backed up", p))
 		}
 		if li, err := os.Lstat(p); err == nil && li.Mode()&os.ModeSymlink != 0 {

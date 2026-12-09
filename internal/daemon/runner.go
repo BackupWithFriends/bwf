@@ -606,6 +606,7 @@ func (d *Daemon) runSet(ctx context.Context, id string) {
 	}
 	snaps, size := repoStats(d.setLocalRepo(id))
 	ended := d.now().UTC()
+	d.noteBackupSpeed(res.DataAdded, ended.Sub(started))
 	warning := backupWarning(res)
 	d.updateRun(id, func(r *state.SetRun) error {
 		r.LastSuccessAt, r.LastError, r.Snapshots, r.SizeBytes = ended, "", snaps, size

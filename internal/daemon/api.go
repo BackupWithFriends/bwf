@@ -126,6 +126,11 @@ func (d *Daemon) apiHandler() http.Handler {
 	handle("POST /v1/recovery/import", d.handleRecoveryImport)
 	handle("GET /v1/recovery/remote-sets", d.handleRemoteSets)
 	handle("POST /v1/recovery/adopt", d.handleAdopt)
+	// The folder picker, sizes, presets and disk space (contracts §32).
+	handle("GET /v1/browse", d.handleBrowse)
+	handle("GET /v1/sizes", d.handleSizes)
+	handle("GET /v1/presets", d.handlePresets)
+	handle("GET /v1/space", d.handleSpace)
 	handle("GET /v1/web", d.handleWeb)
 	handle("POST /v1/web/setup-token", d.handleWebSetupToken)
 	handle("POST /v1/web/password", d.handleWebPassword)
