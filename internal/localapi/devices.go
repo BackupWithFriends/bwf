@@ -21,6 +21,23 @@ const (
 	EnrolFailed        = "failed"
 )
 
+// A device code's life (contracts §29): DeviceAddRequest.ExpiresSeconds
+// is from MinCodeLife to MaxCodeLife; MaxCodeLife is also the default.
+// MaxCodeLife is the rendezvous mailbox's own life (rendezvous.MailboxTTL,
+// never extended): a code cannot outlive its mailbox.
+const (
+	MinCodeLife = 10 * time.Minute
+	MaxCodeLife = 24 * time.Hour
+)
+
+// CheckCodeLife says why d is not a device code's life (nil if it is).
+func CheckCodeLife(d time.Duration) error {
+	if d < MinCodeLife || d > MaxCodeLife {
+		return errors.New("a device code lasts from 10 minutes to 24 hours")
+	}
+	return nil
+}
+
 // Device link states (device role).
 const (
 	LinkConfirmNeeded = "confirm_needed"
@@ -60,6 +77,10 @@ type DeviceAddRequest struct {
 	// QuotaBytes is the new device's storage limit (0 = none); absent:
 	// the box's default for new devices (contracts §25.2).
 	QuotaBytes *uint64 `json:"quota_bytes,omitempty"`
+	// ExpiresSeconds is the code's life in seconds, from MinCodeLife to
+	// MaxCodeLife; absent: MaxCodeLife (contracts §29). Sent only when
+	// chosen, so that an older box still takes the request.
+	ExpiresSeconds int64 `json:"expires_seconds,omitempty"`
 }
 
 // Enrolment is a pending or finished enrolment on the box.

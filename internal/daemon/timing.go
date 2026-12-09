@@ -5,9 +5,14 @@ import (
 	"math/rand/v2"
 	"time"
 
+	"github.com/bwf/bwf/internal/localapi"
 	"github.com/bwf/bwf/internal/rendezvous"
 	"github.com/bwf/bwf/internal/scrub"
 )
+
+// MaxEnrolCode is a device code's longest life and its default: the
+// rendezvous mailbox's life, which is never extended (contracts §29).
+const MaxEnrolCode = localapi.MaxCodeLife
 
 // Timing holds the daemon's connection schedule (plan §6.3, §7.3,
 // contracts §12.5 and §13.3). DefaultTiming is the production schedule.
@@ -135,9 +140,15 @@ type Timing struct {
 	UnpairRetry    time.Duration
 
 	// Devices (contracts §24.18).
-	EnrolCode             time.Duration // a device code's life
-	EnrolConfirm          time.Duration // a candidate's and a confirm_needed link's life
-	EnrolWait             time.Duration // a waiting_box link's life
+	// Device codes (contracts §29): EnrolCode is a code's default life
+	// (MinEnrolCode to MaxEnrolCode with expires_seconds); EnrolConfirm the
+	// least time the box's admin has to confirm after a device answers;
+	// EnrolWait how long a device keeps its pending link (confirm_needed
+	// or waiting_box) from its answer, at least MaxEnrolCode +
+	// EnrolConfirm so that it never ends while the box may still confirm.
+	EnrolCode             time.Duration
+	EnrolConfirm          time.Duration
+	EnrolWait             time.Duration
 	NetWatch              time.Duration // the device's net watch tick
 	WakeGap               time.Duration // the wake rule (§24.5.5)
 	EventHelloTimeout     time.Duration // the hello after a network event
@@ -194,9 +205,9 @@ func DefaultTiming() Timing {
 		ReplaceConfirm:      24 * time.Hour,
 		UnpairRetry:         30 * time.Second,
 
-		EnrolCode:             15 * time.Minute,
-		EnrolConfirm:          15 * time.Minute,
-		EnrolWait:             time.Hour,
+		EnrolCode:             MaxEnrolCode,
+		EnrolConfirm:          time.Hour,
+		EnrolWait:             MaxEnrolCode + time.Hour + 10*time.Minute,
 		NetWatch:              5 * time.Second,
 		WakeGap:               10 * time.Second,
 		EventHelloTimeout:     3 * time.Second,

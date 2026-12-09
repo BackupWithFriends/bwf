@@ -105,9 +105,18 @@ func (d *Daemon) linkView(l *state.DeviceLink) localapi.DeviceEnrolment {
 			e.Words = w
 		}
 	case state.LinkWaitingBox:
-		e.ExpiresAt = l.CreatedAt.Add(d.timing.EnrolWait)
+		e.ExpiresAt = d.pendingLinkEnd(l)
 	}
 	return e
+}
+
+// pendingLinkEnd is when the device gives up a waiting_box link: EnrolWait
+// after its answer, so never while the box may still confirm (contracts
+// §29). A confirm_needed link ends at its own expires_at, set to the same
+// time when it was made (a link made by an older bwfd keeps its shorter
+// one).
+func (d *Daemon) pendingLinkEnd(l *state.DeviceLink) time.Time {
+	return l.CreatedAt.Add(d.timing.EnrolWait)
 }
 
 func (d *Daemon) handleEnrolStatus(_ http.ResponseWriter, _ *http.Request) (any, error) {
@@ -162,7 +171,7 @@ func (d *Daemon) handleEnrol(_ http.ResponseWriter, r *http.Request) (any, error
 	body, err := rv.GetMailbox(ctx, mailbox, rendezvous.SlotA, 0)
 	switch {
 	case errors.Is(err, rendezvous.ErrNotFound):
-		return nil, pairingFailed("device code not found: it may have expired (codes last 15 minutes) or been cancelled; make a new one on the box")
+		return nil, pairingFailed("device code not found: check the code, or it may have expired or been cancelled; make a new one on the box")
 	case errors.Is(err, rendezvous.ErrGone):
 		return nil, pairingFailed("this device code has already been used, cancelled or has expired")
 	case err != nil:
@@ -203,7 +212,7 @@ func (d *Daemon) handleEnrol(_ http.ResponseWriter, r *http.Request) (any, error
 	link := &state.DeviceLink{
 		State: state.LinkConfirmNeeded, BoxPublicKey: msg.PublicKey, BoxName: msg.DisplayName, DeviceName: msg.DeviceName,
 		DeviceSecret: state.PairSecret(ds), Rendezvous: addr.String(), ProtoVersion: v, CreatedAt: now,
-		ExpiresAt: now.Add(d.timing.EnrolConfirm), Setup: &state.DeviceSetup{MessageB: msgB},
+		ExpiresAt: now.Add(d.timing.EnrolWait), Setup: &state.DeviceSetup{MessageB: msgB},
 	}
 	if err := d.store.Update(func(s *state.State) error {
 		if s.DeviceLink != nil && s.DeviceLink.State != state.LinkRevoked {
@@ -1881,7 +1890,7 @@ func (d *Daemon) startDeviceRole(ctx context.Context) {
 }
 
 // linkSweepLoop removes a confirm_needed link at its expiry and a
-// waiting_box link EnrolWait after it was made (§24.3.6).
+// waiting_box link EnrolWait after it was made (§24.3.6, §29).
 func (d *Daemon) linkSweepLoop(ctx context.Context) {
 	for sleep(ctx, time.Second) {
 		l := d.store.Get().DeviceLink
@@ -1893,8 +1902,8 @@ func (d *Daemon) linkSweepLoop(ctx context.Context) {
 		switch {
 		case l.State == state.LinkConfirmNeeded && !now.Before(l.ExpiresAt):
 			msg = "The enrolment was not confirmed on this device in time."
-		case l.State == state.LinkWaitingBox && now.Sub(l.CreatedAt) >= d.timing.EnrolWait:
-			msg = l.BoxName + " did not confirm this device within an hour; make a new code on the box."
+		case l.State == state.LinkWaitingBox && !now.Before(d.pendingLinkEnd(l)):
+			msg = l.BoxName + " did not confirm this device in time; make a new code on the box."
 		default:
 			continue
 		}

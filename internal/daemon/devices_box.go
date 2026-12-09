@@ -198,6 +198,14 @@ func (d *Daemon) handleAddDevice(_ http.ResponseWriter, r *http.Request) (any, e
 	if err != nil {
 		return nil, err
 	}
+	// The code's life (contracts §29): the request's, else the default.
+	life := d.timing.EnrolCode
+	if req.ExpiresSeconds != 0 {
+		life = time.Duration(req.ExpiresSeconds) * time.Second
+		if req.ExpiresSeconds < 0 || localapi.CheckCodeLife(life) != nil {
+			return nil, badRequest("expires_seconds: a device code lasts from 600 seconds (10 minutes) to 86400 seconds (24 hours)")
+		}
+	}
 	st := d.store.Get()
 	if !pairing.ValidDisplayName(st.DisplayName) {
 		return nil, badRequest("this box's display name is not valid; set one with: bwf settings --display-name NAME")
@@ -266,7 +274,7 @@ func (d *Daemon) handleAddDevice(_ http.ResponseWriter, r *http.Request) (any, e
 			return conflict("the name " + name + " is already used by a device, an enrolment or a backup set")
 		}
 		if len(s.PendingEnrolments) >= state.MaxPendingEnrolments {
-			return conflict(fmt.Sprintf("%d device codes are already waiting; cancel one first", state.MaxPendingEnrolments))
+			return conflict(fmt.Sprintf("%d device codes are already waiting; cancel one first: bwf device cancel NAME (see bwf device list), or Devices in the web UI", state.MaxPendingEnrolments))
 		}
 		if _, deviceSets := s.CountSets(); reattach == "" && deviceSets+countNewSets(s) >= state.MaxDeviceSets {
 			return conflict(deviceCeilingMessage)
@@ -316,7 +324,7 @@ func (d *Daemon) handleAddDevice(_ http.ResponseWriter, r *http.Request) (any, e
 	pe := state.PendingEnrolment{
 		ID: id, Name: name, SetID: reattach, AllFriends: allFriends, Destinations: dests, QuotaBytes: quota,
 		EnrolRoot: state.EnrolRoot(root), ShareA: state.SecretShare(share), MessageA: msgA,
-		Rendezvous: addr.String(), CreatedAt: now, ExpiresAt: now.Add(d.timing.EnrolCode),
+		Rendezvous: addr.String(), CreatedAt: now, ExpiresAt: now.Add(life),
 	}
 	// Step 8.
 	if err := d.store.Update(func(s *state.State) error {
@@ -336,7 +344,7 @@ func (d *Daemon) handleAddDevice(_ http.ResponseWriter, r *http.Request) (any, e
 	// Step 10.
 	d.startEnrolWorker(pe)
 	d.log.Info("device code made", "enrolment", id, "name", name, "expires_at", pe.ExpiresAt)
-	d.event(evDevices, "", "", "A device code for %s was made; it is valid until %s.", name, pe.ExpiresAt.Local().Format("15:04"))
+	d.event(evDevices, "", "", "A device code for %s was made; it is valid until %s.", name, pe.ExpiresAt.Local().Format("2006-01-02 15:04"))
 	out := enrolmentView(d.store.Get(), pe)
 	out.Code = code.Display(displayHost(addr))
 	return out, nil
@@ -514,6 +522,7 @@ func (d *Daemon) completeEnrolment(pe state.PendingEnrolment, mailbox pairing.Ma
 		return
 	}
 	now := d.now().UTC()
+	var until time.Time
 	err = d.store.Update(func(s *state.State) error {
 		p, ok := s.PendingEnrolmentByID(pe.ID)
 		if !ok {
@@ -526,7 +535,10 @@ func (d *Daemon) completeEnrolment(pe state.PendingEnrolment, mailbox pairing.Ma
 			PublicKey: msg.PublicKey, DeviceSecret: state.PairSecret(ds), ProtoVersion: v,
 			Software: msg.Software, OS: msg.OS, Arch: msg.Arch, ReceivedAt: now,
 		}
-		p.ExpiresAt = now.Add(d.timing.EnrolConfirm)
+		// The admin may confirm until the code's own expiry, and at least
+		// EnrolConfirm after the answer (contracts §29).
+		p.ExpiresAt = confirmUntil(p.ExpiresAt, now, d.timing.EnrolConfirm)
+		until = p.ExpiresAt
 		return nil
 	})
 	if errors.Is(err, errNoChange) {
@@ -540,7 +552,17 @@ func (d *Daemon) completeEnrolment(pe state.PendingEnrolment, mailbox pairing.Ma
 	d.stopEnrolWorkerEntry(pe.ID)
 	d.log.Info("a device answered a device code", "enrolment", pe.ID, "name", pe.Name, "device_key", msg.PublicKey,
 		"os", msg.OS, "arch", msg.Arch, "software", msg.Software)
-	d.event(evDevices, "", "", "A device answered the code for %s. Compare the six words on both screens and confirm on this box.", pe.Name)
+	d.event(evDevices, "", "", "A device answered the code for %s. Compare the six words on both screens and confirm on this box until %s: bwf device confirm %q, or Devices in the web UI.", pe.Name, until.Local().Format("2006-01-02 15:04"), pe.Name)
+}
+
+// confirmUntil is the end of the box's confirm window for a device that
+// answered at answered a code that expires at codeExpires: the code's own
+// expiry, but at least least after the answer (contracts §29).
+func confirmUntil(codeExpires, answered time.Time, least time.Duration) time.Time {
+	if end := answered.Add(least); end.After(codeExpires) {
+		return end
+	}
+	return codeExpires
 }
 
 // stopEnrolWorkerEntry forgets a worker that ends by itself.
