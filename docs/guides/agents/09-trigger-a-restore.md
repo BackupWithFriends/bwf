@@ -87,7 +87,9 @@ timeout 7200 bwf restore Photos --from FRIEND --snapshot latest \
 - The job (`RestoreJob`): `id`, `set_id`, `from`, `snapshot`, `target`,
   `state` (`running`, `done`, `failed`), `started_at`, `ended_at`, `error`,
   `files`, `bytes`, `warnings[]`.
-- Success text: `Restored N files (SIZE) from FROM into DIR.`
+- Success text: `Restored N files (SIZE) from FROM into DIR.` FROM (and X
+  above) is in words: `this server`, `FRIEND's server`, or on a client `the
+  server`; `--json` keeps the API's `from` (`local`, the friend's name, `box`).
 - Stop a restore: `bwf restore --cancel JOB` (the files restored so far stay
   in the target). Only if the human asks.
 

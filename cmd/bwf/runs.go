@@ -81,10 +81,10 @@ func (c *cli) snapshots(g globals, args []string) error {
 		}
 	}()
 	if len(l.Snapshots) == 0 {
-		fmt.Fprintf(c.out, "No snapshots (%s).\n", l.From)
+		fmt.Fprintf(c.out, "No snapshots (%s).\n", fromWords(l.From))
 		return nil
 	}
-	fmt.Fprintf(c.out, "Snapshots (%s):\n", l.From)
+	fmt.Fprintf(c.out, "Snapshots (%s):\n", fromWords(l.From))
 	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "  ID\tTIME\tLABEL\tPATHS")
 	for _, s := range l.Snapshots {
@@ -175,7 +175,7 @@ func (c *cli) followRestore(job localapi.RestoreJob, wait, asJSON bool) error {
 		if asJSON {
 			return printJSON(c.out, job)
 		}
-		fmt.Fprintf(c.out, "Restore %s started from %s into %s (stop it with: bwf restore --cancel %s).\n", job.ID, job.From, job.Target, job.ID)
+		fmt.Fprintf(c.out, "Restore %s started from %s into %s (stop it with: bwf restore --cancel %s).\n", job.ID, fromWords(job.From), job.Target, job.ID)
 		return nil
 	}
 	for job.State == localapi.RestoreRunning {
@@ -196,12 +196,25 @@ func (c *cli) followRestore(job localapi.RestoreJob, wait, asJSON bool) error {
 		return errors.New("the restore failed: " + job.Error)
 	}
 	if !asJSON {
-		fmt.Fprintf(c.out, "Restored %d files (%s) from %s into %s.\n", job.Files, localapi.FormatQuota(uint64(max(job.Bytes, 0))), job.From, job.Target)
+		fmt.Fprintf(c.out, "Restored %d files (%s) from %s into %s.\n", job.Files, localapi.FormatQuota(uint64(max(job.Bytes, 0))), fromWords(job.From), job.Target)
 		for _, w := range job.Warnings {
 			fmt.Fprintf(c.out, "warning: %s\n", w)
 		}
 	}
 	return nil
+}
+
+// fromWords is where snapshots or a restore come from, in words: the
+// API's "from" is "local" (this server's own copy), "box" (a client's
+// server) or a friend's name (contracts §30.2 keeps the values).
+func fromWords(from string) string {
+	switch from {
+	case "local", "":
+		return "this server"
+	case "box":
+		return "the server"
+	}
+	return from + "'s server"
 }
 
 // readWords reads whitespace-separated words from r (the recovery

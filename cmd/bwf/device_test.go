@@ -43,7 +43,7 @@ func TestDeviceCommandsOnABox(t *testing.T) {
 		t.Fatalf("clients: %d %q", code, out)
 	}
 	code, out, _ = runCLI(t, env, "", "status")
-	if code != 0 || !strings.Contains(out, "Clients: 0") || !strings.Contains(out, "pending: laptop-a (waiting)") {
+	if code != 0 || !strings.Contains(out, "Clients: 0") || !strings.Contains(out, "pending: laptop-a (waiting for the client)") {
 		t.Fatalf("status: %d %q", code, out)
 	}
 	code, _, errs = runCLI(t, env, "", "client", "cancel", "laptop-a")

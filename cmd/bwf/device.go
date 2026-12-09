@@ -241,7 +241,7 @@ func (c *cli) waitJoined(en localapi.Enrolment, asJSON bool) error {
 		case localapi.EnrolExpired:
 			return fmt.Errorf("the connection code for %s expired before a client used it; make a new one", en.Name)
 		default:
-			msg := "the connection of " + en.Name + " ended: " + cur.State
+			msg := "the connection of " + en.Name + " ended: " + enrolWords(cur.State)
 			if cur.Error != "" {
 				msg += ": " + cur.Error
 			}
@@ -533,7 +533,7 @@ func (c *cli) deviceList(g globals, args []string) error {
 	if len(l.PendingEnrolments) > 0 {
 		fmt.Fprintln(c.out, "Pending connections:")
 		for _, e := range l.PendingEnrolments {
-			line := fmt.Sprintf("  %s  %s  expires %s", e.Name, e.State, formatTime(e.ExpiresAt))
+			line := fmt.Sprintf("  %s  %s  expires %s", e.Name, enrolWords(e.State), formatTime(e.ExpiresAt))
 			if e.SetID == "" {
 				line += "  copies: " + localapi.Copies(e.AllFriends, e.HomeOnly, e.Destinations)
 			}
@@ -795,7 +795,7 @@ func (c *cli) enrol(g globals, args []string) error {
 		if *asJSON {
 			return printJSON(c.out, s)
 		}
-		fmt.Fprintf(c.out, "Connection: %s\n", s.State)
+		fmt.Fprintf(c.out, "Connection: %s\n", linkWords(s.State))
 		if s.BoxName != "" {
 			fmt.Fprintf(c.out, "  server  %s\n  client  %s\n", s.BoxName, s.DeviceName)
 		}
@@ -847,6 +847,45 @@ func (c *cli) pendingLink(cx context.Context) (localapi.DeviceEnrolment, bool) {
 }
 
 // boxWord is the box's name, or "its server".
+// linkWords is a client's link to its server in words (`bwf connect
+// status`, `bwf status`); the API keeps its values (contracts §30.2).
+func linkWords(st string) string {
+	switch st {
+	case localapi.LinkNone, "":
+		return "not connected to a server"
+	case localapi.LinkConfirmNeeded:
+		return "connecting (sending this computer's answer to the code)"
+	case localapi.LinkWaitingBox:
+		return "connecting (waiting for the server)"
+	case localapi.LinkActive:
+		return "connected"
+	case localapi.LinkRevoked:
+		return "removed by the server"
+	}
+	return "unknown (" + st + ")"
+}
+
+// enrolWords is a connection code's state on the server, in words.
+func enrolWords(st string) string {
+	switch st {
+	case localapi.EnrolWaiting:
+		return "waiting for the client"
+	case localapi.EnrolConfirmNeeded:
+		return "waiting for the six words to be confirmed"
+	case localapi.EnrolDone:
+		return "joined"
+	case localapi.EnrolExpired:
+		return "expired"
+	case localapi.EnrolCancelled:
+		return "cancelled"
+	case localapi.EnrolDeclined:
+		return "declined"
+	case localapi.EnrolFailed:
+		return "failed"
+	}
+	return "unknown (" + st + ")"
+}
+
 func boxWord(e localapi.DeviceEnrolment) string {
 	if e.BoxName != "" {
 		return e.BoxName
@@ -941,7 +980,7 @@ func (c *cli) printDeviceSelf(s localapi.DeviceSelf) {
 			w("problem", "%s", s.Box.LastError)
 		}
 	}
-	w("link", "%s", s.Link.State)
+	w("link", "%s", linkWords(s.Link.State))
 	w("folders", "%s", strings.Join(s.Sources, ", "))
 	if len(s.Excludes) > 0 {
 		w("excludes", "%s", strings.Join(s.Excludes, ", "))

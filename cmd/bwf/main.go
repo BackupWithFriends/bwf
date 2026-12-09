@@ -579,7 +579,7 @@ func (c *cli) status(g globals, args []string) error {
 			}
 		}
 		for _, e := range s.PendingEnrolments {
-			fmt.Fprintf(c.out, "  pending: %s (%s)\n", e.Name, e.State)
+			fmt.Fprintf(c.out, "  pending: %s (%s)\n", e.Name, enrolWords(e.State))
 		}
 	}
 	if s.Recovery.Warning != "" {
