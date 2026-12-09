@@ -46,6 +46,7 @@ import (
 
 	"github.com/bwf/bwf/internal/control"
 	"github.com/bwf/bwf/internal/discovery"
+	"github.com/bwf/bwf/internal/folders"
 	"github.com/bwf/bwf/internal/localapi"
 	"github.com/bwf/bwf/internal/pairing"
 	"github.com/bwf/bwf/internal/rendezvous"
@@ -264,6 +265,9 @@ var errTestStop = errors.New("stopped by a test hook")
 // Daemon is one bwfd instance. Make it with New and start it with Run. A
 // Daemon runs once; to restart, make a new one.
 type Daemon struct {
+	// suggestFolders replaces folders.Suggest in tests (contracts §28.3.2).
+	suggestFolders func() folders.Suggestion
+
 	cfg             Config
 	log             *slog.Logger
 	lock            *state.DirLock // held from New until Run returns

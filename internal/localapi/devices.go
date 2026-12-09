@@ -436,6 +436,21 @@ func (c *Client) DeviceRunNow(ctx context.Context) (DeviceRunInfo, error) {
 	return out, err
 }
 
+// FolderSuggestion is the answer of GET /v1/device/suggestions (contracts
+// §28.3.2): what this computer's user would usually back up. It is never
+// stored.
+type FolderSuggestion struct {
+	Sources  []string `json:"sources"`  // never null
+	Excludes []string `json:"excludes"` // never null
+}
+
+// DeviceSuggestions calls GET /v1/device/suggestions.
+func (c *Client) DeviceSuggestions(ctx context.Context) (FolderSuggestion, error) {
+	var out FolderSuggestion
+	err := c.do(ctx, http.MethodGet, "/v1/device/suggestions", nil, &out)
+	return out, err
+}
+
 // DeviceHistory calls GET /v1/device/history.
 func (c *Client) DeviceHistory(ctx context.Context) (DeviceHistory, error) {
 	var out DeviceHistory

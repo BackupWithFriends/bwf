@@ -1,5 +1,7 @@
 {{define "content"}}{{with .Data}}
-<p>Choose the folders of this computer to back up{{with .BoxName}} to {{.}}{{end}}. A backup runs every {{every .Schedule.IntervalS}}{{with .Schedule.At}}, starting between {{.}} and {{windowEnd . $.Data.Schedule.JitterS}}{{end}}; it waits while the box cannot be reached and catches up when it can. You can change this later under Backup.</p>
+{{if .Suggested}}<p id="folders-suggested">We suggest these folders for this computer. Change the list if you like: nothing is backed up until you choose Save and back up now.</p>
+{{else if .NoSuggest}}<p id="folders-suggested">Type the folders to back up, one full path per line.</p>
+{{end}}<p>Choose the folders of this computer to back up{{with .BoxName}} to {{.}}{{end}}. A backup runs every {{every .Schedule.IntervalS}}{{with .Schedule.At}}, starting between {{.}} and {{windowEnd . $.Data.Schedule.JitterS}}{{end}}; it waits while the box cannot be reached and catches up when it can. You can change this later under Backup.</p>
 <form id="folders-form" method="post" action="/welcome/folders"{{if $.Error}} aria-describedby="form-error"{{end}}>
 {{template "csrf" $}}
 <p><label for="sources">Folders to back up (one full path per line)</label><br>

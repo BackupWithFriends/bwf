@@ -4,14 +4,13 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"os"
 	"path"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/bwf/bwf/internal/folders"
 	"github.com/bwf/bwf/internal/localapi"
 )
 
@@ -244,32 +243,17 @@ func (s *Server) enrolCancelPost(w http.ResponseWriter, r *http.Request, c *reqC
 
 // cachePatterns are the cache and trash folders of this OS that "Skip
 // caches and the trash" adds to the excludes, with the paths expanded
-// (contracts §24.9.3). The web UI runs inside bwfd, as the user whose
-// files the device backs up.
-func cachePatterns() []string {
-	var out []string
-	switch runtime.GOOS {
-	case "windows":
-		if l := os.Getenv("LOCALAPPDATA"); l != "" {
-			out = append(out, filepath.Join(l, "Temp"), filepath.Join(l, "Microsoft", "Windows", "INetCache"))
-		}
-	case "darwin":
-		if h, err := os.UserHomeDir(); err == nil {
-			out = append(out, filepath.Join(h, "Library", "Caches"), filepath.Join(h, ".Trash"))
-		}
-	default:
-		if h, err := os.UserHomeDir(); err == nil {
-			out = append(out, filepath.Join(h, ".cache"), filepath.Join(h, ".local", "share", "Trash"))
-		}
-	}
-	return out
-}
+// (contracts §24.9.3, §28.3.1). The web UI runs inside bwfd, as the user
+// whose files the device backs up.
+func cachePatterns() []string { return folders.CachePatterns(runtime.GOOS, folders.RealEnv()) }
 
-// withCaches adds the cache patterns to excludes (skip) or removes them.
+// withCaches adds every cache pattern that is missing to excludes (skip)
+// or removes them all.
 func withCaches(excludes []string, skip bool) []string {
-	out := slices.DeleteFunc(slices.Clone(excludes), func(e string) bool { return slices.Contains(cachePatterns(), e) })
+	all := cachePatterns()
+	out := slices.DeleteFunc(slices.Clone(excludes), func(e string) bool { return slices.Contains(all, e) })
 	if skip {
-		out = append(out, cachePatterns()...)
+		out = append(out, all...)
 	}
 	if out == nil {
 		out = []string{}
@@ -277,9 +261,10 @@ func withCaches(excludes []string, skip bool) []string {
 	return out
 }
 
-// skipsCaches reports whether excludes hold every cache pattern.
+// skipsCaches reports whether excludes hold the patterns of the earlier
+// version, so a device saved before §28.3 still shows the box ticked.
 func skipsCaches(excludes []string) bool {
-	for _, p := range cachePatterns() {
+	for _, p := range folders.BaseCachePatterns(runtime.GOOS, folders.RealEnv()) {
 		if !slices.Contains(excludes, p) {
 			return false
 		}
@@ -294,6 +279,8 @@ type deviceFoldersData struct {
 	Caches     []string
 	Schedule   localapi.SetSchedule
 	BoxName    string
+	Suggested  bool // the list is a suggestion, not saved yet (contracts §28.3.3)
+	NoSuggest  bool // there is none: nothing exists to suggest
 }
 
 func (s *Server) deviceFoldersPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
@@ -305,11 +292,28 @@ func (s *Server) deviceFoldersPage(w http.ResponseWriter, r *http.Request, c *re
 	p := s.newPage(c, "Choose the folders to back up", "")
 	s.withStatus(p, st)
 	p.SetupUnfinished = false
-	p.Data = deviceFoldersData{
+	d := deviceFoldersData{
 		Sources:    strings.Join(self.Sources, "\n"),
 		SkipCaches: len(self.Sources) == 0 || skipsCaches(self.Excludes),
 		Caches:     cachePatterns(), Schedule: self.Schedule, BoxName: self.Box.Name,
 	}
+	if len(self.Sources) == 0 {
+		// Suggested folders (contracts §28.3.3). An older bwfd answers 404,
+		// and the page is as before. Nothing is saved here.
+		ctx, cancel := apiCtx(r, apiDefault)
+		sg, err := s.api.DeviceSuggestions(ctx)
+		cancel()
+		if err == nil {
+			if len(sg.Sources) > 0 {
+				d.Suggested = true
+				d.Sources = strings.Join(sg.Sources, "\n")
+				d.Caches = sg.Excludes
+			} else {
+				d.NoSuggest = true
+			}
+		}
+	}
+	p.Data = d
 	s.render(w, http.StatusOK, "device_folders.html", p)
 }
 

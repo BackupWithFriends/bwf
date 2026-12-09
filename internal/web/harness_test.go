@@ -74,10 +74,13 @@ type fakeAPI struct {
 	mu    sync.Mutex
 	calls []call
 	// Box state.
-	status    localapi.Status
-	settings  localapi.Settings
-	alerts    localapi.AlertList
-	confirmOK bool
+	status localapi.Status
+	// suggestion is what GET /v1/device/suggestions answers; nil is the 404
+	// of an older bwfd (contracts §28.3.3).
+	suggestion *localapi.FolderSuggestion
+	settings   localapi.Settings
+	alerts     localapi.AlertList
+	confirmOK  bool
 	// errs makes "METHOD /path" answer with an error.
 	errs map[string]localapi.ErrorBody
 	// errStatus is the HTTP status of those errors (default 400).
@@ -249,6 +252,14 @@ func (f *fakeAPI) handler() http.Handler {
 			w.WriteHeader(http.StatusNoContent)
 		})
 	}
+	h("GET /v1/device/suggestions", func(w http.ResponseWriter, r *http.Request, _ string) {
+		if f.suggestion == nil {
+			w.WriteHeader(http.StatusNotFound)
+			json.NewEncoder(w).Encode(localapi.ErrorBody{Error: "not_found", Message: "no such route"})
+			return
+		}
+		f.reply(w, *f.suggestion)
+	})
 	h("GET /v1/status", func(w http.ResponseWriter, r *http.Request, _ string) { f.reply(w, f.status) })
 	h("GET /v1/settings", func(w http.ResponseWriter, r *http.Request, _ string) { f.reply(w, f.settings) })
 	h("PUT /v1/settings", func(w http.ResponseWriter, r *http.Request, body string) {

@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/bwf/bwf/internal/control"
+	"github.com/bwf/bwf/internal/folders"
 	"github.com/bwf/bwf/internal/forwarder"
 	"github.com/bwf/bwf/internal/localapi"
 	"github.com/bwf/bwf/internal/pairing"
@@ -1051,7 +1052,7 @@ func (d *Daemon) deviceSelf() localapi.DeviceSelf {
 		warn("revoked", revokedMessage(l.BoxName))
 	case state.LinkActive:
 		if len(cfg.Sources) == 0 {
-			warn("no_sources", "Choose the folders to back up: bwf backup edit --source PATH.")
+			warn("no_sources", "Choose the folders to back up: open bwf, or run bwf backup to see the suggested folders.")
 		}
 		if !conn && !l.LastSeenAt.IsZero() && d.now().Sub(l.LastSeenAt) > 24*time.Hour {
 			warn("box_unreachable", l.BoxName+" has not been reachable for more than a day.")
@@ -1149,6 +1150,19 @@ func (d *Daemon) handleDeviceHistory(_ http.ResponseWriter, _ *http.Request) (an
 		}
 	}
 	return out, nil
+}
+
+// handleDeviceSuggestions is GET /v1/device/suggestions (contracts
+// §28.3.2): computed on each call, as the user whose files this device
+// backs up, and never stored (a stored source starts a backup when the box
+// connects).
+func (d *Daemon) handleDeviceSuggestions(_ http.ResponseWriter, _ *http.Request) (any, error) {
+	suggest := d.suggestFolders
+	if suggest == nil {
+		suggest = folders.Suggest
+	}
+	s := suggest()
+	return localapi.FolderSuggestion{Sources: nonNilStrings(s.Sources), Excludes: nonNilStrings(s.Excludes)}, nil
 }
 
 // ---- Runs (§24.9.2, §24.9.4)
@@ -1832,6 +1846,7 @@ func (d *Daemon) deviceRoutes(handle func(string, func(http.ResponseWriter, *htt
 	handle("PUT /v1/device", d.handleDeviceSettings)
 	handle("POST /v1/device/run", d.handleDeviceRun)
 	handle("GET /v1/device/history", d.handleDeviceHistory)
+	handle("GET /v1/device/suggestions", d.handleDeviceSuggestions)
 	handle("GET /v1/device/snapshots", d.handleDeviceSnapshots)
 	handle("GET /v1/device/snapshots/{id}/ls", d.handleDeviceLs)
 	handle("POST /v1/device/restore", d.handleDeviceRestore)
