@@ -161,6 +161,22 @@ do that now, or later from the Friends page: see the next two guides.
 
 ![Step 4 of 4, Invite a friend: the space you offer, an invite from your friend, and Finish setup without a friend for now](../img/06-server-wizard-friend.png)
 
+### Or over SSH: `bwf setup`
+
+With no browser at hand, the same four steps run in the terminal:
+
+```sh
+bwf setup
+```
+
+(Docker: `docker exec -it bwf bwf setup`; `-it` gives it a terminal.) It
+asks for the name, the folders (Photos, Documents, Home folder, Docker
+volumes, or folders you type, each with its size), the recovery sheet and
+its four words, and a friend: invite one or accept an invite. Press Enter
+to skip any step; run `bwf setup` again later to see what is done and
+carry on. It needs a terminal. You still choose the web password in a
+browser (or with `bwf web password`).
+
 ## What you should see
 
 The home page shows your friends (none yet), your backup sets and the

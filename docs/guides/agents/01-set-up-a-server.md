@@ -16,6 +16,11 @@ only the human can make (which folders the server may read, where restores
 go, the time zone) and often `sudo`. Do it only when the human gave you
 those choices.
 
+**Do not use `bwf setup`.** It is an interview for a person at a terminal
+(it asks questions on standard input and refuses without a terminal). Use
+the individual commands below: `settings`, `set create`, `recovery`,
+`invite`, `accept`.
+
 ## Preconditions: check first (read-only)
 
 ```

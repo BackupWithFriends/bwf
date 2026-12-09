@@ -236,6 +236,13 @@ Use the password.
 You can do everything below in the web UI (it also has a setup wizard) or
 with the commands. This guide uses commands because they are exact.
 
+Working over SSH, with no browser at hand? `bwf setup` is the setup wizard
+in the terminal (Docker: `docker exec -it bwf bwf setup`; `-it` gives it a
+terminal): it asks for the server's name, the folders (with the presets and
+their sizes), the recovery sheet's words, and a friend, one step at a time.
+Enter skips a step, and running it again shows what is done. It needs a
+terminal and refuses without one; scripts use the commands below.
+
 ### 2.5 Name the server
 
 Your friend sees this name. Choose a name your friend will recognise:
