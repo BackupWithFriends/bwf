@@ -7,7 +7,7 @@ Verification phrase: apron pine pilot bridge garden turtle
 They store 10 GB for you; you store 10 GB for them.
 
 Connecting to Server A...
-Connected. Your restic repository on Server A's server:
+Connected. Your restic repository on Server A:
   restic -r rest:http://127.0.0.1:8431/ init
 
 $ bwf status
@@ -24,7 +24,7 @@ Friends:
   NAME      CONNECTION  LAST SEEN             MY DATA THERE  THEIR DATA HERE  REPOSITORY
   Server A  connected   2026-12-09 13:31 CST  0 B of 10 GB   0 B of 10 GB     rest:http://127.0.0.1:8431/
 
-Server A: warning: Your repository on Server A's server is not initialised yet: run restic -r rest:http://127.0.0.1:8431/ init.
+Server A: warning: Your repository on Server A is not initialised yet: run restic -r rest:http://127.0.0.1:8431/ init.
 
 $ bwf friend "Server A"
 Server A
@@ -34,7 +34,7 @@ Server A
   address              192.168.1.10:41820
   last reply           2026-12-09 13:31 CST
   verification phrase  apron pine pilot bridge garden turtle
-  recovery identity    Server A's server registered its recovery identity here on 2026-12-09 13:31 CST
+  recovery identity    Server A registered its recovery identity here on 2026-12-09 13:31 CST
   your identity there  registered: Server A can check your recovery sheet if this server is lost
   they store for us    10 GB
   we store for them    10 GB
@@ -44,7 +44,7 @@ Server A
   tunnel address       fd5f:cd1d:cef6:3099:c0ed:790d:4853:e6db
   friend software      bwf/0.0.0-dev
 
-My data on Server A's server:
+My data on Server A:
   (reported 2026-12-09 13:31 CST)
   repository default
     used               0 B of 10 GB
@@ -74,7 +74,7 @@ Delete protection:
     first data           none yet: a change of either setting applies at once
 
 Warnings:
-  Your repository on Server A's server is not initialised yet: run restic -r rest:http://127.0.0.1:8431/ init.
+  Your repository on Server A is not initialised yet: run restic -r rest:http://127.0.0.1:8431/ init.
 
 Your restic repository on this friend's server: rest:http://127.0.0.1:8431/
 Set it up once with:

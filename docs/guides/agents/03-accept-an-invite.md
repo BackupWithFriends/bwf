@@ -65,7 +65,7 @@ Verification phrase: six words here
 They store 10 GB for you; you store 10 GB for them.
 
 Connecting to NAME...
-Connected. Your restic repository on NAME's server:
+Connected. Your restic repository on NAME:
   restic -r ... init
 ```
 
@@ -116,7 +116,7 @@ Messages come from bwfd; the secret part of the invite is never in them.
 | `this invite was made by this server` (1) | the human pasted their own invite |
 | a conflict "already paired" (1) | you are already paired with this friend: `bwf status --json` |
 | `this server's display name is not valid` (1) | task 01 step 1 |
-| `the quota is too large` (1) | a smaller size |
+| `--quota: size "..." is too large (at most N bytes)` (2) | a smaller size |
 | meeting point error (1) | `bwf diagnose --json`; try later |
 
 **A replace invite** (the friend is recovering a lost server, or you are): the

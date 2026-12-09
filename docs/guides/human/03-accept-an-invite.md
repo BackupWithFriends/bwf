@@ -44,7 +44,7 @@ Verification phrase: apron pine pilot bridge garden turtle
 They store 10 GB for you; you store 10 GB for them.
 
 Connecting to Server A...
-Connected. Your restic repository on Server A's server:
+Connected. Your restic repository on Server A:
   restic -r rest:http://127.0.0.1:8431/ init
 ```
 

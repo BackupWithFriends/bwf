@@ -12,7 +12,7 @@ Friends:
   NAME      CONNECTION  LAST SEEN             MY DATA THERE  THEIR DATA HERE    REPOSITORY
   Server A  connected   2026-12-09 13:32 CST  0 B of 10 GB   703.5 MB of 10 GB  rest:http://127.0.0.1:8431/
 
-Server A: warning: Your repository on Server A's server is not initialised yet: run restic -r rest:http://127.0.0.1:8431/ init.
+Server A: warning: Your repository on Server A is not initialised yet: run restic -r rest:http://127.0.0.1:8431/ init.
 
 $ bwf doctor
 bwf doctor: this server (data folder /var/lib/bwf)

@@ -36,7 +36,7 @@ Or in a terminal (from
 
 ```
 $ bwf snapshots Photos --from "Server B"
-Snapshots (Server B's server):
+Snapshots (Server B):
   ID        TIME                  LABEL   PATHS
   255bdc14  2026-12-09 13:31 CST  Photos  /srv/photos
   d006f9f1  2026-12-09 13:31 CST  Photos  /srv/photos
@@ -69,7 +69,7 @@ and from a friend's copy:
 
 ```
 $ bwf restore Photos --from "Server B" --target /srv/restore/from-server-b --wait
-Restored 6 files (2 MB) from Server B's server into /srv/restore/from-server-b.
+Restored 6 files (2 MB) from Server B into /srv/restore/from-server-b.
 ```
 
 Add `--snapshot ID` for an older backup, and `--include PATH` (once per
@@ -85,7 +85,7 @@ When it is done, the page says so:
 
 ![The finished restore: Done, from this server, snapshot latest, into /srv/restore/web, 6 files, 2 MB, and where the files are](../img/35-server-restore-done.png)
 
-![The finished restore from a friend's copy: From Server B's server, into /srv/restore/web-from-server-b](../img/36-server-restore-from-friend.png)
+![The finished restore from a friend's copy: From Server B, into /srv/restore/web-from-server-b](../img/36-server-restore-from-friend.png)
 
 The files keep their **full original path** under the new folder.
 Restoring `/srv/photos` into `/srv/restore/photos` puts the photos in

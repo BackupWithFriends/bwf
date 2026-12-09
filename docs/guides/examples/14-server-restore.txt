@@ -10,12 +10,12 @@ IMG_0005.jpg
 IMG_0006.jpg
 
 $ bwf snapshots Photos --from "Server B"
-Snapshots (Server B's server):
+Snapshots (Server B):
   ID        TIME                  LABEL   PATHS
   255bdc14  2026-12-09 13:31 CST  Photos  /srv/photos
   d006f9f1  2026-12-09 13:31 CST  Photos  /srv/photos
   688d4f23  2026-12-09 13:31 CST  Photos  /srv/photos
 
 $ bwf restore Photos --from "Server B" --target /srv/restore/from-server-b --wait
-Restored 6 files (2 MB) from Server B's server into /srv/restore/from-server-b.
+Restored 6 files (2 MB) from Server B into /srv/restore/from-server-b.
 

@@ -22,7 +22,7 @@ Server B
   address              192.168.1.11:41820
   last reply           2026-12-09 13:31 CST
   verification phrase  apron pine pilot bridge garden turtle
-  recovery identity    Server B's server registered its recovery identity here on 2026-12-09 13:31 CST
+  recovery identity    Server B registered its recovery identity here on 2026-12-09 13:31 CST
   your identity there  registered: Server B can check your recovery sheet if this server is lost
   they store for us    10 GB
   we store for them    10 GB
@@ -32,7 +32,7 @@ Server B
   tunnel address       fdee:a1a7:d3:aa3d:1aab:43:61ba:a68b
   friend software      bwf/0.0.0-dev
 
-My data on Server B's server:
+My data on Server B:
   (reported 2026-12-09 13:31 CST)
   repository default
     used               0 B of 10 GB
