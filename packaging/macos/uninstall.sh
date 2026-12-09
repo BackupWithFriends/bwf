@@ -7,7 +7,7 @@
 # It stops and removes that user's tray agent, stops that user's bwfd
 # from the app, removes /Applications/bwf.app and the /usr/local/bin
 # links, and makes the installer forget the package. It keeps the data
-# (~/Library/Application Support/bwf: the box link, the keys, the local
+# (~/Library/Application Support/bwf: the link to the server, the keys, the local
 # backups). The same script is in the app:
 # /Applications/bwf.app/Contents/Resources/uninstall.sh.
 set -eu

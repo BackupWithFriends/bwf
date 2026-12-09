@@ -1,4 +1,4 @@
-# The bwf rendezvous image: bwf-rendezvous on distroless (contracts
+# The meeting point image: bwf-rendezvous on distroless (contracts
 # §27.8.2, docs/self-hosting.md "Option C: the Docker image").
 # No RUN step: built for amd64 and arm64 without emulation.
 #

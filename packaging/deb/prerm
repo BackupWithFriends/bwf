@@ -1,5 +1,5 @@
 #!/bin/sh
-# bwf prerm (contracts §27.5.3). On removal, stops and disables the box
+# bwf prerm (contracts §27.5.3). On removal, stops and disables the server
 # service. The data in /var/lib/bwf, the account and the group are kept.
 set -eu
 
