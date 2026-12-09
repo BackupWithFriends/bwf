@@ -216,6 +216,7 @@ func (s *Server) funcs() template.FuncMap {
 		},
 		"resultWord":    resultWord,
 		"devicesWarned": devicesWithWarnings,
+		"devicesJoined": devicesJoined,
 		// inconsistent: a device snapshot whose own time is far from its
 		// arrival (contracts §24.10).
 		"inconsistent": func(b *bool) bool { return b != nil && !*b },

@@ -128,6 +128,15 @@ type Device struct {
 	QuotaBytes uint64
 	// Runs are the device's last sessions, newest first (§24.8.3).
 	Runs []DeviceRun
+	// JoinNoticeDismissedAt (schema v10, contracts §29): when the owner
+	// dismissed "X joined"; zero while it shows (JoinNoticeDays after
+	// EnrolledAt).
+	JoinNoticeDismissedAt time.Time
+}
+
+// JoinNotice says whether the box still shows that the device joined.
+func (d *Device) JoinNotice(now time.Time) bool {
+	return d.JoinNoticeDismissedAt.IsZero() && now.Before(d.EnrolledAt.AddDate(0, 0, JoinNoticeDays))
 }
 
 // DeviceRun is one session of a device, as the box recorded it.
@@ -762,6 +771,8 @@ type diskDevice struct {
 	BackupOldDays      int             `json:"backup_old_days"`
 	QuotaBytes         uint64          `json:"quota_bytes"`
 	Runs               []diskDeviceRun `json:"runs"`
+	// v10 (contracts §29).
+	JoinNoticeDismissedAt *string `json:"join_notice_dismissed_at"`
 }
 
 type diskDeviceRun struct {
@@ -916,7 +927,7 @@ func encodeDevices(s *State, d *diskState) {
 			FirstConnectedAt: nullTime(v.FirstConnectedAt), LastSeenAt: nullTime(v.LastSeenAt),
 			ConfirmedEndpoint: v.ConfirmedEndpoint, OurBlobCounter: v.OurBlobCounter,
 			PartnerBlobCounter: v.PartnerBlobCounter, BackupOldDays: v.BackupOldDays, QuotaBytes: v.QuotaBytes,
-			Runs: []diskDeviceRun{},
+			Runs: []diskDeviceRun{}, JoinNoticeDismissedAt: nullTime(v.JoinNoticeDismissedAt),
 		}
 		for _, r := range v.Runs {
 			dd.Runs = append(dd.Runs, encodeDeviceRun(r))
@@ -1008,6 +1019,9 @@ func decodeDevices(d *diskState, s *State) error {
 		}
 		if v.LastSeenAt, err = parseNullTime(dd.LastSeenAt); err != nil {
 			return fail("last_seen_at", err)
+		}
+		if v.JoinNoticeDismissedAt, err = parseNullTime(dd.JoinNoticeDismissedAt); err != nil {
+			return fail("join_notice_dismissed_at", err)
 		}
 		for j, dr := range dd.Runs {
 			r, err := decodeDeviceRun(dr)

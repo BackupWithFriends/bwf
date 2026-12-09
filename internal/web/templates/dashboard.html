@@ -1,4 +1,13 @@
 {{define "content"}}{{with .Data}}
+{{range devicesJoined .Status.Devices}}
+<div class="warning-text" id="join-notice-{{.ID}}" data-join-notice="{{.ID}}">
+<p><strong>New device:</strong> {{.JoinNotice}}</p>
+<form id="join-dismiss-{{.ID}}" method="post" action="/devices/{{.ID}}/dismiss">
+{{template "csrf" $}}<input type="hidden" name="back" value="home">
+<p><a href="/devices/{{.ID}}">Open its page</a> · <button type="submit" class="link">It is mine: hide this</button></p>
+</form>
+</div>
+{{end}}
 <section aria-labelledby="h-friends">
 <h2 id="h-friends">Friends</h2>
 {{if .Status.Partners}}{{template "friend-cards" .Status.Partners}}{{else}}<p>No friends yet. <a href="/invite">Invite a friend</a> or <a href="/accept">accept an invite</a>.</p>{{end}}

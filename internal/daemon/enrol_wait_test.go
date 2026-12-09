@@ -203,3 +203,42 @@ func TestDeviceWaitsForTheBox(t *testing.T) {
 		t.Error("no event")
 	}
 }
+
+// TestJoinNotice: a device that joined carries a notice in the box's
+// status, its view and bwf doctor until the owner dismisses it (contracts
+// §29).
+func TestJoinNotice(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	w := newEchoWorld(t)
+	box := w.newBox("Home", deviceBoxConfig)
+	dev := w.newBox("laptop-a", deviceConfig)
+	dv := enrolDevice(t, box, dev, "laptop-a")
+	want := "laptop-a (" + dv.OS + "/" + dv.Arch + ") joined this box on " + fmtDate(dv.EnrolledAt) + `. Not yours? Remove it: bwf device revoke "laptop-a"`
+	if dv.JoinNotice != want {
+		t.Fatalf("notice %q, want %q", dv.JoinNotice, want)
+	}
+	st := box.status()
+	if len(st.Devices) != 1 || st.Devices[0].JoinNotice != want {
+		t.Errorf("status devices %+v", st.Devices)
+	}
+	by, ids, _ := doctorChecks(t, box)
+	c := by[localapi.DoctorDevices]
+	if c.Status != localapi.DoctorWarn || !strings.Contains(c.Message, "laptop-a") || !c.At.Equal(dv.EnrolledAt) ||
+		!strings.Contains(c.Fix, `bwf device revoke "laptop-a"`) || !strings.Contains(c.Fix, `bwf device dismiss "laptop-a"`) {
+		t.Errorf("doctor devices %+v (%v)", c, ids)
+	}
+	after, err := box.api.UpdateDevice(ctx, dv.ID, localapi.DeviceUpdate{DismissJoinNotice: true})
+	if err != nil || after.JoinNotice != "" {
+		t.Fatalf("dismiss: %+v %v", after, err)
+	}
+	if d, _ := box.d.store.Get().DeviceByID(dv.ID); d == nil || d.JoinNoticeDismissedAt.IsZero() {
+		t.Error("not stored")
+	}
+	if by, _, _ := doctorChecks(t, box); by[localapi.DoctorDevices].ID != "" {
+		t.Errorf("doctor still warns: %+v", by[localapi.DoctorDevices])
+	}
+	if !hasEvent(t, box, "The notice that laptop-a joined this box was dismissed.") {
+		t.Error("no event")
+	}
+}

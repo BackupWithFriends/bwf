@@ -187,3 +187,26 @@ func TestEnrolReturnsAtOnce(t *testing.T) {
 		}
 	}
 }
+
+// TestJoinNoticeCLI: bwf status shows a device's join notice with the way
+// to hide it; bwf device dismiss hides it (contracts §29).
+func TestJoinNoticeCLI(t *testing.T) {
+	f := localapitest.New(t)
+	env := map[string]string{"BWF_SOCKET": f.Socket}
+	notice := localapi.JoinNoticeText("Laptop X", "windows", "amd64", "2026-12-09 10:00")
+	f.Set("GET /v1/status", 200, localapi.Status{Role: "box", Sets: []localapi.Set{}, Warnings: []localapi.Warning{},
+		Devices: []localapi.Device{{ID: "d1", Name: "Laptop X", JoinNotice: notice}}})
+	code, out, errs := runCLI(t, env, "", "status")
+	want := `  notice: Laptop X (windows/amd64) joined this box on 2026-12-09 10:00. Not yours? Remove it: bwf device revoke "Laptop X". Yours? Hide this: bwf device dismiss "Laptop X"` + "\n"
+	if code != 0 || !strings.Contains(out, want) {
+		t.Errorf("status: %d %q %q", code, out, errs)
+	}
+	f.Set("PUT /v1/devices/Laptop X", 200, localapi.Device{ID: "d1", Name: "Laptop X"})
+	code, out, errs = runCLI(t, env, "", "device", "dismiss", "Laptop X")
+	if code != 0 || out != "The notice that Laptop X joined is hidden. bwf device list still shows it.\n" {
+		t.Errorf("dismiss: %d %q %q", code, out, errs)
+	}
+	if b := calls(f, "PUT", "/v1/devices/Laptop X"); len(b) != 1 || !strings.Contains(b[0], `"dismiss_join_notice":true`) {
+		t.Errorf("sent %v", b)
+	}
+}

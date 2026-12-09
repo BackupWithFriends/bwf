@@ -75,8 +75,10 @@ func (c *cli) device(g globals, args []string) error {
 		return c.deviceEdit(g, args)
 	case "revoke":
 		return c.deviceRevoke(g, args)
+	case "dismiss":
+		return c.deviceDismiss(g, args)
 	default:
-		return usagef("unknown device command %q (add, cancel, list, show, rename, edit, revoke)", sub)
+		return usagef("unknown device command %q (add, cancel, dismiss, list, show, rename, edit, revoke)", sub)
 	}
 }
 
@@ -422,6 +424,29 @@ func (c *cli) deviceCancel(g globals, args []string) error {
 	return nil
 }
 
+// deviceDismiss hides a device's join notice (contracts §29).
+func (c *cli) deviceDismiss(g globals, args []string) error {
+	fs := c.newFlagSet("device dismiss", &g)
+	pos, err := parseArgs(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 {
+		return usagef("usage: bwf device dismiss REF")
+	}
+	if err := c.connect(g); err != nil {
+		return err
+	}
+	cx, cancel := ctx()
+	defer cancel()
+	d, err := c.api.UpdateDevice(cx, pos[0], localapi.DeviceUpdate{DismissJoinNotice: true})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(c.out, "The notice that %s joined is hidden. bwf device list still shows it.\n", d.Name)
+	return nil
+}
+
 func (c *cli) deviceList(g globals, args []string) error {
 	fs := c.newFlagSet("device list", &g)
 	asJSON := fs.Bool("json", false, "print JSON")
@@ -507,6 +532,9 @@ func (c *cli) deviceShow(g globals, args []string) error {
 	w("public key", "%s", d.PublicKey)
 	if d.Words != "" {
 		w("words", "%s (the laptop shows the same)", d.Words)
+	}
+	if d.JoinNotice != "" {
+		w("notice", "%s", d.JoinNotice)
 	}
 	w("tunnel address", "%s", d.TunnelAddress)
 	w("enrolled", "%s", formatTime(d.EnrolledAt))

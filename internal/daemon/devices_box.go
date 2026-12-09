@@ -1002,6 +1002,9 @@ func (d *Daemon) handleUpdateDevice(_ http.ResponseWriter, r *http.Request) (any
 		if req.QuotaBytes != nil {
 			dv.QuotaBytes = *req.QuotaBytes
 		}
+		if req.DismissJoinNotice && dv.JoinNoticeDismissedAt.IsZero() {
+			dv.JoinNoticeDismissedAt = d.now().UTC()
+		}
 		after = *dv
 		return nil
 	})
@@ -1017,6 +1020,8 @@ func (d *Daemon) handleUpdateDevice(_ http.ResponseWriter, r *http.Request) (any
 	}
 	if renamed != "" {
 		d.event(evDevices, after.ID, after.Name, "The device %s was renamed to %s.", renamed, after.Name)
+	} else if req.DismissJoinNotice && req.Name == nil && req.BackupOldDays == nil && req.QuotaBytes == nil {
+		d.event(evDevices, after.ID, after.Name, "The notice that %s joined this box was dismissed.", after.Name)
 	} else {
 		d.event(evDevices, after.ID, after.Name, "The settings of the device %s were changed.", after.Name)
 	}
@@ -1074,6 +1079,9 @@ func (d *Daemon) deviceView(st *state.State, dv state.Device) localapi.Device {
 	}
 	if w, err := pairing.VerificationPhrase(d.ownPub, dv.PublicKey); err == nil {
 		v.Words = w
+	}
+	if dv.JoinNotice(d.now()) {
+		v.JoinNotice = localapi.JoinNoticeText(dv.Name, dv.OS, dv.Arch, fmtDate(dv.EnrolledAt))
 	}
 	// Where the set's backups are copied (contracts §25.3).
 	if b, ok := st.BackupSet(dv.SetID); ok {

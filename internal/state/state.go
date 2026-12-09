@@ -20,7 +20,7 @@ import (
 // Schema and defaults (contracts §9.3, §18.7, §19.3, §20.12, §21.9,
 // §22.10).
 const (
-	SchemaVersion        = 9
+	SchemaVersion        = 10
 	FileName             = "state.json"
 	DefaultRendezvous    = "rv.backupwithfriends.com"
 	DefaultUDPPort       = 41820

@@ -158,10 +158,11 @@ Devices (on a box):
              [--quota SIZE|none] [--expires DURATION] [--wait] [--json]
                                      make a device code for a laptop and return;
                                      the code lasts 24h (--expires 10m to 24h);
-                                     --wait stays to compare the six words; with
-                                     no friend chosen its backups stay here only
-  device confirm REF                 compare the words of a device that answered
-  device cancel REF                  cancel or decline a pending enrolment
+                                     the laptop joins as soon as it uses it; --wait
+                                     waits for that; with no friend chosen its
+                                     backups stay here only
+  device cancel REF                  cancel a code nobody has used yet
+  device dismiss REF                 hide the notice that a device joined
   device list [--json]               the devices (also: bwf devices)
   device show REF [--json]           one device, its last runs
   device rename REF NEW_NAME         rename a device (its set too)
@@ -555,6 +556,11 @@ func (c *cli) status(g globals, args []string) error {
 		fmt.Fprintf(c.out, "Devices: %d (%d backed up within their alert period)\n", len(s.Devices), ok)
 		for _, l := range late {
 			fmt.Fprintln(c.out, l)
+		}
+		for _, d := range s.Devices {
+			if d.JoinNotice != "" {
+				fmt.Fprintf(c.out, "  notice: %s. Yours? Hide this: bwf device dismiss %q\n", d.JoinNotice, d.Name)
+			}
 		}
 		for _, e := range s.PendingEnrolments {
 			fmt.Fprintf(c.out, "  pending: %s (%s)\n", e.Name, e.State)

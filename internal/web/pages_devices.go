@@ -29,6 +29,7 @@ func (s *Server) devicesRoutes(h func(string, access, handlerFunc)) {
 	h("GET /devices/{a}/{b}", accessAdmin, s.devicesSubPage)
 	h("POST /devices/enrolments/{id}/cancel", accessAdmin, s.enrolmentCancelPost)
 	h("POST /devices/{id}/edit", accessAdmin, s.deviceEditPost)
+	h("POST /devices/{id}/dismiss", accessAdmin, s.deviceDismissPost)
 	h("POST /devices/{id}/revoke", accessAdmin, s.deviceRevokePost)
 }
 
@@ -508,6 +509,33 @@ func resultWord(res string) string {
 }
 
 // devicesWithWarnings lists the devices that have a warning, for Home.
+// devicesJoined is the devices whose join notice shows (contracts §29).
+func devicesJoined(list []localapi.Device) []localapi.Device {
+	return slices.DeleteFunc(slices.Clone(list), func(d localapi.Device) bool { return d.JoinNotice == "" })
+}
+
+// deviceDismissPost hides a device's join notice and goes back to the
+// page the button was on: home, the devices list or the device's page.
+func (s *Server) deviceDismissPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
+	id := r.PathValue("id")
+	back := "/devices/" + id
+	switch r.PostFormValue("back") {
+	case "home":
+		back = "/"
+	case "devices":
+		back = "/devices"
+	}
+	ctx, cancel := apiCtx(r, apiDefault)
+	defer cancel()
+	d, err := s.api.UpdateDevice(ctx, id, localapi.DeviceUpdate{DismissJoinNotice: true})
+	if err != nil {
+		s.apiError(w, r, c, err, back)
+		return
+	}
+	s.flash(c, "The notice that "+d.Name+" joined is hidden.")
+	s.redirect(w, r, back)
+}
+
 func devicesWithWarnings(list []localapi.Device) []localapi.Device {
 	return slices.DeleteFunc(slices.Clone(list), func(d localapi.Device) bool { return len(d.Warnings) == 0 })
 }

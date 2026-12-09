@@ -37,3 +37,12 @@ func stripV9(doc map[string]any) {
 		}
 	}
 }
+
+// stripV10 removes what schema v10 added (contracts §29).
+func stripV10(doc map[string]any) {
+	if ds, ok := doc["devices"].([]any); ok {
+		for _, d := range ds {
+			delete(d.(map[string]any), "join_notice_dismissed_at")
+		}
+	}
+}

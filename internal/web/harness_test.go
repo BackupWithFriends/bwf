@@ -543,6 +543,13 @@ func (f *fakeAPI) handler() http.Handler {
 		}
 		return true
 	}
+	h("GET /v1/devices", func(w http.ResponseWriter, r *http.Request, _ string) {
+		l := localapi.DeviceList{Devices: []localapi.Device{}, PendingEnrolments: []localapi.Enrolment{}}
+		if f.device.ID != "" {
+			l.Devices = append(l.Devices, f.device)
+		}
+		f.reply(w, l)
+	})
 	h("GET /v1/devices/{id}", func(w http.ResponseWriter, r *http.Request, _ string) {
 		if deviceOf(w, r.PathValue("id")) {
 			f.reply(w, f.device)

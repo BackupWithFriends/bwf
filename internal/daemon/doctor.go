@@ -136,6 +136,9 @@ func (d *Daemon) doctor() localapi.Doctor {
 		for _, c := range d.doctorFriends(st) {
 			add(c)
 		}
+		for _, c := range d.doctorDevices(st) {
+			add(c)
+		}
 		add(d.doctorRendezvous(st))
 		wg.Wait()
 		add(doctorFolders(sources, fres.missing, fok, "No backup sets", "bwf set create"))
@@ -322,6 +325,24 @@ func (d *Daemon) doctorFriends(st *state.State) []localapi.DoctorCheck {
 	if len(out) == 0 {
 		out = append(out, localapi.DoctorCheck{ID: localapi.DoctorFriends, Status: localapi.DoctorTodo,
 			Message: "No friends yet", Fix: "bwf invite"})
+	}
+	return out
+}
+
+// doctorDevices is a box's "devices" checks: one warning for each device
+// that joined in the last 7 days and whose notice the owner has not
+// dismissed (contracts §29); none otherwise.
+func (d *Daemon) doctorDevices(st *state.State) []localapi.DoctorCheck {
+	var out []localapi.DoctorCheck
+	now := d.now()
+	for _, dv := range st.Devices {
+		if !dv.JoinNotice(now) {
+			continue
+		}
+		out = append(out, localapi.DoctorCheck{ID: localapi.DoctorDevices, Status: localapi.DoctorWarn,
+			Message: fmt.Sprintf("%s (%s/%s) joined this box with its device code", dv.Name, dv.OS, dv.Arch),
+			Fix:     fmt.Sprintf("Not yours? Remove it: bwf device revoke %q. Yours? Hide this: bwf device dismiss %q", dv.Name, dv.Name),
+			At:      dv.EnrolledAt})
 	}
 	return out
 }

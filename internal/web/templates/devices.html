@@ -1,4 +1,13 @@
 {{define "content"}}{{with .Data}}
+{{range devicesJoined .List.Devices}}
+<div class="warning-text" id="join-notice-{{.ID}}" data-join-notice="{{.ID}}">
+<p><strong>New device:</strong> {{.JoinNotice}}</p>
+<form id="join-dismiss-{{.ID}}" method="post" action="/devices/{{.ID}}/dismiss">
+{{template "csrf" $}}<input type="hidden" name="back" value="devices">
+<p><a href="/devices/{{.ID}}">Open its page</a> · <button type="submit" class="link">It is mine: hide this</button></p>
+</form>
+</div>
+{{end}}
 <p>Laptops and other computers that back up to this box from home or away. Each has its own backup set here, which this box copies to the friends you choose for it. A device reaches only its own set and cannot delete anything in it.</p>
 <p><a class="button" href="/devices/new">Add a device</a></p>
 {{with .List.PendingEnrolments}}

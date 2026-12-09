@@ -138,6 +138,14 @@ func TestDeviceEnrolWithWords(t *testing.T) {
 		!strings.Contains(ev, `Not yours? Remove it: bwf device revoke \"Laptop A\"`) {
 		t.Errorf("no join event:\n%s", ev)
 	}
+	// The join notice: in bwf status until the owner hides it.
+	if so := a.mustCLI("", "status"); !strings.Contains(so, "notice: Laptop A ("+runtime.GOOS+"/"+runtime.GOARCH+") joined this box on ") {
+		t.Errorf("bwf status shows no join notice:\n%s", so)
+	}
+	a.mustCLI("", "device", "dismiss", "Laptop A")
+	if so := a.mustCLI("", "status"); strings.Contains(so, "joined this box") {
+		t.Errorf("bwf status shows a dismissed notice:\n%s", so)
+	}
 	// The old confirm command and routes say confirmation is gone.
 	if co, ce, cc := a.cli("", "device", "confirm", "Laptop A"); cc != 0 || !strings.Contains(co, "Confirmation is no longer needed") {
 		t.Errorf("bwf device confirm: %d %q %q", cc, co, ce)

@@ -71,7 +71,7 @@ func TestV1StateFileMigrates(t *testing.T) {
 		}
 	}
 	after, _ := os.ReadFile(path)
-	if !bytes.Contains(after, []byte(`"schema_version": 9,`)) || !bytes.Contains(after, []byte(`"alert_outbox": []`)) ||
+	if !bytes.Contains(after, []byte(`"schema_version": 10,`)) || !bytes.Contains(after, []byte(`"alert_outbox": []`)) ||
 		!bytes.Contains(after, []byte(`"unreachable_after_s": 259200`)) || !bytes.Contains(after, []byte(`"sets": []`)) ||
 		!bytes.Contains(after, []byte(`"web_admin": {`)) {
 		t.Errorf("not written back as v6:\n%s", after)

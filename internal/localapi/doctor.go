@@ -29,6 +29,7 @@ const (
 	DoctorLink       = "link"
 	DoctorBox        = "box"
 	DoctorFriends    = "friends"
+	DoctorDevices    = "devices" // box: a device joined (contracts §29)
 	DoctorRendezvous = "rendezvous"
 	DoctorFolders    = "folders"
 	DoctorLastBackup = "last_backup"

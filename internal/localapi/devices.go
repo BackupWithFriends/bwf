@@ -5,6 +5,7 @@ package localapi
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"time"
@@ -117,7 +118,11 @@ type Device struct {
 	PublicKey string `json:"public_key"`
 	// Words are the six verification words of this box's and the device's
 	// keys, for information: the device shows the same (contracts §29).
-	Words                 string      `json:"words,omitempty"`
+	Words string `json:"words,omitempty"`
+	// JoinNotice is "X (os/arch) joined this box on DATE. Not yours? …",
+	// shown for 7 days after the device joined until the owner dismisses
+	// it (contracts §29); "" otherwise.
+	JoinNotice            string      `json:"join_notice,omitempty"`
 	TunnelAddress         string      `json:"tunnel_address"`
 	SetID                 string      `json:"set_id"`
 	OS                    string      `json:"os"`
@@ -182,6 +187,14 @@ type DeviceUpdate struct {
 	Name          *string `json:"name,omitempty"`
 	BackupOldDays *int    `json:"backup_old_days,omitempty"` // -1, 0, 1..365
 	QuotaBytes    *uint64 `json:"quota_bytes,omitempty"`
+	// DismissJoinNotice hides "X joined this box" (contracts §29).
+	DismissJoinNotice bool `json:"dismiss_join_notice,omitempty"`
+}
+
+// JoinNoticeText is a device's join notice (contracts §29). on is the
+// date in the box's time zone.
+func JoinNoticeText(name, os, arch, on string) string {
+	return fmt.Sprintf("%s (%s/%s) joined this box on %s. Not yours? Remove it: bwf device revoke %q", name, os, arch, on, name)
 }
 
 // DeviceList is the answer of GET /v1/devices.

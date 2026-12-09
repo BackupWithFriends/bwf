@@ -17,8 +17,8 @@ import (
 // state-v8-laptop-friend.json (box B, holding A's data) and
 // state-v8-device.json (the device, whose v8 web.listen is ":8420") were
 // written by real bwfds built from 2a0ac02 (contracts §25.8), in a
-// private network namespace with neutral names. Each loads as v9 with the
-// stated defaults, keeps .v8.bak byte for byte, keeps every v8 field, and
+// private network namespace with neutral names. Each loads as v10 with
+// the stated defaults (v10: the pending enrolment is dropped), keeps .v8.bak byte for byte, keeps every v8 field, and
 // a second open changes nothing.
 func TestV8StateFileMigrates(t *testing.T) {
 	for _, name := range []string{"state-v8-laptop.json", "state-v8-laptop-friend.json", "state-v8-device.json"} {
@@ -59,7 +59,8 @@ func TestV8StateFileMigrates(t *testing.T) {
 			}
 			switch name {
 			case "state-v8-laptop.json":
-				if s.Role != RoleBox || len(s.Devices) != 1 || len(s.PendingEnrolments) != 1 || len(s.Pairings) != 1 {
+				// v10 drops the pending enrolment (an old-format code).
+				if s.Role != RoleBox || len(s.Devices) != 1 || len(s.PendingEnrolments) != 0 || len(s.Pairings) != 1 {
 					t.Fatalf("box A: role %s, %d devices, %d enrolments, %d pairings", s.Role, len(s.Devices), len(s.PendingEnrolments), len(s.Pairings))
 				}
 				dv := s.Devices[0]
@@ -67,9 +68,8 @@ func TestV8StateFileMigrates(t *testing.T) {
 				if !ok || !b.AllFriends || b.Source != SetSourceDevice || dv.Name != "Laptop A" || dv.QuotaBytes != 0 {
 					t.Errorf("the v8 device set keeps every friend: %+v %+v", dv, b)
 				}
-				pe := s.PendingEnrolments[0]
-				if pe.Name != "Laptop B" || pe.QuotaBytes != 0 || !pe.AllFriends {
-					t.Errorf("pending enrolment %+v", pe)
+				if !dv.JoinNoticeDismissedAt.Equal(dv.EnrolledAt) {
+					t.Errorf("a v8 device's join notice is not dismissed: %v", dv.JoinNoticeDismissedAt)
 				}
 				if box, devs := s.CountSets(); box != 1 || devs != 1 {
 					t.Errorf("CountSets = %d, %d", box, devs)
@@ -104,6 +104,10 @@ func TestV8StateFileMigrates(t *testing.T) {
 				t.Error("device_default_quota_bytes not written")
 			}
 			stripV9(got)
+			stripV10(got)
+			if _, ok := before["pending_enrolments"]; ok {
+				before["pending_enrolments"] = []any{}
+			}
 			delete(got, "schema_version")
 			delete(before, "schema_version")
 			if name == "state-v8-device.json" {

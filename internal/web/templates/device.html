@@ -1,4 +1,13 @@
 {{define "content"}}{{with .Data}}{{$set := .Set}}{{with .D}}
+{{if .JoinNotice}}
+<div class="warning-text" id="join-notice-{{.ID}}" data-join-notice="{{.ID}}">
+<p><strong>New device:</strong> {{.JoinNotice}}</p>
+<form id="join-dismiss-{{.ID}}" method="post" action="/devices/{{.ID}}/dismiss">
+{{template "csrf" $}}<input type="hidden" name="back" value="device">
+<p><button type="submit" class="link">It is mine: hide this</button> · <a href="/devices/{{.ID}}/revoke">Remove it</a></p>
+</form>
+</div>
+{{end}}
 <section aria-labelledby="h-state">
 <h2 id="h-state">State</h2>
 <p id="device-connection" data-state="{{.Connection}}">{{devConnWord .Connection}}{{with .Endpoint}} from <code>{{.}}</code>{{end}} · last seen {{template "time" .LastSeenAt}}</p>
