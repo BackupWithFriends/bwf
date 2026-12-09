@@ -593,7 +593,7 @@ func (c *cli) deviceShow(g globals, args []string) error {
 	} else {
 		w("storage limit", "no limit (%s used)", localapi.FormatQuota(d.SizeBytes))
 	}
-	w("backup_old alert", "%s", daysText(d.BackupOldDaysInForce))
+	w("backup-old alert", "%s", daysText(d.BackupOldDaysInForce))
 	if d.LastError != "" {
 		w("last error", "%s", d.LastError)
 	}
@@ -640,7 +640,7 @@ func (c *cli) deviceRename(g globals, args []string) error {
 
 func (c *cli) deviceEdit(g globals, args []string) error {
 	fs := c.newFlagSet("client edit", &g)
-	days := fs.String("backup-old-days", "", "the device_backup_old alert: N days (1 to 365), off, or default (the server setting)")
+	days := fs.String("backup-old-days", "", "alert when this client has not backed up for N days (1 to 365), off, or default (the server setting)")
 	quota := fs.String("quota", "", "the most this client's set may hold here: SIZE or none")
 	asJSON := fs.Bool("json", false, "print JSON")
 	pos, err := parseArgs(fs, args)
