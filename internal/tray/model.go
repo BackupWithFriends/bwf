@@ -30,6 +30,7 @@ const (
 	ItemRestore                 // "Restore files…", device only (contracts §28.4)
 	ItemOpen                    // "Open bwf"
 	ItemStartStop               // "Stop bwf" / "Start bwf", where the tray manages bwfd
+	ItemNotify                  // checkbox "Notifications", device only, with a notifier (contracts §28.6)
 	ItemAutostart               // checkbox "Start at login"
 	ItemQuit                    // "Quit tray"
 	NumItems
@@ -39,11 +40,11 @@ const (
 func (id ItemID) IsLabel() bool { return id <= ItemNotice }
 
 // IsCheckbox reports whether id is drawn as a checkbox.
-func (id ItemID) IsCheckbox() bool { return id == ItemAutostart }
+func (id ItemID) IsCheckbox() bool { return id == ItemNotify || id == ItemAutostart }
 
 // SeparatorBefore reports whether the backend draws a separator before id:
 // the first action item and the first checkbox (contracts §28.0.1).
-func (id ItemID) SeparatorBefore() bool { return id == ItemConnect || id == ItemAutostart }
+func (id ItemID) SeparatorBefore() bool { return id == ItemConnect || id == ItemNotify }
 
 // Item is one menu item as shown.
 type Item struct {
@@ -84,6 +85,9 @@ type Input struct {
 	Launch LaunchState
 	// LogHint says where to look: "Log: PATH" and so on (§28.1.4).
 	LogHint string
+	// Notifier: the tray can show notifications, so a device's menu has
+	// "Notifications" (contracts §28.6.3); NotifyOn is whether they are on.
+	Notifier, NotifyOn bool
 }
 
 // Control is what the menu shows of the bwfd the tray manages (owner
@@ -116,6 +120,7 @@ const (
 	titleStopping  = "Stopping bwf…"
 	titleStarting  = "Starting bwf…"
 	headStopped    = "bwf is stopped: no backups run"
+	titleNotify    = "Notifications"
 	titleAutostart = "Start at login"
 	titleQuit      = "Quit tray"
 	maxNotice      = 120
@@ -188,6 +193,9 @@ func Derive(in Input) Model {
 		default:
 			m.Items[ItemStartStop] = Item{Title: titleStart, Visible: true, Enabled: true}
 		}
+	}
+	if in.Notifier && device {
+		m.Items[ItemNotify] = Item{Title: titleNotify, Visible: true, Enabled: true, Checked: in.NotifyOn}
 	}
 	m.Items[ItemAutostart] = Item{Title: titleAutostart, Visible: true, Enabled: true, Checked: in.Autostart}
 	m.Items[ItemQuit] = Item{Title: titleQuit, Visible: true, Enabled: true}

@@ -21,7 +21,8 @@ func (f *fakeMenu) AddItem(id tray.ItemID, checkbox bool) {
 }
 
 // TestBuildSeparators: two separators, before "Connect to a box…" (the
-// first action) and before the first checkbox (contracts §28.4.3).
+// first action) and before the first checkbox, "Notifications"
+// (contracts §28.0.1).
 func TestBuildSeparators(t *testing.T) {
 	var f fakeMenu
 	buildMenu(&f)
@@ -40,7 +41,7 @@ func TestBuildSeparators(t *testing.T) {
 	if next := f.got[seps[0]+1]; next != strconv.Itoa(int(tray.ItemConnect)) {
 		t.Errorf("the first separator is before %s, not ItemConnect: %v", next, f.got)
 	}
-	if next := f.got[seps[1]+1]; next != strconv.Itoa(int(tray.ItemAutostart))+"c" {
+	if next := f.got[seps[1]+1]; next != strconv.Itoa(int(tray.ItemNotify))+"c" {
 		t.Errorf("the second separator is before %s, not the first checkbox: %v", next, f.got)
 	}
 	for i, s := range f.got[:seps[1]] {

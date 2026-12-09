@@ -71,6 +71,12 @@ type Config struct {
 	// systemd user unit), used by "Stop bwf" and "Start bwf" when there
 	// is no Launcher; nil: none.
 	Unit Unit
+	// Notifier shows a device's notifications (contracts §28.6); nil:
+	// none, and no "Notifications" item.
+	Notifier Notifier
+	// SettingsPath is the tray's settings file (SettingsPath, §28.6.4);
+	// "": the settings live in memory only. Used only with a Notifier.
+	SettingsPath string
 }
 
 // Values of Control.Busy.
@@ -81,6 +87,9 @@ const (
 
 // Intervals (contracts §26.6, §26.7) and call timeouts (§26.4).
 const (
+	notifyQueue      = 4                // notifications waiting for the notifier (§28.6.2)
+	notifyWarnPeriod = 10 * time.Minute // at most one Warn line for failed notifications
+
 	devicePoll     = 5 * time.Second
 	boxPoll        = 15 * time.Second
 	noticeLifetime = 30 * time.Second
@@ -97,7 +106,8 @@ const (
 var backoff = []time.Duration{1 * time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, 30 * time.Second}
 
 // App is the tray's logic. Its state belongs to the goroutine running
-// Loop; nothing else reads or writes it.
+// Loop; nothing else reads or writes it, except notifyWarned, which
+// belongs to notifyLoop.
 type App struct {
 	api    *localapi.Client
 	be     Backend
@@ -136,13 +146,19 @@ type App struct {
 	shown    Model // the last model given to the backend
 	hasShown bool
 	wasUp    *bool // for logging changes of reachability
+
+	notifier     Notifier // nil: no notifications
+	settings     *settingsStore
+	notifyCh     chan Notification // to notifyLoop
+	notifyWarned time.Time         // notifyLoop's: the last Warn line
 }
 
 // NewApp makes an App; Loop runs it.
 func NewApp(cfg Config) *App {
 	a := &App{api: cfg.API, be: cfg.Backend, auto: cfg.Autostart, open: cfg.Open,
 		clock: cfg.Clock, loc: cfg.Location, log: cfg.Logger, launch: cfg.Launcher,
-		unit: cfg.Unit, ctlDone: make(chan ctlResult, 1), unitDone: make(chan UnitFailure, 1)}
+		unit: cfg.Unit, ctlDone: make(chan ctlResult, 1), unitDone: make(chan UnitFailure, 1),
+		notifier: cfg.Notifier, notifyCh: make(chan Notification, notifyQueue)}
 	if a.launch != nil {
 		a.unit = nil // the tray starts bwfd itself
 	}
@@ -170,6 +186,11 @@ func NewApp(cfg Config) *App {
 		a.logHint = "Details: run bwf doctor in a terminal"
 	}
 	a.stop = func(ctx context.Context) (StopResult, error) { return StopBwfd(ctx, a.api, StopGrace, a.log) }
+	path := cfg.SettingsPath
+	if a.notifier == nil {
+		path = "" // no notifications: the file is not used
+	}
+	a.settings = newSettingsStore(path, a.log)
 	return a
 }
 
@@ -187,6 +208,12 @@ func (a *App) Loop(ctx context.Context) error {
 		a.log.Warn("tray: cannot read the start-at-login entry", "err", err)
 	}
 	a.autoOn = on
+	if a.notifier != nil {
+		a.settings.load()
+		nctx, stopNotify := context.WithCancel(ctx)
+		defer stopNotify()
+		go a.notifyLoop(nctx)
+	}
 
 	timer := a.clock.NewTimer(0) // the first poll at once
 	defer timer.Stop()
@@ -263,7 +290,8 @@ func (a *App) apply() {
 	m := Derive(Input{Status: a.status, Alerts: a.alerts, Err: a.err, Role: a.role,
 		Now: now, Loc: a.loc, Notice: a.notice, Autostart: a.autoOn,
 		Control: Control{Shown: a.manages(), Busy: a.ctlBusy, Stopped: a.userStopped, ByUnit: a.launch == nil && a.unit != nil},
-		Launch:  a.launchState(), LogHint: a.logHint})
+		Launch:  a.launchState(), LogHint: a.logHint,
+		Notifier: a.notifier != nil, NotifyOn: a.settings.cur.Notify.On})
 	if a.hasShown && m == a.shown {
 		return
 	}
@@ -339,6 +367,7 @@ func (a *App) poll(ctx context.Context) time.Duration {
 	}
 	if a.role == roleDevice {
 		a.alerts = nil
+		a.notifyStatus(&st)
 		return devicePoll
 	}
 	// A box: the alerts too; a failure leaves them unknown (§26.5.4).
@@ -383,6 +412,8 @@ func (a *App) act(ctx context.Context, id ItemID) {
 		notice = a.openPage(ctx, pageRestore)
 	case ItemAutostart:
 		notice = a.toggleAutostart()
+	case ItemNotify:
+		notice = a.toggleNotify()
 	case ItemStartStop:
 		notice = a.startStop(ctx)
 	default:
@@ -424,6 +455,8 @@ func itemName(id ItemID) string {
 		return "restore"
 	case ItemAutostart:
 		return "start at login"
+	case ItemNotify:
+		return "notifications"
 	case ItemStartStop:
 		return "stop or start bwf"
 	}
@@ -595,4 +628,71 @@ func (a *App) toggleAutostart() string {
 		return "bwf-tray will start when you log in."
 	}
 	return "bwf-tray will no longer start when you log in."
+}
+
+// notifyStatus decides the notifications for a device's status, keeps
+// the new memory and queues them (contracts §28.6.1).
+func (a *App) notifyStatus(st *localapi.Status) {
+	if a.notifier == nil || st.Device == nil {
+		return
+	}
+	a.settings.reload()
+	cur := a.settings.cur
+	var mem NotifyMemory
+	if cur.Memory != nil {
+		mem = *cur.Memory
+	}
+	notes, mem := Decide(st, a.clock.Now(), a.loc, cur.Notify, mem, cur.Memory == nil)
+	a.settings.setMemory(mem)
+	for _, n := range notes {
+		a.enqueue(n)
+	}
+}
+
+// enqueue gives n to notifyLoop without waiting: with notifyQueue
+// notifications already waiting, n is dropped.
+func (a *App) enqueue(n Notification) {
+	select {
+	case a.notifyCh <- n:
+		a.log.Info("tray: notification", "kind", string(n.Kind))
+	default:
+		a.log.Warn("tray: a notification was dropped: too many are waiting", "kind", string(n.Kind))
+	}
+}
+
+// notifyLoop shows the queued notifications, one at a time, until ctx
+// ends. A failure is logged at most once per notifyWarnPeriod, with the
+// error and never the text.
+func (a *App) notifyLoop(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case n := <-a.notifyCh:
+			err := a.notifier.Notify(n.Title, n.Body)
+			if err == nil {
+				continue
+			}
+			now := a.clock.Now()
+			if a.notifyWarned.IsZero() || now.Sub(a.notifyWarned) >= notifyWarnPeriod {
+				a.notifyWarned = now
+				a.log.Warn("tray: cannot show a notification", "kind", string(n.Kind), "err", err)
+			}
+		}
+	}
+}
+
+// toggleNotify is the "Notifications" checkbox: it turns them on or off
+// and saves the file; on failure the setting stays as it was.
+func (a *App) toggleNotify() string {
+	a.settings.reload()
+	n := a.settings.cur.Notify
+	n.On = !n.On
+	if err := a.settings.setNotify(n); err != nil {
+		return "Could not change it: " + err.Error()
+	}
+	if n.On {
+		return "Notifications on."
+	}
+	return "Notifications off."
 }

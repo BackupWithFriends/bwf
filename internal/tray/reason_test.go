@@ -205,7 +205,7 @@ func TestDeriveUnreachable(t *testing.T) {
 // built slices go; each later slice updates it.
 func TestItemOrder(t *testing.T) {
 	want := []ItemID{ItemHeadline, ItemDetail, ItemLast, ItemNext, ItemConn, ItemWarnings, ItemHelp, ItemNotice,
-		ItemConnect, ItemFolders, ItemBackupNow, ItemPause, ItemRestore, ItemOpen, ItemStartStop, ItemAutostart, ItemQuit}
+		ItemConnect, ItemFolders, ItemBackupNow, ItemPause, ItemRestore, ItemOpen, ItemStartStop, ItemNotify, ItemAutostart, ItemQuit}
 	for i, id := range want {
 		if int(id) != i {
 			t.Errorf("item %d has id %d", i, id)
@@ -220,12 +220,12 @@ func TestItemOrder(t *testing.T) {
 			break
 		}
 	}
-	if NumItems != ItemID(len(want)) {
+	if NumItems != ItemID(len(want)) || NumItems != 18 {
 		t.Errorf("NumItems = %d, want %d", NumItems, len(want))
 	}
 	for id := ItemID(0); id < NumItems; id++ {
-		if id.IsLabel() != (id <= ItemNotice) || id.IsCheckbox() != (id == ItemAutostart) ||
-			id.SeparatorBefore() != (id == ItemConnect || id == ItemAutostart) {
+		if id.IsLabel() != (id <= ItemNotice) || id.IsCheckbox() != (id == ItemNotify || id == ItemAutostart) ||
+			id.SeparatorBefore() != (id == ItemConnect || id == ItemNotify) {
 			t.Errorf("item %d: label %v checkbox %v separator %v", id, id.IsLabel(), id.IsCheckbox(), id.SeparatorBefore())
 		}
 	}
