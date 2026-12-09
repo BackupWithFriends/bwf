@@ -292,6 +292,17 @@ The package is tested on Debian 13 and Fedora 45. Other releases should
 work and have not been tried. The package creates a system account `bwf`
 and a group `bwf`.
 
+The package also installs tab completion for bash, zsh and fish: after
+you open a new shell, `bwf se<Tab>` completes commands, subcommands and
+flags (`bwf set create --<Tab>`). Without the package, or for PowerShell,
+print the script yourself with `bwf completion bash|zsh|fish|powershell`:
+`source <(bwf completion bash)` for one bash session, `bwf completion zsh >
+"${fpath[1]}/_bwf"` for zsh, `bwf completion fish >
+~/.config/fish/completions/bwf.fish` for fish, and `bwf completion
+powershell | Out-String | Invoke-Expression` in your PowerShell profile.
+The archives hold the same scripts in their `completion` folder. Names of
+sets and friends are not completed.
+
 ### 3.2 Start the server service
 
 ```sh

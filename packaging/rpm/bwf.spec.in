@@ -99,6 +99,9 @@ fi
 %{_userunitdir}/bwfd.service
 %{_sysusersdir}/bwf.conf
 %{_datadir}/applications/bwf-tray.desktop
+%{_datadir}/bash-completion/completions/bwf
+%{_datadir}/zsh/site-functions/_bwf
+%{_datadir}/fish/vendor_completions.d/bwf.fish
 %{_datadir}/icons/hicolor/@ICONSIZE@/apps/bwf-tray.png
 
 %changelog

@@ -1490,3 +1490,7 @@ The invite and accept offer fields (and the wizard's) were filled with `500G` wh
 ### Restore targets in a container must be mounted (contracts §32.8)
 
 In a container, a restore target that is not on a bind mount or volume is refused (409 `target_not_mounted`, naming the writable mounted folders) unless forced (`bwf restore --force`, the web form's "I understand" tick). The check is in bwfd, so the web form, the CLI and the client's restore share it. Read-only mounts and the data folder are not offered. When mountinfo cannot be read, or outside a container, nothing is refused. Alternative not taken: a check in each front end, which would miss API users.
+
+### Tab completion (contracts §32.9)
+
+`bwf completion bash|zsh|fish|powershell`, from a maintained table of commands and subcommands plus flags generated from the commands' own flag sets; tests keep both equal to the code. The release builds run no `bwf` binary (a cross-built arm64 one cannot run on the build host), so the scripts are committed in `packaging/completion/` and a test keeps them equal to what `bwf completion` prints. zsh goes to `vendor-completions` in the deb and `site-functions` in the rpm, as each distribution's zsh reads. Names of sets and friends are not completed: that needs a live bwfd.

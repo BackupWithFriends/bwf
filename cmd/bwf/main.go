@@ -240,6 +240,9 @@ On a client (bwfd --mode client):
   diagnose [--json]                  check the meeting point and this computer's
                                      network, explain friends that are not connected,
                                      and list recent connection events
+  completion bash|zsh|fish|powershell
+                                     print a script that completes commands,
+                                     subcommands and flags (see docs/user-guide.md)
   version                            print the version
 
 Alert flags of settings (alerts go to a webhook, by email, or both):
@@ -299,6 +302,9 @@ type cli struct {
 	socket string
 	// doc replaces bwf doctor's system calls in tests (nil: the real ones).
 	doc *doctorHooks
+	// onFlagSet, when set, sees every flag set a command makes (the
+	// completion test reads the flags from them).
+	onFlagSet func(name string, fs *flag.FlagSet)
 }
 
 // globals are the flags every command accepts.
@@ -454,6 +460,9 @@ func (c *cli) newFlagSet(name string, g *globals) *flag.FlagSet {
 	fs := flag.NewFlagSet("bwf "+name, flag.ContinueOnError)
 	fs.SetOutput(io.Discard) // errors are reported by run
 	g.register(fs)
+	if c.onFlagSet != nil {
+		c.onFlagSet(name, fs)
+	}
 	return fs
 }
 
@@ -539,6 +548,8 @@ func (c *cli) dispatch(args []string) error {
 		return nil
 	case "help":
 		return flag.ErrHelp
+	case "completion":
+		return c.completion(g, rest)
 	default:
 		return usagef("unknown command %q", cmd)
 	}

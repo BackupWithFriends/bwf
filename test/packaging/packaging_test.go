@@ -331,3 +331,35 @@ func TestNoHomePaths(t *testing.T) {
 		})
 	}
 }
+
+// TestCompletionPackaged: the completion scripts exist (cmd/bwf's test
+// keeps them current), the release script puts them into the deb, the rpm
+// and the archives, and the rpm lists them.
+func TestCompletionPackaged(t *testing.T) {
+	for _, f := range []string{"bwf.bash", "_bwf", "bwf.fish", "bwf.ps1"} {
+		if !strings.Contains(read(t, "packaging/completion/"+f), "bwf") {
+			t.Errorf("packaging/completion/%s is empty or missing", f)
+		}
+	}
+	rel, spec := read(t, "scripts/release.sh"), read(t, "packaging/rpm/bwf.spec.in")
+	for _, want := range []string{
+		"/usr/share/bash-completion/completions/bwf",
+		"/usr/share/fish/vendor_completions.d/bwf.fish",
+		"/usr/share/zsh/vendor-completions/_bwf",
+		"/usr/share/zsh/site-functions/_bwf",
+		"packaging/completion/bwf.ps1",
+	} {
+		if !strings.Contains(rel, want) {
+			t.Errorf("scripts/release.sh does not install %s", want)
+		}
+	}
+	for _, want := range []string{
+		"%{_datadir}/bash-completion/completions/bwf",
+		"%{_datadir}/zsh/site-functions/_bwf",
+		"%{_datadir}/fish/vendor_completions.d/bwf.fish",
+	} {
+		if !strings.Contains(spec, want) {
+			t.Errorf("packaging/rpm/bwf.spec.in does not list %s", want)
+		}
+	}
+}

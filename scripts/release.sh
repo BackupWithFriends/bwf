@@ -374,6 +374,13 @@ step_archives() {
 		cp "$WORK/bin/$os-$arch/bwfd$ext" "$WORK/bin/$os-$arch/bwf$ext" "$dir/"
 		if [ -f "$WORK/bin/$os-$arch/bwf-tray$ext" ]; then cp "$WORK/bin/$os-$arch/bwf-tray$ext" "$dir/"; fi
 		cp "$WORK/src/LICENSE" "$WORK/src/README.md" "$dir/"
+		# The completion scripts for the shells of this system.
+		mkdir -p "$dir/completion"
+		if [ "$os" = windows ]; then
+			cp "$WORK/src/packaging/completion/bwf.ps1" "$dir/completion/"
+		else
+			cp "$WORK/src/packaging/completion/bwf.bash" "$WORK/src/packaging/completion/_bwf" "$WORK/src/packaging/completion/bwf.fish" "$dir/completion/"
+		fi
 		cp "$WORK/bin/licenses/$os-$arch/archive.txt" "$dir/THIRD_PARTY_LICENSES.txt"
 		if [ "$os" = windows ]; then
 			archive zip "$OUT/$name.zip" "$name" "$dir"
@@ -535,13 +542,25 @@ check_tool() {
 stage_linux_root() {
 	local a=$1 r=$2 kind=$3 size
 	install -d -m 0755 "$r/usr/bin" "$r/usr/libexec/bwf" "$r/usr/lib/systemd/system" "$r/usr/lib/systemd/user" \
-		"$r/usr/lib/sysusers.d" "$r/usr/share/applications" "$r/usr/share/doc/bwf/examples"
+		"$r/usr/lib/sysusers.d" "$r/usr/share/applications" "$r/usr/share/doc/bwf/examples" \
+		"$r/usr/share/bash-completion/completions" "$r/usr/share/fish/vendor_completions.d"
 	install -m 0755 "$WORK/bin/linux-$a/bwfd" "$WORK/bin/linux-$a/bwf" "$WORK/bin/linux-$a/bwf-tray" "$r/usr/bin/"
 	install -m 0755 "$WORK/restic/linux-$a/restic" "$r/usr/libexec/bwf/restic"
 	install -m 0644 "$WORK/src/packaging/linux/bwfd.service" "$r/usr/lib/systemd/system/bwfd.service"
 	install -m 0644 "$WORK/src/packaging/linux/bwfd.user.service" "$r/usr/lib/systemd/user/bwfd.service"
 	install -m 0644 "$WORK/src/packaging/linux/bwf.sysusers" "$r/usr/lib/sysusers.d/bwf.conf"
 	install -m 0644 "$WORK/src/packaging/linux/bwf-tray.desktop" "$r/usr/share/applications/bwf-tray.desktop"
+	# Tab completion (bwf completion SHELL; the files are kept current by a
+	# test). Debian's zsh reads vendor-completions, Fedora's site-functions.
+	install -m 0644 "$WORK/src/packaging/completion/bwf.bash" "$r/usr/share/bash-completion/completions/bwf"
+	install -m 0644 "$WORK/src/packaging/completion/bwf.fish" "$r/usr/share/fish/vendor_completions.d/bwf.fish"
+	if [ "$kind" = deb ]; then
+		install -d -m 0755 "$r/usr/share/zsh/vendor-completions"
+		install -m 0644 "$WORK/src/packaging/completion/_bwf" "$r/usr/share/zsh/vendor-completions/_bwf"
+	else
+		install -d -m 0755 "$r/usr/share/zsh/site-functions"
+		install -m 0644 "$WORK/src/packaging/completion/_bwf" "$r/usr/share/zsh/site-functions/_bwf"
+	fi
 	size=$(icon_size)
 	install -d -m 0755 "$r/usr/share/icons/hicolor/$size/apps"
 	install -m 0644 "$WORK/src/internal/tray/icons/ok.png" "$r/usr/share/icons/hicolor/$size/apps/bwf-tray.png"
