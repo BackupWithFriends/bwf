@@ -155,10 +155,11 @@ Commands:
 
 Devices (on a box):
   device add NAME [--to FRIEND]... [--all-friends] [--home-only] [--set REF]
-             [--quota SIZE|none] [--no-wait] [--json]
-                                     make a device code for a laptop, then compare
-                                     the six words when it answers; with no
-                                     friend chosen its backups stay here only
+             [--quota SIZE|none] [--expires DURATION] [--wait] [--json]
+                                     make a device code for a laptop and return;
+                                     the code lasts 24h (--expires 10m to 24h);
+                                     --wait stays to compare the six words; with
+                                     no friend chosen its backups stay here only
   device confirm REF                 compare the words of a device that answered
   device cancel REF                  cancel or decline a pending enrolment
   device list [--json]               the devices (also: bwf devices)

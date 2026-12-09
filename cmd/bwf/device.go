@@ -88,16 +88,31 @@ func (c *cli) deviceAdd(g globals, args []string) error {
 	home := fs.Bool("home-only", false, "keep the device's backups on this box only (without --to and --all-friends: asked, or home only)")
 	set := fs.String("set", "", "reattach: the device set (of a removed device) to continue; it keeps its friends")
 	quota := fs.String("quota", "", "the most the device's set may hold here: SIZE or none (default: the box's setting for new devices)")
-	noWait := fs.Bool("no-wait", false, "print the code and return")
+	expires := fs.String("expires", "", "how long the code lasts, from 10m to 24h (default 24h)")
+	wait := fs.Bool("wait", false, "wait here for the device's answer and ask for the six words")
+	noWait := fs.Bool("no-wait", false, "print the code and return (the default)")
 	asJSON := fs.Bool("json", false, "print JSON")
 	pos, err := parseArgs(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(pos) != 1 {
-		return usagef("usage: bwf device add NAME [--to FRIEND]... [--all-friends] [--home-only] [--set REF] [--quota SIZE|none] [--no-wait] [--json]")
+		return usagef("usage: bwf device add NAME [--to FRIEND]... [--all-friends] [--home-only] [--set REF] [--quota SIZE|none] [--expires DURATION] [--wait] [--json]")
+	}
+	if *wait && *noWait {
+		return usagef("give --wait or --no-wait, not both")
 	}
 	req := localapi.DeviceAddRequest{Name: pos[0], Set: *set, HomeOnly: *home}
+	if v := strings.TrimSpace(*expires); v != "" {
+		life, err := time.ParseDuration(v)
+		if err == nil {
+			err = localapi.CheckCodeLife(life)
+		}
+		if err != nil {
+			return usagef("--expires: give a time from 10m to 24h, like 30m, 1h or 24h")
+		}
+		req.ExpiresSeconds = int64(life / time.Second)
+	}
 	switch v := strings.TrimSpace(*quota); v {
 	case "":
 	case "none", "0":
@@ -140,11 +155,11 @@ func (c *cli) deviceAdd(g globals, args []string) error {
 	if err != nil {
 		return err
 	}
-	if *asJSON && *noWait {
+	if *asJSON && !*wait {
 		return printJSON(c.out, en)
 	}
 	fmt.Fprintf(c.out, "Device code for %s: %s\n", en.Name, en.Code)
-	fmt.Fprintf(c.out, "It expires at %s.\n", formatTime(en.ExpiresAt))
+	fmt.Fprintf(c.out, "It expires at %s (in %s).\n", formatTime(en.ExpiresAt), lifeText(en.ExpiresAt.Sub(en.CreatedAt)))
 	if en.SetID == "" {
 		fmt.Fprintf(c.out, "Copies: %s.\n", localapi.Copies(en.AllFriends, en.HomeOnly, en.Destinations))
 		if en.HomeOnly {
@@ -164,13 +179,14 @@ func (c *cli) deviceAdd(g globals, args []string) error {
 		}
 		cancel()
 	}
-	// The command with the code itself, ready to copy (the device's web
-	// pages are not built yet, contracts §24.13).
-	fmt.Fprintf(c.out, "On the laptop, run: bwf enrol %s\n", en.Code)
-	if *noWait {
+	// The next steps (contracts §29): the command with the code itself is
+	// ready to copy.
+	fmt.Fprintf(c.out, "On the laptop, choose \"Connect to a box…\" in the bwf tray menu and type the code, or run: bwf enrol %s\n", en.Code)
+	fmt.Fprintf(c.out, "When the laptop shows six words, confirm them here with: bwf device confirm %q (or on the Devices page of the web UI).\n", en.Name)
+	if !*wait {
 		return nil
 	}
-	fmt.Fprintln(c.out, "Waiting for the device to answer...")
+	fmt.Fprintln(c.out, "Waiting for the device to answer... (you may stop this with Ctrl-C and confirm later)")
 	for {
 		time.Sleep(enrolPoll)
 		cx, cancel := ctx()
@@ -188,6 +204,26 @@ func (c *cli) deviceAdd(g globals, args []string) error {
 			return fmt.Errorf("the enrolment ended: %s %s", cur.State, cur.Error)
 		}
 	}
+}
+
+// lifeText is a code's life in words: "24 hours", "1 hour", "1 hour 30
+// minutes", "10 minutes".
+func lifeText(d time.Duration) string {
+	d = d.Round(time.Minute)
+	unit := func(n int, w string) string {
+		if n == 1 {
+			return "1 " + w
+		}
+		return strconv.Itoa(n) + " " + w + "s"
+	}
+	h, m := int(d/time.Hour), int(d%time.Hour/time.Minute)
+	switch {
+	case h == 0:
+		return unit(m, "minute")
+	case m == 0:
+		return unit(h, "hour")
+	}
+	return unit(h, "hour") + " " + unit(m, "minute")
 }
 
 // askDestinations asks which friends a new device's set is copied to
