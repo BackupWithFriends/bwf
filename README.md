@@ -47,7 +47,10 @@ or images are published yet**: build the files you need (see
 
 A laptop runs `bwfd` in device mode, as the logged-in person, and backs up
 that person's folders to the home box. Linux packages start it with a
-systemd user service; on Windows and macOS the tray starts it. See [the
+systemd user service; on Windows and macOS the tray starts it. To add
+one, run `bwf device add "Laptop A"` on the box and paste the code it
+shows into the laptop's tray ("Connect to a box…") within 24 hours;
+the laptop joins at once, and the box tells you that it did. See [the
 user guide, section 4](docs/user-guide.md#4-a-laptop) and
 [docs/laptops.md](docs/laptops.md).
 

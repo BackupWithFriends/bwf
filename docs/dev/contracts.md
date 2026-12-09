@@ -12,6 +12,11 @@ Reference documents: `backup-with-friends-plan.md` (cited as "plan §N"),
 The user- and auditor-facing description is `docs/protocol.md`. It is derived
 from this file, and this file wins where the two differ.
 
+**Status (device codes like invites):** §29 adds the owner's 2026-12-09
+decision: a device code is a 256-bit secret (`bwfdev1:…@host`), lasts up
+to 24 hours and is used with no confirmation; the box tells its owner
+when a device joins; state schema v10.
+
 **Status (M8, packaging):** §27 adds the owner's 2026-12-08 packaging
 decisions: the box as a systemd service under a static account `bwf`
 with a group socket (`bwfd --socket-group`, `/run/bwf/bwfd.sock`, mode
@@ -13419,6 +13424,8 @@ and towards each friend's set limit like every set (§23.5).
 
 #### 24.3.1 Flow
 
+> **Superseded in part by §29:** no confirmations: the box enrols the device when slot b arrives, and the device starts its manager when slot b is posted; the code is `bwfdev1:` with HKDF, not Argon2id.
+
 ```
 Box (slot a)                                Rendezvous                    Device (slot b)
 ------------                                ----------                    ---------------
@@ -13463,6 +13470,8 @@ writes slot b, and only the box deletes the mailbox. In addition:
 The two confirmations may happen in either order.
 
 #### 24.3.2 The enrolment code
+
+> **Superseded in part by §29:** the code is a 256-bit secret, `bwfdev1:…@host`, valid 24 h by default (10 min to 24 h), with new errors (§29.2).
 
 - **Value:** 50 random bits from `crypto/rand`, written as 10
   characters of the alphabet `0123456789abcdefghjkmnpqrstvwxyz`
@@ -13516,6 +13525,8 @@ only an id derived from the stretched code. §24.22 item 1 gives the
 fallback (an invite-strength code) if the owner prefers no stretching.
 
 #### 24.3.3 Key schedule
+
+> **Superseded in part by §29:** the enrolment root is HKDF of the code's secret (`bwf-enrol-root-v2`); the Argon2id row, its notes and the Go names change (§29.3).
 
 | Output | Input | Function and parameters | Length | Leaves the box or device |
 |---|---|---|---|---|
@@ -13599,6 +13610,8 @@ version still posts slot b (so the box can show the same error) and
 then fails without storing anything.
 
 #### 24.3.5 The box: add, reply, confirm, cancel
+
+> **Superseded in part by §29:** no candidate and no confirm: the worker enrols at once; the confirm route answers `410`; `expires_seconds` (§29.4).
 
 > **Superseded in part by §25.3 and §25.2:** step 4's default is home only (not every friend), and the add resolves the new device's storage limit.
 
@@ -13697,6 +13710,8 @@ resumes for `waiting` ones (§12.6 inviter rows).
 
 #### 24.3.6 The device: enrol, confirm, connect
 
+> **Superseded in part by §29:** no confirm: `confirm_needed` means "answer not posted yet" (1 h), and the link goes to `waiting_box` when slot b is posted; `waiting_box` lasts 25 h 10 min; the confirm route answers `410` (§29.5).
+
 > **Superseded in part by §28.1.3:** forget also ends an enrolment in progress; `POST /v1/enrol` gains `replace_pending` and new `409` texts.
 
 **Enrol** (`POST /v1/enrol {"code"}`; CLI `bwf enrol CODE`; web
@@ -13760,6 +13775,8 @@ the same settings. It does not tell the box; the box's owner revokes
 there.
 
 #### 24.3.7 What the users compare, and why both sides block
+
+> **Superseded in part by §29:** the words are shown for information only; nothing blocks (§29.1, §29.10).
 
 The six words are `pairing.VerificationPhrase(box key, device key)`
 (§2.2): the same function, word list and order-independence as pairing.
@@ -15405,6 +15422,8 @@ it, and the off-site copies.
 
 #### 24.16.1 Someone who sees the code (and nothing else)
 
+> **Superseded in part by §29:** without confirmation, a stolen code gives a fenced space on the box, never the owner's data; the box tells its owner (§29.10).
+
 Within 15 minutes they can try to enrol their own computer first. The
 box then shows a candidate whose words the real laptop does not show,
 and the real laptop's own attempt fails with "already used"; the admin
@@ -15414,6 +15433,8 @@ peer is added. After the reply was read, or after 15 minutes, the code
 is dead (mailbox tombstone, §6.2).
 
 #### 24.16.2 A malicious rendezvous
+
+> **Superseded in part by §29:** the rendezvous can no longer guess the code (§29.10).
 
 It sees `mailbox_id`, the sealed messages, `pair_id`s, sealed blobs, and
 the addresses of the box and the laptop that contact it (it could see
@@ -15575,6 +15596,8 @@ the device control routes; device error strings 2000 bytes; `ls` 5000
 entries; device-side busy retry 30 min; at most 3 retries per slot.
 
 **`daemon.Timing` gains** (defaults; `FastTiming` in brackets):
+
+> **Superseded in part by §29:** `EnrolCode` is 24 h (production and fast); `EnrolConfirm` became `EnrolPost` (1 h, how long a device tries to post its answer); `EnrolWait` is 25 h 10 min; `DefaultEnrolKDF` is gone.
 
 | Field | Default | Fast | Use |
 |---|---|---|---|
@@ -15778,6 +15801,8 @@ committed).
   path over the change: none.
 
 #### 24.19.4 Test vectors
+
+> **Superseded in part by §29:** the code, root, mailbox and key rows belong to the old code; §29.3 has the new ones. The key-share and device-secret rows hold.
 
 Computed with a stand-alone program from §24.3.3 (`golang.org/x/crypto`
 v0.59.0 `argon2.IDKey`, stdlib `crypto/hkdf`, `crypto/sha256`,
@@ -20213,6 +20238,8 @@ sets `Fatal` as above.
 
 #### 28.1.3 An enrolment in progress ends with one obvious action
 
+> **Superseded in part by §29:** the `enrol_pending` texts and the confirm-related wording (§29.5).
+
 **Local API (device role):**
 
 - `POST /v1/enrol/forget` accepts **every** link state:
@@ -22010,3 +22037,351 @@ a slice corrects a note if the slice is built differently:
   patterns. Large media or virtual machine folders are included until
   the user edits the list.
 - The WireGuard netstack shutdown race stays (owner: not patched).
+
+---
+
+## 29. Device codes like invites
+
+Owner decision of 2026-12-09 ("Owner decision: device codes like invites
+(2026-12-09)" in `DECISIONS.md`). Binding a laptop was hard: the box's
+`bwf device add` had to stay open until the laptop answered, a code
+lived 15 minutes, and both sides had to compare six words and confirm.
+This section replaces that with a code as strong as a box invite, which
+lasts up to 24 hours and is used without any confirmation. It
+supersedes the text listed in §29.9. Nothing between boxes changes, and
+the box invite (§3) and its vectors are unchanged.
+
+### 29.1 Decisions
+
+1. **The code is a secret of 256 bits** in a pasteable string modelled
+   on the box invite, with its own prefix (§29.2). The keys come from
+   it with HKDF only; the Argon2id stretching of §24.3.3 is removed (it
+   existed only because the code was short). The rendezvous still never
+   receives the secret: only a mailbox id derived from it (plan §15.1).
+2. **Single use, and it expires**: 24 hours by default, 10 minutes to
+   24 hours on request (plan §15.7 holds for device codes as for
+   invites).
+3. **No confirmation on either side.** The box enrols the device as soon
+   as the device's answer arrives; the device goes on as soon as its
+   answer is posted. Both sides still show the six words (§2.2), for
+   information only.
+4. **The box tells its owner** when a device joins: an event, and a
+   notice for 7 days (until dismissed) in `bwf status`, `bwf doctor`,
+   the box web home, the Devices page and the device's page.
+5. **`bwf device add` returns at once** with the next steps; `--wait`
+   waits for the laptop.
+
+### 29.2 The code
+
+```
+bwfdev1:<52 characters>@host[:port]
+bwfdev1:ibaueq2eivdeoscjjjfuytkoj5ifcustkrkvmv2ylfnfwxc5lzpq@rv.backupwithfriends.com
+```
+
+- **Secret:** 32 bytes from `crypto/rand`, written in lowercase RFC 4648
+  base32 without padding (52 characters, the invite's alphabet `a-z`,
+  `2-7`). `@host[:port]` is the box's effective rendezvous (§11.1),
+  always present, written as in invites (§3.1: `:443` omitted, IPv6 in
+  brackets).
+- **Parsing** (`pairing.ParseDeviceCode`): white space and the
+  zero-width runes of §3.2 are removed anywhere and case is ignored;
+  everything else is strict. The secret part must be exactly 52
+  characters that decode to 32 bytes and encode back the same; the host
+  follows §3.2. The device's `http://` rule of §24.3.2 is unchanged.
+- **Errors** never contain the secret part of the input:
+
+| Input | Error (`422` on `POST /v1/enrol`) |
+|---|---|
+| starts with `bwf1:` (a box invite) | `ErrIsInvite`: "this is an invite for pairing two boxes, not a device code. Enter it on a box (bwf accept), or ask your box for a device code (Devices, Add a device)" |
+| `bwfdevN:` with another number | `DeviceCodeVersionError`: "this device code uses format N, but this version of bwf understands format 1; update bwf on this device" |
+| the 10-character code of earlier builds (`k7qpm-x2rta`, with or without `@host`) | `ErrOldDeviceCode`: "this is a device code from an older version of bwf; update bwf on the box, then make a new code there" |
+| anything else that does not start `bwfdev` | `ErrNotDeviceCode`: "this is not a device code; it should start with bwfdev1:" |
+| `bwfdev1:` but damaged | `ErrInvalidDeviceCode`: "this device code is not valid; check that it was copied completely (REASON)" |
+
+  A box given a device code to accept says, as before: "… A device code
+  is entered on the device (bwf enrol)." A device running an earlier
+  build of bwf that is given a new code answers with its own "not a
+  device code" message; it cannot be taught to say more.
+- **Secret handling:** `pairing.DeviceCodeSecret` and `pairing.DeviceCode`
+  follow §0.3 (placeholders "(device code secret)" and
+  `bwfdev1:(secret)@host`); only `SecretString()` gives the real code.
+  The code is shown only in the answer of `POST /v1/devices` and on the
+  page that shows it; it is never stored, logged or put in an event.
+  The pending enrolment keeps the enrolment root (§24.14).
+- **Single use:** the box deletes the mailbox when it has read the
+  answer, on cancel and on expiry (tombstone, §6.2), so a later use
+  gets `404` or `410` and the device says "device code not found: it may
+  have been used already, cancelled or expired, or a character is
+  wrong; make a new one on the box" or "this device code has already
+  been used, cancelled or has expired".
+
+### 29.3 Key schedule
+
+| Output | Input | Function | Length | Leaves the box or device |
+|---|---|---|---|---|
+| enrolment root | the 32-byte secret | HKDF-SHA256 as §2.1 (no salt), info `bwf-enrol-root-v2` | 32 | never |
+| `mailbox_id` | enrolment root | HKDF-SHA256, info `bwf-enrol-mailbox-id-v1` | 32 | hex, in rendezvous paths |
+| `enrol_key` | enrolment root | HKDF-SHA256, info `bwf-enrol-key-v1` | 32 | never |
+
+The rest of §24.3.3 (device secret, per-link keys, words) and the
+messages of §24.3.4 are unchanged; `pairing.EnrolProtoVersions` stays
+`[1]`, because the messages and their sealing did not change, only how
+the root is made. Go: `pairing.DeviceCode`, `NewDeviceCode(host, port)`,
+`ParseDeviceCode(s)`, `(DeviceCode) HostPort()`, `SecretString()`,
+`DeriveEnrolRoot(DeviceCodeSecret) EnrolRoot`, `DeriveEnrolKeys` as
+before. Removed: `EnrolCode`, `ParseEnrolCode`, `StretchEnrolCode`,
+`EnrolKDFParams`, `DefaultEnrolKDF` and the `daemon.Config.EnrolKDF`
+test hook.
+
+**Vectors** (checked against an independent HKDF implementation; if an
+implementation disagrees, stop and report rather than change them). The
+secret is the bytes `0x40` to `0x5f`:
+
+```
+code               bwfdev1:ibaueq2eivdeoscjjjfuytkoj5ifcustkrkvmv2ylfnfwxc5lzpq@rv.backupwithfriends.com
+enrolment root     3dbe7709e4679a7a73d4fd97a94a99e15749682de7655387e4068b0567ff8f43
+mailbox_id         5c198441eb9eb3e9e107574b96eb19f55aeae24a4470912ef87459638cff4711
+enrol_key          6ade9b83d6adbada64d09a9168793f8ac086e315358bf83adc699ff7f11c1a06
+```
+
+The device-secret vectors of §24.19.4 (from the key shares) are
+unchanged; the root, mailbox and key rows there belong to the old code.
+
+### 29.4 The box
+
+- **Add** (`POST /v1/devices`) as §24.3.5 and §25, with
+  `expires_seconds` (optional, 600 to 86400; `400` "expires_seconds: a
+  device code lasts from 600 seconds (10 minutes) to 86400 seconds (24
+  hours)"). Without it the code lasts `Timing.EnrolCode` (24 h). Step 7
+  is `NewDeviceCode` and `DeriveEnrolRoot`; nothing slow runs. The
+  `409` for `MaxPendingEnrolments` (4) names the way out: "… bwf device
+  cancel NAME …".
+- **Worker:** as §24.3.5 until slot b arrives and passes its checks.
+  Then, at once, the **one** `store.Update` of §24.3.5's confirm (caps,
+  name, key, reattached set checked again; device set and device
+  record; pending enrolment removed; outcome `done`), `DELETE mailbox`,
+  `AddPeer`, storage, the device manager and `restic init` as there.
+  There is no candidate state (`confirm_needed`) on the box any more.
+  A failure records outcome `failed` with the message and "; make a new
+  code", and an event.
+- **Event** `devices`: "NAME (OS/ARCH) joined this box with its device
+  code. Its backups go to the set NAME (WHERE). Not yours? Remove it:
+  bwf device revoke "NAME"". A reattached set says "It continues the set
+  NAME (WHERE) and can read the backups in it." instead.
+- **Cancel** (`DELETE /v1/devices/enrolments/{id}`): a waiting code,
+  outcome `cancelled`, mailbox deleted. Expiry as §24.3.5.
+- **Confirm route gone:** `POST /v1/devices/enrolments/{id}/confirm`
+  answers `410` with error code `gone` and "confirmation is no longer
+  needed: a device joins its box as soon as it uses its code". The
+  client method `ConfirmEnrolment` is removed.
+
+### 29.5 The device
+
+- **Enrol** (`POST /v1/enrol`) as §24.3.6 with `ParseDeviceCode` and
+  `DeriveEnrolRoot`. Step 7 stores the link in state `confirm_needed`,
+  which now means only "the answer is not posted yet", with `expires_at
+  = now + Timing.EnrolPost` (1 h) and `setup`. When `PUT mailbox/b`
+  succeeds (or answers `409`/`410` on a retry, since the box may already
+  have read it), the link goes to `waiting_box` at once: `setup` and
+  `expires_at` cleared, `confirmed_at` set, `AddPeer(box)`, the
+  device-side manager started. Event `device`: "Connecting to BOX: this
+  device answered its code." The answer is `DeviceEnrolment` with
+  `state` `waiting_box` (or `confirm_needed` with the `502` of §24.3.6
+  while bwfd retries).
+- **Waiting:** a `waiting_box` link ends `Timing.EnrolWait` (25 h 10
+  min) after `created_at`, longer than any code lives, so a box that was
+  offline when the device answered still enrols it before the code
+  expires. Event: "This device could not connect to BOX; ask the box for
+  a new code and enter it here." A `confirm_needed` link past its
+  `expires_at`: "This device could not send its answer to BOX in time;
+  enter the code again, or ask the box for a new one." A `confirm_needed`
+  link found at start (bwfd stopped before posting; the mailbox id is
+  not stored) is removed: "The connection to BOX was interrupted before
+  this device answered its code; enter the code again, or ask the box
+  for a new one."
+- **Confirm route gone:** `POST /v1/enrol/confirm` answers `410`
+  `gone` with the text of §29.4. The client method `EnrolConfirm` is
+  removed.
+- **Texts** of a pending link: the warning `enrol_pending` "Connecting
+  to BOX: sending this device's answer to its code." (`confirm_needed`)
+  or "Connecting to BOX. If it does not connect, ask the box for a new
+  code and start again: bwf enrol --cancel, or Cancel and start again in
+  bwf." (`waiting_box`); `bwf doctor`'s link check "Connecting to BOX",
+  fix "It connects as soon as BOX is online. If it does not, ask the box
+  for a new code and start again: bwf enrol --cancel"; the tray's
+  headline "Connecting to BOX" (busy icon) and item "Connecting to
+  BOX…".
+
+### 29.6 Words, notice, API
+
+- `localapi.Device` gains `words` (the six words, for information) and
+  `join_notice`: "NAME (OS/ARCH) joined this box on DATE. Not yours?
+  Remove it: bwf device revoke "NAME"" (`localapi.JoinNoticeText`, DATE
+  in the box's local time, `2006-01-02 15:04`), set while the device
+  joined less than `state.JoinNoticeDays` (7) days ago and the notice is
+  not dismissed, else empty. `Status.devices` carries it.
+- `DeviceUpdate` (`PUT /v1/devices/{ref}`) gains `dismiss_join_notice`
+  (bool): sets `join_notice_dismissed_at` once. Event: "The notice that
+  NAME joined this box was dismissed."
+- `bwf doctor` on a box: one check `devices` (`localapi.DoctorDevices`,
+  after `friends`) per device with a notice: `warn`, "NAME (OS/ARCH)
+  joined this box with its device code", `at` = `enrolled_at`, fix "Not
+  yours? Remove it: bwf device revoke "NAME". Yours? Hide this: bwf
+  device dismiss "NAME"". No check when no device has a notice.
+- `DeviceEnrolment.words` is set in every pending state and after.
+
+### 29.7 State, schema v10
+
+- `devices[].join_notice_dismissed_at` (RFC 3339 or `null`).
+- Migration v9 → v10: each device gets `join_notice_dismissed_at` =
+  its `enrolled_at` (the owner confirmed it under the old rules);
+  `pending_enrolments` becomes `[]` (their codes had the old format,
+  which no device can enter now); a `device_link` in `confirm_needed` or
+  `waiting_box` becomes `null` (it waited for a confirmation that no
+  longer exists). The usual `.v9.bak` is kept. Nothing had been
+  released with schema v9's device enrolment, so this loses nothing a
+  user has.
+
+### 29.8 Clients
+
+**CLI (box):**
+
+- `bwf device add NAME … [--expires DURATION] [--wait] [--no-wait]
+  [--json]`: prints the code, "It expires at TIME (in 24 hours).", the
+  copies and limit, "On the laptop, choose "Connect to a box…" in the
+  bwf tray menu and type the code, or run: bwf enrol CODE" and "The
+  laptop joins as soon as it uses the code; bwf status then shows it
+  here. Until then anyone with the code can use it: keep it private, or
+  cancel it with: bwf device cancel "NAME"", and returns. `--expires`
+  takes a Go duration from 10m to 24h (usage error "--expires: give a
+  time from 10m to 24h, like 30m, 1h or 24h"). `--no-wait` is accepted
+  and changes nothing; `--wait` with `--no-wait` is a usage error.
+  `--json` prints the `Enrolment` (with the code) and returns, or with
+  `--wait` the device as before.
+- `--wait` polls every 2 s until the laptop joins ("NAME joined:
+  OS/ARCH, SOFTWARE." and "Its words: WORDS (the laptop shows the
+  same).") and then up to 10 minutes until it connects ("NAME is
+  connected. Its backups go to the set NAME."; else "NAME joined but has
+  not connected yet. See it with: bwf device show "NAME""). An expired
+  or cancelled code exits 1. If bwfd restarted and forgot the outcome,
+  it finds the device by name.
+- `bwf device confirm` prints "Confirmation is no longer needed: a
+  laptop joins this box as soon as it uses its code. See it with: bwf
+  device list" and exits 0. It is no longer in the help.
+- `bwf device dismiss REF` (new): "The notice that NAME joined is
+  hidden. bwf device list still shows it."
+- `bwf device show` prints `words` and `notice`; `bwf status` prints
+  "  notice: NOTICE. Yours? Hide this: bwf device dismiss "NAME"" under
+  Devices.
+
+**CLI (device):** `bwf enrol CODE` asks nothing: it prints the box, the
+device's name and "Words: WORDS (the box shows the same on this device's
+page)", then "This device joined BOX and connects by itself within a
+minute or two. Check with: bwf enrol status", and the folders hint.
+`bwf enrol status` for a pending link: "Connecting to BOX: it connects
+as soon as BOX is online. If it does not, ask the box for a new code and
+start again: bwf enrol --cancel".
+
+**Web (box):** "Add a device" has "The code works for" (24 hours or 1
+hour). The code page says the laptop joins as soon as it uses the code
+and links "Next: see when the laptop joins". The enrolment page shows
+waiting (refresh, cancel), or done with the device's system, the words
+and a link to its page; it has no confirm form, and `POST
+/devices/enrolments/{id}/confirm` is no longer a route. The home page,
+the Devices page and the device's page show each notice with "It is
+mine: hide this" (`POST /devices/{id}/dismiss`, CSRF, back to the page
+it was on).
+
+**Web (device):** the enrol page shows, for both pending states,
+"Connecting to BOX. This device joined it as NAME and connects as soon as
+BOX is online, usually within a minute.", the words for information,
+"Connecting since TIME …" and "Cancel and start again"; it refreshes
+itself. `POST /welcome/enrol/confirm` is no longer a route.
+
+### 29.9 Superseded text
+
+| Where | What changes |
+|---|---|
+| §24.3.1 | no confirmations; the box enrols on slot b; the device starts its manager when slot b is posted |
+| §24.3.2 | the code (§29.2); its strength paragraph |
+| §24.3.3 | the Argon2id row and its notes; the Go names (§29.3) |
+| §24.3.5 | the candidate, the confirm, "decline"; the worker enrols at once (§29.4) |
+| §24.3.6 | the confirm; `confirm_needed` means "not posted yet"; the timeouts (§29.5) |
+| §24.3.7 | the words are information, nothing blocks (§29.10) |
+| §24.11.2, §24.11.3 | the confirm routes answer `410`; `expires_seconds`; `words`, `join_notice`, `dismiss_join_notice` |
+| §24.12 | `bwf device add`, `bwf device confirm`, `bwf enrol` (§29.8) |
+| §24.13 | the confirm forms and routes (§29.8) |
+| §24.16.1, §24.16.2 | §29.10 |
+| §24.18 | `EnrolCode` 24 h; `EnrolConfirm` becomes `EnrolPost` 1 h; `EnrolWait` 25 h 10 min; no `DefaultEnrolKDF` |
+| §24.19.4 | the root, mailbox and key rows (§29.3) |
+| §28.1.3 | the `enrol_pending` text for `waiting_box` (§29.5) |
+
+### 29.10 Threat analysis
+
+What changes against §24.16:
+
+- **Someone who sees or steals the code** (a screenshot, a chat message,
+  a shoulder) can enrol their own computer until the code is used or
+  expires, and nothing stops it: there is no confirmation. What they get
+  is a **fenced space** on the box: a new, empty device set of their
+  own, up to the code's storage limit (the box's default for new
+  devices unless the owner chose one; with no limit, up to the box's
+  cap for devices, §25.2). A device reaches only its own set and cannot
+  delete in it (§24.7). They get **none of the owner's data**: not the
+  box's sets, not other devices' sets, not the friends' data, not the
+  household key. If the owner chose friends for that code, the box
+  copies the stranger's set to those friends, within their quotas. The
+  real laptop then fails with "already used" or "not found", and the
+  box tells the owner at once: the event, and the notice for 7 days in
+  `bwf status`, `bwf doctor` and the web pages, each with "Not yours?
+  Remove it: bwf device revoke "NAME"". Revoking removes the peer at
+  once (§24.8.4).
+- **Exception, a code made to continue a set** (`bwf device add --set`,
+  "Continue an earlier device's backups"): such a code gives whoever
+  uses it the set's whole history, readable (§24.8.6). Keep such a code
+  private and short-lived (`--expires 10m`), and check the notice. This
+  is listed for the owner in §29.11.
+- **A malicious rendezvous** can no longer guess the code: the mailbox id
+  is HKDF of a 256-bit secret, so neither an online nor an offline
+  search is possible. Without the code it cannot read or answer an
+  enrolment. This is why the six words need not block any more: the
+  only party that could stand in the middle of an enrolment is one that
+  has the code. It can still withhold or delay messages (availability
+  only, §5.3).
+- **A laptop enrolled with the wrong box** needs the attacker to have
+  the code *and* to answer as the box, that is to have made the code or
+  to control the rendezvous and have the code. Whoever gives the laptop
+  its code is trusted to give the right one; the words on both screens
+  let a careful user check afterwards.
+- **Unchanged:** a network observer, a stolen laptop, malware on a
+  laptop, other accounts, a compromised or lost box, a friend
+  (§24.16.3 to §24.16.9). Plan §15.1 (the rendezvous never receives the
+  secret) and §15.7 (single use, expiry) hold.
+
+### 29.11 For the owner, departures, known gaps
+
+**For the owner:**
+
+1. **Reattach codes** (§29.10) give the set's history to whoever uses
+   them, with no confirmation. Options: keep (proposed: the notice and
+   a short `--expires` are enough for a code the owner makes for a
+   laptop they hold); require the admin password on the box before a
+   reattached device may read; or shorten the default life of a
+   reattach code.
+2. **The secret is 256 bits**, as the brief preferred; a box invite's
+   secret is 128 bits (§3). Both are far beyond any search.
+
+**Departures from the brief:** `pairing.EnrolProtoVersions` stays `[1]`
+(the messages did not change). `bwf device confirm` prints a message
+and exits 0 rather than failing. The confirm routes answer `410 gone`.
+`--json` without `--wait` now prints the `Enrolment` and returns (it
+used to wait).
+
+**Known gaps:**
+
+- If the box's completion fails after the device posted its answer
+  (a cap reached meanwhile, a name taken), the box records the failure
+  and an event, but the laptop says "Connecting to BOX" until its link
+  ends (25 h 10 min) or the user cancels.
+- A device running an earlier build cannot say "update bwf" for a new
+  code (§29.2).

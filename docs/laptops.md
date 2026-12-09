@@ -124,44 +124,55 @@ device never becomes a box: use another `--data` directory instead.
 
 ## Adding Laptop A
 
-1. **On Box A**: `bwf device add "Laptop A"`. Box A shows a device code such as `k7qpm-x2rta`. It is
-   valid for 15 minutes and only once. At a terminal it first asks to
-   which friends the laptop's backups are copied (names, `all`, or Enter
-   for none); nothing is chosen for you. With no friend chosen the
-   backups stay on Box A only, and are lost with it, until you add
-   friends with `bwf set edit "Laptop A" --to FRIEND`. In a script, pass
-   `--to FRIEND` (repeatable), `--all-friends` or `--home-only`.
-   `--quota 200G` gives the laptop a storage limit on Box A; without it
-   the laptop gets the box's default for new laptops (`bwf settings
-   --device-default-quota 200G`; none unless you set one).
-2. **On Laptop A**: `bwf enrol k7qpm-x2rta`. Laptop A shows the box's
-   name, its own name and **six words**.
-3. **Compare the six words on both screens.** Box A shows six words too,
-   as soon as the laptop answered. Confirm on the laptop only if they
-   are exactly the same, then confirm on the box (`y` at the prompt of
-   `bwf device add`, or `bwf device confirm "Laptop A"`).
+1. **On Box A**: `bwf device add "Laptop A"`. Box A shows a device code
+   such as
+   `bwfdev1:ibaueq2eivdeoscjjjfuytkoj5ifcustkrkvmv2ylfnfwxc5lzpq@rv.backupwithfriends.com`
+   and returns. The code works once, for 24 hours (`--expires 1h` for
+   less, from 10 minutes). At a terminal it first asks to which friends
+   the laptop's backups are copied (names, `all`, or Enter for none);
+   nothing is chosen for you. With no friend chosen the backups stay on
+   Box A only, and are lost with it, until you add friends with `bwf set
+   edit "Laptop A" --to FRIEND`. In a script, pass `--to FRIEND`
+   (repeatable), `--all-friends` or `--home-only`. `--quota 200G` gives
+   the laptop a storage limit on Box A; without it the laptop gets the
+   box's default for new laptops (`bwf settings --device-default-quota
+   200G`; none unless you set one). `--wait` stays until the laptop has
+   joined and connected.
+2. **Send the code to Laptop A** in any way you like: copy and paste it
+   in a message to yourself, for example. Keep it private: until it is
+   used, whoever has it can use it.
+3. **On Laptop A**: choose **Connect to a box…** in the tray and paste
+   the code, or run `bwf enrol CODE`. Laptop A joins Box A at once and
+   connects as soon as Box A is online, usually within a minute. There
+   is nothing to confirm on either side.
 
-**Why compare the words?** Anyone who sees the code within its 15
-minutes (over your shoulder, in a chat, or a dishonest rendezvous after
-a very expensive search) could answer it first with their own computer.
-They would then see different words. The words are computed from the
-two machines' keys, so they match only when Box A and Laptop A are
-really talking to each other. If they differ, decline on the box and
-make a new code.
+Both machines show the same **six words** (on the laptop after `bwf
+enrol`, on the box in `bwf device show "Laptop A"` and on the laptop's
+page). They are for information: they are computed from the two
+machines' keys, so they match when Box A and Laptop A are really talking
+to each other.
 
-After both confirmations Laptop A connects to Box A and stays connected
-while it can.
+**If someone else uses your code.** Box A tells you whenever a laptop
+joins: `bwf status`, `bwf doctor` and the box's web pages show "Laptop A
+(windows/amd64) joined this box on DATE. Not yours? Remove it: bwf device
+revoke "Laptop A"" for seven days, or until you hide it (`bwf device
+dismiss "Laptop A"`, or "It is mine: hide this" on the web page). Your
+own laptop's attempt then fails (the code was used already). A stranger who used
+your code gets only an empty backup space of their own on Box A, up to
+the laptop's storage limit, and nothing of yours. Revoke it and make a
+new code. A code that continues an earlier laptop's set (`--set`) is the
+exception: it gives that set's backups, so make it just before you use
+it, with a short `--expires`.
 
 **With the web UI instead of the command line:** on Box A open Devices,
 "Add a device" (tick the friends that get copies, none are ticked for
-you; the storage limit is filled in with the box's default); the page
-shows the code once, and the next page shows
-the six words when the laptop has answered, with the box to tick and
-your admin password to confirm. On Laptop A choose **Connect to a
-box…** in the tray (or open its own web page, next section): it starts
-with "Connect this device to your box", where you
-type the code, compare the words ("They match"), then check the
-suggested folders (see "Choosing folders and the schedule").
+you; the storage limit is filled in with the box's default; choose how
+long the code works, 24 hours or 1 hour). The page shows the code once;
+the next page shows when the laptop has joined. On Laptop A choose
+**Connect to a box…** in the tray (or open its own web page, next
+section): it starts with "Connect this device to your box", where you
+paste the code, then check the suggested folders (see "Choosing folders
+and the schedule").
 
 ## The laptop's web page
 
@@ -241,9 +252,9 @@ first run, the page first asks you to choose a password):
 - **Connect to a box…** shows while the laptop is not connected to a
   box. It opens the step where you type the code from your box. It is
   the first item of the menu.
-- **Finish connecting to BOX…** shows while a connection waits for you
-  or for the box. It opens the same step, where you see what is left to
-  do (or choose "Cancel and start again").
+- **Connecting to BOX…** shows while the laptop has used its code and
+  is not connected yet. It opens the same step, which says so (and has
+  "Cancel and start again").
 - **Choose folders…** shows once the laptop is connected but no folder
   is chosen. It opens the folder step, filled in with suggested folders.
   Nothing is backed up until you save.
@@ -454,15 +465,18 @@ device` (the tray and the user service do), or rename the folder.
 `bwfd` exits with status 3 for both, and the tray then stops starting it
 until you choose **Start bwf**.
 
-**Connecting is stuck.** If the box's owner cancelled the laptop, or the
-code ran out on the box, the laptop stays at "Waiting for the box to
-confirm". There is one way out. On the laptop's web page, at "Connect
-this device to your box", choose **Cancel and start again**, then enter a
-new code from the box (also under Settings, "Cancel connecting to BOX").
-At a terminal: `bwf enrol --forget` asks "This device is still
-connecting to BOX. Cancel it?" and ends the attempt (`bwf enrol
---cancel` does the same). Typing a new code with `bwf enrol CODE` while
-an attempt is in progress offers to cancel the old one first.
+**Connecting is stuck.** The laptop stays at "Connecting to BOX" until
+the box is online and reads its answer; a box that was off when you
+entered the code still takes the laptop when it starts again, until the
+code would have expired. If the box's owner cancelled the code, or the
+box could not add the laptop, it never connects. There is one way out.
+On the laptop's web page, at "Connect this device to your box", choose
+**Cancel and start again**, then enter a new code from the box (also
+under Settings, "Cancel connecting to BOX"). At a terminal: `bwf enrol
+--forget` asks "This device is still connecting to BOX. Cancel it?" and
+ends the attempt (`bwf enrol --cancel` does the same). Typing a new code
+with `bwf enrol CODE` while an attempt is in progress offers to cancel
+the old one first.
 
 **A time that never happened** is shown as "never" (for example "last run:
 never" for a set that has not run), not as a date.

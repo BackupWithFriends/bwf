@@ -557,9 +557,15 @@ app covers the programs it starts has not been tried on a real Mac.
 
 ### 4.4 Enrolling
 
-On Box A: `bwf device add "Laptop A"` shows a code (valid 15 minutes,
-once). On the laptop: `bwf enrol CODE`. Compare the six words on both
-screens and confirm only if they are exactly the same. Then choose the
+On Box A: `bwf device add "Laptop A"` shows a device code (`bwfdev1:…`)
+and returns. The code works once, for 24 hours (`--expires 1h` for
+less). On the laptop: choose "Connect to a box…" in the tray and paste
+the code, or run `bwf enrol CODE`. The laptop joins at once; there is
+nothing to confirm. Keep the code private until it is used: whoever has
+it can use it. Box A tells you when a laptop joins (in `bwf status`,
+`bwf doctor` and its web pages, for seven days), with "Not yours? Remove
+it: bwf device revoke NAME"; a stranger with your code gets only an
+empty space of their own on the box, never your data. Then choose the
 laptop's folders: run `bwf backup` to see the suggested ones and
 `bwf backup edit --suggested` to accept them (or choose your own with
 `bwf backup edit --source ~/Documents`). Nothing is backed up until you
@@ -851,7 +857,7 @@ recent connection events. In Docker: `docker exec bwf bwf diagnose`.
   `-box-old`) and start bwf again. The old folder stays until you delete
   it. A laptop's folder started as a box is the mirror case: start with
   `--mode device`, or rename it.
-- **A laptop is stuck at "waiting for the box".** `bwf enrol --forget`
+- **A laptop is stuck at "Connecting to BOX".** `bwf enrol --forget`
   cancels an enrolment in progress (it asks first); on the laptop's web
   page choose "Cancel and start again". Then enter a new device code.
   `bwf enrol --cancel` does the same.

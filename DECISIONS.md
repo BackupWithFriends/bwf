@@ -167,6 +167,17 @@ A real test on Windows 11 and Linux showed that a laptop user had to use a termi
 - **Suggested folders.** The laptop's folder step is pre-filled with suggested folders that the user can edit: Documents, Desktop and Pictures on Windows and macOS (resolved properly: the known folders, existing directories only), and the home folder minus caches on Linux. Nothing is backed up until the user confirms.
 - **"Do it all":** every item of the device UX work is approved: errors that say what to do, first run through the tray link and links to any page, suggested folders, the tray menu for device users, backup progress, notifications, `bwf doctor`, and tests that run on real Windows (contracts §28.1 to §28.8).
 
+## Owner decision: device codes like invites (2026-12-09)
+
+Binding a laptop was hard: `bwf device add` had to stay open until the laptop answered, a code lived 15 minutes, and both sides had to compare six words and confirm. The owner decided (contracts §29):
+
+- **The device code is invite-strength:** a 256-bit secret in a pasteable string, `bwfdev1:<52 base32 characters>@host[:port]`, with its own prefix so that it cannot be mistaken for a box invite. The keys come from it with HKDF; the Argon2id stretching is removed. The old 10-character code goes away (nothing was released with it).
+- **No blocking confirmation on either side.** The box enrols the device as soon as its answer arrives. Both sides still show the six words, for information. `bwf device confirm` and the confirm routes say that confirmation is no longer needed.
+- **The box tells its owner when a device joins:** an event, and a notice for 7 days (until dismissed) in `bwf status`, `bwf doctor`, the box web home, the Devices page and the device's page, with "Not yours? Remove it: bwf device revoke "NAME"". A device that used a stolen code gets only its own fenced set, up to its storage limit.
+- **A code lasts 24 hours by default** (`--expires`, `expires_seconds`: 10 minutes to 24 hours), and `bwf device add` returns at once with the next steps (`--wait` waits for the laptop).
+
+**Plan §15 still holds.** §15.1: the rendezvous never receives the code's secret, only a mailbox id derived from it. §15.7: a device code, like an invite, is single-use and expires. The plan file is not edited; this entry and contracts §29 record the change, and `docs/threat-model.md` says what a stolen code gives.
+
 ## Public deployment (2026-12-04)
 
 - **Host:** the owner's server at `backupwithfriends.com` (Ubuntu 24.04, 1 vCPU, 1 GB RAM), which already runs nginx and certbot for other sites. The website (apex, `www` redirect) and the rendezvous (`rv`) share it. Files and steps are in `deploy/`.
@@ -1403,3 +1414,7 @@ Lessons:
 - In the Docker image, a restore to a folder that is not on a mount is written into the container and lost when the container is replaced (it happened in this test). Not yet guarded: a candidate for a check that refuses or warns.
 - The MSI is not byte-reproducible between two builds of the same commit; the other artifacts are.
 - `TestWebACME*` assumed port 8420 free on the host; a box running on the same host broke them (ab37f15).
+
+### Device codes like invites (contracts §29)
+
+Built as decided under "Owner decision: device codes like invites (2026-12-09)". State schema v10 (devices' `join_notice_dismissed_at`; the migration drops pending enrolments and unfinished device links of earlier builds). Departures: `pairing.EnrolProtoVersions` stays `[1]` because the enrolment messages did not change; the removed confirm routes answer `410 gone` and `bwf device confirm` prints a message and exits 0; `bwf device add --json` without `--wait` now prints the code and returns. The device code's secret is 256 bits; a box invite's is 128. For the owner (contracts §29.11): a code made to continue an earlier device's set gives its history to whoever uses it, with no confirmation. Known gaps: a box-side failure after the laptop answered leaves the laptop "Connecting" until its link ends or the user cancels; a device running an earlier build cannot say "update bwf" for a new code. No new dependency.

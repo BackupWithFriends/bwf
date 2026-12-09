@@ -132,10 +132,10 @@ insert itself into a pairing, or read or change backup data
 (protocol §12.1; plan §15.1, §15.2). It can refuse service, delay or drop
 messages, replay old blobs (ignored), and lie about observed addresses
 (the "lying echo"), which can make boxes publish a wrong address and
-misdirect a bounded number of handshakes (protocol §12.3). To read a
-laptop's enrolment it would have to guess the code (one 64 MiB Argon2id
-computation per guess over 2^50 values) and beat two confirmations
-(protocol §12.4, §24.16.2). **Residual:** the operator learns that a
+misdirect a bounded number of handshakes (protocol §12.3). A laptop's
+device code is a 256-bit secret of which it sees only a derived mailbox
+id, so it cannot guess the code or read or answer an enrolment
+(protocol §12.4; contracts §29.10). **Residual:** the operator learns that a
 household exists, how many devices it has and roughly when they are
 online (§24.16.2). You can run your own (`self-hosting.md`). The
 rendezvous's own log holds no request paths, client addresses or bodies
@@ -162,6 +162,27 @@ six-word verification phrase exposes this, at the cost of a very large
 **Residual:** this protection is large and deliberate, not absolute
 against a well-funded attacker, and version 1 has no password-
 authenticated key exchange (protocol §12.2).
+
+**A device code is a secret too** (contracts §29). Until it is used or
+expires (24 hours by default; `bwf device add --expires 10m` for less),
+whoever pastes it first joins your box as a laptop, with no confirmation
+on either side. What they get is a **fenced space**: a new, empty backup
+set of their own on your box, up to the code's storage limit, which they
+can only add to (and which the box copies to the friends you chose for
+that code, within those friends' quotas). They get **none of your data**:
+not your box's sets, not other laptops' sets, not your friends' data,
+not the household key. The box tells you at once: an event, and a notice
+for seven days in `bwf status`, `bwf doctor` and the web pages, "Laptop
+X (windows/amd64) joined this box on DATE. Not yours? Remove it: bwf
+device revoke "Laptop X"". Your real laptop's attempt fails, which is a
+second sign. The six words are still shown on both screens, for
+information: the rendezvous cannot guess the code, so only someone who
+has the code could stand in the middle. **Exception:** a code made to
+continue an earlier laptop's set (`--set`, "Continue an earlier device's
+backups") gives whoever uses it that set's whole history. Make such a
+code just before you use it, with a short `--expires`.
+**Residual:** a stranger with a stolen code can fill the space up to its
+limit until you revoke it.
 
 ## Another account on the box
 

@@ -884,17 +884,20 @@ device. The local API refuses the other role's routes with
 
 ### 11A.2 Enrolment
 
-The box's owner adds a device by name; the box shows a **device code**:
-50 random bits as 10 characters of Crockford's base32 alphabet
-(`0123456789abcdefghjkmnpqrstvwxyz`), shown in two groups of five, for
-example `k7qpm-x2rta`, with `@host[:port]` appended when the box does not
-use the default rendezvous. The code is valid for 15 minutes and once.
+The box's owner adds a device by name; the box shows a **device code**
+modelled on the box invite: `bwfdev1:` followed by a 256-bit secret in
+lowercase base32 (52 characters) and `@host[:port]` of the box's
+rendezvous, for example
+`bwfdev1:ibaueq2eivdeoscjjjfuytkoj5ifcustkrkvmv2ylfnfwxc5lzpq@rv.backupwithfriends.com`.
+The code works once, for 24 hours by default (10 minutes to 24 hours on
+request). A box invite given to a device, or a device code given to a
+box, is refused with a message that says where it belongs.
 
-Both ends stretch the canonical code (10 lowercase ASCII bytes) with
-Argon2id (salt `bwf-enrol-salt-v1`, 3 passes, 64 MiB, 4 lanes, 32
-bytes) into the **enrolment root**, which never leaves either machine.
-HKDF-SHA256 (no salt) derives from it the `mailbox_id` (info
-`bwf-enrol-mailbox-id-v1`) and the `enrol_key` (info `bwf-enrol-key-v1`).
+HKDF-SHA256 (no salt, info `bwf-enrol-root-v2`) turns the secret into
+the **enrolment root**, which never leaves either machine. HKDF-SHA256
+derives from it the `mailbox_id` (info `bwf-enrol-mailbox-id-v1`) and
+the `enrol_key` (info `bwf-enrol-key-v1`). The rendezvous sees only the
+mailbox id, never the secret.
 
 The exchange reuses the pairing mailbox of section 6 with the box in slot
 a and the device in slot b. Messages are sealed as in section 6.1 with
@@ -924,16 +927,16 @@ The **device secret** is HKDF-SHA256 (info `bwf-device-v1`) over
 the place of the pair secret of section 5: `pair_id`, the two endpoint
 keys and `wg_psk` derive from it exactly as there. The different info
 string keeps device links and pairings apart even with the same shares.
-The known-answer vectors are in `docs/dev/contracts.md` §24.19.4.
+The known-answer vectors are in `docs/dev/contracts.md` §24.19.4 and §29.3.
 
-**What the users compare.** Both screens show the six words of section
-6.4, computed from the two WireGuard public keys. The device's owner
-confirms on the device and the box's owner confirms on the box; the
-device becomes a peer of the box only after both. Whoever learns the
-code (someone who sees it on the screen, or the rendezvous operator after
-an expensive offline search) and answers first would show different
-words, so the comparison is what makes the enrolment safe; the code
-only keeps strangers out of the mailbox.
+**No confirmation.** The box enrols the device as soon as the device's
+answer arrives, and the device starts connecting as soon as its answer
+is posted. Both screens show the six words of section 6.4, computed from
+the two WireGuard public keys, for information only. The code is too
+strong to guess, so only someone who has it can answer; the box then
+tells its owner that a device joined (an event, and a notice for seven
+days in `bwf status`, `bwf doctor` and the web pages) with the way to
+remove it.
 
 ### 11A.3 The device link
 
@@ -1160,14 +1163,17 @@ consequences are:
 
 ### 12.4 Devices (section 11A)
 
-- **Someone who sees the device code** can try to enrol their own
-  computer first, within 15 minutes. The box then shows words that the
-  real laptop does not show, and nothing is stored until the box's owner
-  confirms them. After its reply was read, the code is dead.
+- **Someone who sees the device code** can use it before the real
+  laptop does, until it expires. They get a new, empty set of their own
+  on the box, up to its storage limit, which they can only add to; none
+  of the owner's data. The real laptop's attempt then fails, and the box
+  tells its owner at once, with "Not yours? Remove it: bwf device revoke
+  NAME". A code made to continue an earlier device's set is the
+  exception: it gives that set's history, so keep such a code private
+  and short.
 - **A malicious rendezvous** sees the mailbox id, sealed messages and
-  blobs, and the addresses that contact it. To read an enrolment it must
-  find the code: one 64 MiB Argon2id evaluation per guess over 2^50
-  values. Even then it must beat both confirmations. It never sees the
+  blobs, and the addresses that contact it. It cannot guess a 256-bit
+  code, so it cannot read or answer an enrolment. It never sees the
   device secret, the set password (which travels only in the tunnel) or
   a WireGuard key.
 - **A stolen laptop, until it is revoked**, can open sessions and so
