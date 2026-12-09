@@ -316,7 +316,7 @@ changes that matter, each once:
 
 Untick **Notifications** in the menu to turn them off. To change it, or
 the number of days, from a terminal (no tray is shown; a running tray
-picks it up within a few seconds):
+picks it up within half a minute):
 
 ```sh
 bwf-tray --notifications off

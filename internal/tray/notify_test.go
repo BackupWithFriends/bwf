@@ -482,6 +482,29 @@ func TestNotifyItem(t *testing.T) {
 	}
 }
 
+// TestNotifyReloadWhileDown: the flags' change shows at the next poll,
+// also while bwfd does not answer.
+func TestNotifyReloadWhileDown(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "bwf", "tray-x.json")
+	api := localapitest.New(t)
+	api.Set("GET /v1/status", 200, notifyDev())
+	h := notifyApp(t, api, newFakeNotifier(), path, nil)
+	if !h.be.last().Items[ItemNotify].Checked {
+		t.Fatal("not checked")
+	}
+	api.Down()
+	h.tick(devicePoll)
+	if err := UpdateSettings(path, func(n *NotifySettings) { n.On = false }); err != nil {
+		t.Fatal(err)
+	}
+	later := time.Now().Add(time.Hour)
+	os.Chtimes(path, later, later)
+	h.tick(time.Minute)
+	if it := h.be.last().Items[ItemNotify]; !it.Visible || it.Checked {
+		t.Errorf("while down: %+v", it)
+	}
+}
+
 func TestSettingsFile(t *testing.T) {
 	cfg := t.TempDir()
 	p := SettingsPath(cfg, "/run/user/1000/bwf/bwfd.sock")

@@ -21378,6 +21378,8 @@ Built as above, with these departures and details (also in
   all, so the existing tests and `test/e2e` touch no disk.
 - **Reload** takes only the two settings from the file and keeps the
   tray's own memory (the flags read, change and write without the lock).
+  It runs at the start of every poll, also while `bwfd` does not answer
+  (`TestNotifyReloadWhileDown`), and before a click on the checkbox.
 - **An unusable file** (bad JSON, another or missing `version`): the
   checkbox answers "Could not change it: PATH is left as it is (…);
   remove it to start again", the memory is kept in the tray's memory

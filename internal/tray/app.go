@@ -330,6 +330,9 @@ func (a *App) askUnit(ctx context.Context) {
 // poll asks for the status (and a box's alerts) and returns the wait
 // until the next poll.
 func (a *App) poll(ctx context.Context) time.Duration {
+	if a.notifier != nil {
+		a.settings.reload() // the flags may have changed the file (§28.6.4)
+	}
 	timeout := boxStatusTimeout
 	if a.role == roleDevice {
 		timeout = deviceStatusTimeout
@@ -636,7 +639,6 @@ func (a *App) notifyStatus(st *localapi.Status) {
 	if a.notifier == nil || st.Device == nil {
 		return
 	}
-	a.settings.reload()
 	cur := a.settings.cur
 	var mem NotifyMemory
 	if cur.Memory != nil {
