@@ -47,7 +47,7 @@
 <table>
 <thead><tr><th scope="col">When</th><th scope="col">Kind</th><th scope="col">What happened</th></tr></thead>
 <tbody>
-{{range .Events}}<tr><td data-label="When">{{template "time" .At}}</td><td data-label="Kind">{{.Kind}}</td><td data-label="What">{{.Message}}</td></tr>{{end}}
+{{range .Events}}<tr><td data-label="When">{{template "time" .At}}</td><td data-label="Kind">{{eventWord .Kind}}</td><td data-label="What">{{.Message}}</td></tr>{{end}}
 </tbody>
 </table>
 {{else}}<p>No events yet.</p>{{end}}

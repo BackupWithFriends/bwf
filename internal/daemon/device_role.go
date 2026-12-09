@@ -1355,7 +1355,7 @@ func (d *Daemon) runDeviceBackup(ctx context.Context, kind string) {
 		d.dev.run.Operation = ""
 		d.dev.mu.Unlock()
 	}()
-	d.event(evDevice, "", "", "Backup started (%s).", kind)
+	d.event(evDevice, "", "", "Backup started (%s).", localapi.HistoryKindWord(kind))
 	res, err := d.deviceBackupOnce(rctx, kind)
 	if errors.Is(err, errAwaitingConfirm) {
 		// It runs once the owner confirms this device.

@@ -101,6 +101,8 @@ type fakeAPI struct {
 	device localapi.Device
 	// doctor is what GET /v1/doctor answers; nil: a default checklist.
 	doctor *localapi.Doctor
+	// events is what GET /v1/events answers; nil: one "connected" event.
+	events []localapi.Event
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -462,6 +464,10 @@ func (f *fakeAPI) handler() http.Handler {
 		}})
 	})
 	h("GET /v1/events", func(w http.ResponseWriter, r *http.Request, _ string) {
+		if f.events != nil {
+			f.reply(w, localapi.EventList{Events: f.events})
+			return
+		}
 		f.reply(w, localapi.EventList{Events: []localapi.Event{{At: time.Now(), Kind: "connected", Partner: xssName, Message: xssAlert}}})
 	})
 	// The lifecycle (contracts §22.11): each answers the partner, changed

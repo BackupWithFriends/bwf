@@ -201,6 +201,9 @@ func (s *Server) funcs() template.FuncMap {
 		"linkWord":    linkWord,
 		"devConnWord": devConnWord,
 		"devRunWord":  devRunWord,
+		// Values the API keeps, in words (contracts §30).
+		"eventWord":   localapi.EventKindWord,
+		"historyKind": localapi.HistoryKindWord,
 		// A running backup's progress (contracts §28.5.5).
 		"progressText": func(p *localapi.RunProgress) string {
 			if p == nil {

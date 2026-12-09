@@ -80,3 +80,55 @@ func TestDiagnosticsChecklistFails(t *testing.T) {
 		t.Errorf("status %d:\n%s", p.Status, p.Body)
 	}
 }
+
+// TestDiagnosticsEventWords: the list of recent events names each kind in
+// words on both roles, never the API's value (contracts §30).
+func TestDiagnosticsEventWords(t *testing.T) {
+	cases := []struct {
+		device bool
+		kind   string
+		word   string
+	}{
+		{false, "rendezvous", "Meeting point"},
+		{false, "devices", "Clients"},
+		{false, "installed", "Friend&#39;s addresses"},
+		{false, "blob_rejected", "Rejected message"},
+		{true, "rendezvous", "Meeting point"},
+		{true, "device", "This computer"},
+		{true, "not_connected", "Not connected"},
+	}
+	for _, device := range []bool{false, true} {
+		f := newFakeAPI(t, true)
+		f.events = []localapi.Event{}
+		for _, c := range cases {
+			if c.device == device {
+				f.events = append(f.events, localapi.Event{At: time.Now(), Kind: c.kind, Message: "something happened"})
+			}
+		}
+		if device {
+			f.status.Role = "device"
+		}
+		e := newEnv(t, envOpts{fakeData: f, configure: func(c *Config) {
+			if device {
+				c.Role = RoleDevice
+			}
+		}})
+		b := e.browser()
+		e.login(b)
+		p := b.Get("/diagnostics")
+		if p.Status != 200 {
+			t.Fatalf("client=%v: status %d", device, p.Status)
+		}
+		for _, c := range cases {
+			if c.device != device {
+				continue
+			}
+			if !strings.Contains(p.Body, `<td data-label="Kind">`+c.word+`</td>`) {
+				t.Errorf("client=%v: %q is not shown as %q", device, c.kind, c.word)
+			}
+			if strings.Contains(p.Body, `<td data-label="Kind">`+c.kind+`</td>`) {
+				t.Errorf("client=%v: the raw kind %q shows", device, c.kind)
+			}
+		}
+	}
+}

@@ -5,7 +5,7 @@
 <tbody>
 {{range .Runs}}<tr data-run="{{.ID}}" data-result="{{.Result}}">
 <td data-label="Started">{{template "time" .StartedAt}}</td>
-<td data-label="Why">{{.Kind}}</td>
+<td data-label="Why">{{historyKind .Kind}}</td>
 <td data-label="Result">{{resultWord .Result}}{{with .Error}}: {{plainError .}}{{end}}{{with .Warning}}: {{.}}{{end}}</td>
 <td data-label="Files">{{.FilesNew}} new, {{.FilesChanged}} changed</td>
 <td data-label="Added">{{ubytes .BytesAdded}}</td>

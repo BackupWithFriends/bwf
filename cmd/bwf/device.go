@@ -1297,7 +1297,7 @@ func (c *cli) backupHistory(g globals, args []string) error {
 	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "STARTED\tKIND\tRESULT\tSNAPSHOT\tNEW FILES\tADDED\tERROR")
 	for _, r := range h.Runs {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%s\t%s\n", formatTime(r.StartedAt), r.Kind, r.Result, shortID(r.Snapshot),
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%s\t%s\n", formatTime(r.StartedAt), localapi.HistoryKindWord(r.Kind), r.Result, shortID(r.Snapshot),
 			r.FilesNew, localapi.FormatQuota(uint64(max(r.BytesAdded, 0))), firstLine(r.Error+r.Warning))
 	}
 	return tw.Flush()
