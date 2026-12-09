@@ -570,7 +570,11 @@ func (d *Daemon) checkSources(in []string) ([]string, error) {
 		fi, err := os.Stat(p)
 		switch {
 		case errors.Is(err, os.ErrNotExist):
-			return nil, badRequest(fmt.Sprintf("sources: %s does not exist on this server", p))
+			where := "server"
+			if d.isDevice() {
+				where = "computer"
+			}
+			return nil, badRequest(fmt.Sprintf("sources: %s does not exist on this %s", p, where))
 		case err != nil:
 			return nil, badRequest(fmt.Sprintf("sources: %s cannot be read: %v", p, err))
 		case !fi.IsDir() && !fi.Mode().IsRegular():

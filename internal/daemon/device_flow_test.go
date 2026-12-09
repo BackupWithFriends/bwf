@@ -170,6 +170,10 @@ func TestDeviceEnrolBackupRevoke(t *testing.T) {
 	if _, err := dev.api.UpdateDeviceSettings(ctx, localapi.DeviceSettingsRequest{Sources: &[]string{src}}); err != nil {
 		t.Fatal(err)
 	}
+	// A folder that is not there is refused in the client's own words.
+	if _, err := dev.api.UpdateDeviceSettings(ctx, localapi.DeviceSettingsRequest{Sources: &[]string{filepath.Join(src, "nope")}}); err == nil || !strings.Contains(err.Error(), "does not exist on this computer") {
+		t.Errorf("a missing folder on the client: %v", err)
+	}
 	run := deviceBackup(t, dev, 0)
 	if run.Result != state.RunResultOK || run.Snapshot == "" {
 		t.Fatalf("first run = %+v", run)
