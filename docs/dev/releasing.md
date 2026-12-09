@@ -1,0 +1,218 @@
+# Releasing bwf
+
+The steps from a finished tree to files people can download. The owner does
+them; nothing here is run by the build or by CI. `docs/building.md` explains
+what `scripts/release.sh` makes and why (sections 2 to 9, which this page
+does not repeat); this page is the order of work and what is still open.
+
+Decided: the first release tag is `v0.1.0` (DECISIONS.md, "Owner decisions
+after M8"); signing waits until the owner has the accounts; M8 itself
+publishes nothing.
+
+## 1. Before the tag
+
+1. On the commit to release, the full gate passes: `scripts/test.sh full`
+   (gofmt, vet for Linux, Windows and macOS, `go mod tidy -diff`, shellcheck,
+   the release builds, `-race` on every package, then netsim). The container
+   tests (`scripts/test.sh container`) pass: they build the packages with
+   `scripts/release.sh` and run the user guide's commands on two servers and
+   a meeting point.
+2. `CHANGELOG.md`: change `[0.1.0] - not yet released` to the date, and add a
+   fresh `[Unreleased]` section above it.
+3. `README.md` says "Status: version 1 is in release preparation ... No
+   binaries or images are published yet". Change it to point at the download
+   place chosen in section 5. The site's "Where it stands" list
+   (`deploy/site/index.html`, `#status`) says "Next: version 0.1.0" and that
+   the source "will be published with the first release"; update both.
+4. The working tree is clean (`git status`): the script builds from the git
+   tree of HEAD and says `.dirty` otherwise.
+
+## 2. Tag
+
+```sh
+git tag -a v0.1.0 -m "bwf 0.1.0"
+```
+
+Tag the commit to release, and no other. The script refuses a `v0.0.X` tag
+(development MSIs are `0.0.N`; a `0.0.X` release would not replace them) and
+refuses to build a tagged release from a dirty tree. Do not push the tag until
+the files are built and checked (section 3): a tag that was pushed is hard to
+take back.
+
+## 3. Build
+
+On a Linux machine with podman (the images step needs podman), network
+access and a few gigabytes of disk:
+
+```sh
+scripts/release.sh --arch all --verify-reproducible
+```
+
+It builds into `dist/0.1.0/`: the source archive, the program archives for
+six targets, the meeting point archives, the Docker and OCI images, the
+`.deb` and `.rpm` packages (lintian and rpmlint run unless `--skip-lint`),
+the MSI, the macOS inputs, `SHA256SUMS` and `BUILDINFO.txt`.
+`--verify-reproducible` builds the source, binaries and archives (and the
+images, packages and MSI that were asked for) a second time with empty
+caches and compares them; `BUILDINFO.txt` records the result. The file list
+is in `docs/building.md` section 4.
+
+Check: `BUILDINFO.txt` says `result: ok`, the version is `0.1.0` and the
+commit is the tag's; `cd dist/0.1.0 && sha256sum -c SHA256SUMS` passes.
+Load one image and run `bwfd --version` and `bwf version`; install the
+`.deb` or `.rpm` in a clean container or machine.
+
+### The macOS package (needs a Mac)
+
+`dist/0.1.0/macos/bwf-0.1.0-macos-inputs.tar.gz` holds what a Mac needs. On
+the Mac, with the Xcode command line tools and Go 1.27.4: unpack it and run
+`packaging/macos/build-pkg.sh` (docs/building.md section 8). It writes
+`bwf-0.1.0-macos.pkg`. Those scripts have not been run on a Mac yet: expect
+to fix them. The package is unsigned unless section 6 is done. Copy the
+`.pkg` into the release directory before the checksums are made (section 4).
+
+### Windows
+
+The MSI is built on Linux and is unsigned. Test it on a real Windows
+computer (the site says testing on more Windows computers is part of 0.1.0).
+
+## 4. Checksums
+
+`SHA256SUMS` made by the script covers every file in `dist/0.1.0/` at that
+time. Files added afterwards (the macOS `.pkg`) or replaced afterwards (any
+signed file: a signature changes a file's checksum) need the file made
+again, in the same format, with the same sort order:
+
+```sh
+cd dist/0.1.0
+find . -type f ! -name SHA256SUMS ! -name BUILDINFO.txt | sed 's|^\./||' | LC_ALL=C sort | xargs sha256sum > SHA256SUMS
+sha256sum -c SHA256SUMS
+```
+
+`release.sh --only checksums` also remakes it from what is in the
+directory. `SHA256SUMS` is the only integrity check there is today: see the
+open items for signing it.
+
+## 5. What to upload, and where
+
+Where to publish is not decided (see the open items). Whatever the place,
+upload these, and keep the names:
+
+| What | Files |
+|---|---|
+| Docker image | `images/bwf-0.1.0-linux-amd64.docker.tar`, `images/bwf-0.1.0-linux-arm64.docker.tar`, `images/bwf-0.1.0.oci.tar`; the same three for `bwf-rendezvous` |
+| Debian, Ubuntu | `bwf_0.1.0_amd64.deb`, `bwf_0.1.0_arm64.deb` |
+| Fedora | the two `.rpm` files |
+| Windows | `bwf-0.1.0-windows-amd64.msi` (an ARM64 archive exists as `.zip`) |
+| macOS | `bwf-0.1.0-macos.pkg` (built on a Mac) |
+| Program archives | `bwf-0.1.0-OS-ARCH.tar.gz` and `.zip` |
+| Meeting point | `bwf-rendezvous-0.1.0-linux-ARCH.tar.gz`, the images |
+| Source | `bwf-0.1.0-src.tar.gz` |
+| Checks | `SHA256SUMS` (and its signature, if any), `BUILDINFO.txt` |
+
+(Take the exact names from `ls dist/0.1.0`; the table is from
+docs/building.md.) The docker archives are for `docker load -i`; a registry
+is a separate decision, because pushing the images there is a different kind
+of publication from a file download. Then push the tag.
+
+## 6. The site: download links
+
+`deploy/site/index.html` has no downloads section yet: its navigation is
+"How it works, Clients, Safety, Questions, Status", and it names the install
+ways only in the "Run a server" step. A section to paste in after
+`#status` (and a nav link `<a href="#download">Download</a>`), with
+`BASE` replaced by the place chosen in section 5, and the file names checked
+against the release directory:
+
+```html
+<section id="download" class="wrap">
+  <h2>Download</h2>
+  <p>Version 0.1.0. Check each file against <a href="BASE/SHA256SUMS">SHA256SUMS</a>
+  (<code>sha256sum -c SHA256SUMS</code>).</p>
+  <div class="grid">
+    <div>
+      <h3>A server</h3>
+      <ul>
+        <li>Docker (amd64, arm64): <a href="BASE/bwf-0.1.0.oci.tar">bwf-0.1.0.oci.tar</a></li>
+        <li>Debian and Ubuntu: <a href="BASE/bwf_0.1.0_amd64.deb">amd64</a>, <a href="BASE/bwf_0.1.0_arm64.deb">arm64</a></li>
+        <li>Fedora: the <code>.rpm</code> for <a href="BASE/RPM-AMD64">amd64</a>, <a href="BASE/RPM-ARM64">arm64</a></li>
+        <li>A single program: <a href="BASE/bwf-0.1.0-linux-amd64.tar.gz">Linux amd64</a>, <a href="BASE/bwf-0.1.0-linux-arm64.tar.gz">Linux arm64</a></li>
+      </ul>
+    </div>
+    <div>
+      <h3>A client</h3>
+      <ul>
+        <li>Windows: <a href="BASE/bwf-0.1.0-windows-amd64.msi">bwf-0.1.0-windows-amd64.msi</a></li>
+        <li>macOS: <a href="BASE/bwf-0.1.0-macos.pkg">bwf-0.1.0-macos.pkg</a></li>
+        <li>Linux: the packages on the left; they start the client as a user service.</li>
+      </ul>
+    </div>
+  </div>
+  <p>The installers for Windows and macOS are not signed yet, so Windows and macOS will warn you before running them. <a href="BASE/bwf-0.1.0-src.tar.gz">Source code</a> and <a href="BASE/BUILDINFO.txt">build record</a>.</p>
+</section>
+```
+
+Delete the sentence about the warnings once the files are signed, and update
+the `#status` list. Another change set may be editing `deploy/site`; merge
+this by hand.
+
+## Open items for the owner
+
+These are decisions, not instructions. Costs and rules are what was known
+when this page was written; check each before deciding.
+
+1. **Where the files are published.** There is no remote and no download
+   place in the repository, DECISIONS.md or the site. Options: a GitHub
+   Release (free, holds files up to 2 GB each, gives the checksum and tag a
+   page), the project's own web server (`deploy/` already deploys the site),
+   or both. A container registry for the images is separate.
+2. **Windows code signing (Authenticode).** Unsigned MSIs show a SmartScreen
+   warning ("Windows protected your PC") and, for a new file, may need "More
+   info, Run anyway". Facts: a certificate from a recognised authority is
+   needed; since 2023 the certificate authorities must keep the private key
+   of a code signing certificate on hardware (a token or an HSM, or a cloud
+   key service), so a plain `.pfx` file is no longer issued; an organisation
+   validation certificate costs roughly a few hundred US dollars a year, an
+   extended validation one more; SmartScreen's reputation builds slowly per
+   certificate (an EV certificate no longer gives instant reputation).
+   Cloud signing services exist (Microsoft's Azure Artifact Signing, once
+   called Trusted Signing, at a monthly fee for eligible organisations and
+   individuals in some countries; SignPath has a free programme for open
+   source projects, with conditions). The steps are in `docs/building.md`
+   section 9 (`signtool`, or `osslsigncode` on Linux).
+3. **macOS Developer ID and notarisation.** Unsigned packages are blocked by
+   Gatekeeper ("cannot be opened because the developer cannot be verified");
+   a user can open one through System Settings, Privacy and Security. Facts:
+   a Developer ID certificate and notarisation need the Apple Developer
+   Program, US$99 a year, as an individual or an organisation (an
+   organisation needs a D-U-N-S number); notarisation is done with
+   `xcrun notarytool` on a Mac. The commands are in
+   `packaging/macos/sign-and-notarize.sh`.
+4. **A signature on `SHA256SUMS`.** Today `scripts/release.sh` writes
+   `SHA256SUMS` and does not sign it, and DECISIONS.md records no choice of
+   tool. docs/building.md section 9 mentions `gpg --detach-sign --armor
+   SHA256SUMS` and `cosign` for registry images. The options, none added to
+   the project:
+   - **minisign:** one small program, one public key line to publish
+     (on the site and in the README), `minisign -Sm SHA256SUMS` makes
+     `SHA256SUMS.minisig`, `minisign -Vm SHA256SUMS -P PUBLICKEY` checks it.
+     Simple for users, no key servers.
+   - **GPG:** `gpg --detach-sign --armor SHA256SUMS` makes `SHA256SUMS.asc`;
+     users need gpg and the key's fingerprint from a source they trust;
+     also the usual choice for signing `.rpm` and `.deb`.
+   - **cosign:** `cosign sign-blob` with a key, or keyless through a CI
+     identity (needs an identity provider and the public transparency log);
+     the same tool signs registry images.
+
+   In every case the key must stay off the machine that builds, the public
+   key or fingerprint must be published somewhere the download place cannot
+   change on its own (the README in the repository, the site), and the
+   signature is made after the last change to `SHA256SUMS` (section 4).
+5. **Signing the Linux packages and a package repository.** `rpm --addsign`
+   and `debsigs` sign single files (docs/building.md section 9); a signed
+   repository is how people normally install and update. None exists. The
+   first release is files to download.
+6. **Docker registry.** Whether and where to push the images, and the tag
+   names (`0.1.0`, and whether `latest` follows). Sign by digest if so.
+7. **The macOS package has not been built on a Mac.** The scripts are
+   written to be read; the first run is part of this release.
