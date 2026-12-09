@@ -149,7 +149,7 @@
 {{define "default-submit"}}<button type="submit" class="vh" tabindex="-1" aria-hidden="true">Save</button>{{end}}
 
 {{/* quota-suggest: the space to ask a friend for (contracts §32.3). Its argument is a spaceInfo. */}}
-{{define "quota-suggest"}}{{with .Suggest}}<p class="note">Your backups on this server take {{if $.Counting}}at least{{else}}about{{end}} {{$.Backups}}. With room to grow, ask your friend to offer you about {{.}}; the field above is filled with it, as offering each other the same is fair.</p>{{end}}{{end}}
+{{define "quota-suggest"}}{{with .Suggest}}<p class="note">Your backups on this server take {{if $.Counting}}at least{{else}}about{{end}} {{$.Backups}}. With room to grow, ask your friend to offer you about {{.}}; offering each other the same is fair.</p>{{end}}{{end}}
 
 {{/* free-space: the free space on this server, and the confirmation of an offer above it. Its arguments: the spaceInfo and whether to ask. */}}
 {{define "free-space"}}{{with .Free}}<p class="muted">Free on this server now: {{.}}.</p>{{end}}{{end}}
