@@ -10,6 +10,11 @@ always-on computer that keeps your backups) with Docker or with a
 to your server). For the details of clients, see `clients.md`; for what
 bwf does and does not protect against, see `threat-model.md`.
 
+Step-by-step guides, one task per page with pictures of the web pages,
+are in [`guides/README.md`](guides/README.md), with the same tasks for AI
+agents and scripts. They are in the repository and the source archive;
+the packages do not carry them.
+
 Names used here are neutral: "Server A" is yours, "Server B" is your
 friend's, "Alex's laptop" is a client of yours.
 

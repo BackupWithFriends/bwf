@@ -84,6 +84,9 @@ connect.
 
 - [docs/user-guide.md](docs/user-guide.md): install, pair, back up,
   restore, recover, troubleshoot.
+- [docs/guides/README.md](docs/guides/README.md): one task per page, step
+  by step with pictures of the web pages and real terminal examples; and
+  the same tasks written for AI agents and scripts.
 - [docs/clients.md](docs/clients.md): clients, the tray, lost clients.
 - [docs/self-hosting.md](docs/self-hosting.md): run your own meeting point
   (binary or Docker).
