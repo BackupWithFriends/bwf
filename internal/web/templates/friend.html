@@ -86,7 +86,7 @@
 <section aria-labelledby="h-byo">
 <h2 id="h-byo">Back up with your own restic</h2>
 {{with .ForwarderError}}<p class="problem-text"><strong>Problem:</strong> {{.}}</p>{{end}}
-<p>Repository: <code id="repo-url">{{.RepoURL}}</code></p>
+<p>Repository: <code id="repo-url">{{.RepoURL}}</code></p>{{template "copy-button" "repo-url"}}
 <p>This repository uses <strong>your own password</strong>, made by the first block and kept in that file. bwf never sees it and it is <strong>not</strong> on your recovery sheet: keep a copy somewhere safe, or nobody can restore this data. (Backup sets use the household key instead; restore them under Backup sets.)</p>
 {{if .Loopback}}<p>Run these on this server. The forwarder listens on <code>{{.Forwarder}}</code>; to back up another computer through this server, change the forwarder address in <a href="/settings">Settings</a>.</p>
 {{else}}<p>From another computer on your network, use this server's address instead of 127.0.0.1/0.0.0.0.</p>{{end}}

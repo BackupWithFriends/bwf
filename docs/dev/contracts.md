@@ -6806,8 +6806,12 @@ plain sentence and any unknown value into itself.
 **Every page works without JavaScript.** `app.js` (at most about 60
 lines, no framework) only adds: copy buttons (`<button type="button"
 data-copy="ELEMENT-ID" hidden>Copy</button>`, un-hidden by the script;
-`navigator.clipboard.writeText`, falling back to selecting the text)
-and the print button on the sheet (`window.print()`). Without the
+`navigator.clipboard.writeText`, falling back to selecting the text;
+the text is the element's `innerText`, so a `<pre>` keeps its lines and
+the sheet's table its rows). Copy buttons are on the invite, the
+connection code and its command, the friend page's repository address
+and restic commands, and the recovery sheet; nothing is logged or sent
+(`TestCopyButtons`), and the print button on the sheet (`window.print()`). Without the
 script the buttons stay hidden and the text is selectable. Auto-refresh
 is `<meta http-equiv="refresh" content="N">`, stops once the state is
 final, and is said under the page heading with a "Stop reloading" link
