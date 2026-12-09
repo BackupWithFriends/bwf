@@ -490,6 +490,8 @@ func enrolWord(st string) string {
 	switch st {
 	case localapi.EnrolWaiting:
 		return "◐ Waiting for the client to use the code"
+	case localapi.EnrolConfirmNeeded: // an earlier build's connection
+		return "◐ Waiting for the six words to be confirmed"
 	case localapi.EnrolDone:
 		return "✓ Joined"
 	case localapi.EnrolExpired:
