@@ -190,12 +190,12 @@ is pushed.** Read the first run's failures before you trust it.
   (informational until it has passed once; then remove it).
 - **`windows-smoke`** (after `test`): builds `bwfd.exe`, `bwf.exe` and
   `bwf-tray.exe` with `CGO_ENABLED=0`, puts `restic.exe` next to them,
-  starts `bwfd --mode device` in a temporary data directory, waits for
-  `bwf status`, checks `bwf doctor --json` (role `device`, `restic` ok and
-  bundled, `link` todo, no FAIL) and `bwf web`, then stops it with
-  `bwf-tray --stop-bwfd`. On failure it uploads the `bwfd` output and
-  `bwfd.log` (a setup token is in it; no password was set, and the machine
-  is thrown away).
+  starts `bwfd --mode client` in a temporary data directory, waits for
+  `bwf status`, checks `bwf doctor --json` (role `device`, the API's name
+  for a client; `restic` ok and bundled, `link` todo, no FAIL) and
+  `bwf web`, then stops it with `bwf-tray --stop-bwfd`. On failure it
+  uploads the `bwfd` output and `bwfd.log` (a setup token is in it; no
+  password was set, and the machine is thrown away).
 - **A failed Windows step:** open the step in the run's log. A `go test`
   failure names the test; reproduce what you can on Linux with
   `GOOS=windows CGO_ENABLED=0 go test -c -o /dev/null PKG`, which compiles

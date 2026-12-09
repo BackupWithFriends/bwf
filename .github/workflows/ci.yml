@@ -122,7 +122,7 @@ jobs:
         run: |
           $data = Join-Path $env:RUNNER_TEMP 'bwfdata'
           $p = Start-Process -FilePath (Resolve-Path out\bwfd.exe) `
-            -ArgumentList '--mode', 'device', '--data', $data `
+            -ArgumentList '--mode', 'client', '--data', $data `
             -PassThru -NoNewWindow `
             -RedirectStandardOutput (Join-Path $env:RUNNER_TEMP 'bwfd.out.txt') `
             -RedirectStandardError (Join-Path $env:RUNNER_TEMP 'bwfd.err.txt')
