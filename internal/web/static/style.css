@@ -82,6 +82,12 @@ button.danger { background: var(--red); border-color: var(--red); color: var(--p
 button.link { background: none; border: none; color: var(--green); text-decoration: underline; padding: 0; }
 button.copy, button.print { background: transparent; color: var(--green); min-height: 36px; padding: .25rem .8rem; }
 :focus-visible { outline: 3px solid var(--green); outline-offset: 2px; }
+.picker { border: 1px solid var(--line); border-radius: 8px; padding: .25rem 1rem; margin: .5rem 0 1rem; }
+.folders { list-style: none; padding: 0; margin: .25rem 0; max-height: 28rem; overflow-y: auto; }
+.folders li { padding: .2rem 0; border-bottom: 1px solid var(--line); }
+.folders button.link, .picker button.link { min-height: 32px; }
+.presets button { margin: .15rem .25rem .15rem 0; }
+.note { border-left: 4px solid var(--green); padding-left: .75rem; }
 meter { width: 8rem; vertical-align: middle; }
 table { border-collapse: collapse; width: 100%; }
 th, td { text-align: left; padding: .4rem .5rem; border-bottom: 1px solid var(--line); vertical-align: top; }

@@ -97,3 +97,53 @@
 {{end}}
 
 {{define "step"}}<p class="step">Step {{.}} of 4</p>{{end}}
+
+{{/* folder-tools: the presets, the size line and the folder picker inside a form that chooses folders (contracts §32). Its argument is a FormExtras. Every button posts the form back to itself and saves nothing. */}}
+{{define "folder-tools"}}
+{{- with .Presets}}<p class="presets">What to back up: {{range .}}<button type="submit" class="secondary" name="preset" value="{{.ID}}" formaction="{{$.Picker.Action}}#sources" formnovalidate>{{.Name}}</button> {{end}}</p>{{end}}
+{{- with .Note}}<p id="preset-note" class="note" role="status">{{.}}</p>{{end}}
+<p id="size-line" class="muted" aria-live="polite"{{if .Size.Counting}} data-counting="1"{{end}}>{{with .Size.Text}}{{.}}{{if $.Size.Counting}} <span class="muted">(still counting: the result shows when this form is shown again)</span>{{end}}{{end}}{{with .Size.Estimate}} {{.}}{{end}}</p>
+{{template "picker" .Picker}}
+{{- end}}
+
+{{define "picker"}}<div id="picker" class="picker">
+{{- if not .Open}}
+<p><button type="submit" class="secondary" name="browse" value=":start" formaction="{{.Action}}#picker" formnovalidate>Browse the folders…</button></p>
+{{- else}}
+<h3>{{if .Listing.Path}}Folders in <code>{{.Listing.Path}}</code>{{else}}Likely places for data{{end}}</h3>
+{{- with .Error}}<p class="problem-text">{{.}}</p>{{end}}
+<p>{{with .Listing.Parent}}<button type="submit" class="link" name="browse" value="{{.}}" formaction="{{$.Action}}#picker" formnovalidate>Up one folder</button> · {{end}}<button type="submit" class="link" name="browse" value=":start" formaction="{{.Action}}#picker" formnovalidate>Likely places</button> · <button type="submit" class="link" name="browse" value=":close" formaction="{{.Action}}#picker" formnovalidate>Close the folder list</button></p>
+{{- if .Listing.Path}}
+{{- if .Listing.Entries}}
+<p class="muted">Tick the folders to back up; open a folder to see the folders inside it.</p>
+<ul class="folders">
+{{- range $i, $e := .Listing.Entries}}
+<li>{{if .Selectable}}<input type="hidden" name="listed" value="{{.Path}}"><input type="checkbox" id="pick-{{$i}}" name="pick" value="{{.Path}}"{{if index $.Chosen .Path}} checked{{end}}> <label for="pick-{{$i}}">{{.Name}}</label>{{else}}<span>{{.Name}}</span>{{end}}
+ <button type="submit" class="link" name="browse" value="{{if .Link}}{{.Link}}{{else}}{{.Path}}{{end}}" formaction="{{$.Action}}#picker" formnovalidate aria-label="Open {{.Name}}">open</button>
+{{- if .Link}} <span class="muted">(a link to <code>{{.Link}}</code>: tick the real folder instead)</span>{{end}}
+{{- if .HoldsData}} <span class="muted">(holds bwf's own data, which is always left out)</span>{{end}}
+{{- with index $.Sizes .Path}} <span class="size muted" data-size-of="pick-{{$i}}">{{sizeText .}}</span>{{end}}</li>
+{{- end}}
+</ul>
+{{- else}}<p class="muted">No folders inside.</p>{{end}}
+{{- if .Listing.Truncated}}<p class="warning-text">This folder has more folders than the list shows; type the path of the others.</p>{{end}}
+{{- if .Listing.Files}}<p class="muted">And {{.Listing.Files}} file{{if ne .Listing.Files 1}}s{{end}} (folders only are listed).</p>{{end}}
+{{- else}}
+{{- if .Listing.Places}}<ul class="folders">
+{{- range .Listing.Places}}<li><button type="submit" class="link" name="browse" value="{{.Path}}" formaction="{{$.Action}}#picker" formnovalidate>{{.Label}}</button> <code>{{.Path}}</code></li>
+{{- end}}
+</ul>{{else}}<p class="muted">No likely place was found. Type a folder below.</p>{{end}}
+{{- end}}
+<p><label for="browse_path">Open a folder by its path</label><br>
+<input id="browse_path" name="browse_path" type="text" autocapitalize="none" spellcheck="false" value="{{.Listing.Path}}">
+<button type="submit" class="secondary" name="browse" value=":path" formaction="{{.Action}}#picker" formnovalidate>Open</button></p>
+{{- end}}
+</div>{{end}}
+
+{{/* keep-select: how long to keep, a preset or the numbers (contracts §32.2). Its argument is a keepArg. */}}
+{{define "keep-select"}}<p><label for="keep">How long to keep</label><br>
+<input type="hidden" name="keep_was" value="{{.Keep}}">
+<select id="keep" name="keep">{{$k := .Keep}}{{range .Presets}}<option value="{{.ID}}" data-daily="{{.Retention.KeepDaily}}" data-weekly="{{.Retention.KeepWeekly}}" data-monthly="{{.Retention.KeepMonthly}}" data-yearly="{{.Retention.KeepYearly}}"{{if eq .ID $k}} selected{{end}}>{{.Name}}: {{.Text}}</option>{{end}}<option value="custom"{{if eq "custom" $k}} selected{{end}}>Custom: the numbers below</option></select></p>{{end}}
+
+{{/* default-submit: the first submit button of a form with the folder tools, so that Enter in a field saves the form instead of pressing a preset or folder button. */}}
+{{define "default-submit"}}<button type="submit" class="vh" tabindex="-1" aria-hidden="true">Save</button>{{end}}

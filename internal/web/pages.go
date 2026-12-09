@@ -62,6 +62,8 @@ func (s *Server) routes(mux *http.ServeMux) {
 	h("POST /settings/web", accessAdmin, s.settingsWebPost)
 	h("POST /settings/password", accessAdmin, s.settingsPasswordPost)
 	h("GET /diagnostics", accessAdmin, s.diagnosticsPage)
+	// The sizes of the folder picker, for app.js (contracts §32.5).
+	h("GET /folders/sizes", accessAdmin, s.foldersSizesJSON)
 
 	if s.device {
 		s.deviceRoleRoutes(h)

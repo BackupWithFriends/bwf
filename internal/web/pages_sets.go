@@ -92,6 +92,46 @@ type setForm struct {
 	KeepMonth    string
 	KeepYear     string
 	Paused       bool
+	// The folder picker, presets and sizes (contracts §32), and how long
+	// to keep as a preset.
+	FormExtras
+	KeepSel keepArg
+	// nav and preset: the post only browsed or applied a preset; the
+	// form is shown again and nothing is saved.
+	nav, preset string
+}
+
+// keepArg is the keep-select partial's argument.
+type keepArg struct {
+	Keep    string // a preset id or "custom"
+	Presets []localapi.KeepPreset
+}
+
+func keepSel(id string) keepArg { return keepArg{Keep: id, Presets: localapi.KeepPresets} }
+
+// keepFromForm reads "how long to keep" (contracts §32.2): a preset
+// chosen in the list gives its numbers; the numbers typed count when the
+// list says Custom, or when the list was left as the page showed it and
+// the numbers were changed. It returns the preset id in effect and
+// writes the numbers to show into the four fields.
+func keepFromForm(r *http.Request, daily, weekly, monthly, yearly *string) string {
+	id, was := r.PostFormValue("keep"), r.PostFormValue("keep_was")
+	ret, ok := localapi.KeepPresetRetention(id)
+	if !ok {
+		return localapi.KeepCustom
+	}
+	if id == was {
+		typed := []string{*daily, *weekly, *monthly, *yearly}
+		preset := []int{ret.KeepDaily, ret.KeepWeekly, ret.KeepMonthly, ret.KeepYearly}
+		for i, v := range typed {
+			if n, ok := atoi(strings.TrimSpace(v)); !ok || n != preset[i] {
+				return localapi.KeepCustom
+			}
+		}
+	}
+	*daily, *weekly = strconv.Itoa(ret.KeepDaily), strconv.Itoa(ret.KeepWeekly)
+	*monthly, *yearly = strconv.Itoa(ret.KeepMonthly), strconv.Itoa(ret.KeepYearly)
+	return id
 }
 
 type friendChoice struct {
@@ -128,13 +168,18 @@ func (s *Server) setNewPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 	}
 	// Nothing ticked: a new set is home only until the owner chooses
 	// friends; "Every friend" is an explicit choice (contracts §26.2.1).
+	std, _ := localapi.KeepPresetRetention(localapi.KeepStandard)
 	f := setForm{
 		Every: "24h", Choices: everyChoices,
-		KeepDaily: "7", KeepWeekly: "4", KeepMonth: "12", KeepYear: "3",
+		KeepDaily: strconv.Itoa(std.KeepDaily), KeepWeekly: strconv.Itoa(std.KeepWeekly),
+		KeepMonth: strconv.Itoa(std.KeepMonthly), KeepYear: strconv.Itoa(std.KeepYearly),
+		KeepSel: keepSel(localapi.KeepStandard),
 		Friends: friendChoices(st.Partners, nil),
 	}
+	f.FormExtras = s.extras(ctx, "/sets/new", "", nil)
 	p := s.newPage(c, "New backup set", "sets")
 	s.withStatus(p, st)
+	p.Script = true
 	p.Data = f
 	s.render(w, http.StatusOK, "set_form.html", p)
 }
@@ -158,6 +203,7 @@ func (s *Server) formSet(r *http.Request, create bool) (localapi.SetRequest, set
 		Paused:     r.PostFormValue("paused") != "",
 	}
 	f.Choices = choicesWith(f.Every)
+	f.KeepSel = keepSel(keepFromForm(r, &f.KeepDaily, &f.KeepWeekly, &f.KeepMonth, &f.KeepYear))
 	dest := []string{}
 	for _, d := range r.PostForm["dest"] {
 		if validID(d) {
@@ -165,6 +211,18 @@ func (s *Server) formSet(r *http.Request, create bool) (localapi.SetRequest, set
 		}
 	}
 	sources, excludes := splitLines(f.Sources), splitLines(f.Excludes)
+	sources, f.nav, f.preset = pickerPost(r, sources)
+	if f.preset != "" {
+		ctx, cancel := apiCtx(r, apiDefault)
+		if l, err := s.api.Presets(ctx); err == nil {
+			if p, ok := l.Preset(f.preset); ok {
+				sources, excludes = applyPreset(p, sources, excludes)
+				f.Note = presetNote(p)
+			}
+		}
+		cancel()
+	}
+	f.Sources, f.Excludes = strings.Join(sources, "\n"), strings.Join(excludes, "\n")
 	req := localapi.SetRequest{
 		Label: &f.Label, Sources: &sources, Excludes: &excludes,
 		AllFriends: &f.AllFriends, Paused: &f.Paused,
@@ -228,18 +286,27 @@ func (s *Server) renderSetForm(w http.ResponseWriter, r *http.Request, c *reqCtx
 	if st, err := s.api.Status(ctx); err == nil {
 		f.Friends = friendChoices(st.Partners, checked)
 	}
-	title := "New backup set"
+	title, action := "New backup set", "/sets/new"
 	if f.Edit {
-		title = "Edit backup set"
+		title, action = "Edit backup set", "/sets/"+f.ID+"/edit"
 	}
+	note := f.Note
+	f.FormExtras = s.extras(ctx, action, f.nav, splitLines(f.Sources))
+	f.Note = note
 	p := s.newPage(c, title, "sets")
 	p.Error = msg
+	p.Script = true
 	p.Data = f
 	s.render(w, status, "set_form.html", p)
 }
 
 func (s *Server) setNewPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 	req, f, err := s.formSet(r, true)
+	if f.nav != "" || f.preset != "" {
+		// Browsing or a preset: the form again, nothing saved.
+		s.renderSetForm(w, r, c, f, http.StatusOK, "")
+		return
+	}
 	if err != nil {
 		s.renderSetForm(w, r, c, f, http.StatusBadRequest, err.Error())
 		return
@@ -389,9 +456,12 @@ func (s *Server) setEditPage(w http.ResponseWriter, r *http.Request, c *reqCtx) 
 		KeepMonth:  strconv.Itoa(set.Retention.KeepMonthly),
 		KeepYear:   strconv.Itoa(set.Retention.KeepYearly),
 		Paused:     set.Paused,
+		KeepSel:    keepSel(localapi.KeepPresetOf(set.Retention)),
 	}
+	f.FormExtras = s.extras(ctx, "/sets/"+set.ID+"/edit", "", set.Sources)
 	p := s.newPage(c, "Edit "+set.Label, "sets")
 	s.withStatus(p, st)
+	p.Script = true
 	p.Data = f
 	s.render(w, http.StatusOK, "set_form.html", p)
 }
@@ -406,6 +476,10 @@ func (s *Server) setEditPost(w http.ResponseWriter, r *http.Request, c *reqCtx) 
 	}
 	req, f, err := s.formSet(r, false)
 	f.Edit, f.ID = true, id
+	if f.nav != "" || f.preset != "" {
+		s.renderSetForm(w, r, c, f, http.StatusOK, "")
+		return
+	}
 	if err != nil {
 		s.renderSetForm(w, r, c, f, http.StatusBadRequest, err.Error())
 		return

@@ -103,6 +103,12 @@ type fakeAPI struct {
 	doctor *localapi.Doctor
 	// events is what GET /v1/events answers; nil: one "connected" event.
 	events []localapi.Event
+	// space is what GET /v1/space answers (contracts §32.3).
+	space localapi.Space
+	// sizesCounting makes GET /v1/sizes answer "counting" for every path.
+	sizesCounting bool
+	// firstBackupS is GET /v1/sizes' estimate.
+	firstBackupS int64
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -256,6 +262,53 @@ func (f *fakeAPI) handler() http.Handler {
 			w.WriteHeader(http.StatusNoContent)
 		})
 	}
+	// The folder picker, sizes, presets and space (contracts §32): a tree
+	// with /srv holding photos, a hostile name and a link.
+	h("GET /v1/browse", func(w http.ResponseWriter, r *http.Request, _ string) {
+		l := localapi.BrowseListing{Entries: []localapi.BrowseEntry{},
+			Places: []localapi.BrowsePlace{{Path: "/srv", Label: "Server data (/srv)"}, {Path: xssPath, Label: xssLabel}}}
+		switch p := r.URL.Query().Get("path"); p {
+		case "":
+		case "/srv":
+			l.Path, l.Parent, l.Files = "/srv", "/", 2
+			l.Entries = []localapi.BrowseEntry{
+				{Name: "photos", Path: "/srv/photos", Selectable: true},
+				{Name: xssName, Path: "/srv/" + xssName, Selectable: true},
+				{Name: "music", Path: "/srv/music", Link: "/mnt/music"},
+			}
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			json.NewEncoder(w).Encode(localapi.ErrorBody{Error: "not_found", Message: "path: no such folder"})
+			return
+		}
+		f.reply(w, l)
+	})
+	h("GET /v1/sizes", func(w http.ResponseWriter, r *http.Request, _ string) {
+		rep := localapi.SizeReport{Sizes: []localapi.FolderSize{}, FirstBackupS: f.firstBackupS}
+		for _, p := range r.URL.Query()["path"] {
+			sz := localapi.FolderSize{Path: p, State: localapi.SizeDone, Bytes: 84e9, Files: 31000}
+			if f.sizesCounting {
+				sz = localapi.FolderSize{Path: p, State: localapi.SizeCounting}
+			}
+			rep.Sizes = append(rep.Sizes, sz)
+			rep.Total.Bytes += sz.Bytes
+			rep.Total.Files += sz.Files
+		}
+		rep.Total.State = localapi.SizeDone
+		if f.sizesCounting {
+			rep.Total.State, rep.FirstBackupS = localapi.SizeCounting, 0
+		}
+		f.reply(w, rep)
+	})
+	h("GET /v1/presets", func(w http.ResponseWriter, r *http.Request, _ string) {
+		f.reply(w, localapi.PresetList{Keep: localapi.KeepPresets, What: []localapi.FolderPreset{
+			{ID: "photos", Name: "Photos", Sources: []string{"/srv/photos"}, Excludes: []string{"@eaDir"}},
+			{ID: "documents", Name: "Documents", Sources: []string{}, Excludes: []string{"~$*"}},
+			{ID: "home", Name: "Home folder", Sources: []string{"/home"}, Excludes: []string{".cache", "node_modules"}},
+			{ID: "docker", Name: "Docker volumes", Sources: []string{}, Excludes: []string{}, Note: "Stop databases."},
+		}})
+	})
+	h("GET /v1/space", func(w http.ResponseWriter, r *http.Request, _ string) { f.reply(w, f.space) })
 	h("GET /v1/device/suggestions", func(w http.ResponseWriter, r *http.Request, _ string) {
 		if f.suggestion == nil {
 			w.WriteHeader(http.StatusNotFound)

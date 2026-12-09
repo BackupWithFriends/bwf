@@ -1,10 +1,12 @@
 {{define "content"}}{{with .Data}}
 <form id="set-form" method="post" action="{{if .Edit}}/sets/{{.ID}}/edit{{else}}/sets/new{{end}}"{{if $.Error}} aria-describedby="form-error"{{end}}>
 {{template "csrf" $}}
+{{template "default-submit"}}
 <p><label for="label">Name</label><br>
 <input id="label" name="label" type="text" required value="{{.Label}}"></p>
 <p><label for="sources">Folders to back up (one full path per line on this server)</label><br>
 <textarea id="sources" name="sources" rows="4" required autocapitalize="none" spellcheck="false">{{.Sources}}</textarea></p>
+{{template "folder-tools" .FormExtras}}
 <p><label for="excludes">Leave out (restic patterns, one per line; optional)</label><br>
 <textarea id="excludes" name="excludes" rows="3" autocapitalize="none" spellcheck="false">{{.Excludes}}</textarea></p>
 <fieldset>
@@ -30,12 +32,12 @@
 </fieldset>
 <fieldset>
 <legend>Snapshots to keep</legend>
+{{template "keep-select" .KeepSel}}
 <p><label for="keep_daily">Daily</label> <input id="keep_daily" name="keep_daily" type="number" min="0" max="1000" value="{{.KeepDaily}}"></p>
 <p><label for="keep_weekly">Weekly</label> <input id="keep_weekly" name="keep_weekly" type="number" min="0" max="1000" value="{{.KeepWeekly}}"></p>
 <p><label for="keep_monthly">Monthly</label> <input id="keep_monthly" name="keep_monthly" type="number" min="0" max="1000" value="{{.KeepMonth}}"></p>
 <p><label for="keep_yearly">Yearly</label> <input id="keep_yearly" name="keep_yearly" type="number" min="0" max="1000" value="{{.KeepYear}}"></p>
 </fieldset>
-<p class="muted">Paths are typed: this version has no folder browser.</p>
 <p><button type="submit">Save</button></p>
 </form>
 {{end}}{{end}}

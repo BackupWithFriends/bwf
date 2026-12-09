@@ -119,6 +119,8 @@ func (s *Server) parseTemplates() error {
 func (s *Server) funcs() template.FuncMap {
 	return template.FuncMap{
 		"bytes": localapi.FormatQuota,
+		// A folder's size in the picker (contracts §32).
+		"sizeText": localapi.SizeText,
 		// Where a device's set is copied (contracts §25.3).
 		"copies": localapi.Copies,
 		// The end of a device's backup window (contracts §25.5).
