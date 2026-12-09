@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -447,8 +448,21 @@ func TestHowReached(t *testing.T) {
 		"[::ffff:192.168.1.5]:1": local,
 		"not an address":         net,
 	} {
-		if got := howReached(ep); got != want {
+		if got := howReached(ep, nil); got != want {
 			t.Errorf("howReached(%q) = %q, want %q", ep, got, want)
+		}
+	}
+	// A public address on one of this computer's networks is local; a
+	// zero-length prefix never counts.
+	onLink := []netip.Prefix{netip.MustParsePrefix("2001:db8:1:2::/64"), netip.MustParsePrefix("198.51.100.0/24"), netip.MustParsePrefix("::/0")}
+	for ep, want := range map[string]string{
+		"[2001:db8:1:2::9]:41820": local,
+		"[2001:db8:1:3::9]:41820": net,
+		"198.51.100.7:41820":      local,
+		"203.0.113.7:41820":       net,
+	} {
+		if got := howReached(ep, onLink); got != want {
+			t.Errorf("howReached(%q, onLink) = %q, want %q", ep, got, want)
 		}
 	}
 }

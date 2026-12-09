@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"fmt"
+	"net"
 	"net/http"
 	"net/netip"
 	"os"
@@ -189,7 +190,7 @@ func (d *Daemon) doctorBox(ds localapi.DeviceSelf) localapi.DoctorCheck {
 		c.Status = localapi.DoctorOK
 		c.Message = name + " is reachable"
 		if ds.Box.Endpoint != "" {
-			c.Message += " over " + howReached(ds.Box.Endpoint) + " at " + ds.Box.Endpoint
+			c.Message += " over " + howReached(ds.Box.Endpoint, onLinkPrefixes()) + " at " + ds.Box.Endpoint
 		}
 		return c
 	}
@@ -310,7 +311,7 @@ func (d *Daemon) doctorFriends(st *state.State) []localapi.DoctorCheck {
 		if info.Connection == localapi.Connected {
 			c.Status, c.Message = localapi.DoctorOK, info.Name+" is reachable"
 			if info.Endpoint != "" {
-				c.Message += " over " + howReached(info.Endpoint) + " at " + info.Endpoint
+				c.Message += " over " + howReached(info.Endpoint, onLinkPrefixes()) + " at " + info.Endpoint
 			}
 		} else {
 			c.Status = localapi.DoctorWarn
@@ -459,7 +460,7 @@ func (d *Daemon) partnerNotConnected(p state.Pairing, info localapi.Partner) str
 // §28.7.3). bwf has no relay: a loopback, private (RFC 1918 or ULA) or
 // link-local address is "your local network", any other address (also a
 // carrier-grade NAT one) "the internet (direct connection)".
-func howReached(endpoint string) string {
+func howReached(endpoint string, onLink []netip.Prefix) string {
 	ap, err := netip.ParseAddrPort(endpoint)
 	if err != nil {
 		return "the internet (direct connection)"
@@ -468,5 +469,28 @@ func howReached(endpoint string) string {
 	if a.IsLoopback() || a.IsPrivate() || a.IsLinkLocalUnicast() {
 		return "your local network"
 	}
+	// A public address on one of this computer's own networks (the
+	// home's IPv6 /64, or this computer itself) is the local network too.
+	for _, p := range onLink {
+		if p.Bits() > 0 && p.Contains(a) {
+			return "your local network"
+		}
+	}
 	return "the internet (direct connection)"
+}
+
+// onLinkPrefixes lists the networks of this computer's interfaces, for
+// howReached. A variable so that tests control it.
+var onLinkPrefixes = func() []netip.Prefix {
+	ifas, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil
+	}
+	var out []netip.Prefix
+	for _, ifa := range ifas {
+		if p, err := netip.ParsePrefix(ifa.String()); err == nil {
+			out = append(out, netip.PrefixFrom(p.Addr().Unmap(), p.Bits()).Masked())
+		}
+	}
+	return out
 }

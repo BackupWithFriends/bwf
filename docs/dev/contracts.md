@@ -21578,6 +21578,12 @@ needed (§13). From the connected endpoint's address:
 
 - loopback, RFC 1918, link-local, or IPv6 ULA (`fc00::/7`) or link-local
   → "your local network";
+- an address inside one of this computer's own interface networks
+  (a prefix of non-zero length: the home's public IPv6 `/64`, or this
+  computer's own address) → "your local network" (as built after the
+  first real test: a box reached at its global IPv6 address on the
+  same network was reported as the internet, and `TestDoctorDevice`
+  failed whenever the test host's own IPv6 address won);
 - any other address → "the internet (direct connection)".
 
 Carrier-grade NAT addresses (`100.64.0.0/10`) count as the internet.
