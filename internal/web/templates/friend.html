@@ -41,7 +41,7 @@
 {{else}}<p>○ No longer sent there; the copy stays until you delete it.</p>
 <details><summary>Delete from {{$friend}}</summary>
 <form id="purge-form-{{.ID}}" method="post" action="/friends/{{$fid}}/sets/{{.ID}}/purge">{{template "csrf" $page}}
-<p>The copy is deleted on {{$friend}}'s server and held there for the delete protection period, then removed.</p>
+<p>The copy is deleted on {{$friend}} and held there for the delete protection period, then removed.</p>
 <p><label for="purge-pw-{{.ID}}">Your admin password</label><br><input id="purge-pw-{{.ID}}" name="password" type="password" autocomplete="current-password" required></p>
 <p><button type="submit" class="danger">Delete from {{$friend}}</button></p>
 </form></details>{{end}}{{end}}
@@ -113,28 +113,28 @@
 {{with .Unpair}}
 <p id="lifecycle-state" data-state="unpaired">{{if eq .Reason "replaced"}}{{$friend}} replaced this server with another one on {{template "time" .At}}; the pairing has ended.{{else if eq .By "me"}}You ended the pairing on {{template "time" .At}}.{{else}}{{$friend}} ended the pairing on {{template "time" .At}}.{{end}}</p>
 <p>{{if .TheirDataDeleted}}{{$friend}}'s data on this server was deleted.{{else if .TheirDataDeleteAt}}{{$friend}}'s data on this server is read-only and will be deleted {{template "time" (ptrTime .TheirDataDeleteAt)}}.{{else if .TheirDataFrozen}}{{$friend}}'s data on this server is read-only and kept while it is frozen.{{else}}{{$friend}}'s data on this server is read-only and kept until you delete it.{{end}}
-{{if .MyDataDeleted}}Your data on {{$friend}}'s server is gone.{{else if .MyDataDeleteAt}}Your data on {{$friend}}'s server is kept until {{template "time" (ptrTime .MyDataDeleteAt)}}, as {{$friend}}'s server reports: restore what you need before then.{{end}}</p>
+{{if .MyDataDeleted}}Your data on {{$friend}} is gone.{{else if .MyDataDeleteAt}}Your data on {{$friend}} is kept until {{template "time" (ptrTime .MyDataDeleteAt)}}, as {{$friend}} reports: restore what you need before then.{{end}}</p>
 {{if .CanUndo}}<form id="unpair-undo-form" method="post" action="/friends/{{$fid}}/unpair/undo">{{template "csrf" $page}}<p><button type="submit">Undo: resume the pairing</button></p></form>{{end}}
 {{if .CanDeleteNow}}<p><a class="button danger" href="/friends/{{$fid}}/unpair/delete">Delete {{$friend}}'s data now</a></p>{{end}}
 {{if .CanForget}}<form id="forget-form" method="post" action="/friends/{{$fid}}/forget">{{template "csrf" $page}}{{if pendingRemoval $page.Data.P}}<p class="warning-text"><label><input type="checkbox" name="confirm_untold" value="yes" required> {{$friend}} has not been told yet that you removed their data; remove the pairing anyway</label></p>{{end}}<p><button type="submit" class="secondary">Remove this ended pairing</button></p></form>{{end}}
 {{else}}
-<p id="lifecycle-state" data-state="active">{{if not (isZero .BlockedAt)}}<strong>Blocked</strong> since {{template "time" .BlockedAt}}: {{$friend}}'s server cannot connect; its data here is kept.{{else}}The pairing is active.{{end}}</p>
+<p id="lifecycle-state" data-state="active">{{if not (isZero .BlockedAt)}}<strong>Blocked</strong> since {{template "time" .BlockedAt}}: {{$friend}} cannot connect; its data here is kept.{{else}}The pairing is active.{{end}}</p>
 {{end}}
 {{with .Replace}}
-{{if .Candidate}}<p><strong>A replacement for {{$friend}}'s server is waiting for your confirmation.</strong> <a class="button" href="/friends/{{$fid}}/replace/confirm">Compare the six words and confirm</a></p>{{end}}
+{{if .Candidate}}<p><strong>A replacement for {{$friend}} is waiting for your confirmation.</strong> <a class="button" href="/friends/{{$fid}}/replace/confirm">Compare the six words and confirm</a></p>{{end}}
 {{if .InviteID}}<p>A replace invite is pending. <a href="/invites/{{.InviteID}}">See it</a></p>{{end}}
-{{if .WaitingConfirmation}}<p>Waiting for {{$friend}} to confirm the replacement on {{$friend}}'s server.</p>{{end}}
-{{if not (isZero .ReplacedAt)}}<p>{{$friend}}'s server was replaced on {{template "time" .ReplacedAt}}.</p>{{end}}
+{{if .WaitingConfirmation}}<p>Waiting for {{$friend}} to confirm the replacement.</p>{{end}}
+{{if not (isZero .ReplacedAt)}}<p>{{$friend}} was replaced on {{template "time" .ReplacedAt}}.</p>{{end}}
 {{end}}
-<p id="identity-here">{{if .RecoveryIdentity.Here}}{{$friend}}'s server registered its recovery identity on {{template "time" .RecoveryIdentity.RegisteredAt}}.{{else}}{{$friend}}'s server has not registered a recovery identity.{{end}}</p>
+<p id="identity-here">{{if .RecoveryIdentity.Here}}{{$friend}} registered its recovery identity on {{template "time" .RecoveryIdentity.RegisteredAt}}.{{else}}{{$friend}} has not registered a recovery identity.{{end}}</p>
 <div class="buttons">
-{{if or (not .Unpair) (and (eq .Unpair.By "partner") (not .Unpair.TheirDataDeleted))}}<p><a class="button secondary" href="/friends/{{$fid}}/replace">Replace {{$friend}}'s server</a></p>{{end}}
+{{if or (not .Unpair) (and (eq .Unpair.By "partner") (not .Unpair.TheirDataDeleted))}}<p><a class="button secondary" href="/friends/{{$fid}}/replace">Replace {{$friend}}</a></p>{{end}}
 {{if not .Unpair}}<p><a class="button danger" href="/friends/{{$fid}}/unpair">End the pairing</a></p>
 <p><a class="button danger" id="remove-data" href="/friends/{{$fid}}/unpair/delete">Remove {{$friend}}'s data from this server…</a></p>{{end}}
 </div>
 {{range .Removals}}<p class="removal-record">You removed {{if eq .Kind "area"}}all of {{$friend}}'s data{{else}}{{.Files}} held files of {{$friend}}'s data{{end}} ({{ubytes .Bytes}}) on {{template "time" .At}}; {{if eq .Notified "yes"}}{{$friend}} was told.{{else if eq .Notified "unsupported"}}{{$friend}}'s bwf cannot be told (older version); tell {{$friend}} yourself.{{else}}{{$friend}} has not been told yet.{{end}}</p>{{end}}
 {{if not .Unpair}}{{if isZero .BlockedAt}}
-<details><summary>Block {{$friend}}'s server (lost or stolen)</summary>
+<details><summary>Block {{$friend}} (lost or stolen)</summary>
 <form id="block-form" method="post" action="/friends/{{$fid}}/block">{{template "csrf" $page}}
 <p>The server can no longer connect; its data here is kept. Replace it afterwards, or unblock it.</p>
 <p><label for="block-pw">Your admin password</label><br><input id="block-pw" name="password" type="password" autocomplete="current-password" required></p>
@@ -200,7 +200,7 @@
 <p><label for="putback-there-pw">Your admin password</label><br><input id="putback-there-pw" name="password" type="password" autocomplete="current-password" required></p>
 <p><button type="submit">Ask to put back</button></p></form>{{end}}
 {{end}}{{end}}
-{{if .FreezeRequested}}{{if not .There.FrozenByOwner}}<p class="muted">Freeze asked; it is sent when {{$friend}}'s server answers.</p>{{end}}{{end}}
+{{if .FreezeRequested}}{{if not .There.FrozenByOwner}}<p class="muted">Freeze asked; it is sent when {{$friend}} answers.</p>{{end}}{{end}}
 {{with .PushError}}<p class="problem-text"><strong>Problem:</strong> your setting could not be sent: {{.}}</p>{{end}}
 </section>
 {{end}}{{end}}{{end}}

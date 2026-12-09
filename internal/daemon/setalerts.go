@@ -162,7 +162,7 @@ func (d *Daemon) theirScrubObservations(p state.Pairing, repos []string) []alert
 			what = fmt.Sprintf("%s's backup set %s", name, shortID(id))
 		}
 		out = append(out, scrubObservation(alert.ScrubCorruptTheirData, id, d.scrubStatus(p.ID, id), func(n int) string {
-			return fmt.Sprintf("Scrub found %d damaged files in %s on this server. They are left as they are (report only); %s's server is told which ones, and replaces those of a backup set with its next copy round unless the data is frozen. %s should also run restic check.",
+			return fmt.Sprintf("Scrub found %d damaged files in %s on this server. They are left as they are (report only); %s is told which ones, and replaces those of a backup set with its next copy round unless the data is frozen. %s should also run restic check.",
 				n, what, name, name)
 		}))
 	}
@@ -178,7 +178,7 @@ func myScrubObservation(p state.Pairing, st *state.State, id string, r control.R
 		what = fmt.Sprintf("the copy of your backup set %q", b.Label)
 	}
 	return scrubObservation(alert.ScrubCorruptMyData, id, r.Scrub, func(n int) string {
-		return fmt.Sprintf("%s's server found %d damaged files in %s there. A backup set's copy is repaired from here by the next copy rounds (unless your data there is frozen, or %s's bwf cannot delete yet); for your own repository, run restic check on it.", name, n, what, name)
+		return fmt.Sprintf("%s found %d damaged files in %s there. A backup set's copy is repaired from here by the next copy rounds (unless your data there is frozen, or %s's bwf cannot delete yet); for your own repository, run restic check on it.", name, n, what, name)
 	})
 }
 
@@ -206,7 +206,7 @@ func (d *Daemon) quotaFullFromMirror(cfg state.AlertSettings, st *state.State, p
 	for i := range obs {
 		if obs[i].Key.Condition == alert.QuotaMyData && obs[i].Reading != alert.On {
 			obs[i].Reading = alert.On
-			obs[i].Message = fmt.Sprintf("Your data does not fit in the space %s's server offers you: the copy of %s stopped. Choose fewer folders for those sets, or stop sending them to %s. (Changing the space offered is not available yet.)",
+			obs[i].Message = fmt.Sprintf("Your data does not fit in the space %s offers you: the copy of %s stopped. Choose fewer folders for those sets, or stop sending them to %s. (Changing the space offered is not available yet.)",
 				p.PartnerDisplayName, strings.Join(full, ", "), p.PartnerDisplayName)
 		}
 	}
@@ -238,7 +238,7 @@ func (d *Daemon) damageFromMirror(st *state.State, p state.Pairing, obs []alert.
 			label = b.Label
 		}
 		o.Reading = alert.On
-		o.Message = fmt.Sprintf("%d files of the copy of your backup set %q on %s's server are damaged (another size than here, or content that does not match). The next copy rounds repair it unless your data there is frozen or %s's bwf cannot delete yet; %s should check its disk.",
+		o.Message = fmt.Sprintf("%d files of the copy of your backup set %q on %s are damaged (another size than here, or content that does not match). The next copy rounds repair it unless your data there is frozen or %s's bwf cannot delete yet; %s should check its disk.",
 			n, label, p.PartnerDisplayName, p.PartnerDisplayName, p.PartnerDisplayName)
 	}
 }
@@ -308,7 +308,7 @@ func (d *Daemon) setWarnings(st *state.State, b state.BackupSet, v localapi.Set)
 		if n := dst.Mirror.RemoteDamaged; n > 0 {
 			msg := dst.Mirror.LastError
 			if dst.Mirror.State != localapi.MirrorDamaged || msg == "" {
-				msg = fmt.Sprintf("%d files of this set on %s's server are damaged. The next copy rounds repair them unless your data there is frozen or %s's bwf cannot delete yet; %s should check its disk.", n, dst.Partner, dst.Partner, dst.Partner)
+				msg = fmt.Sprintf("%d files of this set on %s are damaged. The next copy rounds repair them unless your data there is frozen or %s's bwf cannot delete yet; %s should check its disk.", n, dst.Partner, dst.Partner, dst.Partner)
 			}
 			out = append(out, localapi.Warning{Code: localapi.WarnMirrorDamaged, Side: localapi.SideMyData, Repository: b.ID, Message: msg})
 		}
@@ -324,7 +324,7 @@ func (d *Daemon) setWarnings(st *state.State, b state.BackupSet, v localapi.Set)
 		// a round that just propagated counted the objects it deleted.
 		if dst.Mirror.ExtraRemote > 0 && dst.Mirror.DeleteSkipped == skipNoPrune {
 			out = append(out, localapi.Warning{Code: localapi.WarnMirrorExtraObjects, Side: localapi.SideMyData, Repository: b.ID,
-				Message: fmt.Sprintf("%s's server holds %d objects of this set that are not in the local repository, and no local prune explains them, so nothing was deleted there. Run a check of this set.", dst.Partner, dst.Mirror.ExtraRemote)})
+				Message: fmt.Sprintf("%s holds %d objects of this set that are not in the local repository, and no local prune explains them, so nothing was deleted there. Run a check of this set.", dst.Partner, dst.Mirror.ExtraRemote)})
 		}
 	}
 	if len(grow) > 0 {

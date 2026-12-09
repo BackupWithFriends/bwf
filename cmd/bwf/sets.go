@@ -432,7 +432,7 @@ func (c *cli) setDelete(g globals, args []string) error {
 		for i, d := range s.Destinations {
 			names[i] = d.Partner
 		}
-		fmt.Fprintf(c.out, "  the copies on %s's servers stay, and still count against those friends' quotas\n", strings.Join(names, ", "))
+		fmt.Fprintf(c.out, "  the copies on %s stay, and still count against those friends' quotas\n", strings.Join(names, ", "))
 	}
 	return nil
 }

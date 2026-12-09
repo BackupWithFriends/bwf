@@ -339,7 +339,7 @@ func fromWords(from string) string {
 	case "box":
 		return "the server"
 	}
-	return from + "'s server"
+	return from
 }
 
 // readWords reads whitespace-separated words from r (the recovery

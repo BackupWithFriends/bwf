@@ -54,7 +54,7 @@ func TestRestoreFromWords(t *testing.T) {
 	cases := []struct{ from, want string }{
 		{"local", "this server"},
 		{"box", "the server"},
-		{"Bob", "Bob's server"},
+		{"Bob", "Bob"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.from, func(t *testing.T) {

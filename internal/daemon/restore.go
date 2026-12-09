@@ -79,7 +79,7 @@ func (d *Daemon) friendRepoWith(p *state.Pairing, id string, key household.Key) 
 		if ferr == "" {
 			ferr = "the forwarder is not listening"
 		}
-		return restic.Repo{}, conflict(fmt.Sprintf("cannot reach %s's server: %s", partnerName(*p), ferr))
+		return restic.Repo{}, conflict(fmt.Sprintf("cannot reach %s: %s", partnerName(*p), ferr))
 	}
 	pw, err := household.SetPassword(key, id)
 	if err != nil {

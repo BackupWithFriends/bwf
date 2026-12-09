@@ -919,7 +919,7 @@ func (c *cli) showNewPartner(id string, asJSON bool) error {
 			if asJSON {
 				return printJSON(c.out, p)
 			}
-			fmt.Fprintf(c.out, "Connected. Your restic repository on %s's server:\n  restic -r %s init\n", p.Name, p.RepoURL)
+			fmt.Fprintf(c.out, "Connected. Your restic repository on %s:\n  restic -r %s init\n", p.Name, p.RepoURL)
 			return nil
 		}
 		if time.Now().After(deadline) {
@@ -1032,9 +1032,9 @@ func (c *cli) partner(g globals, args []string) error {
 	fmt.Fprintf(c.out, "  verification phrase  %s\n", p.VerificationPhrase)
 	switch ri := p.RecoveryIdentity; {
 	case ri.Here:
-		fmt.Fprintf(c.out, "  recovery identity    %s's server registered its recovery identity here on %s\n", p.Name, formatTime(ri.RegisteredAt))
+		fmt.Fprintf(c.out, "  recovery identity    %s registered its recovery identity here on %s\n", p.Name, formatTime(ri.RegisteredAt))
 	default:
-		fmt.Fprintf(c.out, "  recovery identity    %s's server has not registered a recovery identity here\n", p.Name)
+		fmt.Fprintf(c.out, "  recovery identity    %s has not registered a recovery identity here\n", p.Name)
 	}
 	switch p.RecoveryIdentity.There {
 	case localapi.IdentityRegistered:
@@ -1065,7 +1065,7 @@ func (c *cli) partner(g globals, args []string) error {
 	if p.LastError != "" {
 		fmt.Fprintf(c.out, "  problem              %s\n", p.LastError)
 	}
-	c.printDataView(fmt.Sprintf("My data on %s's server", p.DisplayName), p.MyData, true)
+	c.printDataView(fmt.Sprintf("My data on %s", p.DisplayName), p.MyData, true)
 	c.printDataView("Their data on this server", p.TheirData, false)
 	fmt.Fprintln(c.out, "\nDelete protection:")
 	c.printHold(p.Name, p.Hold, "  ")

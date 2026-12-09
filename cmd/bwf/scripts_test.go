@@ -304,7 +304,7 @@ func TestRestoreStatus(t *testing.T) {
 	f.Set("GET /v1/restores", 200, localapi.RestoreList{Restores: jobs})
 	f.Set("GET /v1/restores/r2", 200, jobs[0])
 	code, out, errs := runCLI(t, env, "", "restore", "status")
-	if code != 0 || !strings.Contains(out, "r2") || !strings.Contains(out, "failed") || !strings.Contains(out, "Bob's server") || !strings.Contains(out, "/t1") {
+	if code != 0 || !strings.Contains(out, "r2") || !strings.Contains(out, "failed") || !strings.Contains(out, "Bob") || !strings.Contains(out, "/t1") {
 		t.Fatalf("list: %d %q %q", code, out, errs)
 	}
 	var l localapi.RestoreList

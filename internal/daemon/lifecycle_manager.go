@@ -151,7 +151,7 @@ func (m *manager) resync(ctx context.Context, p state.Pairing, version int) erro
 	case err == nil && resumed:
 		m.dropReport()
 		d.log.Warn("the friend had recorded an unpair from this server that this server does not have; it resumed the pairing", "partner", name)
-		d.event(evUnpair, m.id, name, "%s's server had recorded that this server ended the pairing; it is active here, so %s's server resumed it.", name, name)
+		d.event(evUnpair, m.id, name, "%s had recorded that this server ended the pairing; it is active here, so %s resumed it.", name, name)
 		return nil
 	case control.Conflict(err) == "cannot_resume":
 		m.mu.Lock()
@@ -160,7 +160,7 @@ func (m *manager) resync(ctx context.Context, p state.Pairing, version int) erro
 		m.mu.Unlock()
 		if first {
 			d.log.Warn("the friend records that this server ended the pairing and cannot resume it", "partner", name)
-			d.event(evUnpair, m.id, name, "%s's server records that this server ended the pairing, and cannot resume it (it deleted your data there, "+
+			d.event(evUnpair, m.id, name, "%s records that this server ended the pairing, and cannot resume it (it deleted your data there, "+
 				"or ended the pairing too). End the pairing here as well, and pair again if you want to.", name)
 		}
 		return nil
@@ -217,9 +217,9 @@ func (m *manager) sendUnpair(ctx context.Context, p state.Pairing, version int) 
 	}
 	name := p.PartnerDisplayName
 	if unsupported {
-		d.event(evUnpair, m.id, name, "%s's bwf cannot end a pairing (it runs an older version): your data stays on %s's server until %s removes it by hand.", name, name, name)
+		d.event(evUnpair, m.id, name, "%s's bwf cannot end a pairing (it runs an older version): your data stays on %s until %s removes it by hand.", name, name, name)
 	} else {
-		d.event(evUnpair, m.id, name, "Told %s's server that the pairing has ended.", name)
+		d.event(evUnpair, m.id, name, "Told %s that the pairing has ended.", name)
 	}
 	d.kickHold()
 	return nil
@@ -238,7 +238,7 @@ func (m *manager) sendCancel(ctx context.Context, p state.Pairing, version int) 
 		_, rerr := d.resume(m.id, true)
 		return rerr
 	case control.Conflict(err) == "cannot_resume":
-		msg := fmt.Sprintf("%s's server did not agree to resume: it ended the pairing too, or already deleted your data there.", name)
+		msg := fmt.Sprintf("%s did not agree to resume: it ended the pairing too, or already deleted your data there.", name)
 		uerr := d.store.Update(func(s *state.State) error {
 			q, ok := s.Pairing(m.id)
 			if !ok || q.Unpair == nil {
@@ -315,7 +315,7 @@ func (m *manager) pushIdentity(ctx context.Context, st *state.State, p state.Pai
 		}
 		m.mu.Unlock()
 		if p.IdentityPush != state.IdentityRegistered {
-			d.event(evReplace, m.id, p.PartnerDisplayName, "Registered this server's recovery identity with %s's server.", p.PartnerDisplayName)
+			d.event(evReplace, m.id, p.PartnerDisplayName, "Registered this server's recovery identity with %s.", p.PartnerDisplayName)
 		}
 		return m.setIdentityPush(state.IdentityRegistered)
 	case control.Conflict(err) == "identity_conflict":
@@ -324,7 +324,7 @@ func (m *manager) pushIdentity(ctx context.Context, st *state.State, p state.Pai
 		m.mu.Unlock()
 		if p.IdentityPush != state.IdentityConflict {
 			d.log.Warn("the friend holds a different recovery identity for this household", "partner", p.PartnerDisplayName)
-			d.event(evReplace, m.id, p.PartnerDisplayName, "%s's server holds a different recovery identity for your household.", p.PartnerDisplayName)
+			d.event(evReplace, m.id, p.PartnerDisplayName, "%s holds a different recovery identity for your household.", p.PartnerDisplayName)
 		}
 		return m.setIdentityPush(state.IdentityConflict)
 	case control.Conflict(err) == "unpaired":

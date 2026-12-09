@@ -698,7 +698,7 @@ func TestAdoptFetchMerge(t *testing.T) {
 		t.Errorf("resume after the fetch: %v", err)
 	}
 	ev := eventsText(t, a2)
-	if !strings.Contains(ev, "was brought home from Bob's server") || !strings.Contains(ev, "Merged 1 newer snapshots from Carol's copy") {
+	if !strings.Contains(ev, "was brought home from Bob ") || !strings.Contains(ev, "Merged 1 newer snapshots from Carol's copy") {
 		t.Errorf("events: %s", ev)
 	}
 }

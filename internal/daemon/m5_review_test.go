@@ -494,7 +494,7 @@ func TestNotInitializedAlert(t *testing.T) {
 			t.Errorf("%s received %d notifications, want exactly started and cleared: %+v", name, len(got), got)
 		}
 	}
-	if got := whA.received(); len(got) > 0 && !strings.Contains(got[0].Message, "Your repository on Bob's server") {
+	if got := whA.received(); len(got) > 0 && !strings.Contains(got[0].Message, "Your repository on Bob") {
 		t.Errorf("Alice's message %q", got[0].Message)
 	}
 }

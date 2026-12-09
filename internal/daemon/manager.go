@@ -1369,8 +1369,8 @@ func (m *manager) notConnectedMessage() string {
 			// A replacement box waits for the friend's confirmation
 			// (contracts §22.5.3).
 			phrase, _ := pairing.VerificationPhrase(m.d.ownPub, p.PartnerPublicKey)
-			return fmt.Sprintf("Waiting for %s to confirm the replacement on %s's server. Read %s these six words: %s.",
-				p.PartnerDisplayName, p.PartnerDisplayName, p.PartnerDisplayName, phrase)
+			return fmt.Sprintf("Waiting for %s to confirm the replacement. Read %s these six words: %s.",
+				p.PartnerDisplayName, p.PartnerDisplayName, phrase)
 		}
 		return unconfirmedMessage(p.PartnerDisplayName)
 	}
@@ -1385,7 +1385,7 @@ func (m *manager) notConnectedMessage() string {
 // unconfirmedMessage explains an acceptor pairing that the inviter has not
 // completed (contracts §12.3).
 func unconfirmedMessage(partner string) string {
-	return fmt.Sprintf("%s's server has not confirmed the pairing yet: it has not picked up this server's reply to the invite. "+
+	return fmt.Sprintf("%s has not confirmed the pairing yet: it has not picked up this server's reply to the invite. "+
 		"If %s's bwfd is stopped, it completes the pairing when it starts again, unless the invite has expired by then. "+
 		"If the invite was cancelled or expired, this pairing is removed automatically %d hours after it was made; "+
 		"ask %s for a new invite.",

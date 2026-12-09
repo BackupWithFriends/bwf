@@ -98,7 +98,7 @@ func (d *Daemon) handleUndoUnpair(_ http.ResponseWriter, r *http.Request) (any, 
 	if err != nil {
 		return nil, err
 	}
-	d.event(evUnpair, p.ID, name, "You asked %s's server to resume the pairing.", name)
+	d.event(evUnpair, p.ID, name, "You asked %s to resume the pairing.", name)
 	if m := d.managerFor(p.ID); m != nil {
 		m.mu.Lock()
 		if m.stopUnpairCall != nil {
@@ -165,7 +165,7 @@ func (d *Daemon) handleDeleteNow(w http.ResponseWriter, r *http.Request) (any, e
 			// whatever it holds (contracts §23.2.4).
 			return conflict(fmt.Sprintf("%s's data changed since you looked; look again", name))
 		case burstActive(*q) && !req.ConfirmBurst:
-			return conflict(fmt.Sprintf("%s's server deleted much of its data here recently (the burst alert is on). Look at it first; "+
+			return conflict(fmt.Sprintf("%s deleted much of its data here recently (the burst alert is on). Look at it first; "+
 				"delete again confirming the alert, or freeze the data: bwf freeze %s --here.", name, name))
 		}
 		if q.Unpair == nil {
@@ -349,7 +349,7 @@ func (d *Daemon) lifecycleInfo(st *state.State, p state.Pairing, info *localapi.
 	if p.Unpair == nil && p.BlockedAt.IsZero() {
 		switch ri.There {
 		case localapi.IdentityConflict:
-			warn(localapi.SideMyData, localapi.WarnRecoveryIdentityConflict, "%s's server holds a different recovery identity for your household: "+
+			warn(localapi.SideMyData, localapi.WarnRecoveryIdentityConflict, "%s holds a different recovery identity for your household: "+
 				"replacing this server at %s's will be refused. This happens when the household key changed after the first registration; "+
 				"to fix it, unpair from %s and pair again.", name, name, name)
 		case localapi.IdentityUnsupported:
@@ -364,7 +364,7 @@ func (d *Daemon) lifecycleInfo(st *state.State, p state.Pairing, info *localapi.
 	for _, pi := range st.PendingInvites {
 		if pi.ReplacesPairingID == p.ID {
 			rv.InviteID, rv.WithoutProof, show = pi.ID, pi.WithoutProof, true
-			warn(localapi.SideTheirData, localapi.WarnReplaceInProgress, "You made an invite to replace %s's server; it is valid until %s.", name, fmtDate(pi.ExpiresAt))
+			warn(localapi.SideTheirData, localapi.WarnReplaceInProgress, "You made an invite to replace %s; it is valid until %s.", name, fmtDate(pi.ExpiresAt))
 		}
 	}
 	if c := p.ReplaceCandidate; c != nil {
@@ -379,7 +379,7 @@ func (d *Daemon) lifecycleInfo(st *state.State, p state.Pairing, info *localapi.
 	if !p.PartnerReplacedAt.IsZero() {
 		rv.ReplacedAt, show = p.PartnerReplacedAt, true
 		if now.Before(p.PartnerReplacedAt.Add(replacedRecentlyDay * d.timing.HoldDay)) {
-			warn(localapi.SideTheirData, localapi.WarnReplacedRecently, "%s's server was replaced on %s.", name, fmtDate(p.PartnerReplacedAt))
+			warn(localapi.SideTheirData, localapi.WarnReplacedRecently, "%s was replaced on %s.", name, fmtDate(p.PartnerReplacedAt))
 		}
 		if done, total := d.copiesDone(st, p); done < total {
 			warn(localapi.SideMyData, localapi.WarnCopiesLost, "Your copies on %s's old server were lost with it. bwf is copying your "+
@@ -393,7 +393,7 @@ func (d *Daemon) lifecycleInfo(st *state.State, p state.Pairing, info *localapi.
 		info.Replace = &rv
 	}
 	if !p.BlockedAt.IsZero() {
-		warn(localapi.SideTheirData, localapi.WarnBlocked, "You blocked %s's server on %s. Its data here is kept. Replace the server, or unblock it.",
+		warn(localapi.SideTheirData, localapi.WarnBlocked, "You blocked %s on %s. Its data here is kept. Replace the server, or unblock it.",
 			name, fmtDate(p.BlockedAt))
 	}
 
@@ -456,28 +456,28 @@ func (d *Daemon) lifecycleInfo(st *state.State, p state.Pairing, info *localapi.
 	switch {
 	case uv.MyDataDeleted:
 	case uv.MyDataDeleteAt != nil:
-		warn(localapi.SideMyData, localapi.WarnGracePeriod, "Your data on %s's server is read-only and kept until %s.", name, fmtDate(*uv.MyDataDeleteAt))
+		warn(localapi.SideMyData, localapi.WarnGracePeriod, "Your data on %s is read-only and kept until %s.", name, fmtDate(*uv.MyDataDeleteAt))
 	case !u.DeletedAt.IsZero():
-		warn(localapi.SideMyData, localapi.WarnGracePeriod, "Your data on %s's server is still there; restore what you need before %s.",
+		warn(localapi.SideMyData, localapi.WarnGracePeriod, "Your data on %s is still there; restore what you need before %s.",
 			name, fmtDate(u.DeletedAt.Add(lingerDays*d.timing.HoldDay)))
 	}
 	if u.By == state.UnpairByMe {
 		switch {
 		case uv.Notified == localapi.NotifiedPending && u.CancelRequestedAt.IsZero():
-			warn(localapi.SideMyData, localapi.WarnUnpairNotifyPending, "%s's server has not been told yet that the pairing has ended; bwf tells it when it connects.", name)
+			warn(localapi.SideMyData, localapi.WarnUnpairNotifyPending, "%s has not been told yet that the pairing has ended; bwf tells it when it connects.", name)
 		case uv.Notified == localapi.NotifiedUnsupported:
 			warn(localapi.SideMyData, localapi.WarnUnpairUnsupported, "%s's bwf cannot end a pairing (it runs an older version): your data stays on "+
-				"%s's server until %s removes it by hand; this server deletes %s's data here as usual.", name, name, name, name)
+				"%s until %s removes it by hand; this server deletes %s's data here as usual.", name, name, name, name)
 		}
 		switch {
 		case !u.CancelRequestedAt.IsZero():
-			warn(localapi.SideMyData, localapi.WarnUnpairUndoPending, "You asked %s's server to resume the pairing; waiting for its answer.", name)
+			warn(localapi.SideMyData, localapi.WarnUnpairUndoPending, "You asked %s to resume the pairing; waiting for its answer.", name)
 		case u.CancelError != "":
 			warn(localapi.SideMyData, localapi.WarnUnpairUndoPending, "%s", u.CancelError)
 		}
 	}
 	if u.By == state.UnpairByPartner && u.Reason == state.ReasonReplaced {
-		warn(localapi.SideMyData, localapi.WarnReplacedElsewhere, "%s replaced this server with another one on %s; %s's server no longer accepts this one.",
+		warn(localapi.SideMyData, localapi.WarnReplacedElsewhere, "%s replaced this server with another one on %s; %s no longer accepts this one.",
 			name, fmtDate(u.At), name)
 	}
 }
@@ -525,7 +525,7 @@ func (d *Daemon) lifecycleObservations(st *state.State, p state.Pairing, now tim
 		obs[1].Message = d.replaceWaitingMessage(p)
 	}
 	if p.IdentityPush == state.IdentityConflict {
-		obs[2].Message = fmt.Sprintf("%s's server holds a different recovery identity for your household: replacing this server at %s's will be refused. "+
+		obs[2].Message = fmt.Sprintf("%s holds a different recovery identity for your household: replacing this server at %s's will be refused. "+
 			"This happens when the household key changed after the first registration; to fix it, unpair from %s and pair again.", name, name, name)
 	}
 	lead := d.graceLead(st) // alerts.grace_ending_lead_days (contracts §23.6.2)
@@ -541,7 +541,7 @@ func (d *Daemon) lifecycleObservations(st *state.State, p state.Pairing, now tim
 			on := p.Unpair != nil && r.Unpair != nil && r.Unpair.DeleteAt != nil && !r.Unpair.Deleted && r.Unpair.DeleteAt.Sub(now) <= lead
 			mine.Reading = reading(on)
 			if on {
-				mine.Message = fmt.Sprintf("Your data on %s's server will be deleted on %s (in %s): restore what you need before then.",
+				mine.Message = fmt.Sprintf("Your data on %s will be deleted on %s (in %s): restore what you need before then.",
 					name, fmtDate(*r.Unpair.DeleteAt), humanDuration(r.Unpair.DeleteAt.Sub(now)))
 			}
 		}

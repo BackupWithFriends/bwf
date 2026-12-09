@@ -140,7 +140,7 @@ func (s *Server) undoUnpairPost(w http.ResponseWriter, r *http.Request, c *reqCt
 		s.apiError(w, r, c, err, "/friends/"+id)
 		return
 	}
-	s.backToFriend(w, r, c, id, "Asked "+pt.Name+"'s server to resume the pairing; this page shows its answer.")
+	s.backToFriend(w, r, c, id, "Asked "+pt.Name+" to resume the pairing; this page shows its answer.")
 }
 
 // ---- delete now
@@ -224,7 +224,7 @@ func (s *Server) deleteNowPost(w http.ResponseWriter, r *http.Request, c *reqCtx
 		s.redirect(w, r, "/friends")
 		return
 	}
-	s.backToFriend(w, r, c, pt.ID, "Deleted "+localapi.FormatQuota(uint64(res.DeletedBytes))+" of "+pt.Name+"'s data on this server; "+pt.Name+"'s server is being told.")
+	s.backToFriend(w, r, c, pt.ID, "Deleted "+localapi.FormatQuota(uint64(res.DeletedBytes))+" of "+pt.Name+"'s data on this server; "+pt.Name+" is being told.")
 }
 
 func (s *Server) forgetPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
@@ -259,7 +259,7 @@ func (s *Server) renderReplace(w http.ResponseWriter, r *http.Request, c *reqCtx
 	if !ok {
 		return
 	}
-	p := s.newPage(c, "Replace "+pt.Name+"'s server", "friends")
+	p := s.newPage(c, "Replace "+pt.Name, "friends")
 	p.Error = msg
 	p.Data = lifecycleData{P: pt}
 	s.render(w, status, "replace.html", p)
@@ -299,7 +299,7 @@ func (s *Server) renderReplaceConfirm(w http.ResponseWriter, r *http.Request, c 
 	if !ok {
 		return
 	}
-	p := s.newPage(c, "Confirm the replacement of "+pt.Name+"'s server", "friends")
+	p := s.newPage(c, "Confirm the replacement of "+pt.Name, "friends")
 	p.Error = msg
 	p.Data = lifecycleData{P: pt}
 	s.render(w, status, "replace_confirm.html", p)
@@ -325,7 +325,7 @@ func (s *Server) replaceConfirmPost(w http.ResponseWriter, r *http.Request, c *r
 		fail(apiMessage(err))
 		return
 	}
-	s.backToFriend(w, r, c, id, pt.Name+"'s server is replaced. The old server can no longer connect.")
+	s.backToFriend(w, r, c, id, pt.Name+" is replaced. The old server can no longer connect.")
 }
 
 func (s *Server) replaceDeclinePost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
@@ -360,7 +360,7 @@ func (s *Server) blockPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 		fail(apiMessage(err))
 		return
 	}
-	s.backToFriend(w, r, c, id, pt.Name+"'s server is blocked. Its data here is kept.")
+	s.backToFriend(w, r, c, id, pt.Name+" is blocked. Its data here is kept.")
 }
 
 func (s *Server) unblockPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
@@ -375,7 +375,7 @@ func (s *Server) unblockPost(w http.ResponseWriter, r *http.Request, c *reqCtx) 
 		s.apiError(w, r, c, err, "/friends/"+id)
 		return
 	}
-	s.backToFriend(w, r, c, id, pt.Name+"'s server is unblocked.")
+	s.backToFriend(w, r, c, id, pt.Name+" is unblocked.")
 }
 
 // ---- fetch

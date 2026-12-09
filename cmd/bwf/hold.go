@@ -161,7 +161,7 @@ func (c *cli) printHold(name string, h localapi.HoldView, indent string) {
 		}
 	}
 	if h.FreezeRequested && !h.There.FrozenByOwner {
-		w("  freeze there", "asked; sent when %s's server answers", name)
+		w("  freeze there", "asked; sent when %s answers", name)
 	}
 	if h.PushError != "" {
 		w("  problem", "could not send your settings: %s", h.PushError)
@@ -383,7 +383,7 @@ func (c *cli) freeze(g globals, args []string, on bool) error {
 		if h.FreezeRequested {
 			state = "asked"
 		}
-		fmt.Fprintf(c.out, "Your data on %s's server: freeze %s; there it is frozen %s\n", friend, state, frozenText(h.There, "you", friend))
+		fmt.Fprintf(c.out, "Your data on %s: freeze %s; there it is frozen %s\n", friend, state, frozenText(h.There, "you", friend))
 		if !on && h.There.FrozenByStorer {
 			fmt.Fprintf(c.out, "%s froze your data there; only %s can unfreeze it.\n", friend, friend)
 		}

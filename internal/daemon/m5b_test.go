@@ -367,7 +367,7 @@ func TestPerFriendCap(t *testing.T) {
 		}
 	}
 	_, err := a.api.CreateSet(ctx, localapi.SetRequest{Label: ptr("fourth"), Sources: &[]string{src}, Destinations: &[]string{"Bob"}})
-	if !hasCode(err, 409) || !strings.Contains(err.Error(), "Bob's server accepts at most 3 of your backup sets and already holds 3") {
+	if !hasCode(err, 409) || !strings.Contains(err.Error(), "Bob accepts at most 3 of your backup sets and already holds 3") {
 		t.Fatalf("4th set to Bob: %v", err)
 	}
 	home, err := a.api.CreateSet(ctx, localapi.SetRequest{Label: ptr("home"), Sources: &[]string{src}})

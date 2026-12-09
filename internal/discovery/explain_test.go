@@ -100,12 +100,12 @@ func TestNotConnected(t *testing.T) {
 		{
 			name: "partner's manual endpoint",
 			s:    Situation{Local: ordinary, UDPPort: 41820, Partner: PartnerHints{Name: "Bob", Published: true, Manual: true}},
-			want: []string{"Bob's server publishes a manual address", "Bob's network: port forward or public address, no IPv6."},
+			want: []string{"Bob publishes a manual address", "Bob's network: port forward or public address, no IPv6."},
 		},
 		{
 			name: "friend never published",
 			s:    Situation{Local: ordinary, UDPPort: 41820, Partner: PartnerHints{Name: "Bob"}},
-			want: []string{"Bob's server has not published its addresses", "Your network: ordinary NAT, no IPv6."},
+			want: []string{"Bob has not published its addresses", "Your network: ordinary NAT, no IPv6."},
 			not:  []string{"Bob's network"},
 		},
 		{

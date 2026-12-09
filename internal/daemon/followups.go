@@ -387,7 +387,7 @@ func checkPerFriendCap(s *state.State, old, b *state.BackupSet, caps friendCaps)
 		already := len(holds)
 		holds[b.ID] = true
 		if limit := caps.limit(p); len(holds) > limit {
-			return conflict(fmt.Sprintf("%s's server accepts at most %d of your backup sets and already holds %d (a deleted set counts until its copy there is purged: bwf set purge)",
+			return conflict(fmt.Sprintf("%s accepts at most %d of your backup sets and already holds %d (a deleted set counts until its copy there is purged: bwf set purge)",
 				partnerName(p), limit, already))
 		}
 	}
@@ -409,7 +409,7 @@ func (d *Daemon) setsLimitWarnings(st *state.State, p state.Pairing, info *local
 		}
 		if held > n {
 			out = append(out, localapi.Warning{Code: localapi.WarnSetsOverLimit, Side: localapi.SideMyData,
-				Message: fmt.Sprintf("%s's server now accepts at most %d of your backup sets and keeps the %d already there; no new set can go there.", name, n, held)})
+				Message: fmt.Sprintf("%s now accepts at most %d of your backup sets and keeps the %d already there; no new set can go there.", name, n, held)})
 		}
 	}
 	// their_data: the area holds more sets than L.

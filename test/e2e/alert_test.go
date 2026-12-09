@@ -135,7 +135,7 @@ func TestAlertQuota(t *testing.T) {
 		who, condition, says string
 		wh                   *webhook
 	}{
-		{"A (my usage on their server)", "quota_my_data", "Your data on Bob's Pi's server", whA},
+		{"A (my usage on their server)", "quota_my_data", "Your data on Bob's Pi", whA},
 		{"B (their usage on my server)", "quota_their_data", "Alice's NAS's data on this server", whB},
 	}
 

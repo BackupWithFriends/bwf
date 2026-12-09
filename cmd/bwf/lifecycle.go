@@ -120,7 +120,7 @@ func (c *cli) unpair(g globals, args []string) error {
 		if *asJSON {
 			return printJSON(c.out, out)
 		}
-		fmt.Fprintf(c.out, "Asked %s's server to resume the pairing; bwf tells you when it answers (bwf friend %s).\n", p.Name, p.Name)
+		fmt.Fprintf(c.out, "Asked %s to resume the pairing; bwf tells you when it answers (bwf friend %s).\n", p.Name, p.Name)
 		return nil
 	case *forget:
 		if pendingRemoval(p) && !*yes {
@@ -170,16 +170,16 @@ func (c *cli) unpair(g globals, args []string) error {
 		if *asJSON {
 			return printJSON(c.out, res)
 		}
-		fmt.Fprintf(c.out, "Deleted %s of %s's data on this server; %s's server is being told. Remove the pairing with: bwf unpair %s --forget\n",
+		fmt.Fprintf(c.out, "Deleted %s of %s's data on this server; %s is being told. Remove the pairing with: bwf unpair %s --forget\n",
 			localapi.FormatQuota(uint64(res.DeletedBytes)), p.Name, p.Name, p.Name)
 		return nil
 	}
 	// The unpair itself: say what happens, then ask.
 	if !*yes {
 		fmt.Fprintf(c.errw, "Ending the pairing with %s:\n", p.Name)
-		fmt.Fprintf(c.errw, "  - your backup sets stop copying to %s's server; sets left without a friend are named in bwf status;\n", p.Name)
+		fmt.Fprintf(c.errw, "  - your backup sets stop copying to %s; sets left without a friend are named in bwf status;\n", p.Name)
 		fmt.Fprintf(c.errw, "  - %s's data on this server becomes read-only and is kept for the grace period (or longer, by the delete hold);\n", p.Name)
-		fmt.Fprintf(c.errw, "  - your data on %s's server is kept as %s's server decides; restore what you need in time;\n", p.Name, p.Name)
+		fmt.Fprintf(c.errw, "  - your data on %s is kept as %s decides; restore what you need in time;\n", p.Name, p.Name)
 		fmt.Fprintf(c.errw, "  - you can undo it until the data is deleted: bwf unpair %s --undo\n", p.Name)
 		if !c.askYes(in, fmt.Sprintf("End the pairing with %s?", p.Name)) {
 			return errors.New("not unpaired")
@@ -264,7 +264,7 @@ func (c *cli) replace(g globals, args []string) error {
 		if *asJSON {
 			return printJSON(c.out, out)
 		}
-		fmt.Fprintf(c.out, "%s's server is replaced by %q. The old server can no longer connect.\n", p.Name, cand.DisplayName)
+		fmt.Fprintf(c.out, "%s is replaced by %q. The old server can no longer connect.\n", p.Name, cand.DisplayName)
 		return nil
 	case *decline:
 		out, err := c.api.DeclineReplace(cx, p.ID)
@@ -328,7 +328,7 @@ func (c *cli) block(g globals, args []string, on bool) error {
 	}
 	var out localapi.Partner
 	if on {
-		if !*yes && !c.askYes(bufio.NewReader(c.stdin), fmt.Sprintf("Block %s's server? It can no longer connect; its data here is kept.", p.Name)) {
+		if !*yes && !c.askYes(bufio.NewReader(c.stdin), fmt.Sprintf("Block %s? It can no longer connect; its data here is kept.", p.Name)) {
 			return errors.New("not blocked")
 		}
 		out, err = c.api.Block(cx, p.ID)
@@ -342,9 +342,9 @@ func (c *cli) block(g globals, args []string, on bool) error {
 		return printJSON(c.out, out)
 	}
 	if on {
-		fmt.Fprintf(c.out, "%s's server is blocked. Replace it (bwf replace %s), or unblock it (bwf unblock %s).\n", p.Name, p.Name, p.Name)
+		fmt.Fprintf(c.out, "%s is blocked. Replace it (bwf replace %s), or unblock it (bwf unblock %s).\n", p.Name, p.Name, p.Name)
 	} else {
-		fmt.Fprintf(c.out, "%s's server is unblocked.\n", p.Name)
+		fmt.Fprintf(c.out, "%s is unblocked.\n", p.Name)
 	}
 	return nil
 }

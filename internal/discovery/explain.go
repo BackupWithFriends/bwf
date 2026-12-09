@@ -190,11 +190,11 @@ func NotConnected(s Situation) string {
 
 	switch {
 	case s.Local.At.IsZero() && s.RendezvousErr != "" && !s.Partner.Published:
-		fmt.Fprintf(&b, "This server cannot use the meeting point (%s), so it cannot exchange addresses with %s's server. "+
+		fmt.Fprintf(&b, "This server cannot use the meeting point (%s), so it cannot exchange addresses with %s. "+
 			"Check this server's internet connection and the meeting point address (bwf settings --rendezvous). ", s.RendezvousErr, p)
 
 	case !s.Partner.Published:
-		fmt.Fprintf(&b, "%s's server has not published its addresses at the meeting point yet: it may be switched off, offline, or unable to reach the meeting point. "+
+		fmt.Fprintf(&b, "%s has not published its addresses at the meeting point yet: it may be switched off, offline, or unable to reach the meeting point. "+
 			"Ask %s to check that bwf is running there and to run bwf diagnose. ", p, p)
 		b.WriteString(yours)
 
@@ -206,7 +206,7 @@ func NotConnected(s Situation) string {
 		b.WriteString(theirs)
 
 	case s.Partner.Manual:
-		fmt.Fprintf(&b, "%s's server publishes a manual address (a port forward), but it does not answer. "+
+		fmt.Fprintf(&b, "%s publishes a manual address (a port forward), but it does not answer. "+
 			"Ask %s to check that UDP port forwarding on their router points to their server and that the address is current. ", p, p)
 		b.WriteString(yours)
 		b.WriteString(theirs)
@@ -241,7 +241,7 @@ func NotConnected(s Situation) string {
 		b.WriteString(s.fixForward(p) + " ")
 
 	case kind == IPv4Public:
-		fmt.Fprintf(&b, "This server has a public IPv4 address, so %s's server should be able to reach it; a firewall on this server or in front of it may be blocking UDP port %d. ", p, s.UDPPort)
+		fmt.Fprintf(&b, "This server has a public IPv4 address, so %s should be able to reach it; a firewall on this server or in front of it may be blocking UDP port %d. ", p, s.UDPPort)
 		b.WriteString(yours)
 		b.WriteString(theirs)
 		fmt.Fprintf(&b, "Fix: allow incoming UDP port %d to this server. ", s.UDPPort)

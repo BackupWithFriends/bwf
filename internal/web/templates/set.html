@@ -44,7 +44,7 @@
 <p>{{template "mirror" .Mirror}}{{if eq .Mirror.State "quota_full"}} <a href="/sets/{{$.Data.Set.ID}}/edit">Edit the set</a>{{end}}</p>
 {{- $last := $.Data.Set.Run.LastSuccessAt}}
 {{- if not (latestThere $.Data.Set.Run .Mirror)}}
-<p class="warning-text"><strong>Not there yet:</strong> your latest backup ({{template "time" $last}}) is not on {{.Partner}}'s server yet.</p>
+<p class="warning-text"><strong>Not there yet:</strong> your latest backup ({{template "time" $last}}) is not on {{.Partner}} yet.</p>
 {{- end}}
 <p>Last checked: {{template "time" .Mirror.LastCompleteAt}}. Uses {{bytes .Mirror.RemoteUsedBytes}} on their server.</p>
 <p><a href="/sets/{{$.Data.Set.ID}}/snapshots?from={{.PartnerID}}">Snapshots there</a> · <a href="/sets/{{$.Data.Set.ID}}/restore?from={{.PartnerID}}">Restore from there</a></p>
@@ -53,7 +53,7 @@
 <p>This set is kept on this server only.{{if .AllFriends}} It goes to every friend you add.{{end}}</p>
 {{end}}
 {{range $.Data.Former}}
-<p>An older copy is still on {{.Name}}'s server (this set no longer goes there): <a href="/sets/{{$.Data.Set.ID}}/snapshots?from={{.ID}}">Snapshots there</a> · <a href="/sets/{{$.Data.Set.ID}}/restore?from={{.ID}}">Restore from there</a></p>
+<p>An older copy is still on {{.Name}} (this set no longer goes there): <a href="/sets/{{$.Data.Set.ID}}/snapshots?from={{.ID}}">Snapshots there</a> · <a href="/sets/{{$.Data.Set.ID}}/restore?from={{.ID}}">Restore from there</a></p>
 {{end}}
 </section>
 

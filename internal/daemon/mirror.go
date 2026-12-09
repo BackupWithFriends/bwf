@@ -443,7 +443,7 @@ func (d *Daemon) mirrorRound(ctx context.Context, m *manager, client *http.Clien
 			if !p1 {
 				fix = name + "'s bwf cannot delete yet, so that copy cannot be repaired."
 			}
-			ml.lastErr = fmt.Sprintf("%d files of this set on %s's server are damaged (first: %s): another size than here, or content that does not match its name. %s %s should check its disk.",
+			ml.lastErr = fmt.Sprintf("%d files of this set on %s are damaged (first: %s): another size than here, or content that does not match its name. %s %s should check its disk.",
 				len(res.RemoteDamaged), name, res.RemoteDamaged[0], fix, name)
 		}
 	default:
@@ -451,11 +451,11 @@ func (d *Daemon) mirrorRound(ctx context.Context, m *manager, client *http.Clien
 		switch {
 		case errors.Is(err, mirror.ErrQuotaFull):
 			ml.state = localapi.MirrorQuotaFull
-			ml.lastErr = fmt.Sprintf("This set does not fit in the space %s's server offers you: %d files (%s) are not copied there yet. Choose fewer folders for the set, or stop sending it to %s. (Changing the space offered is not available yet.)",
+			ml.lastErr = fmt.Sprintf("This set does not fit in the space %s offers you: %d files (%s) are not copied there yet. Choose fewer folders for the set, or stop sending it to %s. (Changing the space offered is not available yet.)",
 				name, res.FilesBehind, localapi.FormatQuota(uint64(max(res.BytesBehind, 0))), name)
 		case errors.Is(err, mirror.ErrSetLimit):
 			ml.state = localapi.MirrorSetLimit
-			ml.lastErr = fmt.Sprintf("%s's server refused this set: it accepts at most %d of your backup sets and already holds that many (403). A deleted set counts until its copy there is purged (bwf set purge); %s can also raise the limit.", name, limit, name)
+			ml.lastErr = fmt.Sprintf("%s refused this set: it accepts at most %d of your backup sets and already holds that many (403). A deleted set counts until its copy there is purged (bwf set purge); %s can also raise the limit.", name, limit, name)
 		default:
 			ml.lastErr = err.Error()
 		}
@@ -480,7 +480,7 @@ func (d *Daemon) mirrorRound(ctx context.Context, m *manager, client *http.Clien
 		d.log.Info("mirror round done", "set_id", id, "partner", name, "uploaded", res.Uploaded, "bytes", res.UploadedBytes, "complete", res.Complete)
 	}
 	if res.Repaired > 0 {
-		d.event(evMirror, m.id, name, "%d files of %q that %s's server had lost or held damaged were sent again.", res.Repaired, label, name)
+		d.event(evMirror, m.id, name, "%d files of %q that %s had lost or held damaged were sent again.", res.Repaired, label, name)
 	}
 	if res.Deleted > 0 {
 		d.log.Info("mirror round deleted on the friend after a local prune", "set_id", id, "partner", name, "deleted", res.Deleted, "bytes", res.DeletedBytes)
@@ -488,12 +488,12 @@ func (d *Daemon) mirrorRound(ctx context.Context, m *manager, client *http.Clien
 		if report != nil && report.Hold != nil {
 			holdFor = "for " + describeAPIHold(apiFromCtlValue(report.Hold.Effective))
 		}
-		d.event(evMirror, m.id, name, "Deleted %d objects (%s) from the copy of %q on %s's server after the local prune; %s's server holds them %s.",
+		d.event(evMirror, m.id, name, "Deleted %d objects (%s) from the copy of %q on %s after the local prune; %s holds them %s.",
 			res.Deleted, localapi.FormatQuota(uint64(res.DeletedBytes)), label, name, name, holdFor)
 	}
 	if damaged > prevDamaged {
 		d.log.Warn("the friend holds damaged files of a set's copy", "set_id", id, "partner", name, "files", damaged, "first", res.RemoteDamaged[0])
-		d.event(evMirror, m.id, name, "%d files of the copy of %q on %s's server are damaged (first: %s). The next rounds repair them unless the data there is frozen or %s's bwf cannot delete yet.",
+		d.event(evMirror, m.id, name, "%d files of the copy of %q on %s are damaged (first: %s). The next rounds repair them unless the data there is frozen or %s's bwf cannot delete yet.",
 			damaged, label, name, res.RemoteDamaged[0], name)
 	}
 

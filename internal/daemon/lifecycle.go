@@ -294,7 +294,7 @@ func (d *Daemon) unpairedMessage(p state.Pairing, now time.Time) string {
 	}
 	msg := fmt.Sprintf("%s ended the pairing on %s. %s's data on this server %s.", name, fmtDate(p.Unpair.At), name, here)
 	if p.Unpair.Reason == state.ReasonReplaced {
-		msg = fmt.Sprintf("%s replaced this server with another one on %s; %s's server no longer accepts this one. %s's data on this server %s.",
+		msg = fmt.Sprintf("%s replaced this server with another one on %s; %s no longer accepts this one. %s's data on this server %s.",
 			name, fmtDate(p.Unpair.At), name, name, here)
 	}
 	return msg
@@ -646,7 +646,7 @@ func (d *Daemon) resume(id string, byUs bool) ([]string, error) {
 	d.reportEdges(edges)
 	who := name + " agreed"
 	if byUs {
-		who = "you asked and " + name + "'s server agreed"
+		who = "you asked and " + name + " agreed"
 	}
 	d.event(evUnpair, id, name, "The pairing with %s is active again (%s).", name, who)
 	if len(refused) > 0 {
@@ -792,10 +792,10 @@ func (d *Daemon) deleteArea(id string) (int64, error) {
 	if record != nil {
 		if endedNow {
 			// End and delete (contracts §23.2.4).
-			d.event(evUnpair, id, name, "You ended the pairing with %s and deleted %s's data on this server (%s)%s. %s's server is being told.",
+			d.event(evUnpair, id, name, "You ended the pairing with %s and deleted %s's data on this server (%s)%s. %s is being told.",
 				name, name, localapi.FormatQuota(uint64(size)), overrodeText(name, record.Overrode), name)
 		} else {
-			d.event(evUnpair, id, name, "You deleted %s's data on this server now (%s)%s. %s's server is being told.",
+			d.event(evUnpair, id, name, "You deleted %s's data on this server now (%s)%s. %s is being told.",
 				name, localapi.FormatQuota(uint64(size)), overrodeText(name, record.Overrode), name)
 		}
 		d.kickRemovals(id)

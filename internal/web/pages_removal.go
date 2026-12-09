@@ -52,7 +52,7 @@ func freezeWarnings(p localapi.Partner) []string {
 
 // heldWarnings are the warnings of a held purge, (a).
 func heldWarnings(p localapi.Partner) []string {
-	out := []string{fmt.Sprintf("This deletes %d held files (%s) of %s's data on this server now. %s's server deleted them earlier, perhaps deliberately, perhaps not. Once deleted they cannot be put back. %s's server will be told.",
+	out := []string{fmt.Sprintf("This deletes %d held files (%s) of %s's data on this server now. %s deleted them earlier, perhaps deliberately, perhaps not. Once deleted they cannot be put back. %s will be told.",
 		p.Hold.Here.HeldFiles, localapi.FormatQuota(uint64(max(p.Hold.Here.HeldBytes, 0))), p.Name, p.Name, p.Name)}
 	return append(out, freezeWarnings(p)...)
 }
@@ -61,7 +61,7 @@ func heldWarnings(p localapi.Partner) []string {
 // pairing, of an end and delete, (c); sets and alone are the labels of
 // the sets that lose the friend and of those left with no friend.
 func areaWarnings(p localapi.Partner, sets, alone []string) []string {
-	out := []string{fmt.Sprintf("This deletes all of %s's data on this server now (%s). %s loses this off-site copy of their backups. If their own server fails before they make another copy, their data may be lost. %s's server will be told.",
+	out := []string{fmt.Sprintf("This deletes all of %s's data on this server now (%s). %s loses this off-site copy of their backups. If their own server fails before they make another copy, their data may be lost. %s will be told.",
 		p.Name, localapi.FormatQuota(p.StorageUsedBytes), p.Name, p.Name)}
 	if p.Unpair == nil {
 		l := "This also ends the pairing. Your backup sets stop going to " + p.Name
@@ -72,7 +72,7 @@ func areaWarnings(p localapi.Partner, sets, alone []string) []string {
 		if len(alone) > 0 {
 			l += " Left with no friend: " + strings.Join(alone, ", ") + "."
 		}
-		l += fmt.Sprintf(" Your data on %s's server is kept or deleted by %s's server under its own grace period. This cannot be undone.", p.Name, p.Name)
+		l += fmt.Sprintf(" Your data on %s is kept or deleted by %s under its own grace period. This cannot be undone.", p.Name, p.Name)
 		out = append(out, l)
 	} else {
 		out = append(out, "This cannot be undone, and the pairing cannot be resumed afterwards.")

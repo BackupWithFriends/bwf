@@ -741,7 +741,7 @@ func (s *Server) restoreJobPage(w http.ResponseWriter, r *http.Request, c *reqCt
 			}
 		}
 	case job.From != "local":
-		d.FromName = job.From + "'s server"
+		d.FromName = job.From
 		fallthrough
 	default:
 		if set, err := s.api.Set(ctx, job.SetID); err == nil {

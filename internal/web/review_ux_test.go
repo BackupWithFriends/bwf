@@ -416,7 +416,7 @@ func TestRestoreFromFriendNamed(t *testing.T) {
 	e.api.mu.Unlock()
 	b := e.browser()
 	e.login(b)
-	if p := b.Get("/restores/" + jobID); !strings.Contains(p.Body, "<dd>Bob&#39;s server</dd>") {
+	if p := b.Get("/restores/" + jobID); !strings.Contains(p.Body, "<dd>Bob</dd>") {
 		t.Error("the restore page does not name the friend")
 	}
 }

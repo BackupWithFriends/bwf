@@ -215,7 +215,7 @@ func TestCLIApproveBound(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "Approved") {
 		t.Fatalf("approve: %d %q %q", code, out, errs)
 	}
-	for _, want := range []string{"Warning: Bob's server deleted much", "bwf freeze Bob --here",
+	for _, want := range []string{"Warning: Bob deleted much", "bwf freeze Bob --here",
 		"Bob's shorter delete hold (14 days) take effect", "your shorter delete hold for Bob (7 days) take effect", "This deletes 1 held files"} {
 		if !strings.Contains(errs, want) {
 			t.Errorf("the prompt lacks %q: %q", want, errs)

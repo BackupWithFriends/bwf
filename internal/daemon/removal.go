@@ -225,7 +225,7 @@ func (m *manager) removalDelivered(id int64, notify string) {
 		return
 	}
 	if notify == "" {
-		d.event(evHold, m.id, name, "%s's server was told that you removed its data on this server.", name)
+		d.event(evHold, m.id, name, "%s was told that you removed its data on this server.", name)
 	} else {
 		d.event(evHold, m.id, name, "%s's bwf cannot be told (older version) that you removed its data on this server; tell %s yourself.", name, name)
 	}
@@ -382,7 +382,7 @@ func removalMessage(name string, r state.PartnerRemoval) string {
 		if len(why) > 0 {
 			tail = ", " + strings.Join(why, " and ")
 		}
-		return fmt.Sprintf("%s removed %d files (%s) of your data that %s's server was holding after your server deleted them%s. They cannot be put back.",
+		return fmt.Sprintf("%s removed %d files (%s) of your data that %s was holding after your server deleted them%s. They cannot be put back.",
 			name, r.Files, size, name, tail)
 	}
 	if slices.Contains(r.Overrode, state.OverrodeGrace) {
@@ -392,7 +392,7 @@ func removalMessage(name string, r state.PartnerRemoval) string {
 	if len(why) > 0 {
 		tail = ", " + strings.Join(why, " and ")
 	}
-	return fmt.Sprintf("%s removed all of your data from %s's server (%s) on %s%s; the pairing has ended: your backup sets no longer have a copy there.",
+	return fmt.Sprintf("%s removed all of your data from %s (%s) on %s%s; the pairing has ended: your backup sets no longer have a copy there.",
 		name, name, size, fmtDate(r.At), tail)
 }
 
@@ -487,10 +487,10 @@ func (d *Daemon) removalInfo(p state.Pairing, info *localapi.Partner, now time.T
 		case !p.BlockedAt.IsZero():
 			// pushRemovals skips a blocked pairing, and a blocked box
 			// cannot fetch the report.
-			msg = fmt.Sprintf("%s has not been told yet that you removed %s's data on this server, and cannot be while %s's server is blocked: unblock it, or tell %s yourself.", name, name, name, name)
+			msg = fmt.Sprintf("%s has not been told yet that you removed %s's data on this server, and cannot be while %s is blocked: unblock it, or tell %s yourself.", name, name, name, name)
 		case p.Unpair != nil && !p.Unpair.DeletedAt.IsZero():
 			// The record goes with the ended pairing's record.
-			msg = fmt.Sprintf("%s has not been told yet that you removed %s's data on this server; bwf keeps trying until %s, when this ended pairing is removed. Tell %s yourself if %s's server does not come back by then.",
+			msg = fmt.Sprintf("%s has not been told yet that you removed %s's data on this server; bwf keeps trying until %s, when this ended pairing is removed. Tell %s yourself if %s does not come back by then.",
 				name, name, fmtDate(p.Unpair.DeletedAt.Add(lingerDays*d.timing.HoldDay)), name, name)
 		}
 		info.Warnings = append(info.Warnings, localapi.Warning{Code: localapi.WarnRemovalNotTold, Side: localapi.SideTheirData, Message: msg})
@@ -562,7 +562,7 @@ func frozenOverrideConflict(p state.Pairing, verb string) error {
 	h := p.Hold
 	var parts []string
 	if !h.FrozenByPartnerAt.IsZero() {
-		parts = append(parts, fmt.Sprintf("%s froze its data on this server (since %s). You can still delete it: %s --override-freeze. %s's server will be told.",
+		parts = append(parts, fmt.Sprintf("%s froze its data on this server (since %s). You can still delete it: %s --override-freeze. %s will be told.",
 			name, fmtDate(h.FrozenByPartnerAt), verb, name))
 	}
 	if !h.FrozenHereAt.IsZero() {

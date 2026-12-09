@@ -138,10 +138,10 @@ func (d *Daemon) startFetch(id, pid, kind string) (localapi.FetchJob, error) {
 	name, label := p.PartnerDisplayName, b.Label
 	m := d.managerFor(pid)
 	if m == nil || !m.storageReady() {
-		return localapi.FetchJob{}, conflict(name + "'s server is not connected; try again when it is")
+		return localapi.FetchJob{}, conflict(name + " is not connected; try again when it is")
 	}
 	if !slices.Contains(d.reportedSets()[pid], id) {
-		return localapi.FetchJob{}, conflict(fmt.Sprintf("%s's server does not report a copy of %q", name, label))
+		return localapi.FetchJob{}, conflict(fmt.Sprintf("%s does not report a copy of %q", name, label))
 	}
 	if _, err := d.resticFor(d.runCtx); err != nil {
 		return localapi.FetchJob{}, conflict("restic is not available: " + err.Error())
@@ -177,7 +177,7 @@ func (d *Daemon) startFetch(id, pid, kind string) (localapi.FetchJob, error) {
 	d.fetches.mu.Unlock()
 	d.log.Info("fetch started", "set_id", id, "label", label, "from", name, "kind", kind)
 	if kind == localapi.FetchKindFetch {
-		d.event(evFetch, pid, name, "Bringing backup set %q home from %s's server.", label, name)
+		d.event(evFetch, pid, name, "Bringing backup set %q home from %s.", label, name)
 	} else {
 		d.event(evFetch, pid, name, "Merging %s's copy of %q into the local repository.", name, label)
 	}
@@ -207,7 +207,7 @@ func (d *Daemon) startFetch(id, pid, kind string) (localapi.FetchJob, error) {
 		d.fetches.mu.Unlock()
 		if err != nil {
 			d.log.Warn("fetch failed", "set_id", id, "label", label, "from", name, "kind", kind, "err", err)
-			d.event(evFetch, pid, name, "Bringing %q from %s's server failed: %s", label, name, msg)
+			d.event(evFetch, pid, name, "Bringing %q from %s failed: %s", label, name, msg)
 		}
 		d.wakeMirrors(id)
 	})
@@ -243,7 +243,7 @@ func (d *Daemon) fetchConfig(m *manager, job *localapi.FetchJob, dir string, cli
 
 // damagedError is the message of a copy with damaged objects.
 func damagedError(name string, n int64) error {
-	return fmt.Errorf("the copy on %s has %d damaged objects; bring it home from another friend, or ask %s's server to scrub it", name, n, name)
+	return fmt.Errorf("the copy on %s has %d damaged objects; bring it home from another friend, or ask %s to scrub it", name, n, name)
 }
 
 // runFetch is a first fetch (contracts §22.8.1).
@@ -321,7 +321,7 @@ func (d *Daemon) runFetch(ctx context.Context, m *manager, job *localapi.FetchJo
 		// what is there cannot be trusted for a resume: start over.
 		os.RemoveAll(work)
 		return fmt.Errorf("restic check of the copy fetched from %s failed (what was downloaded is removed; a fetch from "+
-			"another friend, or a scrub on %s's server, may help): %w", name, name, err)
+			"another friend, or a scrub on %s, may help): %w", name, name, err)
 	}
 	l.rw.Lock()
 	err = os.Rename(work, repoDir)
@@ -365,7 +365,7 @@ func (d *Daemon) fetchDone(job *localapi.FetchJob, repoDir, name, label string) 
 		return err
 	}
 	d.log.Info("fetch done", "set_id", id, "label", label, "from", name, "files", files, "bytes", bytes)
-	d.event(evFetch, job.From, name, "Backup set %q was brought home from %s's server (%s, %d objects). Resume it to continue its backups.",
+	d.event(evFetch, job.From, name, "Backup set %q was brought home from %s (%s, %d objects). Resume it to continue its backups.",
 		label, name, localapi.FormatQuota(uint64(bytes)), files)
 	d.wakeRunner()
 	return nil
@@ -569,7 +569,7 @@ func (d *Daemon) fetchWarnings(st *state.State, b state.BackupSet) []localapi.Wa
 	}
 	for _, pid := range b.MergePending {
 		out = append(out, localapi.Warning{Code: localapi.WarnMergePending, Side: localapi.SideMyData, Repository: b.ID,
-			Message: fmt.Sprintf("%q still has to merge the copy on %s's server before it deletes anything there.", b.Label, name(pid))})
+			Message: fmt.Sprintf("%q still has to merge the copy on %s before it deletes anything there.", b.Label, name(pid))})
 	}
 	d.fetches.mu.Lock()
 	issues := d.fetches.mergeIssue[b.ID]

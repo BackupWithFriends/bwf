@@ -219,7 +219,7 @@ func (d *Daemon) handleCreateSetPurge(_ http.ResponseWriter, r *http.Request) (a
 				return nil, err
 			}
 			if !p.Active() {
-				return nil, conflict(fmt.Sprintf("the pairing with %s has ended; its data there is deleted with the rest of your data on %s's server",
+				return nil, conflict(fmt.Sprintf("the pairing with %s has ended; its data there is deleted with the rest of your data on %s",
 					p.PartnerDisplayName, p.PartnerDisplayName))
 			}
 			pids = append(pids, p.ID)
@@ -337,7 +337,7 @@ func (d *Daemon) purgeRounds(ctx context.Context, m *manager, client *http.Clien
 		d.runner.mu.Unlock()
 		name := m.partnerName()
 		if res.Deleted > 0 {
-			d.event(evHold, m.id, name, "Deleted %d objects (%s) of backup set %s from %s's server; they are held there for the agreed time.",
+			d.event(evHold, m.id, name, "Deleted %d objects (%s) of backup set %s from %s; they are held there for the agreed time.",
 				res.Deleted, localapi.FormatQuota(uint64(res.DeletedBytes)), shortID(sp.SetID), name)
 		}
 		if err == nil && res.Gone {
@@ -349,7 +349,7 @@ func (d *Daemon) purgeRounds(ctx context.Context, m *manager, client *http.Clien
 				}
 				return errNoChange
 			})
-			d.event(evHold, m.id, name, "Backup set %s is gone from %s's server; it stays in %s's hold until that ends, then the slot is free.", shortID(setID), name, name)
+			d.event(evHold, m.id, name, "Backup set %s is gone from %s; it stays in %s's hold until that ends, then the slot is free.", shortID(setID), name, name)
 		}
 		if err == nil && res.Deleted > 0 {
 			wait = 0
@@ -369,7 +369,7 @@ func (d *Daemon) purgeRounds(ctx context.Context, m *manager, client *http.Clien
 			delete(d.runner.purges, purgeKey(id, m.id))
 			d.runner.mu.Unlock()
 			if sp, ok := st.SetPurge(id, m.id); ok && !sp.ObjectsGoneAt.IsZero() {
-				d.event(evHold, m.id, m.partnerName(), "Backup set %s has left %s's server; its slot there is free.", shortID(id), m.partnerName())
+				d.event(evHold, m.id, m.partnerName(), "Backup set %s has left %s; its slot there is free.", shortID(id), m.partnerName())
 			}
 		}
 	}

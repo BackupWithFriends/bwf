@@ -200,7 +200,7 @@ func TestDeleteNowTypedName(t *testing.T) {
 		t.Fatalf("--confirm-name during a burst: %d %q", code, errs)
 	}
 	code, out, errs := runCLI(t, env, " bob\n", "unpair", "Bob", "--delete-now")
-	if code != 0 || !strings.Contains(out, "Deleted 12.3 GB of Bob's data") || !strings.Contains(errs, "Warning: Bob's server deleted much") {
+	if code != 0 || !strings.Contains(out, "Deleted 12.3 GB of Bob's data") || !strings.Contains(errs, "Warning: Bob deleted much") {
 		t.Fatalf("end and delete: %d %q %q", code, out, errs)
 	}
 	code, _, errs = runCLI(t, env, "Carol\n", "unpair", "Carol", "--delete-now")
