@@ -655,7 +655,28 @@ shows the friend as connected when the tunnel is up. This usually takes
 seconds, and up to a minute or two when both sides sit behind home
 routers. If it does not connect, section 9.
 
-### 5.5 What each of you can see
+### 5.5 Call a friend by another name
+
+A friend is first called by the name its server gave itself when you paired.
+That name is fixed on your side: if your friend later renames their
+server, yours still shows the old name. You can call a friend anything
+you like, on your server only:
+
+```sh
+bwf friend rename "Box B" "Server B"
+```
+
+(`bwf friend rename ID "Server B"` works too.) On the web, open the friend
+on **Friends** and use **Call this friend**. The name must be 1 to 64
+characters, not the name of another friend, and not four or more of the
+letters a to f and digits only (it would look like an id). The friend is
+not told, your backups and the friend's page address do not change, and
+the friend's own name for itself stays on its page as "Their name for
+their server". Alerts and events written before the change keep the old
+name. bwf does not notice when a friend renames itself, and it never
+renames a friend by itself.
+
+### 5.6 What each of you can see
 
 - **Your friend** sees your display name, your server's public key and
   addresses, and the size and timestamps of the repository you keep with
@@ -836,6 +857,14 @@ WARN (works, look at it), FAIL (broken) and SKIP (not checked because
 FAIL, otherwise 0; `bwf doctor --json` prints it for a program. The same
 list is at the top of the web page **Diagnostics**. In Docker: `docker
 exec bwf bwf doctor`.
+
+`bwf doctor --fix` also makes the safe fixes: it starts the first backup of a
+set that never ran, and retries a copy to a friend that is stuck (that
+finding is a WARN line "The copy of ... is stuck"). At a terminal it asks
+about each one; `--yes` makes them without asking; with no terminal and no
+`--yes` it only lists them. It never restarts `bwfd`, changes a firewall or
+deletes anything, and it does not wait for the backup: run `bwf doctor` again
+in a minute.
 
 On Windows, after installing the MSI, `scripts\windows-smoke.ps1` runs the
 checks of the install itself (the programs, `restic.exe`, the tray, `bwfd`

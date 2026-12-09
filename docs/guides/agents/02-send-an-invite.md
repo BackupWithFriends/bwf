@@ -94,6 +94,16 @@ pairing is verified yourself. If they differ, someone interfered with the
 invite on its way: tell the human to stop. Unpairing (`bwf unpair`) is the
 human's decision (see README).
 
+### Rename the friend (only when the human asks)
+
+```
+bwf friend rename FRIEND NEW --json
+```
+
+It changes the name only on this server and prints the `Partner`; the `id`
+stays. Exit 1 when NEW is another friend's name or is invalid. Do not do it
+unprompted: the friend's own name for itself is `display_name`.
+
 ### Cancel an unused invite
 
 ```
