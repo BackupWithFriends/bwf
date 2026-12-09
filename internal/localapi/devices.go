@@ -366,6 +366,7 @@ type DeviceRestoreRequest struct {
 	Snapshot string   `json:"snapshot"`
 	Target   string   `json:"target"`
 	Include  []string `json:"include,omitempty"`
+	Force    bool     `json:"force,omitempty"` // see RestoreRequest.Force
 }
 
 // ---- Client, box role

@@ -138,7 +138,9 @@ Commands:
           [--include PATH]... [--wait [--timeout DURATION]] [--json]
                                      restore a snapshot (default the latest)
                                      into a new or empty directory; from a
-                                     friend it reads their copy, read-only
+                                     friend it reads their copy, read-only; in a
+                                     container the folder must be mounted into it
+                                     (--force: restore there anyway)
   restore --cancel JOB               stop a running restore
   restore status [JOB] [--json]      the restores bwfd remembers (the last 20, until
                                      it restarts), or one

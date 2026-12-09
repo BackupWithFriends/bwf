@@ -537,6 +537,9 @@ const (
 	CodeRendezvousError = "rendezvous_error"
 	CodeUnknownAPI      = "unknown_api"
 	CodeInternal        = "internal"
+	// CodeNotMounted: a restore target inside a container that is not on a
+	// mounted folder; sent again with force it is accepted (contracts §32.8).
+	CodeNotMounted = "target_not_mounted"
 	// CodeWrongRole: the route belongs to the other role (contracts
 	// §24.2.3).
 	CodeWrongRole = "wrong_role"

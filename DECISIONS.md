@@ -1486,3 +1486,7 @@ The invite and accept offer fields (and the wizard's) were filled with `500G` wh
 ### `bwf settings` shows the setting in force (contracts §32.7)
 
 `bwf settings` printed the stored meeting point, which a bwfd flag, a variable or a connection code can override. The settings answer now carries the effective meeting point and source, the UDP port in use and the web listen address and source (additive, GET only); the CLI prints those and the stored value only when it differs. The stored fields are unchanged, because a PUT sets them.
+
+### Restore targets in a container must be mounted (contracts §32.8)
+
+In a container, a restore target that is not on a bind mount or volume is refused (409 `target_not_mounted`, naming the writable mounted folders) unless forced (`bwf restore --force`, the web form's "I understand" tick). The check is in bwfd, so the web form, the CLI and the client's restore share it. Read-only mounts and the data folder are not offered. When mountinfo cannot be read, or outside a container, nothing is refused. Alternative not taken: a check in each front end, which would miss API users.

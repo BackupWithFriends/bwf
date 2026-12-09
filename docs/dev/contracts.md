@@ -23013,6 +23013,26 @@ one in force (a bwfd flag or variable, or a connection code on a client).
 Other settings have no override of this kind; forwarder port and the
 alert thresholds already say "overridden". Test: `TestWebCommands`.
 
+### 32.8 Restore targets in a container
+
+A restore into a folder inside a container that is not on a bind mount or
+a volume puts the files in the container's own layer, which is gone when
+the container is recreated (this happened to the owner). `bwfd` now
+refuses such a target (`checkTarget` in `internal/daemon/restore.go`, for
+the server's restore and the client's): 409 `target_not_mounted`, with a
+message that names the writable mounted folders (not bwf's data folder, not
+read-only mounts) and says how to go on anyway. `RestoreRequest.Force` and
+`DeviceRestoreRequest.Force` (`force`) accept it: `bwf restore --force`, and
+the "I understand" tick that the web form shows after the refusal.
+Container detection (`browse.InContainer`): `/.dockerenv`,
+`/run/.containerenv`, or a container name in the cgroup of process 1 or of
+bwfd (cgroup v1 and systemd scopes; with cgroup v2 only the marker files
+remain). The mounts come from `/proc/self/mountinfo` (the picker's
+reading); when they cannot be read nothing is refused. Outside a
+container nothing changes. Tests: `TestNotMounted`, `TestInContainer`
+(`internal/browse`), `TestRestoreTargetMustBeMounted` (`internal/daemon`,
+a fake mountinfo), `TestRestoreFormNotMountedForce`.
+
 ---
 
 ## 33. Renaming a friend
