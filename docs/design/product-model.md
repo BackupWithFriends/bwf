@@ -316,5 +316,7 @@ and do not link it. It shows the status as one of four icons and a menu
 tray") and talks only to the local `bwfd` over its socket. "Open bwf"
 (and `bwf web open`) signs the browser in with a one-time link from the
 daemon: one use, 60 seconds, bound to the page's address, and on Linux
-refused when the browser runs under another account.
+refused when the browser runs under another account. Before an admin
+password exists, the same link leads to a page where the user only
+chooses the password (contracts §28.2).
 

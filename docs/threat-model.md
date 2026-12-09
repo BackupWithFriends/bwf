@@ -213,9 +213,10 @@ set or replace a password. Setting any password voids every link. Someone
 on the network still needs the setup token. **Residual, higher in this
 state:** on macOS and Windows, where the account check does not exist
 yet, another account that got hold of the link first could choose the
-first admin password, not only open a session. The setup token remains
-the other way, and a password chosen by someone else shows at once: your
-own link is then refused. A link can also name the page it opens (such as
+first admin password, not only open a session. If that happens, your
+own link is refused as expired or used, and you are never asked to
+choose a password. Set a new one with `bwf web password`, which also
+signs every browser out. The setup token remains the other way. A link can also name the page it opens (such as
 `/snapshots`); that page is kept by `bwfd` with the link, never put in the
 URL, and must be a page of the web UI, so it cannot send a browser to
 another site.

@@ -20629,6 +20629,13 @@ control of the socket or of the log, as stated in §28 and in
   The fallback opens the plain address followed by `next` without its
   "/". `bwf web open ""` is a usage error, like any PAGE that
   `ValidLinkNext` refuses.
+- **Two fallbacks keep the setup-token wording.** `bwf web open` with a
+  setup link and no browser (an SSH session) says "Open ADDRESS and enter
+  the setup token (bwf web token)", not "sign in with your password". A
+  UI off loopback answers `web_not_local` in S0 too (the origin is
+  checked before the kind); `bwf web open` and the tray then read
+  `password_set` from `GET /v1/web` and, while it is false, say the page
+  asks for the setup token.
 - A grant's post with a password that fails the policy answers `400` and
   keeps the granted form. The successful grant post records the same
   event as the token path ("The web UI admin password was set.") and does
