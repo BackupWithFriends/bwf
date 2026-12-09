@@ -309,6 +309,22 @@ func (f *fakeAPI) handler() http.Handler {
 		}})
 	})
 	h("GET /v1/space", func(w http.ResponseWriter, r *http.Request, _ string) { f.reply(w, f.space) })
+	// A client's own settings (the folder pages, contracts §32).
+	h("GET /v1/device", func(w http.ResponseWriter, r *http.Request, _ string) { f.reply(w, *f.status.Device) })
+	h("PUT /v1/device", func(w http.ResponseWriter, r *http.Request, body string) {
+		var req localapi.DeviceSettingsRequest
+		json.Unmarshal([]byte(body), &req)
+		if req.Sources != nil {
+			f.status.Device.Sources = *req.Sources
+		}
+		if req.Excludes != nil {
+			f.status.Device.Excludes = *req.Excludes
+		}
+		f.reply(w, *f.status.Device)
+	})
+	h("POST /v1/device/run", func(w http.ResponseWriter, r *http.Request, _ string) {
+		f.reply(w, localapi.DeviceRun{})
+	})
 	h("GET /v1/device/suggestions", func(w http.ResponseWriter, r *http.Request, _ string) {
 		if f.suggestion == nil {
 			w.WriteHeader(http.StatusNotFound)

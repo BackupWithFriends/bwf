@@ -153,3 +153,69 @@ func TestFoldersSizesJSON(t *testing.T) {
 		t.Error("no counting line")
 	}
 }
+
+// TestWizardFoldersPresetAndKeep: the server wizard's folders step takes a
+// preset (folders and exclusions) and how long to keep, and saves only
+// with Next.
+func TestWizardFoldersPresetAndKeep(t *testing.T) {
+	e := newEnv(t, envOpts{empty: true})
+	b := e.browser()
+	e.login(b)
+	p := b.Get("/welcome/folders")
+	if !strings.Contains(p.Body, "Browse the folders") || p.Forms()["folders-form"].Fields.Get("keep") != localapi.KeepStandard {
+		t.Fatalf("the folders step has no picker or keep list:\n%s", p.Body)
+	}
+	p = b.Submit(p, "folders-form", url.Values{"preset": {"photos"}})
+	f := p.Forms()["folders-form"].Fields
+	if f.Get("sources") != "/srv/photos" || f.Get("excludes") != "@eaDir" {
+		t.Fatalf("after the preset: %v", f)
+	}
+	if _, saved := lastCall(e.api.Calls(), "POST", "/v1/sets"); saved {
+		t.Fatal("a preset saved the set")
+	}
+	p = b.Submit(p, "folders-form", url.Values{"browse": {"/srv"}})
+	if !strings.Contains(p.Body, `value="/srv/photos" checked`) {
+		t.Error("the chosen folder is not ticked in the listing")
+	}
+	b.Submit(p, "folders-form", url.Values{"keep": {localapi.KeepLean}})
+	body, ok := lastCall(e.api.Calls(), "POST", "/v1/sets")
+	if !ok {
+		t.Fatal("Next did not create the set")
+	}
+	req := setRequestOf(t, body)
+	if !slices.Equal(*req.Sources, []string{"/srv/photos"}) || !slices.Equal(*req.Excludes, []string{"@eaDir"}) || *req.Retention.KeepMonthly != 3 {
+		t.Errorf("created %s", body)
+	}
+}
+
+// TestClientFoldersPickerAndPreset: a client's folders step and backup
+// page take the picker and the presets; a preset's exclusions are kept
+// until the save.
+func TestClientFoldersPickerAndPreset(t *testing.T) {
+	e, b := foldersEnv(t, []string{}, &localapi.FolderSuggestion{Sources: []string{"/srv/docs"}, Excludes: []string{}})
+	p := b.Get("/welcome/folders")
+	if !strings.Contains(p.Body, "Browse the folders") || strings.Contains(p.Body, "no folder browser") {
+		t.Fatal("no picker on the client's folders step")
+	}
+	p = b.Submit(p, "folders-form", url.Values{"preset": {"home"}})
+	if got := p.Forms()["folders-form"].Fields; got.Get("sources") != "/srv/docs\n/home" || !slices.Equal(got["extra_excludes"], []string{".cache", "node_modules"}) {
+		t.Fatalf("after the preset: %v", got)
+	}
+	p = b.Submit(p, "folders-form", url.Values{"browse": {":start"}})
+	if !strings.Contains(p.Body, "Server data (/srv)") {
+		t.Error("no places")
+	}
+	if _, saved := lastCall(e.api.Calls(), "PUT", "/v1/device"); saved {
+		t.Fatal("browsing saved the folders")
+	}
+	b.Submit(p, "folders-form", nil)
+	body, ok := lastCall(e.api.Calls(), "PUT", "/v1/device")
+	if !ok || !strings.Contains(body, "node_modules") || !strings.Contains(body, `"/home"`) {
+		t.Errorf("saved %s", body)
+	}
+	// The backup page.
+	p = b.Submit(b.Get("/backup"), "device-backup-form", url.Values{"preset": {"photos"}})
+	if got := p.Forms()["device-backup-form"].Fields; !strings.Contains(got.Get("sources"), "/srv/photos") || !strings.Contains(got.Get("excludes"), "@eaDir") {
+		t.Errorf("backup page after the preset: %v", got)
+	}
+}

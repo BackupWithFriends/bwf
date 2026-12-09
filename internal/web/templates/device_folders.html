@@ -4,11 +4,14 @@
 {{end}}<p>Choose the folders of this computer to back up{{with .BoxName}} to {{.}}{{end}}. A backup runs every {{every .Schedule.IntervalS}}{{with .Schedule.At}}, starting between {{.}} and {{windowEnd . $.Data.Schedule.JitterS}}{{end}}; it waits while the server cannot be reached and catches up when it can. You can change this later under Backup.</p>
 <form id="folders-form" method="post" action="/welcome/folders"{{if $.Error}} aria-describedby="form-error"{{end}}>
 {{template "csrf" $}}
+{{template "default-submit"}}
 <p><label for="sources">Folders to back up (one full path per line)</label><br>
 <textarea id="sources" name="sources" rows="4" required autocapitalize="none" spellcheck="false">{{.Sources}}</textarea></p>
+{{template "folder-tools" .FormExtras}}
+{{range .Extra}}<input type="hidden" name="extra_excludes" value="{{.}}">{{end}}
+{{with .Extra}}<p class="muted">Also left out: {{join . ", "}}.</p>{{end}}
 <p><input id="skip_caches" name="skip_caches" type="checkbox" value="1"{{if .SkipCaches}} checked{{end}}>
 <label for="skip_caches">Skip caches and the trash</label>{{with .Caches}} <span class="muted">({{join . ", "}})</span>{{end}}</p>
-<p class="muted">Paths are typed: this version has no folder browser.</p>
 <p><button type="submit">Save and back up now</button></p>
 </form>
 {{end}}{{end}}

@@ -4,16 +4,21 @@
 {{if .ImportLink}}<p>If this server ran bwf before, bring its household key back first: <a href="/recovery/import">I have a recovery sheet</a>.</p>{{end}}
 <form id="folders-form" method="post" action="/welcome/folders"{{if $.Error}} aria-describedby="form-error"{{end}}>
 {{template "csrf" $}}
+{{template "default-submit"}}
 <p><label for="label">Name of this backup</label><br>
 <input id="label" name="label" type="text" required value="{{.Label}}"></p>
 <p><label for="sources">Folders to back up (one full path per line, such as /srv/photos)</label><br>
 <textarea id="sources" name="sources" rows="4" required autocapitalize="none" spellcheck="false">{{.Sources}}</textarea></p>
+{{template "folder-tools" .FormExtras}}
+<p><label for="excludes">Leave out (restic patterns, one per line; optional)</label><br>
+<textarea id="excludes" name="excludes" rows="2" autocapitalize="none" spellcheck="false">{{.Excludes}}</textarea></p>
 <p><input id="all_friends" name="all_friends" type="checkbox" value="1"{{if .AllFriends}} checked{{end}}>
 <label for="all_friends">Copy to every friend, including friends you add later</label></p>
 {{range .Friends}}<p><input id="dest-{{.ID}}" name="dest" type="checkbox" value="{{.ID}}"{{if .Checked}} checked{{end}}>
 <label for="dest-{{.ID}}">{{.Name}}</label></p>{{end}}
 <p id="destinations-note" class="muted">Not ticked: this backup stays on this server only until you choose friends on its page (it is lost with the server). Ticked: every friend you add, starting with the first one in the next steps, gets an encrypted copy.</p>
-<p class="muted">The first backup starts as soon as you press Next; after that it runs once a day and keeps 7 daily, 4 weekly, 12 monthly and 3 yearly snapshots. You can change this later under Backup sets.</p>
+{{template "keep-select" .KeepSel}}
+<p class="muted">The first backup starts as soon as you press Next; after that it runs once a day. You can change this later under Backup sets.</p>
 <p><button type="submit">Next</button></p>
 </form>
 <h2>Other choices</h2>

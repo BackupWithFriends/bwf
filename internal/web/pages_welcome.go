@@ -74,7 +74,16 @@ type welcomeFoldersData struct {
 	Friends       []friendChoice
 	ImportOffered bool // no household key and no set yet
 	ImportLink    bool // the error says old set repositories need the sheet
+	// The folder picker, presets and sizes, what to leave out, and how
+	// long to keep (contracts §32).
+	FormExtras
+	Excludes string
+	KeepSel  keepArg
+	nav      string // the picker's navigation of this post
 }
+
+// welcomeFoldersAction is the folders step's form action.
+const welcomeFoldersAction = "/welcome/folders"
 
 func (s *Server) welcomeFoldersPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 	ctx, cancel := apiCtx(r, apiDefault)
@@ -88,16 +97,24 @@ func (s *Server) welcomeFoldersPage(w http.ResponseWriter, r *http.Request, c *r
 	s.withStatus(p, st)
 	p.SetupUnfinished = false
 	// Nothing ticked: the owner chooses (contracts §26.2.2).
+	p.Script = true
 	p.Data = welcomeFoldersData{
 		Step: 2, Label: "Home", Friends: friendChoices(st.Partners, nil),
 		ImportOffered: !st.Recovery.Initialized && len(st.Sets) == 0,
+		FormExtras:    s.extras(ctx, welcomeFoldersAction, "", nil),
+		KeepSel:       keepSel(localapi.KeepStandard),
 	}
 	s.render(w, http.StatusOK, "welcome_folders.html", p)
 }
 
 func (s *Server) welcomeFoldersPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 	label := r.PostFormValue("label")
-	sources := splitLines(r.PostFormValue("sources"))
+	sources, nav, preset := pickerPost(r, splitLines(r.PostFormValue("sources")))
+	excludes := splitLines(r.PostFormValue("excludes"))
+	keep := r.PostFormValue("keep")
+	if _, ok := localapi.KeepPresetRetention(keep); !ok {
+		keep = localapi.KeepStandard
+	}
 	all := r.PostFormValue("all_friends") != ""
 	dest := []string{}
 	for _, d := range r.PostForm["dest"] {
@@ -105,14 +122,36 @@ func (s *Server) welcomeFoldersPost(w http.ResponseWriter, r *http.Request, c *r
 			dest = append(dest, d)
 		}
 	}
-	data := welcomeFoldersData{Step: 2, Label: label, Sources: r.PostFormValue("sources"), AllFriends: all}
+	note := ""
+	if preset != "" {
+		ctx, cancel := apiCtx(r, apiDefault)
+		if l, err := s.api.Presets(ctx); err == nil {
+			if p, ok := l.Preset(preset); ok {
+				sources, excludes = applyPreset(p, sources, excludes)
+				note = presetNote(p)
+			}
+		}
+		cancel()
+	}
+	data := welcomeFoldersData{Step: 2, Label: label, Sources: strings.Join(sources, "\n"), AllFriends: all,
+		Excludes: strings.Join(excludes, "\n"), KeepSel: keepSel(keep)}
+	if nav != "" || preset != "" {
+		// Browsing or a preset: the step again, nothing saved.
+		data.Note = note
+		data.nav = nav
+		s.renderFolders(w, r, c, http.StatusOK, "", data)
+		return
+	}
 	// Every friend, the friends ticked, or nothing (home only); never
 	// both (contracts §26.2.2).
 	if all && len(dest) > 0 {
 		s.renderFolders(w, r, c, http.StatusBadRequest, errBothDestinations.Error(), data)
 		return
 	}
-	req := localapi.SetRequest{Label: &label, Sources: &sources, AllFriends: &all}
+	ret, _ := localapi.KeepPresetRetention(keep)
+	req := localapi.SetRequest{Label: &label, Sources: &sources, Excludes: &excludes, AllFriends: &all,
+		Retention: &localapi.SetRetentionRequest{KeepDaily: &ret.KeepDaily, KeepWeekly: &ret.KeepWeekly,
+			KeepMonthly: &ret.KeepMonthly, KeepYearly: &ret.KeepYearly}}
 	if !all {
 		req.Destinations = &dest
 	}
@@ -144,8 +183,15 @@ func (s *Server) renderFolders(w http.ResponseWriter, r *http.Request, c *reqCtx
 	if st, err := s.api.Status(ctx); err == nil {
 		data.Friends = friendChoices(st.Partners, checked)
 	}
+	note := data.Note
+	data.FormExtras = s.extras(ctx, welcomeFoldersAction, data.nav, splitLines(data.Sources))
+	data.Note = note
+	if data.KeepSel.Presets == nil {
+		data.KeepSel = keepSel(localapi.KeepStandard)
+	}
 	p := s.newPage(c, "Choose folders", "")
 	p.Error = msg
+	p.Script = true
 	p.Data = data
 	s.render(w, status, "welcome_folders.html", p)
 }
@@ -163,10 +209,7 @@ func (s *Server) welcomeSkipPost(w http.ResponseWriter, r *http.Request, c *reqC
 	if !rec.Initialized {
 		if _, err := s.api.RecoveryInit(ctx); err != nil {
 			status, msg := apiMessage(err)
-			p := s.newPage(c, "Choose folders", "")
-			p.Error = msg
-			p.Data = welcomeFoldersData{Step: 2, Label: "Home", ImportLink: status == http.StatusConflict}
-			s.render(w, status, "welcome_folders.html", p)
+			s.renderFolders(w, r, c, status, msg, welcomeFoldersData{Step: 2, Label: "Home", ImportLink: status == http.StatusConflict})
 			return
 		}
 	}

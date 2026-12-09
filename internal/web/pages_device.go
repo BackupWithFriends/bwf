@@ -274,6 +274,39 @@ type deviceFoldersData struct {
 	BoxName    string
 	Suggested  bool // the list is a suggestion, not saved yet (contracts §28.3.3)
 	NoSuggest  bool // there is none: nothing exists to suggest
+	// The folder picker, presets and sizes (contracts §32), and the
+	// exclusions the presets added (kept in the form until it is saved).
+	FormExtras
+	Extra []string
+}
+
+// presetFor applies the preset of a post (contracts §32.2) to sources and
+// excludes; note says what it did ("" when there was none).
+func (s *Server) presetFor(r *http.Request, id string, sources, excludes []string) ([]string, []string, string) {
+	if id == "" {
+		return sources, excludes, ""
+	}
+	ctx, cancel := apiCtx(r, apiDefault)
+	defer cancel()
+	l, err := s.api.Presets(ctx)
+	if err != nil {
+		return sources, excludes, ""
+	}
+	p, ok := l.Preset(id)
+	if !ok {
+		return sources, excludes, ""
+	}
+	sources, excludes = applyPreset(p, sources, excludes)
+	return sources, excludes, presetNote(p)
+}
+
+// withExtras returns the extras of a form, keeping a preset's note.
+func (s *Server) withExtras(r *http.Request, action, nav string, sources []string, note string) FormExtras {
+	ctx, cancel := apiCtx(r, apiDefault)
+	defer cancel()
+	x := s.extras(ctx, action, nav, sources)
+	x.Note = note
+	return x
 }
 
 func (s *Server) deviceFoldersPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
@@ -306,13 +339,22 @@ func (s *Server) deviceFoldersPage(w http.ResponseWriter, r *http.Request, c *re
 			}
 		}
 	}
+	d.FormExtras = s.withExtras(r, "/welcome/folders", "", splitLines(d.Sources), "")
+	p.Script = true
 	p.Data = d
 	s.render(w, http.StatusOK, "device_folders.html", p)
 }
 
 // deviceFoldersPost saves the folders and starts the first backup.
 func (s *Server) deviceFoldersPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
-	sources := splitLines(r.PostFormValue("sources"))
+	sources, nav, preset := pickerPost(r, splitLines(r.PostFormValue("sources")))
+	var extra []string
+	for _, x := range r.PostForm["extra_excludes"] {
+		if x = strings.TrimSpace(x); x != "" && !slices.Contains(extra, x) {
+			extra = append(extra, x)
+		}
+	}
+	sources, extra, note := s.presetFor(r, preset, sources, extra)
 	skip := r.PostFormValue("skip_caches") != ""
 	ctx, cancel := apiCtx(r, apiDefault)
 	defer cancel()
@@ -321,14 +363,29 @@ func (s *Server) deviceFoldersPost(w http.ResponseWriter, r *http.Request, c *re
 		s.apiError(w, r, c, err, "/welcome")
 		return
 	}
-	excludes := withCaches(self.Excludes, skip)
-	if _, err := s.api.UpdateDeviceSettings(ctx, localapi.DeviceSettingsRequest{Sources: &sources, Excludes: &excludes}); err != nil {
-		status, msg := apiMessage(err)
+	again := func(status int, msg string) {
 		p := s.newPage(c, "Choose the folders to back up", "")
 		p.Error = msg
-		p.Data = deviceFoldersData{Sources: r.PostFormValue("sources"), SkipCaches: skip, Caches: cachePatterns(),
-			Schedule: self.Schedule, BoxName: self.Box.Name}
+		p.Script = true
+		p.Data = deviceFoldersData{Sources: strings.Join(sources, "\n"), SkipCaches: skip, Caches: cachePatterns(),
+			Schedule: self.Schedule, BoxName: self.Box.Name, Extra: extra,
+			FormExtras: s.withExtras(r, "/welcome/folders", nav, sources, note)}
 		s.render(w, status, "device_folders.html", p)
+	}
+	if nav != "" || preset != "" {
+		// Browsing or a preset: the page again, nothing saved.
+		again(http.StatusOK, "")
+		return
+	}
+	excludes := self.Excludes
+	for _, x := range extra {
+		if !slices.Contains(excludes, x) {
+			excludes = append(excludes, x)
+		}
+	}
+	excludes = withCaches(excludes, skip)
+	if _, err := s.api.UpdateDeviceSettings(ctx, localapi.DeviceSettingsRequest{Sources: &sources, Excludes: &excludes}); err != nil {
+		again(apiMessage(err))
 		return
 	}
 	// The first backup starts now, not at the next scheduled time. A
@@ -393,6 +450,8 @@ type deviceBackupData struct {
 	// (contracts §25.5): the schedule's at and at + jitter.
 	At, Until string
 	Paused    bool
+	// The folder picker, presets and sizes (contracts §32).
+	FormExtras
 }
 
 func (s *Server) deviceBackupPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
@@ -411,7 +470,9 @@ func (s *Server) deviceBackupPage(w http.ResponseWriter, r *http.Request, c *req
 		Sources: strings.Join(self.Sources, "\n"), Excludes: strings.Join(self.Excludes, "\n"),
 		Every: every, Choices: choicesWith(every), At: self.Schedule.At,
 		Until: localapi.WindowEnd(self.Schedule.At, self.Schedule.JitterS), Paused: self.Paused,
+		FormExtras: s.withExtras(r, "/backup", "", self.Sources, ""),
 	}
+	p.Script = true
 	s.render(w, http.StatusOK, "device_backup.html", p)
 }
 
@@ -422,11 +483,21 @@ func (s *Server) deviceBackupPost(w http.ResponseWriter, r *http.Request, c *req
 		Until: strings.TrimSpace(r.PostFormValue("until")), Paused: r.PostFormValue("paused") != "",
 	}
 	d.Choices = choicesWith(d.Every)
+	srcs, nav, preset := pickerPost(r, splitLines(d.Sources))
+	srcs, exs, note := s.presetFor(r, preset, srcs, splitLines(d.Excludes))
+	d.Sources, d.Excludes = strings.Join(srcs, "\n"), strings.Join(exs, "\n")
 	fail := func(status int, msg string) {
 		p := s.newPage(c, "Backup settings", "backup")
 		p.Error = msg
+		p.Script = true
+		d.FormExtras = s.withExtras(r, "/backup", nav, srcs, note)
 		p.Data = d
 		s.render(w, status, "device_backup.html", p)
+	}
+	if nav != "" || preset != "" {
+		// Browsing or a preset: the page again, nothing saved.
+		fail(http.StatusOK, "")
+		return
 	}
 	every, ok := parseEvery(d.Every)
 	if !ok {
