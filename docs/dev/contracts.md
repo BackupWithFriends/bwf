@@ -23086,3 +23086,132 @@ when renaming. A new pairing, or a replace, can bring a display name equal
 to an alias already used for another friend; a reference to that name then
 finds the alias first only if it is an exact (case-insensitive) match of
 one, else it is `409` "matches more than one friend" and the id works.
+
+---
+
+## 34. Invite link and message
+
+Owner decision of 2026-12-09 (`DECISIONS.md`, "Owner decision: invite
+link and message (2026-12-09)"). Nothing in the invite (§3), the local API
+or the protocol changes.
+
+### 34.1 The link
+
+`localapi.InviteLink(invite)` is `https://backupwithfriends.com/i#<invite>`
+(`InviteLinkHost`, `InviteLinkPath`), built with `net/url`: the invite is
+the fragment, as it is, except what a fragment may not hold (the brackets
+of an IPv6 host become `%5B` and `%5D`). `localapi.InviteFromLink` gives
+the fragment back, unescaped. Round trip: `pairing.ParseInvite` of the
+fragment is the same invite for DNS, IPv4, IPv6 and port hosts
+(`cmd/bwf` `TestInviteLinkRoundTrip`). A browser never sends the fragment
+to the web server.
+
+### 34.2 The message
+
+`localapi.InviteMessage(invite, quota_bytes, expires)` is one paragraph:
+
+> Would you back up with me? Backup With Friends (bwf) lets our home
+> servers keep an encrypted copy of each other's backups: neither of us
+> can read the other's files. My server offers you 10 GB of space. This
+> invite works once and expires on 2026-12-10 13:31 CST. Open this link
+> to see what it means and what to do: LINK If you already run a bwf
+> server, paste this invite into it (Friends, Accept an invite, or: bwf
+> accept -): INVITE Once we are paired, let's call each other and compare
+> the six words our servers show.
+
+No punctuation follows LINK or INVITE, so chat apps do not take a period
+into either. `expires` is formatted by the caller with its zone: the CLI
+`"on " + formatTime(expires_at)`, the web UI the same layout in the
+server's local zone.
+
+### 34.3 CLI
+
+- `bwf invite` (text) prints, after the earlier lines (the invite is still
+  the first line that starts with `bwf1:`, on its own line): "Or send this
+  link; its page tells your friend what the invite is and what to do:",
+  the link, then "A message ready to send (bwf invite --message prints only
+  this):" and the message.
+- `bwf invite --message` prints only the message and a newline. Like
+  `--json` it does not ask for the space at a terminal (`--quota` is
+  required) and does not print the free space. With `--json`, `--wait` or
+  `--cancel` it is a usage error (exit 2).
+- `bwf invite --json` adds `link` and `message` to the `InviteInfo` object
+  (additive; both contain the secret).
+
+### 34.4 Web UI
+
+- The page that shows a new **pairing** invite (`invite_created.html`
+  after `POST /invite`, the wizard's too) adds "A message to send":
+  `<textarea id="invite-message" class="message" readonly>` (selectable
+  without JavaScript), a button `data-copy="invite-message"` labelled
+  "Copy message", and "The link alone" (`#invite-link` and a Copy button).
+  `#invite-string` is unchanged and comes first. A replace invite's page
+  has neither (its text would be wrong).
+- `GET /accept` and `/login` load `app.js`. On `/accept`, a fragment that
+  decodes to an invite of the right form (`bwf1:` + 26 base32 characters +
+  `@` + a host of `[a-z0-9.:[]-]`, white space and zero-width characters
+  removed) fills `#invite` of `#accept-form` when it is empty, then
+  `history.replaceState` drops the fragment from the address. Nothing is
+  submitted. On `/login`, such a fragment makes the script add a hidden
+  `next=/accept` and set the form's action to `/login#<fragment>`;
+  `loginPost` redirects to `/accept` when `next` is exactly `/accept`
+  (any other value is ignored), and the browser carries the fragment
+  through the 303. Copy buttons keep their own label after "Copied".
+- The fragment is never in a request, so never in a log.
+
+### 34.5 The page `/i`
+
+`deploy/site/i/index.html` and `deploy/site/i/invite.js`, served at
+`https://backupwithfriends.com/i` (and `/i/`):
+
+- `invite.js` reads `location.hash`, percent-decodes it, removes white
+  space and zero-width characters, and checks the form as above. It sets
+  only `textContent` and `.value`. It makes no request, uses no storage and
+  logs nothing. It does not touch the address bar: a reload or a bookmark
+  still works.
+- With an invite: the invite (read-only, "Copy the invite"), the meeting
+  point it names (its host; nobody is named as its operator), "I already
+  have a bwf server" (paste it under Friends, Accept an invite, or `bwf
+  accept - --quota 500G`, and "Open my server's page": the typed address,
+  default `https://localhost:8420`, `http:` or `https:` only, no user
+  info, with the path set to `/accept`, the query cleared and the invite as
+  the fragment), the six words, "I don't have one yet" (links to `/#how`
+  and `/#fit`; keep the link; it expires 24 hours after it was made), and
+  safety notes linking `/#safe` and `/#faq`.
+- Without an invite: "There is no invite in this link". Without
+  JavaScript: `#nojs` stays shown: turn JavaScript on or copy the invite
+  from the message.
+- The page states no space and no expiry time: the invite does not carry
+  them.
+- Headers (`deploy/nginx/backupwithfriends.com.conf`, `location = /i` and
+  `location ^~ /i/`): the site's own (nosniff, `Referrer-Policy:
+  no-referrer`, Permissions-Policy, HSTS) and `Content-Security-Policy:
+  default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'
+  data:; connect-src 'none'; base-uri 'none'; form-action 'none';
+  frame-ancestors 'none'`, plus `Cache-Control: no-cache`. The rest of the
+  site keeps its CSP without scripts. The page repeats the CSP (without
+  `frame-ancestors`) in a meta element. `install.sh` installs the config
+  with the site; both must be deployed together.
+
+### 34.6 Tests
+
+`cmd/bwf` `TestInviteMessageText`, `TestInviteMessageOnly`,
+`TestInviteJSONLinkAndMessage`, `TestInviteLinkRoundTrip`; `internal/web`
+`TestInviteCreatedMessage`, `TestAcceptFragmentFill` (markup and the ids
+the script uses; the script itself has no JS test), `TestLoginNextAccept`,
+and in `TestLifecycleWeb` no message on a replace invite;
+`test/packaging` `TestSiteNoExternalResources`, `TestInvitePageScript`,
+`TestSiteNginxInvitePage`.
+
+### 34.7 Known gaps
+
+- The scripts run in no test (no browser in the normal gate): the fill,
+  the sign-in carry and the page were checked by reading and with node on
+  the parsing and address code only.
+- A server still in first run (`/setup`) does not carry the invite through
+  the setup; the person opens the link again afterwards.
+- The web UI's self-signed certificate warning comes first when "Open my
+  server's page" opens a server whose certificate the browser does not
+  trust yet. Whether the fragment survives that warning was not checked
+  in every browser; if the field is empty, the person copies the invite
+  from the `/i` page ("Copy the invite") and pastes it.
