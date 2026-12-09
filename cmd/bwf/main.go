@@ -1065,7 +1065,7 @@ func (c *cli) partner(g globals, args []string) error {
 	if p.LastError != "" {
 		fmt.Fprintf(c.out, "  problem              %s\n", p.LastError)
 	}
-	c.printDataView(fmt.Sprintf("My data on %s", p.DisplayName), p.MyData, true)
+	c.printDataView(fmt.Sprintf("My data on %s", p.Name), p.MyData, true)
 	c.printDataView("Their data on this server", p.TheirData, false)
 	fmt.Fprintln(c.out, "\nDelete protection:")
 	c.printHold(p.Name, p.Hold, "  ")

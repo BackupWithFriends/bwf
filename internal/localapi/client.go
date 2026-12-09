@@ -214,6 +214,20 @@ func (c *Client) PartnerAction(ctx context.Context, ref, action string, body any
 	return raw, err
 }
 
+// RenameRequest is the body of PUT /v1/partners/{ref}/name (contracts §33).
+type RenameRequest struct {
+	Name string `json:"name"`
+}
+
+// RenamePartner calls PUT /v1/partners/{ref}/name: the friend's name on
+// this server. The friend's id does not change. It answers with the
+// friend as GET /v1/partners/{ref} shows it.
+func (c *Client) RenamePartner(ctx context.Context, ref, name string) (Partner, error) {
+	var p Partner
+	err := c.do(ctx, http.MethodPut, "/v1/partners/"+url.PathEscape(ref)+"/name", RenameRequest{Name: name}, &p)
+	return p, err
+}
+
 // Settings calls GET /v1/settings.
 func (c *Client) Settings(ctx context.Context) (Settings, error) {
 	var s Settings

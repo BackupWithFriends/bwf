@@ -231,7 +231,7 @@ func (d *Daemon) applyAlertRound(r alertRound) []recordedEdge {
 			changed = true
 			p.Health.ActiveAlerts = storedActive(next)
 			for _, e := range es {
-				edges = append(edges, recordedEdge{p.ID, p.PartnerDisplayName, e})
+				edges = append(edges, recordedEdge{p.ID, p.Name(), e})
 				if len(dests) == 0 {
 					continue // nowhere to send it; the state and the event remain
 				}
@@ -240,7 +240,7 @@ func (d *Daemon) applyAlertRound(r alertRound) []recordedEdge {
 					return err
 				}
 				s.AlertOutbox = append(s.AlertOutbox, state.AlertNotice{
-					ID: id, PartnerID: p.ID, Partner: p.PartnerDisplayName,
+					ID: id, PartnerID: p.ID, Partner: p.Name(),
 					Condition: e.Key.Condition, Repository: e.Key.Repository,
 					State: e.State, Since: e.Since, Time: e.Time, Message: e.Message,
 					Pending: slices.Clone(dests),
@@ -398,7 +398,7 @@ func (d *Daemon) observe(st *state.State, p state.Pairing, now time.Time) pairin
 	if p.Unpair != nil {
 		return d.observeEnded(st, p, now)
 	}
-	name := p.PartnerDisplayName
+	name := p.Name()
 	m := d.managerFor(p.ID)
 	blocked := !p.BlockedAt.IsZero() // contracts §22.5.9: no reachability or my_data alerts
 
@@ -515,12 +515,12 @@ func (po *pairingObservation) goneObservations(st *state.State, p state.Pairing,
 	}
 	why := func(side, id string) string {
 		if side == localapi.SideTheirData {
-			return fmt.Sprintf("Resolved: %s's backup set %s is no longer on this server.", p.PartnerDisplayName, shortID(id))
+			return fmt.Sprintf("Resolved: %s's backup set %s is no longer on this server.", p.Name(), shortID(id))
 		}
 		if b, ok := st.BackupSet(id); ok {
-			return fmt.Sprintf("Resolved: %s is no longer sent to %s.", b.Label, p.PartnerDisplayName)
+			return fmt.Sprintf("Resolved: %s is no longer sent to %s.", b.Label, p.Name())
 		}
-		return fmt.Sprintf("Resolved: your backup set %s was deleted on this server; it is no longer sent to %s.", shortID(id), p.PartnerDisplayName)
+		return fmt.Sprintf("Resolved: your backup set %s was deleted on this server; it is no longer sent to %s.", shortID(id), p.Name())
 	}
 	for _, a := range p.Health.ActiveAlerts {
 		side := alertSide(a.Condition)
@@ -553,7 +553,7 @@ func (po *pairingObservation) goneObservations(st *state.State, p state.Pairing,
 // no snapshot", the worst case, so a partner cannot clear an alert by
 // leaving an entry out (contracts §19.7).
 func myDataObservations(cfg state.AlertSettings, st *state.State, p state.Pairing, report *control.StatusResponse, now time.Time) (obs []alert.Observation, seen []string) {
-	name := p.PartnerDisplayName
+	name := p.Name()
 	tot := report.Totals()
 	// The quota is the partner's word; the one agreed when pairing cannot
 	// change, so the smaller of the two is used: a partner cannot hide a
@@ -672,7 +672,7 @@ func disabled(cfg state.AlertSettings, condition string) bool {
 // the partner's box (or, with none, the first connection) is older than
 // the threshold.
 func snapshotObservation(cfg state.AlertSettings, p state.Pairing, repo string, initialized bool, last *time.Time, now time.Time) alert.Observation {
-	name := p.PartnerDisplayName
+	name := p.Name()
 	return snapshotAge(cfg, p, repo, last, p.FirstConnectedAt, now,
 		func(age time.Duration, at time.Time) string {
 			return fmt.Sprintf("Your last backup on %s is %s old (%s).", name, humanDuration(age), at.UTC().Format("2006-01-02 15:04 MST"))
@@ -692,7 +692,7 @@ func snapshotObservation(cfg state.AlertSettings, p state.Pairing, repo string, 
 // §19.7). The message names the set's label: it goes only to the user's
 // own alert destinations, never to a friend.
 func setSnapshotObservation(cfg state.AlertSettings, p state.Pairing, b *state.BackupSet, last *time.Time, now time.Time) alert.Observation {
-	name := p.PartnerDisplayName
+	name := p.Name()
 	since := time.Time{}
 	if !p.FirstConnectedAt.IsZero() {
 		since = latest(destinationSince(b, p), p.FirstConnectedAt)

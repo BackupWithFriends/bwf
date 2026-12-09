@@ -233,10 +233,10 @@ func (d *Daemon) acceptWith(ctx context.Context, req localapi.AcceptRequest) (lo
 
 	// 10. Peer, manager, and (if the PUT failed) the background retry.
 	if aerr := d.addPeer(p); aerr != nil {
-		d.log.Error("could not add the new friend to WireGuard", "partner", p.PartnerDisplayName, "err", aerr)
+		d.log.Error("could not add the new friend to WireGuard", "partner", p.Name(), "err", aerr)
 	}
 	d.startManager(p)
-	d.log.Info("paired", "partner", p.PartnerDisplayName, "public_key", p.PartnerPublicKey,
+	d.log.Info("paired", "partner", p.Name(), "public_key", p.PartnerPublicKey,
 		"partner_id", p.ID, "slot", p.Slot)
 	if err != nil {
 		d.startSetupRetry(p)
@@ -297,7 +297,7 @@ func (d *Daemon) removePairing(id string) error {
 	d.stopManager(id)
 	d.dropRepoDir(id)
 	if err := d.tun.RemovePeer(removed.PartnerPublicKey); err != nil {
-		d.log.Warn("could not remove a WireGuard peer", "partner", removed.PartnerDisplayName, "err", err)
+		d.log.Warn("could not remove a WireGuard peer", "partner", removed.Name(), "err", err)
 	}
 	return nil
 }
@@ -357,14 +357,14 @@ func (d *Daemon) runSetupRetry(ctx context.Context, p state.Pairing) {
 	su := p.Setup
 	rv, err := d.clientFor(su.Rendezvous)
 	if err != nil {
-		d.log.Error("pairing setup has an invalid meeting point address", "partner", p.PartnerDisplayName)
+		d.log.Error("pairing setup has an invalid meeting point address", "partner", p.Name())
 		return
 	}
 	mailbox, _ := pairing.DeriveInviteKeys(pairing.InviteSecret(su.InviteSecret))
 	wait := setupRetryMin
 	for {
 		if d.now().Sub(p.CreatedAt) > setupGiveUp {
-			d.log.Warn("could not post the pairing reply for 24 hours; removing the pairing", "partner", p.PartnerDisplayName)
+			d.log.Warn("could not post the pairing reply for 24 hours; removing the pairing", "partner", p.Name())
 			if err := d.removePairing(p.ID); err != nil {
 				d.log.Warn("could not remove the pairing", "err", err)
 			}
@@ -376,16 +376,16 @@ func (d *Daemon) runSetupRetry(ctx context.Context, p state.Pairing) {
 			if err := d.clearSetup(p.ID); err != nil {
 				d.log.Warn("could not record that the pairing reply was posted", "err", err)
 			}
-			d.log.Info("posted the pairing reply", "partner", p.PartnerDisplayName)
+			d.log.Info("posted the pairing reply", "partner", p.Name())
 			return
 		case errors.Is(err, rendezvous.ErrConflict):
-			d.log.Warn("invite was used by another server; removing the pairing", "partner", p.PartnerDisplayName)
+			d.log.Warn("invite was used by another server; removing the pairing", "partner", p.Name())
 			if err := d.removePairing(p.ID); err != nil {
 				d.log.Warn("could not remove the pairing", "err", err)
 			}
 			return
 		case errors.Is(err, rendezvous.ErrGone):
-			d.log.Info("the invite's mailbox is already deleted; assuming the friend got the reply", "partner", p.PartnerDisplayName)
+			d.log.Info("the invite's mailbox is already deleted; assuming the friend got the reply", "partner", p.Name())
 			if err := d.clearSetup(p.ID); err != nil {
 				d.log.Warn("could not record that the pairing reply was posted", "err", err)
 			}
@@ -394,7 +394,7 @@ func (d *Daemon) runSetupRetry(ctx context.Context, p state.Pairing) {
 		if ctx.Err() != nil {
 			return
 		}
-		d.log.Warn("could not post the pairing reply; will retry", "partner", p.PartnerDisplayName, "err", err, "in", wait)
+		d.log.Warn("could not post the pairing reply; will retry", "partner", p.Name(), "err", err, "in", wait)
 		next := wait
 		if ra, ok := rendezvous.RetryAfter(err); ok && ra > next {
 			next = ra

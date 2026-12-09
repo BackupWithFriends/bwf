@@ -71,9 +71,9 @@ func (d *Daemon) addRemoval(p *state.Pairing, r state.Removal) {
 	}
 	added, dropped := p.AddRemoval(r)
 	if dropped != nil {
-		d.log.Warn("a removal record was dropped before the friend was told", "partner", p.PartnerDisplayName, "id", dropped.ID)
+		d.log.Warn("a removal record was dropped before the friend was told", "partner", p.Name(), "id", dropped.ID)
 	}
-	d.log.Info("removal recorded", "partner", p.PartnerDisplayName, "id", added.ID, "kind", added.Kind, "files", added.Files, "bytes", added.Bytes)
+	d.log.Info("removal recorded", "partner", p.Name(), "id", added.ID, "kind", added.Kind, "files", added.Files, "bytes", added.Bytes)
 }
 
 // removalNotices is the status report's removals for pairing p (newest
@@ -184,7 +184,7 @@ func (m *manager) pushRemovals(ctx context.Context) error {
 		case control.RemovalUnsupported(err):
 			m.removalDelivered(r.ID, state.RemovalNotifyUnsupported)
 		default:
-			d.log.Debug("could not tell the friend about a removal; will retry", "partner", p.PartnerDisplayName, "id", r.ID, "err", err)
+			d.log.Debug("could not tell the friend about a removal; will retry", "partner", p.Name(), "id", r.ID, "err", err)
 			return err
 		}
 	}
@@ -202,7 +202,7 @@ func (m *manager) removalDelivered(id int64, notify string) {
 		if !ok {
 			return errNoChange
 		}
-		name = q.PartnerDisplayName
+		name = q.Name()
 		for i := range q.Removals {
 			r := &q.Removals[i]
 			if r.ID != id || !r.Undelivered() {
@@ -292,7 +292,7 @@ func (d *Daemon) receiveRemoval(pid string, n control.RemovalNotice) error {
 				return err
 			}
 			s.AlertOutbox = append(s.AlertOutbox, state.AlertNotice{
-				ID: id, PartnerID: q.ID, Partner: q.PartnerDisplayName,
+				ID: id, PartnerID: q.ID, Partner: q.Name(),
 				Condition: alert.RemovedMyData, State: state.AlertNoticeState,
 				Since: now, Time: now, Message: msg, Pending: dests,
 			})

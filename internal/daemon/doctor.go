@@ -445,7 +445,7 @@ func (d *Daemon) doctorWeb() localapi.DoctorCheck {
 func (d *Daemon) partnerNotConnected(p state.Pairing, info localapi.Partner) string {
 	switch info.Connection {
 	case localapi.Connecting:
-		return fmt.Sprintf("Connecting to %s; the connection check is still running.", p.PartnerDisplayName)
+		return fmt.Sprintf("Connecting to %s; the connection check is still running.", p.Name())
 	}
 	if m := d.managerFor(p.ID); m != nil {
 		if _, _, verr, _ := m.healthSnapshot(); verr != "" {

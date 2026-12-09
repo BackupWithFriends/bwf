@@ -213,7 +213,7 @@ func applyAlertEdges(s *state.State, p *state.Pairing, obs []alert.Observation, 
 		if e.State == alert.Cleared && cleared != "" {
 			e.Message = cleared
 		}
-		out = append(out, lcEdge{p.ID, p.PartnerDisplayName, e})
+		out = append(out, lcEdge{p.ID, p.Name(), e})
 		if len(dests) == 0 {
 			continue
 		}
@@ -222,7 +222,7 @@ func applyAlertEdges(s *state.State, p *state.Pairing, obs []alert.Observation, 
 			return nil, err
 		}
 		s.AlertOutbox = append(s.AlertOutbox, state.AlertNotice{
-			ID: id, PartnerID: p.ID, Partner: p.PartnerDisplayName,
+			ID: id, PartnerID: p.ID, Partner: p.Name(),
 			Condition: e.Key.Condition, Repository: e.Key.Repository,
 			State: e.State, Since: e.Since, Time: e.Time, Message: e.Message,
 			Pending: slices.Clone(dests),
@@ -272,7 +272,7 @@ type unpairChange struct {
 
 // unpairedMessage is the unpaired alert's text.
 func (d *Daemon) unpairedMessage(p state.Pairing, now time.Time) string {
-	name := p.PartnerDisplayName
+	name := p.Name()
 	g := d.grace(p, now)
 	here := "is kept"
 	switch {
@@ -360,7 +360,7 @@ func (d *Daemon) markUnpairedAs(s *state.State, p *state.Pairing, by, reason str
 		keep := c == alert.HoldBurstTheirData || c == alert.HoldBurstMyData || (!local && c == alert.ReplaceWaiting && p.ReplaceCandidate != nil)
 		return !keep
 	})
-	cleared, err := applyAlertEdges(s, p, obs, now, fmt.Sprintf("Resolved: the pairing with %s has ended.", p.PartnerDisplayName))
+	cleared, err := applyAlertEdges(s, p, obs, now, fmt.Sprintf("Resolved: the pairing with %s has ended.", p.Name()))
 	if err != nil {
 		return ch, err
 	}
@@ -379,7 +379,7 @@ func (d *Daemon) markUnpairedAs(s *state.State, p *state.Pairing, by, reason str
 // mailboxes are deleted.
 func (d *Daemon) afterUnpair(p state.Pairing, ch unpairChange) {
 	d.applyPolicy(p.ID)
-	name := p.PartnerDisplayName
+	name := p.Name()
 	switch {
 	case ch.deleting:
 		// End and delete (contracts §23.2.4): the deletion's own event
@@ -415,13 +415,13 @@ func (d *Daemon) unpairLocal(id string) (removed bool, err error) {
 		return false, notFound("no such friend")
 	}
 	if p.Unpair != nil {
-		return false, conflict(fmt.Sprintf("the pairing with %s has already ended (on %s)", p.PartnerDisplayName, fmtDate(p.Unpair.At)))
+		return false, conflict(fmt.Sprintf("the pairing with %s has already ended (on %s)", p.Name(), fmtDate(p.Unpair.At)))
 	}
 	if p.FirstConnectedAt.IsZero() && d.areaEmpty(id) {
 		if err := d.removePairing(id); err != nil {
 			return false, err
 		}
-		d.event(evUnpair, id, p.PartnerDisplayName, "The pairing with %s, which never connected, is removed.", p.PartnerDisplayName)
+		d.event(evUnpair, id, p.Name(), "The pairing with %s, which never connected, is removed.", p.Name())
 		return true, nil
 	}
 	now := d.now()
@@ -626,7 +626,7 @@ func (d *Daemon) resume(id string, byUs bool) ([]string, error) {
 		if !ok || p.Unpair == nil {
 			return errNoChange
 		}
-		name = p.PartnerDisplayName
+		name = p.Name()
 		if !p.Unpair.DeletedAt.IsZero() || !p.Unpair.ApprovedAt.IsZero() {
 			// Never resume over a deletion (contracts §22.3.7): the
 			// partner's data here is gone or about to go.
@@ -682,7 +682,7 @@ func (d *Daemon) lifecyclePass(ctx context.Context, now time.Time) {
 			d.applyPolicy(p.ID)
 			if d.grace(p, now).due {
 				if _, err := d.deleteArea(p.ID); err != nil && !errors.Is(err, errNotDue) {
-					d.log.Warn("could not delete an ended pairing's data", "partner", p.PartnerDisplayName, "err", err)
+					d.log.Warn("could not delete an ended pairing's data", "partner", p.Name(), "err", err)
 				}
 			}
 			continue
@@ -690,14 +690,14 @@ func (d *Daemon) lifecyclePass(ctx context.Context, now time.Time) {
 		// Recorded deleted: the directory must be gone (a rename that
 		// failed, or a storage retry that made it again).
 		if err := d.finishDeletion(p.ID); err != nil {
-			d.log.Warn("could not delete an ended pairing's data", "partner", p.PartnerDisplayName, "err", err)
+			d.log.Warn("could not delete an ended pairing's data", "partner", p.Name(), "err", err)
 		}
 		// The partner said its data is gone; but a removal record not yet
 		// delivered keeps the pairing (and its push) until the linger
 		// ends (contracts §23.2.5).
 		if (!u.PartnerDeletedAt.IsZero() && !p.UndeliveredRemoval()) || !now.Before(u.DeletedAt.Add(lingerDays*d.timing.HoldDay)) {
 			if err := d.removeEnded(p.ID); err != nil {
-				d.log.Warn("could not remove an ended pairing", "partner", p.PartnerDisplayName, "err", err)
+				d.log.Warn("could not remove an ended pairing", "partner", p.Name(), "err", err)
 			}
 		}
 	}
@@ -716,7 +716,7 @@ func (d *Daemon) deleteArea(id string) (int64, error) {
 	if !ok || p.Unpair == nil || !p.Unpair.DeletedAt.IsZero() {
 		return 0, nil
 	}
-	name := p.PartnerDisplayName
+	name := p.Name()
 	var size, files, held int64
 	if d.storage != nil {
 		if r := d.storage.Repo(id); r != nil {
@@ -855,7 +855,7 @@ func markDeleted(p *state.Pairing, now time.Time) {
 	if !p.Unpair.CancelRequestedAt.IsZero() {
 		// An undo cannot follow a deletion (contracts §22.3.7).
 		p.Unpair.CancelRequestedAt = time.Time{}
-		p.Unpair.CancelError = "The pairing cannot be resumed: " + p.PartnerDisplayName + "'s data on this server was deleted."
+		p.Unpair.CancelError = "The pairing cannot be resumed: " + p.Name() + "'s data on this server was deleted."
 	}
 	p.Health.Scrub = nil
 	p.Health.InitializedSeen = slices.DeleteFunc(p.Health.InitializedSeen, func(k string) bool {
@@ -893,7 +893,7 @@ func (d *Daemon) reconcileDeletions() {
 			gone := filepath.Join(repos, deletingPrefix+p.ID)
 			os.RemoveAll(gone)
 			if err := os.Rename(dir, gone); err != nil {
-				d.log.Warn("could not remove a deleted friend area", "partner", p.PartnerDisplayName, "err", err)
+				d.log.Warn("could not remove a deleted friend area", "partner", p.Name(), "err", err)
 			}
 		}
 	}
@@ -938,7 +938,7 @@ func (d *Daemon) removeEnded(id string) error {
 	if !ok || p.Unpair == nil || p.Unpair.DeletedAt.IsZero() {
 		return nil
 	}
-	name := p.PartnerDisplayName
+	name := p.Name()
 	d.stopSetupRetry(id)
 	d.stopManager(id)
 	var edges []lcEdge
@@ -1081,7 +1081,7 @@ func (d *Daemon) retiredLoop(ctx context.Context) {
 // is already paired with this one (contracts §22.3.4: an unpaired
 // pairing is in its grace period; only an undo leads back).
 func (d *Daemon) alreadyPaired(q state.Pairing) string {
-	name := q.PartnerDisplayName
+	name := q.Name()
 	if q.Unpair == nil {
 		return "already paired with " + name
 	}

@@ -145,7 +145,7 @@ func (m *manager) resync(ctx context.Context, p state.Pairing, version int) erro
 	if report == nil || report.Unpair == nil || report.Unpair.By != control.UnpairByOwner {
 		return nil
 	}
-	name := p.PartnerDisplayName
+	name := p.Name()
 	resumed, err := d.control.CancelUnpair(ctx, m.addr, version)
 	switch {
 	case err == nil && resumed:
@@ -190,7 +190,7 @@ func (m *manager) sendUnpair(ctx context.Context, p state.Pairing, version int) 
 	rep, err := d.control.Unpair(ctx, m.addr, version)
 	unsupported := err != nil && control.Unsupported(err)
 	if err != nil && !unsupported {
-		d.log.Debug("could not tell the friend that the pairing ended; will retry", "partner", p.PartnerDisplayName, "err", err)
+		d.log.Debug("could not tell the friend that the pairing ended; will retry", "partner", p.Name(), "err", err)
 		return err
 	}
 	now := d.now().UTC()
@@ -215,7 +215,7 @@ func (m *manager) sendUnpair(ctx context.Context, p state.Pairing, version int) 
 	if uerr != nil && !errors.Is(uerr, errNoChange) {
 		return uerr
 	}
-	name := p.PartnerDisplayName
+	name := p.Name()
 	if unsupported {
 		d.event(evUnpair, m.id, name, "%s's bwf cannot end a pairing (it runs an older version): your data stays on %s until %s removes it by hand.", name, name, name)
 	} else {
@@ -229,7 +229,7 @@ func (m *manager) sendUnpair(ctx context.Context, p state.Pairing, version int) 
 // (contracts §22.3.7).
 func (m *manager) sendCancel(ctx context.Context, p state.Pairing, version int) error {
 	d := m.d
-	name := p.PartnerDisplayName
+	name := p.Name()
 	resumed, err := d.control.CancelUnpair(ctx, m.addr, version)
 	switch {
 	case err == nil && resumed, err != nil && control.Unsupported(err):
@@ -315,7 +315,7 @@ func (m *manager) pushIdentity(ctx context.Context, st *state.State, p state.Pai
 		}
 		m.mu.Unlock()
 		if p.IdentityPush != state.IdentityRegistered {
-			d.event(evReplace, m.id, p.PartnerDisplayName, "Registered this server's recovery identity with %s.", p.PartnerDisplayName)
+			d.event(evReplace, m.id, p.Name(), "Registered this server's recovery identity with %s.", p.Name())
 		}
 		return m.setIdentityPush(state.IdentityRegistered)
 	case control.Conflict(err) == "identity_conflict":
@@ -323,8 +323,8 @@ func (m *manager) pushIdentity(ctx context.Context, st *state.State, p state.Pai
 		m.identityAt = time.Now()
 		m.mu.Unlock()
 		if p.IdentityPush != state.IdentityConflict {
-			d.log.Warn("the friend holds a different recovery identity for this household", "partner", p.PartnerDisplayName)
-			d.event(evReplace, m.id, p.PartnerDisplayName, "%s holds a different recovery identity for your household.", p.PartnerDisplayName)
+			d.log.Warn("the friend holds a different recovery identity for this household", "partner", p.Name())
+			d.event(evReplace, m.id, p.Name(), "%s holds a different recovery identity for your household.", p.Name())
 		}
 		return m.setIdentityPush(state.IdentityConflict)
 	case control.Conflict(err) == "unpaired":
@@ -332,7 +332,7 @@ func (m *manager) pushIdentity(ctx context.Context, st *state.State, p state.Pai
 	case control.Unsupported(err):
 		return m.setIdentityPush(state.IdentityUnsupported)
 	default:
-		d.log.Debug("could not register the recovery identity; will retry", "partner", p.PartnerDisplayName, "err", err)
+		d.log.Debug("could not register the recovery identity; will retry", "partner", p.Name(), "err", err)
 		return err
 	}
 }
@@ -381,7 +381,7 @@ func (m *manager) afterReport() {
 		)
 		if newUnpair || theirsToo || newDeleted {
 			if _, err := d.receiveUnpair(m.id, state.ReasonUnpaired, u.Deleted, current); err != nil {
-				d.log.Warn("could not record the friend's unpair", "partner", p.PartnerDisplayName, "err", err)
+				d.log.Warn("could not record the friend's unpair", "partner", p.Name(), "err", err)
 			}
 		}
 	}
@@ -405,7 +405,7 @@ func (m *manager) adoptHold(rh control.HoldReport) {
 		if !ok || !q.HoldAdoptedAt.IsZero() {
 			return errNoChange
 		}
-		name = q.PartnerDisplayName
+		name = q.Name()
 		if rh.Owner.Known && v.Valid() {
 			q.Hold.Mine.Value, q.Hold.Mine.Since, q.Hold.Mine.Pending = v, now, nil
 		}

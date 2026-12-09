@@ -320,8 +320,8 @@ func (d *Daemon) healthInfo(st *state.State, p state.Pairing, info *localapi.Par
 	if percent <= 0 {
 		percent = state.DefaultQuotaPercent
 	}
-	info.Warnings = append(info.Warnings, warningsFor(localapi.SideMyData, p.PartnerDisplayName, info.MyData, len(mine) > 0, percent, now)...)
-	info.Warnings = append(info.Warnings, warningsFor(localapi.SideTheirData, p.PartnerDisplayName, info.TheirData, theirSets, percent, now)...)
+	info.Warnings = append(info.Warnings, warningsFor(localapi.SideMyData, p.Name(), info.MyData, len(mine) > 0, percent, now)...)
+	info.Warnings = append(info.Warnings, warningsFor(localapi.SideTheirData, p.Name(), info.TheirData, theirSets, percent, now)...)
 
 	// The delete hold (contracts §21.7, §21.10.1).
 	var report *control.StatusResponse
@@ -331,7 +331,7 @@ func (d *Daemon) healthInfo(st *state.State, p state.Pairing, info *localapi.Par
 		pushErr = m.holdPushError()
 	}
 	info.Hold = d.holdView(p, report, pushErr)
-	info.Warnings = append(info.Warnings, holdWarnings(p.PartnerDisplayName, info.Hold, report != nil && report.Hold != nil, report != nil)...)
+	info.Warnings = append(info.Warnings, holdWarnings(p.Name(), info.Hold, report != nil && report.Hold != nil, report != nil)...)
 }
 
 // myDataView fills info.MyData from the partner's report (contracts
@@ -383,7 +383,7 @@ func (d *Daemon) myDataView(st *state.State, p state.Pairing, report *control.St
 		}
 		v.Repositories = append(v.Repositories, rs)
 	}
-	name := p.PartnerDisplayName
+	name := p.Name()
 	// The quota is fixed when pairing; a partner reporting another one is
 	// shown, but warned about (the quota alert uses the smaller, see
 	// agreedQuota).
@@ -517,7 +517,7 @@ func alertsOf(p state.Pairing) []localapi.Alert {
 	out := []localapi.Alert{}
 	for _, a := range p.Health.ActiveAlerts {
 		out = append(out, localapi.Alert{
-			PartnerID: p.ID, Partner: p.PartnerDisplayName, Condition: a.Condition,
+			PartnerID: p.ID, Partner: p.Name(), Condition: a.Condition,
 			Repository: a.Repository, Since: a.Since, Message: a.Message,
 		})
 	}

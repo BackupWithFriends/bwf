@@ -422,19 +422,19 @@ func (d *Daemon) completeInvite(pi state.PendingInvite, mailbox pairing.MailboxI
 		// with the same box. Its peer has the same public key, so remove
 		// it before adding the new one.
 		d.log.Warn("this server and its friend accepted each other's invites at the same time; keeping the pairing from this server's invite",
-			"partner", p.PartnerDisplayName, "replaced_partner_id", replaced.ID, "partner_id", p.ID)
+			"partner", p.Name(), "replaced_partner_id", replaced.ID, "partner_id", p.ID)
 		d.stopSetupRetry(replaced.ID)
 		d.stopManager(replaced.ID) // also stops serving its repository: same /128 as p
 		d.dropRepoDir(replaced.ID)
 		if err := d.tun.RemovePeer(replaced.PartnerPublicKey); err != nil {
-			d.log.Warn("could not remove a WireGuard peer", "partner", replaced.PartnerDisplayName, "err", err)
+			d.log.Warn("could not remove a WireGuard peer", "partner", replaced.Name(), "err", err)
 		}
 	}
 	if err := d.addPeer(p); err != nil {
-		d.log.Error("could not add the new friend to WireGuard", "partner", p.PartnerDisplayName, "err", err)
+		d.log.Error("could not add the new friend to WireGuard", "partner", p.Name(), "err", err)
 	}
 	d.deleteMailbox(pi.Rendezvous, mailbox)
-	d.log.Info("paired", "invite", pi.ID, "partner", p.PartnerDisplayName,
+	d.log.Info("paired", "invite", pi.ID, "partner", p.Name(),
 		"public_key", p.PartnerPublicKey, "partner_id", p.ID, "slot", p.Slot)
 	d.startManager(p)
 }
@@ -628,14 +628,14 @@ func (d *Daemon) cancelInvite(ctx context.Context, id string) error {
 	if o.info.State == localapi.InviteConfirmNeeded {
 		name := "the friend"
 		if p, ok := d.store.Get().Pairing(o.info.Replaces); ok {
-			name = p.PartnerDisplayName
+			name = p.Name()
 		}
 		return conflict("this invite has already been used: " + name + "'s new server is waiting for your confirmation")
 	}
 	if o.info.State == localapi.InvitePaired {
 		name := "the friend"
 		if p, ok := d.store.Get().Pairing(o.info.PartnerID); ok {
-			name = p.PartnerDisplayName
+			name = p.Name()
 		}
 		return conflict("this invite has already been used: " + name + " accepted it and is now paired with this server")
 	}
