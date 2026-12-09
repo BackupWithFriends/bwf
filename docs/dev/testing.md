@@ -172,6 +172,57 @@ and the file system checks exact), `TestDoctorOutput`,
 operating system can be tested on this one), `TestFree` in
 `internal/diskfree` and `TestDiagnosticsChecklist` in `internal/web`.
 
+## CI (GitHub Actions)
+
+`.github/workflows/ci.yml` (contracts §28.8). **It has not run: nothing is
+pushed from this work, so the workflow is unverified until the repository
+is pushed.** Read the first run's failures before you trust it.
+
+- **`test`**, on `ubuntu-latest`, `windows-latest` and `macos-latest`
+  (`fail-fast: false`). It fetches the pinned restic with
+  `scripts/ci-restic.sh OS ARCH DIR` (checksum from
+  `packaging/restic/restic-0.18.1.sha256`) and sets `BWF_RESTIC`. On Linux
+  it checks `gofmt` and `go mod tidy -diff`, runs `go vet ./...` and
+  `RACE=1 PARALLEL=4 scripts/test.sh quick`. On macOS it runs `go vet` and
+  `go test -race` on the packages with OS-specific code (the "OS list" in
+  the workflow's `OS_PKGS`). On Windows it runs the same list without
+  `-race`, then `./internal/daemon/...` with `continue-on-error: true`
+  (informational until it has passed once; then remove it).
+- **`windows-smoke`** (after `test`): builds `bwfd.exe`, `bwf.exe` and
+  `bwf-tray.exe` with `CGO_ENABLED=0`, puts `restic.exe` next to them,
+  starts `bwfd --mode device` in a temporary data directory, waits for
+  `bwf status`, checks `bwf doctor --json` (role `device`, `restic` ok and
+  bundled, `link` todo, no FAIL) and `bwf web`, then stops it with
+  `bwf-tray --stop-bwfd`. On failure it uploads the `bwfd` output and
+  `bwfd.log` (a setup token is in it; no password was set, and the machine
+  is thrown away).
+- **A failed Windows step:** open the step in the run's log. A `go test`
+  failure names the test; reproduce what you can on Linux with
+  `GOOS=windows CGO_ENABLED=0 go test -c -o /dev/null PKG`, which compiles
+  the tests but does not run them. A smoke failure comes with the uploaded
+  logs. Actions are pinned by commit.
+- **The skip rule:** a test that cannot pass on Windows (file modes,
+  `os.Symlink`, POSIX shell scripts, signals, unix socket permissions)
+  calls `t.Skip` with a specific reason under `runtime.GOOS == "windows"`.
+  A test that should pass on Windows is fixed, not skipped. Use a
+  `//go:build !windows` line only for a file that does not compile there.
+- **Local compile check:** for each OS-list package and `./internal/daemon`,
+  `GOOS=windows CGO_ENABLED=0 go test -c -o /dev/null ./PKG`.
+- **Tests of the files:** `TestCIWorkflow`, `TestCIResticScript` and
+  `TestWindowsSmokeScript` in `test/packaging` read the workflow and the
+  scripts as text.
+
+## After installing the MSI
+
+`scripts/windows-smoke.ps1` is run by a person, in PowerShell, from a copy
+of the repository:
+`powershell -ExecutionPolicy Bypass -File scripts\windows-smoke.ps1`. It
+changes nothing. It checks the install folder, `restic.exe` 0.18.1, `bwf`
+on `PATH`, start at login (INFO only), the tray process, `bwfd` answering,
+`bwf doctor`, and prints the last 20 lines of `bwfd.log` without any line
+with `setup_token`. It prints OK, FAIL or INFO and exits 1 if a check
+failed.
+
 ## Known flakes
 
 - A data race in the WireGuard netstack (`netTun.Close` against

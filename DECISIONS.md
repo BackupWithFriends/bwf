@@ -1359,3 +1359,13 @@ Built as contracts §28.7. `bwf doctor [--json]` prints an ordered checklist for
 - **Threat model:** `bwf doctor` and the checklist only read; the web probe asks `/login` and for `https` on this computer does not check the page's own (self-signed) certificate.
 - No new dependency.
 - **Known gaps:** nothing here runs on Windows or macOS (the disk call, the log path); `TestFree` and `TestDoctorNotRunning` will run there once the CI of §28.8 does.
+
+### Device user experience (contracts §28), slice 8: tests on real Windows
+
+Built as contracts §28.8: `.github/workflows/ci.yml` (jobs `test` on ubuntu, windows and macos, and `windows-smoke`), `scripts/ci-restic.sh`, `scripts/windows-smoke.ps1`, `TestCIWorkflow`, `TestCIResticScript`, `TestWindowsSmokeScript`, and `t.Skip` with a reason for the tests that cannot pass on Windows. Notes (contracts §28.8.6):
+
+- **CI is unverified until pushed.** `.github/workflows/ci.yml` is written for windows-latest, ubuntu-latest and macos-latest, and no job has run: nothing was pushed. `internal/daemon` runs on Windows as informational (`continue-on-error`) until it has passed once; the owner removes that after the first pushed run passes.
+- **Dependencies:** no new module. The workflow uses GitHub's `actions/checkout`, `actions/setup-go` and `actions/upload-artifact`, pinned by commit (build tooling; not linked).
+- **Departures:** `ci-restic.sh` falls back to `7z` or PowerShell when `unzip` is missing; the Linux job runs `go vet ./...` and `scripts/test.sh quick` with `RACE=1`.
+- **Skips:** only where a Windows failure is certain (file modes, symlinks, unix socket permissions). Anything else that fails on the first Windows run is to be fixed, not skipped.
+- **Known gaps:** nothing here has run on Windows or macOS; the compile check (`GOOS=windows go test -c`) passes for the OS list and `internal/daemon`. `windows-smoke.ps1` was not run in PowerShell.

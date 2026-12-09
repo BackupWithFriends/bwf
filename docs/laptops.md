@@ -395,6 +395,17 @@ doctor` says why where it can (the last lines `bwfd` wrote when it
 stopped) and how to start it. The same list, without the two lines about
 `bwfd` and the web page, is at the top of the web page **Diagnostics**.
 
+**Check a Windows install.** After you install the MSI, a short script
+checks that everything is in place: the install folder, `restic.exe`, the
+tray, `bwfd` answering, and `bwf doctor`. It changes nothing. From a copy
+of the repository, in PowerShell:
+
+```
+powershell -ExecutionPolicy Bypass -File scripts\windows-smoke.ps1
+```
+
+It prints OK, FAIL or INFO for each check, and what to do after a FAIL.
+
 **The tray says what is wrong, not only that something is.** Under the
 red headline it gives a reason and where to look:
 

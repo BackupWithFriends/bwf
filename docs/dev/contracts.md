@@ -21834,6 +21834,25 @@ It exits 1 if any check failed. Output is ASCII only.
   and the local compile check. A section "After installing the MSI"
   covers `windows-smoke.ps1`.
 
+#### 28.8.6 As built
+
+- `scripts/ci-restic.sh` falls back to `7z`, then PowerShell's
+  `Expand-Archive`, when `unzip` is missing in the runner's Git Bash.
+- The `test` job's `go vet` runs `./...` on Linux and the OS list on the
+  other systems (the contract said "the packages below"). Linux runs
+  `scripts/test.sh quick` with `RACE=1 PARALLEL=4`, which also covers
+  `test/packaging`.
+- `-race` on the Windows step is checked by a test, so the step's name says
+  "without the race detector".
+- Skips added (each with a reason, `runtime.GOOS == "windows"`): file modes
+  in the tray launcher's log tests, the web certificate and ACME cache
+  tests, `bwf-tray`'s log file; `os.Symlink` in the restic lookup and the
+  launcher tests; the unreadable file in `TestRealLocal`;
+  `TestDoctorPermission`. Many other tests already skipped. All of the OS
+  list and `./internal/daemon` compile for Windows; none was run there.
+- The workflow's `windows-smoke` does not print `bwf web`'s output (it may
+  hold a sign-in link); it only checks the exit code and the address.
+
 ### 28.9 Interface changes in one place
 
 **Local API (all additive):**

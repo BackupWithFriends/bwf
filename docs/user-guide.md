@@ -811,6 +811,12 @@ FAIL, otherwise 0; `bwf doctor --json` prints it for a program. The same
 list is at the top of the web page **Diagnostics**. In Docker: `docker
 exec bwf bwf doctor`.
 
+On Windows, after installing the MSI, `scripts\windows-smoke.ps1` runs the
+checks of the install itself (the programs, `restic.exe`, the tray, `bwfd`
+answering, `bwf doctor`). Run it with `powershell -ExecutionPolicy Bypass
+-File scripts\windows-smoke.ps1`. It changes nothing and prints what to do
+after a failure.
+
 Then `bwf status` shows each friend's state and a plain
 sentence about what is wrong. `bwf diagnose` checks the rendezvous and
 your network, explains each friend that is not connected, and lists
