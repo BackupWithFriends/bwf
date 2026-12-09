@@ -29,9 +29,13 @@ suggested folders: see [guide 5, step
 
 ### 2. Choose the folders
 
-Under **Folders to back up**, type one full path per line. Under **Leave
-out**, add patterns of files to skip, one per line, such as `*.tmp`
-(optional). Then choose **Save**.
+Choose **Browse the folders…**, open your home folder, Documents,
+Pictures or a disk, open folders and tick the ones to back up; each shows
+its size. Or choose **Photos**, **Documents** or **Home folder**: bwf adds
+those folders (Home folder also leaves out caches, the trash and browser
+caches). You can also type one full path per line under **Folders to back
+up**. Under **Leave out**, add patterns of files to skip, one per line,
+such as `*.tmp` (optional). Then choose **Save**.
 
 Or in a terminal. `bwf backup` shows what is backed up now, and the
 suggested folders while none are chosen. To accept the suggestion:

@@ -511,6 +511,18 @@ bwf backup                  # shows the suggested folders
 bwf backup edit --suggested # back them up now (your confirmation)
 ```
 
+**Choosing in the web page.** The folder step and the Backup page have a
+folder list: press **Browse the folders…**, open your home folder,
+Documents, Pictures, Desktop or the disk (on Windows each drive), open
+folders and tick the ones to back up. Each folder shows its size
+("about 12 GB in 8,000 files", "counting…" while it is counted). The
+buttons **Photos**, **Documents** and **Home folder** add those folders
+(Home folder also leaves out caches, the trash, browser caches and
+`node_modules`); **Docker volumes** adds Podman's or Docker's volumes on
+Linux when they exist. Under the list, the size of what you chose and,
+when this computer has made a large backup before, how long the first
+backup may take. You can still type paths in the list.
+
 On macOS, the first backup of Desktop, Documents and Pictures makes the
 system ask for permission for bwf: allow it. If you do not, those folders
 are skipped, with a warning.

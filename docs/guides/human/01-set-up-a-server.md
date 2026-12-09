@@ -121,8 +121,16 @@ bwf settings --display-name "Server A"
 
 ### 4. Choose the first folders, then save the recovery sheet
 
-Step 2 asks which folders of the server to back up. Type one full path per
-line. In Docker, use the paths you gave with `-v`. Tick "Copy to every
+Step 2 asks which folders of the server to back up. Choose **Browse the
+folders…**: the page lists the likely places on this server (Synology
+volumes, Unraid shares, TrueNAS pools, `/srv`, `/home`, `/data`, and in
+Docker the folders you gave with `-v`). Open folders and tick the ones to
+back up; each shows its size. Or choose a button such as **Photos** or
+**Home folder**, which fills the folders of that kind it finds, with what
+to leave out. You can also type one full path per line. Under the list,
+the page says how big your choice is ("About 84 GB in 31,000 files").
+**How long to keep** is Standard (7 daily, 4 weekly, 12 monthly and 3
+yearly snapshots) or Lean (7 daily, 4 weekly and 3 monthly). Tick "Copy to every
 friend, including friends you add later" if you want every friend to keep
 a copy. If you only want to keep a friend's backups, choose "I only want
 to store a friend's backups".

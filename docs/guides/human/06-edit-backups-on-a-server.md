@@ -32,7 +32,14 @@ On your server's web page, open **Backup sets**, then **New backup set**.
 Fill in:
 
 - **Name**: your own name for the set. Your friends never see it.
-- **Folders to back up**: one full path per line.
+- **Folders to back up**: choose **Browse the folders…**, open the likely
+  places and folders, and tick the folders to back up; each shows its
+  size ("about 84 GB in 31,000 files", "counting…" while it is counted).
+  Or choose **Photos**, **Documents**, **Home folder** or **Docker
+  volumes**: bwf fills the folders of that kind it finds on this server,
+  and what to leave out. You can also type one full path per line. Under
+  the list: the size of what you chose, and how long the first backup may
+  take when this server has made a large backup before.
 - **Leave out**: patterns of files to skip, one per line, such as
   `*.tmp` (optional).
 - **Copy to**: tick "Every friend, including friends you add later", or
@@ -40,8 +47,9 @@ Fill in:
 - **Schedule**: how often ("Back up every"), at what time ("Starting at",
   this server's time), and a random delay of up to 60 minutes. Leave the
   time empty and bwf chooses one.
-- **Snapshots to keep**: how many daily, weekly, monthly and yearly
-  backups to keep. The defaults are 7, 4, 12 and 3.
+- **Snapshots to keep**: **How long to keep** is Standard (7 daily, 4
+  weekly, 12 monthly and 3 yearly, the default), Lean (7 daily, 4 weekly
+  and 3 monthly: less space) or Custom (the numbers below it).
 
 Then choose **Save**.
 
@@ -72,6 +80,8 @@ The options of `bwf set create`:
 | `--label NAME` | the set's name (required) |
 | `--source PATH` | a folder; give it once per folder (required) |
 | `--exclude PATTERN` | files to leave out; once per pattern |
+| `--preset photos\|documents\|home\|docker` | the folders of that kind on this server, and what to leave out (instead of `--source`, or with it) |
+| `--keep standard\|lean` | how long to keep, as on the web page |
 | `--to FRIEND`, `--all-friends`, `--home-only` | which friends keep a copy |
 | `--every 1d`, `--at 02:30`, `--jitter 30m` | how often, when, and the random delay |
 | `--keep-daily N`, `--keep-weekly N`, `--keep-monthly N`, `--keep-yearly N` | how many backups to keep |

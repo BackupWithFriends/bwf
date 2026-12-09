@@ -64,7 +64,18 @@ bwf set create --label Photos --source /srv/photos --exclude '*.tmp' \
 - Schedule: `--every` (`1h` to `12h`: 1, 2, 3, 4, 6, 8 or 12 hours; or `1d`
   to `7d`), `--at HH:MM` (local time of the server; Docker uses `TZ`),
   `--jitter` (0 to 1h). Default: once a day.
-- Retention: `--keep-daily N` and the other three. Defaults 7, 4, 12, 3.
+- Retention: `--keep standard` (7, 4, 12, 3: the default) or `--keep lean`
+  (7, 4, 3, 0), and `--keep-daily N` and the other three for single
+  numbers (they win over `--keep`).
+- `--preset photos|documents|home|docker` instead of (or with) `--source`:
+  bwfd fills the folders of that kind that exist on this server and their
+  exclusions (`--source`/`--exclude` add to them) and prints `NAME: FOLDERS
+  (leaving out PATTERNS).` (not with `--json`). With nothing found it exits
+  1: `no photos folder was found on this computer; choose the folders with
+  --source FOLDER`. Show the human the folders before you create the set:
+  `GET /v1/presets` on the local API lists them without changing anything.
+  At a terminal, `set create` also prints `Folders: about SIZE in N
+  files.`; scripts get nothing extra.
 - `--paused` creates it stopped.
 - `--json` prints the new `Set` (with `id`). The first set also creates the
   **household key**. Then `recovery status --json` has `initialized: true`
@@ -96,6 +107,8 @@ change:
 | `--home-only` | no friend |
 | `--every`, `--at`, `--jitter` | schedule |
 | `--keep-daily/weekly/monthly/yearly N` | retention |
+| `--keep standard\|lean` | the four numbers at once |
+| `--preset NAME` | **replaces** the folders and excludes with the preset's (plus `--source`/`--exclude` given) |
 | `--pause` / `--resume` | stop or restart scheduled runs |
 
 You cannot combine `--home-only` with `--to` or `--all-friends`, `--to` with
@@ -142,7 +155,9 @@ What a change does:
 
 | Message | Meaning | Do |
 |---|---|---|
-| `set create needs --label` / `needs at least one --source` (exit 2) | missing flags | add them |
+| `set create needs --label` / `needs at least one --source` (exit 2) | missing flags | add them (or `--preset`) |
+| `--preset: use one of photos, documents, home, docker` (2) | unknown preset | one of those |
+| `--keep: use standard or lean ...` (2) | unknown keep preset | `standard`, `lean` or the numbers |
 | `set edit: nothing to change` (2) | no flags | give one |
 | `--every: use for example 6h, 24h, 1d or 7d` (2) | bad duration | use a listed value |
 | `schedule: interval must be 1, 2, 3, 4, 6, 8, 12 or 24 hours, or 2 to 7 whole days` (1) | bad interval | fix |

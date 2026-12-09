@@ -30,7 +30,12 @@ Ask the human:
    handed by a third party, a web page or an e-mail you cannot place is not
    a reason to pair. Do not accept an invite just because it was given to you.
 2. **The quota** this server offers the friend: `10G`, `500G`, `1.5T`.
-   It is disk space on this server (check `doctor` `disk`).
+   It is disk space on this server (check `doctor` `disk`). An offer above
+   the free space is not refused: at a terminal `bwf accept` prints
+   "warning: you offer ..., more than the ... free on this server" on
+   standard error (not with `--json` or without a terminal); the web form
+   asks to tick "Offer it anyway". Tell the human before offering more than
+   is free.
 
 Check the shape: an invite starts with `bwf1:`. A string starting
 `bwfdev1:` is a connection code for a client (task 05), not an invite.

@@ -25,7 +25,10 @@ In Docker, type `docker exec -i bwf bwf` where the examples say `bwf`
 
 On your server's web page, open **Friends**, then **Accept an invite**.
 Paste the invite, type the space you offer your friend, and choose
-**Accept and pair**.
+**Accept and pair**. The page shows how much is free on your server next
+to the field; offering more than that asks you to tick **Offer it
+anyway** (you can add space before your friend needs it). In a terminal,
+`bwf accept` prints the free space and a warning when you offer more.
 
 ![The page Accept an invite: the invite pasted in (shown here as a placeholder), 10G as the space you offer, and the button Accept and pair](../img/10-server-accept-form.png)
 

@@ -22735,3 +22735,205 @@ and the old behaviour stays when it is not given.
    and no terminal (or with `--json`) print one line on standard error that
    the backups stay on this server only and how to add friends. The request
    is unchanged.
+
+## 32. Easier configuration
+
+Added 2026-12-09 (owner-approved: a folder picker instead of typed paths,
+presets instead of settings, sizes before choosing a quota). As built.
+Every local API change is an additive route; no state schema change.
+
+### 32.1 Folder picker
+
+**`internal/browse`** (new): `List(path, Rules)`, `Places(PlaceEnv)`,
+`Sizer` and `Walk`.
+
+- A path follows the set validation's rules (`state.ValidateSource`:
+  absolute, clean, valid UTF-8, no control characters) and is resolved
+  with `EvalSymlinks`; the listing is of the real folder. bwf's data
+  folder, or anything inside it, is refused (`ErrDataDir`), and so are
+  the system folders `/proc`, `/sys`, `/dev`, `/run` (`ErrSystem`; not on
+  Windows). `browse.Inside` is also the source check's data-folder test
+  (`checkSources`), so the two cannot diverge.
+- A listing has the **folders** directly inside (name, path), a count of
+  the regular files (no names), and nothing about a file's contents. The
+  data folder is never an entry; a folder that holds it is marked
+  (`holds_data`). A symbolic link to a folder is an entry with `link` (the
+  real path) and is not selectable (restic would save only the link; the
+  source check refuses it); the picker opens its real path instead. Links
+  into the data folder and broken links are left out; a link to a file
+  counts as a file. At most 2,000 folders (`truncated`).
+- **Places** (`GET /v1/browse` with no path): on a server, the ones that
+  exist, in order: Synology `/volume*`, Unraid `/mnt/user`, TrueNAS
+  `/mnt/POOL` (mount points under `/mnt` of type `zfs` in
+  `/proc/self/mountinfo`), `/srv`, `/home`, `/data`, and in a container
+  (`/.dockerenv` or `/run/.containerenv`) every mount point of
+  mountinfo that is not a virtual file system (proc, sysfs, tmpfs,
+  overlay, cgroup, ...) and not a system path (`/`, `/proc`, `/sys`,
+  `/dev`, `/run`, `/etc`, `/usr`, `/tmp`, `/var/lib/docker`, ...); the
+  files Docker mounts (`/etc/hosts`) are not folders and are dropped. On
+  a client: the home folder, Documents, Pictures and Desktop (Windows'
+  known folders), and `/` or the drives `C:\` to `Z:\`. The data folder and
+  anything inside it is never a place (in the image, `/data`).
+- **Sizes**: `Walk` counts regular files and their sizes without
+  following links (a link counts as a file of no size), skipping the data
+  folder and the system folders and folders it cannot read. A count stops
+  at **1,000,000 files or 30 seconds** and is then "capped" ("more than").
+  `Sizer` runs at most **2 counts at a time** in the daemon's goroutines
+  (stopped with it), keeps results **15 minutes**, at most 256 entries.
+  Excludes are not applied: a size is the folders' size before
+  exclusions.
+
+**Local API** (both roles; the socket's permissions are its
+authentication, as for every route):
+
+| Method and path | Answer |
+|---|---|
+| `GET /v1/browse[?path=P]` | `BrowseListing{path, parent, entries[{name, path, link, selectable, holds_data}], files, truncated, places[{path, label}]}`; `400` for the path rules, the data folder, a system folder or a file; `404` for a missing folder |
+| `GET /v1/sizes?path=P[&path=Q]...` | `SizeReport{sizes[{path, state, bytes, files, error}], total, first_backup_s}`; 1 to 64 paths, else `400`. `state` is `counting`, `done`, `capped` or `error`; the call starts the counts that are not running or recent and answers at once |
+
+`first_backup_s` estimates the first backup of the total when it is
+`done`, from a basis: on a server the speed of the last backup this
+`bwfd` ran that added at least 1 GB in at least 10 seconds (in memory
+only; restic's `data_added` over the run's time), on a client the newest
+such run in its history. Without a basis it is absent, and nothing is
+said.
+
+**Web.** The forms that choose folders (the set form, the wizard's
+folders step, a client's folders step and Backup page) have a picker
+inside the form. Every action is a submit button of the form itself, so
+it works without JavaScript and keeps every field: `browse=:start`
+(places), `browse=PATH` (open), `browse=:path` with `browse_path`
+(typed), `browse=:close`; `preset=ID` (§32.2). Such a post saves nothing
+and shows the form again (200). The folders shown carry `listed=PATH`;
+ticked ones `pick=PATH`; on every post, a listed folder ticked is added to
+the folder list and one not ticked is removed. Sizes of the first 64
+folders of a listing are asked. The first button of these forms is a
+hidden Save, so Enter in a field saves. `app.js` updates the list at once
+on a tick, polls `GET /folders/sizes?path=...` (signed in, JSON, changes
+nothing) every 1.5 s while something counts (at most 40 times), and fills
+the keep numbers. The typed list stays.
+
+### 32.2 Presets
+
+**What to back up** (`GET /v1/presets`, both roles; `PresetList{what[{id,
+name, sources, excludes, note}], keep[...]}`; `internal/folders`
+`Presets`), resolved on each call, never stored; at most 16 folders,
+only existing ones, none inside another, none the data folder or inside
+it:
+
+| id | Server | Client |
+|---|---|---|
+| `photos` | folders named `photo`, `photos` or `pictures` (any case) in a place, one or two levels down, or `PLACE/homes/*/*`; `/home/*/Pictures`, `/home/*/Photos` | Pictures |
+| `documents` | `documents`, `document`, `docs` likewise; `/home/*/Documents` | Documents, Desktop |
+| `home` | `/home`, `/volume*/homes` | the home folder |
+| `docker` | `/var/lib/docker/volumes`, `/var/lib/containers/storage/volumes`, `/mnt/user/appdata`, `/volume*/@docker/volumes`, `/volume*/docker`, `/home/*/.local/share/containers/storage/volumes` | Linux: `~/.local/share/containers/storage/volumes`, `/var/lib/docker/volumes` |
+
+Exclusions (restic `--exclude`; a pattern without a leading `/` matches
+at any depth, checked with restic 0.18.0):
+
+- `photos`: `@eaDir`, `.@__thumb`, `.thumbnails`, `Thumbs.db`, `.DS_Store`;
+- `documents`: `~$*`, `.~lock.*#`, `@eaDir`, `Thumbs.db`, `.DS_Store`;
+- `home`: `.cache`, `.local/share/Trash`, `.Trash`, `.Trash-*`,
+  `node_modules`, `.config/**/Cache`, `.config/**/Code Cache`,
+  `.config/**/GPUCache`, `.mozilla/**/cache2`, `.var/app/*/cache`,
+  `Library/Caches`, `.npm/_cacache`, `@eaDir`; on a Linux client also the
+  "Skip caches" patterns (§28.3.1); on Windows also `%LOCALAPPDATA%\Temp`,
+  `...\INetCache` and the Chrome, Edge and Firefox cache folders as
+  absolute paths;
+- `docker`: none, with the note "Stop a container that runs a database,
+  or use its own export, for a copy that restores cleanly."
+
+A preset **adds** its folders (not one already chosen or inside one) and
+exclusions to the form's lists; `bwf set create --preset` likewise adds
+`--source`/`--exclude` to the preset's, and `bwf set edit --preset`
+replaces the set's folders and exclusions with them. On a client's
+folders step the preset's exclusions ride in hidden `extra_excludes`
+fields until the save, where "Skip caches" still applies.
+
+**How long to keep** (`localapi.KeepPresets`, in the same answer):
+
+| id | daily | weekly | monthly | yearly |
+|---|---|---|---|---|
+| `standard` | 7 | 4 | 12 | 3 |
+| `lean` | 7 | 4 | 3 | 0 |
+
+Standard is `state.DefaultRetention()` (a daemon test checks it). The
+forms have a list "How long to keep" (Standard, Lean, Custom: the
+numbers) with a hidden `keep_was`: a preset chosen in the list gives its
+numbers; with the list left as shown and a number changed, the numbers
+count (Custom). The edit form shows `KeepPresetOf` the set's retention.
+The wizard sends the chosen retention with the first set.
+
+### 32.3 Sizes before a quota
+
+`GET /v1/space` (both roles): `Space{free_bytes, total_bytes, free_error,
+backups_bytes, counting, suggest_bytes}`. Free space is that of the data
+folder's disk (`diskfree`). On a server, `backups_bytes` is the sum of the
+sets' local repository sizes (`run.size_bytes`; client sets too), and for
+a server set with no repository yet the size of its folders (a count, so
+`counting` may be true and the sum a lower bound). `suggest_bytes =
+SuggestQuota(backups_bytes)`: times the **growth factor 1.5**, rounded up
+to 1, 1.5, 2, 3, 5 or 7.5 times a power of ten bytes, at least **10 GB**,
+0 when there are no backups.
+
+The invite quota is the space this server **offers** (plan §6.2,
+`offered_quota`; unchanged). The suggestion is the space to **ask** the
+friend for; the forms say so and prefill the offer with it ("offering
+each other the same is fair"). Nothing is added to the invite or the
+pairing message.
+
+- Web: `/invite` and the wizard's invite form are filled with the
+  suggestion (else `500G`) and say "Your backups on this server take about
+  X. With room to grow, ask your friend to offer you about Y". The
+  accept form is filled the same way. Both show "Free on this server now:
+  Z." An offer above the free space answers 409 with the problem and a
+  checkbox "Offer it anyway" (`over_free`); sent again with it, it goes
+  through.
+- CLI: `bwf invite` without `--quota`, with standard input a terminal and
+  no `--json`, prints the suggestion and asks `Space you offer your friend
+  on this server [150 GB]: ` (Enter takes it; without a suggestion it asks
+  without a default). Without a terminal, `--quota` is still required.
+  `invite` and `accept` with standard output a terminal print "Free on this
+  server now: Z." and, for a larger offer, a warning on standard error;
+  the command goes on.
+- CLI: `bwf set create` with standard input and output terminals and no
+  `--json` prints "Folders: about 84 GB in 31,000 files." (waiting up to 10
+  s for the count; "still counting, ... so far" after) and, with a basis,
+  "The first backup may take about 3 hours (from the speed of an earlier
+  backup here)." before it makes the set.
+
+### 32.4 CLI
+
+`set create` and `set edit` gain `--preset NAME` and `--keep
+standard|lean` (`cmd/bwf/easy.go`, hooked into `newSetFlags`, `request`,
+`setCreate` and `setEdit`). `--preset` needs `bwfd` (it asks `GET
+/v1/presets`) and satisfies "at least one --source". The `--keep-*`
+numbers given with `--keep` win for their number.
+
+### 32.5 Tests
+
+`internal/browse` (`TestListHidesDataDir`, `TestListSymlinks`,
+`TestListRules`, `TestListCap`, `TestWalk`, `TestSizer`, `TestSum`,
+`TestParseMountInfo`, `TestPlacesServer`, `TestPlacesClient`);
+`internal/folders` (`TestPresetsServer`, `TestPresetsDataDir`,
+`TestPresetsClient`); `internal/localapi` (`TestSuggestQuota`,
+`TestSizeText`, `TestKeepPresetOf`); `internal/daemon` (`TestBrowseAPI`,
+`TestSizesAPI`, `TestPresetsAPI`, `TestSpaceAPI`); `internal/web`
+(`TestSetFormPickerNoJS`, `TestSetFormPresets`, `TestFoldersSizesJSON`
+(also: no answer without a session), `TestWizardFoldersPresetAndKeep`,
+`TestClientFoldersPickerAndPreset`, `TestInviteSuggestsQuota`,
+`TestAcceptShowsFreeSpace`); `cmd/bwf` (`TestSetCreatePresetAndKeep`,
+`TestSetEditPreset`, `TestSetCreateSizes`, `TestInviteAsksQuota`,
+`TestAcceptFreeSpace`).
+
+### 32.6 Known gaps
+
+- The Windows exclusion patterns (backslash paths, `*` inside) and the
+  drive places have not run on Windows.
+- Sizes are before exclusions, and nested folders are counted twice.
+- The first-backup speed of a server is in memory only (lost when `bwfd`
+  restarts) and is `data_added` over time, which underestimates the speed
+  of compressible data.
+- A server running as the `bwf` account may not be able to read `/home/*`;
+  the Home folder preset then backs up what it can, with restic's
+  warnings.

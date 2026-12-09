@@ -29,7 +29,13 @@ Ask the human (do not guess):
 
 1. **The quota**: how much disk space this server offers the friend (`10G`,
    `500G`, `1.5T`; decimal units; `200GiB` is binary). It is space on the
-   server's disk. Check `doctor` `disk` first.
+   server's disk. Check `doctor` `disk` first. To propose a number, read
+   the suggestion (read-only): the local API's `GET /v1/space` gives
+   `free_bytes`, `backups_bytes` (this server's sets) and `suggest_bytes`
+   (backups × 1.5 rounded up to a friendly size, 0 with no backups); a
+   person at a terminal gets the same from `bwf invite` without `--quota`.
+   Tell the human the suggestion; the choice stays theirs. `bwf invite`
+   without `--quota` and without a terminal is still a usage error.
 2. **How the invite reaches the friend**: a channel the human trusts (a
    chat, a message). Not you, unless the human tells you to.
 

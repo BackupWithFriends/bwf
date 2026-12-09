@@ -615,6 +615,13 @@ docker exec bwf bwf invite --quota 10G
 
 On a package install, use `bwf invite --quota 10G`. The command prints
 the invite string (it works once, for 24 hours). Send it to your friend.
+How much to offer? At a terminal, `bwf invite` without `--quota` suggests
+an amount and asks: your sets take about some size here, and with room to
+grow you should ask your friend for about one and a half times that
+(rounded up to 10, 15, 20, 30, 50 or 75 GB and so on, at least 10 GB);
+offering each other the same is fair. Press Enter to take it. The web
+form (Friends, Invite a friend) is filled with the same amount. Both say
+how much is free on this server.
 Sizes are decimal: `500G` is 500 gigabytes, `1.5T` is allowed, `200GiB`
 is binary. In a script, `--json` prints one JSON object (the invite, its
 `id` and `expires_at`) and nothing else; `--wait` prints the invite and then
@@ -633,7 +640,11 @@ docker exec -i bwf bwf accept --quota 10G
 and pastes the invite, presses Enter, then Ctrl-D. (Reading it from
 standard input keeps it out of the process list. With a package, `bwf
 accept --quota 10G`, same way.) Server B prints "Paired with ..." and
-connects. Server A shows the new friend in `bwf status`.
+connects. Server A shows the new friend in `bwf status`. At a terminal,
+`bwf accept` first prints the free space on this server, and a warning if
+your offer is more (it still pairs; add space before your friend needs
+it). The web form shows the free space next to the field and asks you to
+tick "Offer it anyway" before offering more than is free.
 
 You can do both steps in the web UI too (Friends, then invite or accept).
 
@@ -682,6 +693,23 @@ Create the set (the label is yours; your friends never see it):
 docker exec bwf bwf set create --label Photos --source /srv/photos --to FRIEND
 ```
 
+Or let bwf find the folders:
+
+```sh
+docker exec -it bwf bwf set create --label Photos --preset photos --to FRIEND
+```
+
+`--preset` takes `photos`, `documents`, `home` (the home folders, leaving
+out caches, the trash, browser caches and `node_modules`) or `docker`
+(Docker volumes; stop a container that runs a database, or use its own
+export, for a copy that restores cleanly). It fills the folders of that
+kind that exist on this server (Synology's `/volume1/photo`, a `Photos` or
+`Pictures` folder in a share or a home folder, and so on) with sensible
+exclusions; `--source` and `--exclude` add to them. At a terminal, `bwf
+set create` prints the size of the folders before it makes the set
+("Folders: about 84 GB in 31,000 files."), and an estimate of the first
+backup when this server has run a large backup before.
+
 Useful options of `bwf set create` (`bwf help` lists all):
 
 - `--source PATH` (repeatable) the folders; in Docker, the paths inside
@@ -691,11 +719,29 @@ Useful options of `bwf set create` (`bwf help` lists all):
   future), or `--home-only`.
 - `--every 1d`, `--at 02:30`, `--jitter 30m`: how often, when, with what
   random delay. The default is once a day.
+- `--keep standard` (7 daily, 4 weekly, 12 monthly and 3 yearly
+  snapshots, the default) or `--keep lean` (7 daily, 4 weekly and 3
+  monthly: less space, three months back).
 - `--keep-daily N`, `--keep-weekly N`, `--keep-monthly N`,
-  `--keep-yearly N`: what is kept. The defaults are 7, 4, 12 and 3.
+  `--keep-yearly N`: what is kept, one number at a time (also on top of
+  `--keep`).
 - `--paused` creates the set stopped.
 
-Change a set later with `bwf set edit Photos ...` (the same options).
+Change a set later with `bwf set edit Photos ...` (the same options;
+`--preset` there replaces the folders and exclusions with the preset's).
+
+In the web UI (Backup sets, New backup set) you do not type paths: press
+**Browse the folders…**, open one of the likely places (on a Synology
+`/volume1`, on Unraid `/mnt/user`, a TrueNAS pool under `/mnt`, `/srv`,
+`/home`, `/data`, and in Docker the folders you mounted into the
+container), open folders, and tick the ones to back up. Each folder shows
+its size ("about 84 GB in 31,000 files"; "counting…" while it is counted,
+"more than ..." for a very large one, counted for at most 30 seconds or a
+million files). The buttons Photos, Documents, Home folder and Docker
+volumes fill the list as `--preset` does, and **How long to keep** offers
+Standard, Lean or Custom (the numbers). The list of paths stays: you can
+still type or paste one. bwf's own data folder is never listed and never
+backed up.
 `bwf set list` and `bwf set show Photos` show sets.
 
 Start the first backup now:

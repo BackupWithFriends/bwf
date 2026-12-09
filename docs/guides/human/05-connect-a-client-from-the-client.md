@@ -123,8 +123,10 @@ install.
 Once connected, the page asks which folders to back up. bwf suggests
 them: on Windows, Documents, Desktop and Pictures; on macOS, the same
 three in your home folder; on Linux, your home folder. Caches and the
-trash are left out. Change the list if you like, then choose **Save and
-back up now**. **Nothing is backed up until you do.**
+trash are left out. Change the list if you like: **Browse the folders…**
+lets you open folders and tick the ones to back up, each with its size,
+and **Photos**, **Documents** and **Home folder** add those folders. Then
+choose **Save and back up now**. **Nothing is backed up until you do.**
 
 ![The folders step: Choose the folders to back up, the suggested folder /home/alex, Skip caches and the trash ticked, and the button Save and back up now](../img/20-client-folders-suggested.png)
 

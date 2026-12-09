@@ -63,6 +63,11 @@ started.` or `The backup waits for the server; it starts as soon as the server
 is connected.` `--suggested` cannot be combined with `--source`,
 `--exclude` or `--no-excludes`. With `--json` it prints the `DeviceSelf`.
 
+The web page's folder list (Browse the folders…, and the Photos,
+Documents and Home folder buttons) has no command of its own on a client;
+the local API's read-only `GET /v1/presets`, `GET /v1/browse?path=P` and
+`GET /v1/sizes?path=P` give the same lists and sizes to a program.
+
 **Choose folders yourself:**
 
 ```

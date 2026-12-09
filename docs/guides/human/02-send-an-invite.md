@@ -14,7 +14,7 @@ it. This guide makes the invite. Your friend then follows
 - A friend who runs bwf on their own server.
 - How much space you offer your friend on your server, for example 500G.
   Sizes are decimal, like disk labels: 500G is 500 gigabytes; 1.5T is
-  allowed.
+  allowed. Not sure? bwf suggests an amount (step 1).
 - A way to send your friend a message: a chat app you both trust.
 
 In Docker, type `docker exec bwf bwf` where the examples say `bwf`.
@@ -24,7 +24,12 @@ In Docker, type `docker exec bwf bwf` where the examples say `bwf`.
 ### 1. Make the invite
 
 On your server's web page, open **Friends**, then **Invite a friend**.
-Type the space you offer, then choose **Make an invite**.
+Type the space you offer, then choose **Make an invite**. When your server
+has backups, the field is already filled in: their size here times one
+and a half, rounded up (for example 150 GB for 84 GB of backups). Ask your
+friend to offer you about that much; offering each other the same is
+fair. The page also says how much is free on your server; offering more
+than that asks you to tick **Offer it anyway**.
 
 ![The page Invite a friend: the field Space you offer with 10G typed in, and the button Make an invite](../img/08-server-invite-form.png)
 
@@ -40,7 +45,14 @@ You offer 10 GB. Invite ID: a6ea31badd45754f0d9e1e6bbc06a7e7 (cancel with: bwf i
 ```
 
 (from [examples/02-server-invite.txt](../examples/02-server-invite.txt);
-the real invite is a long string that starts with `bwf1:`.)
+the real invite is a long string that starts with `bwf1:`.) Without
+`--quota`, in a terminal, `bwf invite` says how much your backups take and
+asks, with the suggested amount as the answer to Enter:
+
+```
+Your backups on this server take about 84 GB. With room to grow, ask your friend to offer you about 150 GB.
+Space you offer your friend on this server [150 GB]:
+```
 
 ### 2. Send it to your friend
 
