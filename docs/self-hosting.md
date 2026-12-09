@@ -1,19 +1,20 @@
-# Running your own rendezvous
+# Running your own meeting point
 
-The public rendezvous is `rv.backupwithfriends.com`. You can run your own: it
-is one small binary, `bwf-rendezvous`, that keeps everything in memory.
+The meeting point helps servers find each other; the public one is
+`rv.backupwithfriends.com`. You can run your own: it is one small binary,
+`bwf-rendezvous`, that keeps everything in memory.
 
 ## What it does and what it sees
 
-- **UDP address echo** on two ports (default 41821 and 41822). A box sends a
+- **UDP address echo** on two ports (default 41821 and 41822). A server sends a
   small probe and learns the public address and port it appears as. Two
   ports let it detect NATs that hole punching cannot get through. A reply
   is never larger than the probe, so it cannot be used to amplify attacks.
 - **HTTP API**: write-once pairing mailboxes (4 KB, 24 hours) and encrypted
-  endpoint blobs (1 KB, 30 days). Every body is encrypted by the boxes; the
-  server cannot read it. See `docs/protocol.md` for what the server can and
-  cannot learn.
-- **Nothing is persisted.** A restart forgets everything. Boxes publish
+  endpoint blobs (1 KB, 30 days). Every body is encrypted by the servers; the
+  meeting point cannot read it. See `docs/protocol.md` for what the meeting
+  point can and cannot learn.
+- **Nothing is persisted.** A restart forgets everything. Servers publish
   their endpoints again within minutes; a pairing that was in progress
   needs a new invite.
 - **Logs** contain startup settings, shutdown, and one line per hour of
@@ -96,9 +97,9 @@ behind a TLS-terminating reverse proxy (Option A). Its volume `/data` is
 used only by the certificate cache of Option B. It exposes TCP 8080 and
 UDP 41821 and 41822.
 
-**Use host networking** on Linux. The UDP echo must see each box's real
+**Use host networking** on Linux. The UDP echo must see each server's real
 source address and port; with a published port, Docker's userland proxy
-rewrites them, and boxes would learn wrong addresses. Behind a proxy on the
+rewrites them, and servers would learn wrong addresses. Behind a proxy on the
 same machine, listen on loopback only:
 
 ```sh
@@ -106,7 +107,7 @@ docker run -d --name bwf-rendezvous --network host --restart unless-stopped IMAG
 ```
 
 With a bridge network the echo ports can be published, but the addresses
-the echo reports are then those of the port proxy, not of the boxes. If
+the echo reports are then those of the port proxy, not of the servers. If
 you do this anyway (for a test or a trusted LAN), name the published
 ports with `--advertise-echo-ports` if they differ from the container's,
 and read `--trusted-proxies` as the proxy's address as the container sees
@@ -185,13 +186,14 @@ The memory cap covers stored data and parked long polls. Open connections
 and the rate-limit tables come on top: plan on roughly the cap plus 16 MiB
 plus about 20 KB per open connection.
 
-## Pointing boxes at it
+## Pointing servers at it
 
-On each box, set the rendezvous to your host (`--rendezvous rv.example.org`
-or the `rendezvous` setting). Invites made by that box carry the host, so a
-partner who uses another rendezvous still meets you at yours. A plain
-`http://host:port` rendezvous is only for tests and trusted LANs: a box uses
-plain HTTP only if it is itself configured with exactly that `http://` URL.
+On each server, set the meeting point to your host (`bwfd --rendezvous
+rv.example.org`, or `bwf settings --rendezvous rv.example.org`). Invites
+made by that server carry the host, so a friend who uses another meeting
+point still meets you at yours. A plain `http://host:port` meeting point is
+only for tests and trusted LANs: a server uses plain HTTP only if it is
+itself configured with exactly that `http://` URL.
 
 ## Building
 

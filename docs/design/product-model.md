@@ -1,5 +1,15 @@
 # Product model proposal: managed backups, households and mirrors
 
+> **Terminology note (2026-12-09).** The words people see have changed
+> since this document was written: a *box* is now a **server**, a
+> *device* or *laptop* that backs up to it is a **client**, a *partner*
+> is a **friend**, *enrolment* is **connection** (a *device code* is a
+> **connection code**), and the *rendezvous* is the **meeting point** in
+> prose. This document keeps the words of its time. The mapping, and
+> what kept its old name (the protocol, the state file, the API and
+> the role values `box` and `device`), are in `docs/dev/contracts.md`
+> §30 and in `DECISIONS.md`, "Owner decision: terminology (2026-12-09)".
+
 Status: **approved in principle by the owner on 2026-12-04** (decisions in
 §11; they override the proposal text where they differ). Originally a
 proposal, Written 2026-12-04 after the owner asked for:

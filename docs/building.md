@@ -71,7 +71,7 @@ There is no VERSION file; the script computes it from git:
   of HEAD. With `--allow-dirty`, `.dirty` is appended. A tagged release is
   never built dirty.
 - A VERSION must be 1 to 60 characters from `[0-9A-Za-z.+-]`, because
-  it appears in the software string that boxes send each other.
+  it appears in the software string that servers send each other.
 
 Package versions are derived: the Debian version keeps `+dev`; the RPM
 version writes `+` as `^`; image tags write `+` as `-`. The Windows
@@ -104,10 +104,10 @@ All files below are in `dist/VERSION/`, with `OS-ARCH` in Go's names.
 |---|---|
 | `bwf-VERSION-src.tar.gz` | `git archive` of the commit: the exact input of every other file |
 | `bwf-VERSION-OS-ARCH.tar.gz` (`.zip` for Windows) | `bwfd`, `bwf`, `bwf-tray` (Linux and Windows only), `LICENSE`, `README.md`, `THIRD_PARTY_LICENSES.txt`. No restic: bring 0.18.0 or newer |
-| `bwf-rendezvous-VERSION-linux-ARCH.tar.gz` | the rendezvous binary and its notices |
-| `images/bwf-VERSION-linux-ARCH.docker.tar`, `images/bwf-VERSION.oci.tar` | the box image, per architecture and as one multi-architecture index |
-| `images/bwf-rendezvous-...` | the same for the rendezvous image |
-| `bwf_DEBVERSION_ARCH.deb`, `bwf-RPMVERSION-1.ARCH.rpm` | one package per format and architecture, holding the box service, the laptop's user unit, the CLI, the tray and restic |
+| `bwf-rendezvous-VERSION-linux-ARCH.tar.gz` | the meeting point binary and its notices |
+| `images/bwf-VERSION-linux-ARCH.docker.tar`, `images/bwf-VERSION.oci.tar` | the server image, per architecture and as one multi-architecture index |
+| `images/bwf-rendezvous-...` | the same for the meeting point image |
+| `bwf_DEBVERSION_ARCH.deb`, `bwf-RPMVERSION-1.ARCH.rpm` | one package per format and architecture, holding the server's system service, the client's user unit, the CLI, the tray and restic |
 | `bwf-VERSION-windows-amd64.msi` | per-user Windows installer (unsigned) |
 | `macos/bwf-VERSION-macos-inputs.tar.gz` | everything a Mac needs to build the macOS package, except the tray |
 | `SHA256SUMS` | `sha256sum` format, over every file above |
@@ -235,14 +235,14 @@ the outcome of each build.
 - The maintainer scripts are plain POSIX `sh`, a few lines each. They
   never enable or start a service at install; they stop it on removal and
   never delete `/var/lib/bwf`, the account or the group.
-- **The container tests.** `scripts/test.sh container` builds the box and
-  rendezvous images, installs the `.deb` and the `.rpm` in systemd
-  containers, and runs the plan's acceptance test: two boxes and a
-  rendezvous on a podman network follow the user guide's own commands,
-  back up, check that the other box holds only ciphertext, and restore
+- **The container tests.** `scripts/test.sh container` builds the server and
+  meeting point images, installs the `.deb` and the `.rpm` in systemd
+  containers, and runs the plan's acceptance test: two servers and a
+  meeting point on a podman network follow the user guide's own commands,
+  back up, check that the other server holds only ciphertext, and restore
   byte for byte. It needs podman and network access and is not part of
   `scripts/test.sh full`. See `docs/dev/testing.md`.
-- The hardening score of the box unit (`systemd-analyze security
+- The hardening score of the server unit (`systemd-analyze security
   bwfd.service`), logged by the package test, was 1.9 ("OK") on
   Debian 13 and Fedora 45 when M8 was built.
 
