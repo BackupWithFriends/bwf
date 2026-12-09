@@ -104,7 +104,8 @@ To add a folder, give all the folders. `--pause` stops the schedule and
 
 What a change does:
 
-- **A friend added:** the set is copied there after the next backup.
+- **A friend added:** copying there starts at once, with the snapshots
+  already on this server.
 - **A friend removed:** no more copies go there. The copy already there
   stays and counts against your space on that server.
 - **Fewer snapshots to keep:** older backups are removed at the next

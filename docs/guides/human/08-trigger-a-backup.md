@@ -64,7 +64,7 @@ The backup worked when:
 - each friend's copy says "Copy up to date" (`copy: idle, complete ...`).
   The copies follow the backup, often a few minutes later.
 
-![The server's home page: Server B Connected, and each backup set Idle with its last successful backup and Server B: Copy up to date](../img/41-server-home.png)
+![The server's home page: Server B Connected; Photos and Alex's laptop Idle with their last successful backup and Server B: Copy up to date; Sam's laptop not backed up yet](../img/41-server-home.png)
 
 Or in a terminal (shortened):
 
@@ -84,7 +84,7 @@ Photos
 
 ## On a client
 
-### 1. Start the backup
+### 1. Start the backup on the client
 
 Choose **Back up now** in the tray, or on the client's home page (**Open
 bwf**, then **Back up now**). The page says "A backup started." and
@@ -106,16 +106,16 @@ of reach, the backup waits and starts when the server is back.
 
 ### 2. Follow it
 
-While it runs, the tray's first line says how far it is, for example
-"Backing up: 2.1 GB of 8.4 GB", and the line below gives the files and the
+While it runs, the tray's headline says how far it is, for example
+"Backing up: 2.1 GB of 8.4 GB", and the next line gives the files and the
 time left.
 
 <!-- screenshot from docs/dev/screenshots-windows.md; not yet taken -->
 ![The bwf tray menu on Windows during a backup: Backing up, with how much is done](../img/win-11-tray-backing-up.png)
 
-When the first backup is done, the tray tells you once with a
-notification (untick **Notifications** in the tray menu to turn these
-off):
+The tray can also tell you with a notification, for example when the
+first backup is done. The tick **Notifications** in its menu turns them on
+or off.
 
 <!-- screenshot from docs/dev/screenshots-windows.md; not yet taken -->
 ![The Windows notification that the first backup is done](../img/win-12-notification.png)
@@ -143,6 +143,15 @@ STARTED               KIND  RESULT  SNAPSHOT  NEW FILES  ADDED     ERROR
 
 `bwf backup` shows the last success and the server's view ("on the
 server": the snapshots it holds; "copy": its copy on a friend's server).
+
+## What you should see
+
+- **On a server:** the set is Idle, "Last successful backup" is the time
+  of your backup, and each friend's copy says "Copy up to date" (in a
+  terminal: `last success` and `copy: idle, complete ...`).
+- **On a client:** the tray says **Backups are up to date**, the History
+  page shows the backup with the result "ok", and `bwf backup` shows the
+  new `last success`.
 
 ## If something goes wrong
 

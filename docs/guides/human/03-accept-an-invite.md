@@ -110,10 +110,12 @@ Friends:
   Server A  connected   2026-12-09 13:31 CST  0 B of 10 GB   0 B of 10 GB     rest:http://127.0.0.1:8431/
 ```
 
-A new server may show a warning that your repository on your friend's
-server "is not initialised yet". It is about the restic repository for
-people who run restic by hand, and goes away when you use it. Your backup
-sets do not need it.
+A server with no backup sets of its own shows a warning that your
+repository on your friend's server "is not initialised yet". It is about
+the restic repository for people who run restic by hand. It goes away when
+you make a backup set that goes to this friend
+([guide 6](06-edit-backups-on-a-server.md)); if you only store your
+friend's backups, you can leave it.
 
 ## If something goes wrong
 

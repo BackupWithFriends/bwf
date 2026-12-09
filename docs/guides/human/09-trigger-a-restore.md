@@ -147,6 +147,12 @@ When it is done:
 <!-- screenshot from docs/dev/screenshots-windows.md; not yet taken -->
 ![The finished restore page on Windows](../img/win-18-restore-done.png)
 
+## What you should see
+
+- The restore page says **Done**, with the number of files and their
+  size; in a terminal, `Restored N files (...) ... into FOLDER.`
+- The files are in the folder you chose, under their full original path.
+
 The files keep their full path under the folder: restoring into
 `/home/alex/restored` puts `/home/alex/Documents` at
 `/home/alex/restored/home/alex/Documents`.

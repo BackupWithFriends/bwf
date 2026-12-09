@@ -71,6 +71,9 @@ on Server B's page, which lists Server A):
 
 ![The Friends page of Server B: Server A, Connected, with how much each of you stores on the other's server](../img/13-server-friends-b.png)
 
+The warning "not initialised yet" on this picture is explained in
+[guide 3](03-accept-an-invite.md#what-you-should-see).
+
 Or in a terminal (from
 [examples/04-server-accept-other-side.txt](../examples/04-server-accept-other-side.txt)):
 

@@ -100,8 +100,7 @@ bwf backup edit --resume
 the schedule, the next backup and the server's view:
 
 ```
-$ bwf status
-...
+$ bwf backup show
 Server: Server A (connected at 192.168.1.10:41820)
   link             connected
   folders          /home/alex
@@ -110,11 +109,11 @@ Server: Server A (connected at 192.168.1.10:41820)
   state            idle
   next run         2026-12-09 14:18 CST
   last success     2026-12-09 13:32 CST
-  on the server    3 snapshots, 701.1 MB (as of 2026-12-09 13:32 CST)
-  copy             Server B: copying
+  on the server    2 snapshots, 701.1 MB (as of 2026-12-09 13:32 CST)
+  copy             Server B: idle
 ```
 
-(shortened; from [examples/18-client-status-doctor.txt](../examples/18-client-status-doctor.txt).)
+(from [examples/13-client-backup.txt](../examples/13-client-backup.txt).)
 While paused, the tray says **Backups paused** and "Next backup: paused
 (Back up now still works)".
 
