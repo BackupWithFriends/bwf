@@ -364,6 +364,37 @@ a copy built elsewhere for macOS only prints how to build it.
 
 ## If something goes wrong
 
+**First, run `bwf doctor`.** It checks, in order, whether `bwfd` runs
+(and which folder and socket it uses), whether restic is found and runs,
+whether the laptop is connected to its box and how the box is reached
+(your local network, or the internet; bwf connects directly, there is no
+relay server in between), whether the rendezvous answered, whether the
+chosen folders exist, how old the last backup is, whether the web page
+answers, and how much disk space is free. Each line starts with a word:
+
+| Word | Meaning |
+|---|---|
+| OK | It works. |
+| TODO | Not set up yet (a new laptop, no folders). The next line says what to do next. |
+| WARN | It works, but look at it. |
+| FAIL | It is broken. The next line says what to do. |
+| SKIP | Not checked, because `bwfd` is not running. |
+
+```
+bwf doctor: this laptop (data folder C:\Users\you\AppData\Local\bwf)
+  OK    bwfd is running (data folder C:\Users\you\AppData\Local\bwf)
+  OK    restic 0.18.1 (bundled) at C:\Program Files\bwf\restic.exe
+  TODO  Not connected to a box yet
+        Next: ask your box for a device code, then run: bwf enrol CODE
+```
+
+`bwf doctor` exits with status 1 when a line says FAIL, and 0 otherwise
+(TODO and WARN are not failures; a new laptop gives 0). `bwf doctor --json`
+prints the same for a program to read. If `bwfd` does not run, `bwf
+doctor` says why where it can (the last lines `bwfd` wrote when it
+stopped) and how to start it. The same list, without the two lines about
+`bwfd` and the web page, is at the top of the web page **Diagnostics**.
+
 **The tray says what is wrong, not only that something is.** Under the
 red headline it gives a reason and where to look:
 

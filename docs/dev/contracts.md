@@ -21609,6 +21609,70 @@ A failed call shows "The checklist is not available: MSG". Both roles.
 run bwf doctor"), the CLI reference in the user guide, and
 `docs/dev/testing.md` (§28.8 uses it).
 
+#### 28.7.9 As built
+
+Built as above, with these departures and details (also in
+`DECISIONS.md`):
+
+- **One `friends` line per active friend** (a box): every line has the
+  id `friends`; "No friends yet" is one line. Friends that are unpaired
+  are not listed.
+- **`restic` line:** "restic VERSION (bundled) at PATH"; the source word
+  is `bundled`, `BWF_RESTIC`, `--restic` or `PATH`. `localapi` builds it
+  (`DoctorResticCheck`), so that `bwf` makes the same line when `bwfd`
+  does not answer; `DoctorDiskCheck` does the same for the disk line.
+- **`web`:** the daemon says "bwf's pages are served at URL" (it cannot
+  know that they answer); `bwf` asks `URL/login` and then says "bwf's
+  pages answer at URL", or fails. The probe's failure has a fix the
+  contract left open ("Check that no firewall or other program is in the
+  way, or choose another address: ..."); an HTTP status of 500 or more is
+  a failure too. A web server that listens on no address yet is a
+  failure ("not listening yet"). The checklist on `/diagnostics` shows
+  the daemon's line neither way: it omits `bwfd` and `web`.
+- **A time after the message** is shown when `At` is set, and for the
+  `box` line when the box is not reachable and was never seen ("never").
+  `DoctorCheck.ShowsTime` says it; the type has no new field.
+- **A box never seen** fails after 24 hours counted from the link's
+  creation, not at once: a device that has just finished enrolling and
+  has no answer yet is a warning for its first day.
+- **The device's old-backup limit** is the box's setting as the device
+  has it (`DeviceSelf` alert days), else 7 days, like the existing
+  `backup_old` warning. A box's limit is the alert setting
+  `snapshot_max_age` (7 days by default).
+- **A box's `last_backup`** names the set ("The last backup of LABEL
+  failed: ..."); paused sets are not counted as never run or old. The fix
+  quotes the label: `bwf set run "LABEL"`.
+- **`disk`** checks the data directory only. The storage root is always
+  inside it (`<data>/repos`), so there is no second disk to check.
+- **Checks that cannot finish** (a folder on a dead network share, a
+  slow disk) are warn "Could not check in time" after 2 seconds; the
+  hung call is left running in the background and holds no lock.
+- **bwfd does not answer:** the local checks (`restic`, `disk`) also run
+  when the socket is not permitted or `bwfd` times out, not only when
+  nothing listens. The disk check starts from the nearest folder that
+  exists, since the data directory may not have been made. With a
+  socket in `/run/bwf` the data folder is taken to be `/var/lib/bwf`;
+  with a socket named `bwfd.sock` elsewhere, its folder. The role of a
+  state that cannot be read leaves the role empty and the device list of
+  skipped checks. An older `bwfd` that does not know `/v1/doctor` is a
+  failure that says to update it.
+- **`bwf doctor` imports** `internal/bwfdlog`, `internal/diskfree` and
+  `internal/restic` (`TestCLIImports` allows them).
+- **Fix lines** print with the first word in lower case after "Next: "
+  and "Fix: " ("Fix: choose another address"); the web page prints them
+  as they are.
+- **Tests:** as §28.7.7, with `TestDoctorDeviceBackupAge`,
+  `TestDoctorDeviceBox`, `TestDoctorLink`, `TestDoctorBoxBackupFailed`,
+  `TestDoctorWebTaken`, `TestDoctorWebOK` and `TestDoctorDisk`
+  (`internal/daemon`), `TestDoctorTimes`, `TestDoctorWebProbeTLS` and
+  `TestDoctorPermission` (`cmd/bwf`) and `TestDiagnosticsChecklistFails`
+  (`internal/web`). The daemon tests use the real restic only where the
+  contract asks for a backup; they run a fake otherwise.
+- **Known gaps:** the Windows and macOS branches (`windows.GetDiskFreeSpaceEx`,
+  the log of `bwfd` there) are not run here; `TestFree` and
+  `TestDoctorNotRunning` run on them once the CI of §28.8 exists. No
+  relay is ever reported: there is none.
+
 ### 28.8 Tests that run on real Windows [windows]
 
 Nothing has run on Windows so far (§27.18 known gaps). Two Windows-only

@@ -1343,3 +1343,19 @@ Built as contracts §28.6. On a device the tray tells the user, once each, that 
 - **Reliance:** the Windows notifier depends on `fyne.io/systray` v1.12.2's window class ("SystrayClass") and icon id (100); `TestSystrayVersionPinned` fails when the version changes. Its `NOTIFYICONDATAW` is the full 976-byte layout (the library's own copy is 984 bytes); a compile-time assertion checks it on 64-bit Windows.
 - **Dependencies:** no new module. `github.com/godbus/dbus/v5` (already direct, in `bwf-tray` only) also sends the Linux notifications; `golang.org/x/sys/windows` (already direct) gives `Shell_NotifyIconW` and `FindWindowExW` through `NewLazySystemDLL`, and `cmd/bwf-tray` may now import it.
 - **Known gaps:** nothing here runs on Windows or macOS (the balloon, `osascript`); the Linux D-Bus call is not exercised by a test. macOS shows the notifications as Script Editor's. No notifications on a box.
+
+### Device user experience (contracts §28), slice 7: bwf doctor
+
+Built as contracts §28.7. `bwf doctor [--json]` prints an ordered checklist for a laptop or a box, each line OK, TODO, WARN, FAIL or SKIP with what to do about it, and exits 1 when a line is FAIL. `GET /v1/doctor` makes the checks `bwfd` can (restic, link, how the box or a friend is reached, rendezvous from the last discovery, folders, last backup, web server, disk); `bwf` adds the `bwfd` line and the web probe, and, when `bwfd` does not answer, the last start's fatal lines (log on Windows and macOS, journal of a failed unit on Linux), the way to start it, restic and the disk. The same list, without `bwfd` and `web`, is at the top of the web page Diagnostics. New package `internal/diskfree` (`unix.Statfs`, `windows.GetDiskFreeSpaceEx`). Departures and notes (contracts §28.7.9):
+
+- **A box lists one `friends` line per active friend**, all with the id `friends`.
+- **`web`:** the daemon says the pages are "served"; `bwf` says "answer" after it asked `/login`. A web server with no address yet, a probe error and an HTTP status of 500 or more fail; the contract left the probe's fix open.
+- **A box never seen** fails 24 hours after the link was made (not at once), so that a new laptop is not FAIL on its first day.
+- **A time after a message** is shown when `At` is set and for an unreachable box that was never seen ("never"); no new field (`DoctorCheck.ShowsTime`).
+- **`restic` and `disk` lines** are built in `localapi` (`DoctorResticCheck`, `DoctorDiskCheck`) so that `bwf` makes the same ones when `bwfd` is down; those two also run for a refused socket and a `bwfd` that times out.
+- **The disk check covers the data directory only**: the storage root is always inside it.
+- **Checks that hang** (a dead network share) give "Could not check in time" after 2 seconds; the stuck call is left behind.
+- **`cmd/bwf` now links `internal/bwfdlog`, `internal/diskfree` and `internal/restic`** (`TestCLIImports`).
+- **Threat model:** `bwf doctor` and the checklist only read; the web probe asks `/login` and for `https` on this computer does not check the page's own (self-signed) certificate.
+- No new dependency.
+- **Known gaps:** nothing here runs on Windows or macOS (the disk call, the log path); `TestFree` and `TestDoctorNotRunning` will run there once the CI of §28.8 does.

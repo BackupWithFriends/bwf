@@ -796,7 +796,22 @@ your friend blocks it at once (`bwf block "Box A"`), then replaces it.
 
 ## 9. Troubleshooting
 
-**First, ask bwf.** `bwf status` shows each friend's state and a plain
+**First, run `bwf doctor`.** It prints a checklist, one line each, OK or
+the problem with what to do about it: is `bwfd` running (and which data
+folder and socket it uses), is restic found and does it run, are your
+friends (on a laptop: the box) reachable and how (your local network, or
+the internet over a direct connection; bwf has no relay), did the
+rendezvous answer, do the backup folders exist, how old is the last
+backup, do the web pages answer, and is there enough free disk space
+(a warning below 5 GB or 5 % of the disk, a failure below 1 GB). The
+words are OK, TODO (not set up yet; the next line says the next step),
+WARN (works, look at it), FAIL (broken) and SKIP (not checked because
+`bwfd` is not running). `bwf doctor` exits with status 1 when a line says
+FAIL, otherwise 0; `bwf doctor --json` prints it for a program. The same
+list is at the top of the web page **Diagnostics**. In Docker: `docker
+exec bwf bwf doctor`.
+
+Then `bwf status` shows each friend's state and a plain
 sentence about what is wrong. `bwf diagnose` checks the rendezvous and
 your network, explains each friend that is not connected, and lists
 recent connection events. In Docker: `docker exec bwf bwf diagnose`.

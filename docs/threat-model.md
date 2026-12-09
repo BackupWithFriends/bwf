@@ -297,6 +297,13 @@ WireGuard (§24.16.3).
   the lock screen; untick "Notifications" to stop them. The tray's
   settings file (`bwf/tray-….json` in the user's configuration folder,
   0600) holds only the settings and what was already told.
+- `bwf doctor` and the checklist at the top of the web page Diagnostics
+  (§28.7) only read. They answer for whoever may open the local socket or
+  sign in, show folder names, the box's name and addresses, and what
+  restic's error said, never a key, password, token or link. `bwf doctor`
+  asks the web page for `/login` and sends nothing else. For `https` on
+  this computer it does not check the page's own certificate; for any
+  other address it does.
 - The recovery sheet is the household key in 42 words: anyone holding it
   can read all your backups wherever they obtain a copy; it alone does not
   give them any copy (§22.6).

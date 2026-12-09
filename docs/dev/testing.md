@@ -157,6 +157,21 @@ app slice 2 (`DECISIONS.md`). The after numbers are from the run that
 landed this change. A workflow that ran the full suite three to five times
 now spends minutes rather than hours on it.
 
+## bwf doctor
+
+`bwf doctor` (contracts §28.7) is a check you can run by hand and a test
+step: it exits 0 for a new, unenrolled device (its lines are TODO, not
+FAIL) and 1 when a check fails, so a smoke script can run it as it is
+(`scripts/windows-smoke.ps1`, §28.8). `--json` prints the report for a
+program to read. Its tests: `TestDoctorDevice`, `TestDoctorBox`,
+`TestDoctorDeadline` and `TestHowReached` in `internal/daemon` (they use
+a fake restic and set `doctorFree` and `doctorStat` to make the disk
+and the file system checks exact), `TestDoctorOutput`,
+`TestDoctorNotRunning`, `TestDoctorJSON` and `TestDoctorWebProbe` in
+`cmd/bwf` (system calls come in through `doctorHooks`, so another
+operating system can be tested on this one), `TestFree` in
+`internal/diskfree` and `TestDiagnosticsChecklist` in `internal/web`.
+
 ## Known flakes
 
 - A data race in the WireGuard netstack (`netTun.Close` against
