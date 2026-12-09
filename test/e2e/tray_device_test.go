@@ -160,6 +160,11 @@ func TestTrayDevice(t *testing.T) {
 	if m.Icon != icons.OK || !m.Items[tray.ItemBackupNow].Enabled || title(m, tray.ItemPause) != "Pause backups" || title(m, tray.ItemLast) != "Last backup: never" {
 		t.Errorf("first model: %s", describe(m))
 	}
+	// Enrolled, with folders (from the status's sources): Restore files…,
+	// no Choose folders… or Connect to a box… (contracts §28.4.1).
+	if title(m, tray.ItemRestore) != "Restore files…" || !m.Items[tray.ItemRestore].Enabled || m.Items[tray.ItemFolders].Visible || m.Items[tray.ItemConnect].Visible {
+		t.Errorf("page items: %s", describe(m))
+	}
 
 	// --- Back up now: busy, then ok with today's backup.
 	r.click(tray.ItemBackupNow)
@@ -308,5 +313,48 @@ func TestTrayFirstRunLink(t *testing.T) {
 	// The link is spent.
 	if again := d.browser().getNoFollow(u.RequestURI()); again.Status != 403 {
 		t.Errorf("the setup link a second time: %d", again.Status)
+	}
+}
+
+// TestTrayConnect: a device's daemon not enrolled, no admin password yet
+// (contracts §28.4). The tray's first action is "Connect to a box…"; its
+// link sets the first password and ends on the enrol step.
+func TestTrayConnect(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	d := w.startDevice("device-cn", true, nil)
+	base, _ := d.webInfo()
+	r := startTray(t, d)
+	m := r.wait(60*time.Second, "Connect to a box…", func(m tray.Model) string {
+		if it := m.Items[tray.ItemConnect]; !it.Visible || !it.Enabled || it.Title != "Connect to a box…" {
+			return "no Connect to a box…"
+		}
+		return ""
+	})
+	if m.Items[tray.ItemFolders].Visible || m.Items[tray.ItemRestore].Visible {
+		t.Errorf("an unenrolled device shows folders or restore: %s", describe(m))
+	}
+	r.click(tray.ItemConnect)
+	r.wait(30*time.Second, "the link opened", func(m tray.Model) string {
+		if len(r.openedURLs()) != 1 {
+			return "nothing opened"
+		}
+		return ""
+	})
+	u, err := url.Parse(r.openedURLs()[0])
+	if err != nil || u.Scheme+"://"+u.Host != base || u.Path != "/signin" {
+		t.Fatalf("the link is not the device's /signin (base %s)", base)
+	}
+	br := d.browser()
+	p := br.send(http.MethodGet, u.RequestURI(), nil, reqOpt{noFollow: true, hdr: http.Header{"Sec-Fetch-Mode": {"navigate"}}})
+	if p.Status != 200 || p.attrOf("signin-continue", "href") != "/setup" {
+		t.Fatalf("the setup link: %d %s", p.Status, p.notice())
+	}
+	done := br.get("/setup").submit("setup-form", url.Values{"password": {webTestPassword}, "password2": {webTestPassword}})
+	if done.Status != 200 || !strings.HasSuffix(done.URL, "/welcome/enrol") || !br.signedIn() {
+		t.Fatalf("after the password: %s (%d) %s", done.URL, done.Status, done.notice())
+	}
+	if tok := u.Query().Get("token"); strings.Contains(r.logs.String(), tok) || strings.Contains(w.logs.String(), tok) {
+		t.Error("the link's token is in a log")
 	}
 }

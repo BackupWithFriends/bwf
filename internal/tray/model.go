@@ -23,8 +23,11 @@ const (
 	ItemWarnings                // disabled label
 	ItemHelp                    // disabled label: where the log is (contracts §28.1.4)
 	ItemNotice                  // disabled label, the last action's result
+	ItemConnect                 // "Connect to a box…" / "Finish connecting to BOX…", device only (contracts §28.4)
+	ItemFolders                 // "Choose folders…", device only (contracts §28.4)
 	ItemBackupNow               // device only
 	ItemPause                   // "Pause backups" / "Resume backups", device only
+	ItemRestore                 // "Restore files…", device only (contracts §28.4)
 	ItemOpen                    // "Open bwf"
 	ItemStartStop               // "Stop bwf" / "Start bwf", where the tray manages bwfd
 	ItemAutostart               // checkbox "Start at login"
@@ -40,7 +43,7 @@ func (id ItemID) IsCheckbox() bool { return id == ItemAutostart }
 
 // SeparatorBefore reports whether the backend draws a separator before id:
 // the first action item and the first checkbox (contracts §28.0.1).
-func (id ItemID) SeparatorBefore() bool { return id == ItemBackupNow || id == ItemAutostart }
+func (id ItemID) SeparatorBefore() bool { return id == ItemConnect || id == ItemAutostart }
 
 // Item is one menu item as shown.
 type Item struct {
@@ -105,6 +108,9 @@ const (
 	titlePause     = "Pause backups"
 	titleResume    = "Resume backups"
 	titleOpen      = "Open bwf"
+	titleConnect   = "Connect to a box…"
+	titleFolders   = "Choose folders…"
+	titleRestore   = "Restore files…"
 	titleStop      = "Stop bwf"
 	titleStart     = "Start bwf"
 	titleStopping  = "Stopping bwf…"
@@ -114,6 +120,20 @@ const (
 	titleQuit      = "Quit tray"
 	maxNotice      = 120
 )
+
+// Pages the device's items open (contracts §28.4.1).
+const (
+	pageWelcome = "/welcome"
+	pageEnrol   = "/welcome/enrol"
+	pageFolders = "/welcome/folders"
+	pageRestore = "/snapshots"
+)
+
+// finishConnecting is ItemConnect's title while an enrolment waits; a
+// name cut with "…" does not get a second one.
+func finishConnecting(box string) string {
+	return "Finish connecting to " + strings.TrimSuffix(box, "…") + "…"
+}
 
 // Derive computes the model (contracts §26.5). It is pure.
 func Derive(in Input) Model {
@@ -131,6 +151,7 @@ func Derive(in Input) Model {
 		if device {
 			m.Items[ItemBackupNow] = Item{Title: titleBackupNow, Visible: true}
 			m.Items[ItemPause] = Item{Title: titlePause, Visible: true}
+			m.Items[ItemRestore] = Item{Title: titleRestore, Visible: true}
 		}
 	case !reachable:
 		m.Icon = icons.Error
@@ -145,6 +166,7 @@ func Derive(in Input) Model {
 		if device {
 			m.Items[ItemBackupNow] = Item{Title: titleBackupNow, Visible: true}
 			m.Items[ItemPause] = Item{Title: titlePause, Visible: true}
+			m.Items[ItemRestore] = Item{Title: titleRestore, Visible: true}
 		}
 	case in.Status.Role == roleDevice && in.Status.Device != nil:
 		last, next = deriveDevice(&m, in)
@@ -268,6 +290,18 @@ func deriveDevice(m *Model, in Input) (last, next time.Time) {
 	}
 	m.Items[ItemBackupNow] = Item{Title: titleBackupNow, Visible: true, Enabled: active && R.State != "running"}
 	m.Items[ItemPause] = Item{Title: pause, Visible: true, Enabled: active}
+	// The items that lead to a page (contracts §28.4.1).
+	switch {
+	case L == "none":
+		m.Items[ItemConnect] = Item{Title: titleConnect, Visible: true, Enabled: true}
+	case L == "confirm_needed" || L == "waiting_box":
+		m.Items[ItemConnect] = Item{Title: finishConnecting(box), Visible: true, Enabled: true}
+	case active:
+		if len(dv.Sources) == 0 {
+			m.Items[ItemFolders] = Item{Title: titleFolders, Visible: true, Enabled: true}
+		}
+		m.Items[ItemRestore] = Item{Title: titleRestore, Visible: true, Enabled: true}
+	}
 	if L == "none" || L == "revoked" {
 		return time.Time{}, time.Time{}
 	}

@@ -48,30 +48,33 @@ func (b *systrayBackend) Run(ready func()) {
 	}, func() {})
 }
 
-// build makes the menu in the order of tray.ItemID, with separators
-// before the items SeparatorBefore names. Every item starts hidden
-// and disabled; the first Apply (after the first poll) shows them.
+// build makes the menu (buildMenu). Every item starts hidden and
+// disabled; the first Apply (after the first poll) shows them.
 func (b *systrayBackend) build() {
 	systray.SetIcon(iconBytes(icons.Busy))
 	systray.SetTooltip("bwf")
 	b.last.Icon = icons.Busy
 	b.last.Tooltip = "bwf"
-	for id := tray.ItemID(0); id < tray.NumItems; id++ {
-		if id.SeparatorBefore() {
-			systray.AddSeparator()
-		}
-		var it *systray.MenuItem
-		if id.IsCheckbox() {
-			it = systray.AddMenuItemCheckbox("", "", false)
-		} else {
-			it = systray.AddMenuItem("", "")
-		}
-		it.Disable()
-		it.Hide()
-		b.items[id] = it
-		if !id.IsLabel() {
-			go b.forward(id, it)
-		}
+	buildMenu(b)
+}
+
+// AddSeparator is menuLayer's, for buildMenu.
+func (b *systrayBackend) AddSeparator() { systray.AddSeparator() }
+
+// AddItem is menuLayer's: a hidden, disabled item whose clicks reach
+// Clicks (labels are never clicked).
+func (b *systrayBackend) AddItem(id tray.ItemID, checkbox bool) {
+	var it *systray.MenuItem
+	if checkbox {
+		it = systray.AddMenuItemCheckbox("", "", false)
+	} else {
+		it = systray.AddMenuItem("", "")
+	}
+	it.Disable()
+	it.Hide()
+	b.items[id] = it
+	if !id.IsLabel() {
+		go b.forward(id, it)
 	}
 }
 

@@ -375,6 +375,12 @@ func (a *App) act(ctx context.Context, id ItemID) {
 		notice = a.togglePause(ctx)
 	case ItemOpen:
 		notice = a.openBWF(ctx)
+	case ItemConnect:
+		notice = a.openPage(ctx, a.connectPage())
+	case ItemFolders:
+		notice = a.openPage(ctx, pageFolders)
+	case ItemRestore:
+		notice = a.openPage(ctx, pageRestore)
 	case ItemAutostart:
 		notice = a.toggleAutostart()
 	case ItemStartStop:
@@ -384,6 +390,15 @@ func (a *App) act(ctx context.Context, id ItemID) {
 	}
 	a.log.Info("tray: action", "item", itemName(id), "result", notice)
 	a.notice, a.noticeAt = notice, a.clock.Now()
+}
+
+// connectPage is the page of "Connect to a box…" or "Finish connecting
+// to BOX…", read from the model last applied (contracts §28.4.2).
+func (a *App) connectPage() string {
+	if a.shown.Items[ItemConnect].Title == titleConnect {
+		return pageWelcome
+	}
+	return pageEnrol
 }
 
 // setNotice shows a launcher notice; "" leaves the current one.
@@ -401,6 +416,12 @@ func itemName(id ItemID) string {
 		return "pause or resume"
 	case ItemOpen:
 		return "open bwf"
+	case ItemConnect:
+		return "connect"
+	case ItemFolders:
+		return "choose folders"
+	case ItemRestore:
+		return "restore"
 	case ItemAutostart:
 		return "start at login"
 	case ItemStartStop:

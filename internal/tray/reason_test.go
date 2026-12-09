@@ -205,10 +205,19 @@ func TestDeriveUnreachable(t *testing.T) {
 // built slices go; each later slice updates it.
 func TestItemOrder(t *testing.T) {
 	want := []ItemID{ItemHeadline, ItemDetail, ItemLast, ItemNext, ItemConn, ItemWarnings, ItemHelp, ItemNotice,
-		ItemBackupNow, ItemPause, ItemOpen, ItemStartStop, ItemAutostart, ItemQuit}
+		ItemConnect, ItemFolders, ItemBackupNow, ItemPause, ItemRestore, ItemOpen, ItemStartStop, ItemAutostart, ItemQuit}
 	for i, id := range want {
 		if int(id) != i {
 			t.Errorf("item %d has id %d", i, id)
+		}
+	}
+	// ItemConnect is the first item after the first separator.
+	for id := ItemID(0); id < NumItems; id++ {
+		if id.SeparatorBefore() {
+			if id != ItemConnect {
+				t.Errorf("the first separator is before item %d, not ItemConnect", id)
+			}
+			break
 		}
 	}
 	if NumItems != ItemID(len(want)) {
@@ -216,7 +225,7 @@ func TestItemOrder(t *testing.T) {
 	}
 	for id := ItemID(0); id < NumItems; id++ {
 		if id.IsLabel() != (id <= ItemNotice) || id.IsCheckbox() != (id == ItemAutostart) ||
-			id.SeparatorBefore() != (id == ItemBackupNow || id == ItemAutostart) {
+			id.SeparatorBefore() != (id == ItemConnect || id == ItemAutostart) {
 			t.Errorf("item %d: label %v checkbox %v separator %v", id, id.IsLabel(), id.IsCheckbox(), id.SeparatorBefore())
 		}
 	}
