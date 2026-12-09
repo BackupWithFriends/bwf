@@ -102,6 +102,7 @@ func (d *Daemon) apiHandler() http.Handler {
 	handle("GET /v1/settings", d.handleGetSettings)
 	handle("PUT /v1/settings", d.handlePutSettings)
 	handle("GET /v1/diagnose", d.handleDiagnose)
+	handle("GET /v1/doctor", d.handleDoctor)
 	handle("GET /v1/events", d.handleEvents)
 	handle("GET /v1/alerts", d.handleAlerts)
 	handle("POST /v1/alerts/test", d.handleTestAlert)
@@ -638,22 +639,8 @@ func (d *Daemon) diagnose(ctx context.Context) localapi.Diagnosis {
 	for _, p := range st.Pairings {
 		info := d.partnerInfo(st, p)
 		pd := localapi.PartnerDiagnosis{ID: p.ID, Name: info.Name, Connection: info.Connection, Endpoint: info.Endpoint}
-		switch info.Connection {
-		case localapi.Connected:
-		case localapi.Connecting:
-			pd.Message = fmt.Sprintf("Connecting to %s; the connection check is still running.", p.PartnerDisplayName)
-		default:
-			if m := d.managerFor(p.ID); m != nil {
-				// A version mismatch says more than "no handshake"
-				// (contracts §18.6).
-				if _, _, verr, _ := m.healthSnapshot(); verr != "" {
-					pd.Message = verr + "."
-				} else {
-					pd.Message = m.notConnectedMessage()
-				}
-			} else {
-				pd.Message = info.LastError
-			}
+		if info.Connection != localapi.Connected {
+			pd.Message = d.partnerNotConnected(p, info)
 		}
 		dg.Partners = append(dg.Partners, pd)
 	}

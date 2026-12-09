@@ -267,6 +267,10 @@ var errTestStop = errors.New("stopped by a test hook")
 type Daemon struct {
 	// suggestFolders replaces folders.Suggest in tests (contracts §28.3.2).
 	suggestFolders func() folders.Suggestion
+	// doctorStat and doctorFree replace os.Stat and diskfree.Free in the
+	// checklist of GET /v1/doctor (contracts §28.7.2), for tests.
+	doctorStat func(string) error
+	doctorFree func(string) (free, total uint64, err error)
 
 	cfg             Config
 	log             *slog.Logger
