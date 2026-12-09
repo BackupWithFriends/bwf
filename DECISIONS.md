@@ -1379,3 +1379,27 @@ Three findings, each checked against the code. All three held, and each fix has 
 3. **"bwfd runs but does not answer" named "Stop bwf", which the menu never offered in that state**, and "Start bwf" did nothing for a stuck `bwfd`. Departure from §27.19.2 ("Stop bwf" only while `bwfd` answers): the item is now also "Stop bwf" while `bwfd` times out, when the tray can stop it (`Control.CanEnd`: the unit's `bwfd`, or the launcher's child that still runs). One predicate, `offersStop`, sets the title and decides the click. With the launcher, a `bwfd` that does not answer the stop request is ended at once (`Process.Kill`, new, through `Launcher.Ender`). A `bwfd` started some other way cannot be ended by the tray (it records no process id), so the detail line then says to end it in Task Manager or Activity Monitor. `bwf doctor`'s fix for a timeout is now per system. Contracts §26.5.4 row 1h, §27.19.2, §28.7.4, `docs/laptops.md`.
 
 No new dependency. Known gap: the Kill path has not run on Windows or macOS (the fake process stands in for it).
+
+### The first real test (2026-12-08 and 2026-12-09)
+
+Three machines on two networks: box A (the Docker image under rootless Podman, host network), box B (the static archive as a systemd user service, on another network behind NAT) and a Windows 11 laptop (the MSI) enrolled to box A on box A's network. The boxes paired and connected over the internet through the deployed rendezvous, not over a private overlay network.
+
+Bugs it found, all fixed:
+1. The tray never started `bwfd` on Windows: Winsock's connection refused (`WSAECONNREFUSED`) was not recognised as "not running" (dedf7de).
+2. `bwf device add --to` was always refused: it also sent "every friend: no", which the box takes for two choices (3f4e908).
+3. `bwfd` refused every `restic.exe`, the bundled one included, for want of execute bits, which Windows does not have (73613ee).
+4. A set that never ran showed "last run 0000-12-31 18:09 LMT" (contracts §28.1.1).
+5. "this data directory belongs to a box" gave no way out; an enrolment interrupted on the box side needed `bwf enrol --cancel`, which the user could not guess (contracts §28.1.2, §28.1.3).
+
+Bugs 1 and 3 passed every test here because the Windows code was only compiled, never run; hence contracts §28.8 (the CI workflow and `scripts/windows-smoke.ps1`). The device user's other troubles (a terminal for every step) led to the rest of contracts §28.
+
+Verified:
+- Box A's set and the laptop's set backed up and copied to box B.
+- Both restored from box B's copy on box A: the laptop's set equal to a restore of box A's own copy, box A's set equal to the original folder.
+- The laptop restored its own data on the laptop.
+- Both boxes upgraded in place (box A by recreating the container on the same volume, box B by swapping binaries) with sets, history and the pairing kept; `bwf doctor` clean on both.
+
+Lessons:
+- In the Docker image, a restore to a folder that is not on a mount is written into the container and lost when the container is replaced (it happened in this test). Not yet guarded: a candidate for a check that refuses or warns.
+- The MSI is not byte-reproducible between two builds of the same commit; the other artifacts are.
+- `TestWebACME*` assumed port 8420 free on the host; a box running on the same host broke them (ab37f15).
