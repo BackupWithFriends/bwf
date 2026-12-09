@@ -182,6 +182,10 @@ On a device (bwfd --mode device):
   restore [--snapshot ID] --target DIR [--include PATH]... [--wait]
                                      restore from the box
 
+  doctor [--json]                    check that bwf works: bwfd, restic, the box or
+                                     friends, folders, the last backup, the web
+                                     pages and disk space; says what to do about
+                                     each problem; exit status 1 if one fails
   diagnose [--json]                  check the rendezvous and this box's network,
                                      explain partners that are not connected,
                                      and list recent connection events
@@ -240,6 +244,8 @@ type cli struct {
 	errw   io.Writer
 	api    *localapi.Client
 	socket string
+	// doc replaces bwf doctor's system calls in tests (nil: the real ones).
+	doc *doctorHooks
 }
 
 // globals are the flags every command accepts.
@@ -266,12 +272,23 @@ func usagef(format string, args ...any) error {
 
 // run is main without the process exit, for tests.
 func run(args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer) int {
-	c := &cli{getenv: getenv, stdin: stdin, out: stdout, errw: stderr}
+	return (&cli{getenv: getenv, stdin: stdin, out: stdout, errw: stderr}).exec(args)
+}
+
+// errExit1 ends a command with exit status 1 after it printed its own
+// report (bwf doctor with a failing check).
+var errExit1 = errors.New("exit status 1")
+
+// exec runs one command line and returns the exit status.
+func (c *cli) exec(args []string) int {
+	stdout, stderr := c.out, c.errw
 	err := c.dispatch(args)
 	var ue *usageError
 	switch {
 	case err == nil:
 		return 0
+	case errors.Is(err, errExit1):
+		return 1
 	case errors.Is(err, flag.ErrHelp):
 		fmt.Fprint(stdout, usage)
 		return 0
@@ -385,6 +402,8 @@ func (c *cli) dispatch(args []string) error {
 		return c.settings(g, rest)
 	case "diagnose":
 		return c.diagnose(g, rest)
+	case "doctor":
+		return c.doctor(g, rest)
 	case "alerts":
 		return c.alerts(g, rest)
 	case "set", "sets":

@@ -264,7 +264,7 @@ func TestSheetPlaceAgrees(t *testing.T) {
 // TestCLIImports: the bwf binary links no internal package but localapi,
 // version and, since M5b slice 2's offline "bwf recovery password",
 // household with what it imports (contracts §19 import rules, §19.17
-// item 24).
+// item 24), and, for bwf doctor, bwfdlog, diskfree and restic (§28.7).
 func TestCLIImports(t *testing.T) {
 	gobin, err := exec.LookPath("go")
 	if err != nil {
@@ -287,6 +287,10 @@ func TestCLIImports(t *testing.T) {
 		"github.com/bwf/bwf/internal/pairing":   true,
 		"github.com/bwf/bwf/internal/tunnel":    true,
 		"github.com/bwf/bwf/internal/echo":      true,
+		// bwf doctor (contracts §28.7.4) while bwfd does not answer.
+		"github.com/bwf/bwf/internal/bwfdlog":  true,
+		"github.com/bwf/bwf/internal/diskfree": true,
+		"github.com/bwf/bwf/internal/restic":   true,
 	}
 	for _, p := range strings.Fields(string(out)) {
 		if strings.HasPrefix(p, "github.com/bwf/bwf/") && !allowed[p] {
