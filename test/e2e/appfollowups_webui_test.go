@@ -105,9 +105,14 @@ func TestAppFollowupsAddDeviceForm(t *testing.T) {
 	}
 	pn := brA.get("/clients/new")
 	key, nf := devMustForm(t, pn, "/clients/new")
+	// With exactly one friend, that friend is pre-ticked (owner decision
+	// 2026-12-09, "one friend is pre-selected"); nothing else is.
 	for _, fl := range nf.fields {
-		if fl.typ == "checkbox" && fl.checked {
+		if fl.typ == "checkbox" && fl.checked && fl.name != "dest" {
 			t.Errorf("/clients/new ticks %s by default", fl.name)
+		}
+		if fl.typ == "checkbox" && fl.name == "dest" && !fl.checked {
+			t.Errorf("/clients/new does not pre-select the only friend")
 		}
 	}
 	if !strings.Contains(pn.visibleText(), "stay on this server only") || !strings.Contains(pn.visibleText(), "Every friend, present and future") {
