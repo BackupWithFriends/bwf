@@ -270,6 +270,8 @@ says what to do. The other items:
   been checked.) Otherwise you get the password page. Before the first
   password is set, the link leads to a page where you only choose the
   password; that page works for 10 minutes;
+- **Notifications** (a tick, on by default) lets the tray tell you about
+  a few changes outside its menu (see "Notifications" below);
 - **Start at login** (a tick) starts `bwf-tray` when you log in. It is
   off until you tick it. The entry names the socket the tray uses now
   (found from `--socket`, `--data`, `BWF_SOCKET` or `BWF_DATA`) when it
@@ -299,6 +301,42 @@ second or two only shows "Backing up now". **While the box is out of
 reach**, the menu says "Waiting for BOX" and below it "BOX not
 reachable since today at 08:50" (or "BOX has not been reachable yet").
 The backup starts by itself when the box is back.
+
+**Notifications.** On a laptop the tray tells you only about the
+changes that matter, each once:
+
+- **First backup done:** the first backup reached the box;
+- **Backup failed:** a backup failed, or bwf cannot back up at all. You
+  are told once when it starts failing, not at every try; after a good
+  backup the next failure is told again;
+- **No backup for 3 days:** nothing reached the box for 3 days while
+  backups are on (not while paused, and not before you chose folders).
+  You are told once; the next time needs a new backup first;
+- **Removed from BOX:** the box no longer takes this laptop's backups.
+
+Untick **Notifications** in the menu to turn them off. To change it, or
+the number of days, from a terminal (no tray is shown; a running tray
+picks it up within a few seconds):
+
+```sh
+bwf-tray --notifications off
+bwf-tray --notify-after-days 7      # 1 to 365, default 3
+```
+
+Give the same `--data` or `--socket` as to the tray when it uses
+another `bwfd`. The setting is kept in a small file of the tray's own,
+`bwf/tray-….json` under your configuration folder (`~/.config` on
+Linux, `~/Library/Application Support` on macOS, `%AppData%` on
+Windows). It also remembers what you were already told, so a restart
+does not tell you again. A tray started for the first time does not
+tell you old news either.
+
+Where they appear: on **Windows** as a notification from the tray icon.
+On **macOS** they show as
+coming from "Script Editor", because bwf is not yet a signed app that
+can post its own. On **Linux** they need the desktop's notification
+service, which GNOME, KDE Plasma, Xfce and most others have; without
+one the tray logs "cannot show a notification" and goes on.
 
 On a box, `bwf-tray` shows the box's status (its sets, friends, warnings
 and alerts) and "Open bwf", without "Back up now" or "Pause": a box has

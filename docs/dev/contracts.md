@@ -21361,6 +21361,61 @@ type Notifier interface {
 flags, and per OS where notifications appear: macOS "Script Editor";
 Linux needs a notification service, which desktops have.
 
+#### 28.6.7 As built
+
+Built as above, with these departures and details (also in
+`DECISIONS.md`):
+
+- **"since WHEN" without "on":** the old-backup body drops the leading
+  "on " of `when` ("since Tuesday at 15:04", "since 3 Dec at 15:04"),
+  since "since on Tuesday" is not English.
+- **An empty MSG** gives "The backup to BOX failed. Open bwf to see
+  why." and "bwf cannot back up. Open bwf to see why.", without ": ".
+- **The revoked key** is `dv.Box.PublicKey`, else `dv.Link.BoxPublicKey`,
+  else "unknown", so that a status without a key is still told once.
+- **`Config.SettingsPath`** (new) names the file; "" keeps the settings
+  in memory. With a nil `Notifier` the file is not read or written at
+  all, so the existing tests and `test/e2e` touch no disk.
+- **Reload** takes only the two settings from the file and keeps the
+  tray's own memory (the flags read, change and write without the lock).
+- **An unusable file** (bad JSON, another or missing `version`): the
+  checkbox answers "Could not change it: PATH is left as it is (…);
+  remove it to start again", the memory is kept in the tray's memory
+  only, and the flags exit 1 ("could not change the settings"). A
+  socket or configuration directory that cannot be found also exits 1.
+- **The flags** print one line each ("Notifications off.", "bwf-tray
+  notifies when nothing was backed up for 7 days."). With
+  `BWF_TRAY_START_BWFD=1` they use the default socket, as such a tray
+  does (no system socket fallback), so they write the file it reads.
+- **Exported helpers** for the flags and tests: `Settings`,
+  `DefaultSettings`, `ReadSettings`, `UpdateSettings`,
+  `ErrSettingsUnusable`, `DefaultNotifySettings`, `NotifyMemory.Equal`,
+  and `MinNotifyAfterDays`, `MaxNotifyAfterDays`,
+  `DefaultNotifyAfterDays`. Memory times are stored in UTC without a
+  monotonic reading and compared with `Equal`.
+- **Windows:** the struct keeps `uTimeout`/`uVersion` as one field (the
+  C union); `fyne.io/systray`'s own copy has two and is 984 bytes. A
+  compile-time assertion (`notify_windows64.go`, amd64 and arm64) checks
+  976, so `go vet` for Windows fails if it changes; `TestNotifyIconDataSize`
+  checks it again on Windows. Texts are cut by UTF-16 units (255 and
+  63) without splitting a surrogate pair. `cmd/bwf-tray` may now import
+  `golang.org/x/sys/windows` (the import table of `TestImportRules`).
+- **Linux:** one session-bus connection per notification (connect, call,
+  close) under the one 5 s context. **macOS:** the error of a failed
+  `osascript` does not include its output, which could repeat the text.
+  Other systems get no notifier (`notify_other.go`).
+- **Logs:** each queued notification is logged at Info with its kind
+  only.
+- **Tests:** as §28.6.5. `TestOsascriptArgs`, `TestDBusBodyEscape` and
+  the new `TestUTF16Cut` run on every system (the helpers have no build
+  tags). `TestNotifyQueueFull` waits until the fake notifier holds the
+  first notification, then queues 5: 4 wait, the fifth is dropped. Also
+  `TestNotifyFailureLogged` (one Warn line for three failures, no body).
+- **Known gaps:** the D-Bus call, the balloon and `osascript` are not
+  run here (no notification server in the tests, no Windows or macOS).
+  A flag that rewrites the file with the same size within the file
+  system's time resolution is picked up only at the next change.
+
 ### 28.7 bwf doctor [doctor]
 
 #### 28.7.1 The checklist

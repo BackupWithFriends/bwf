@@ -292,6 +292,11 @@ WireGuard (§24.16.3).
   password exists, and void once a password is set (§20.14).
   The sign-in link and the first-run setup link are never printed or
   logged (§26.9.2, §28.2).
+- A laptop's tray shows desktop notifications (§28.6): the box's name and
+  a backup's error message, never a secret. The desktop may show them on
+  the lock screen; untick "Notifications" to stop them. The tray's
+  settings file (`bwf/tray-….json` in the user's configuration folder,
+  0600) holds only the settings and what was already told.
 - The recovery sheet is the household key in 42 words: anyone holding it
   can read all your backups wherever they obtain a copy; it alone does not
   give them any copy (§22.6).

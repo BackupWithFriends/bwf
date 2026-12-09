@@ -454,7 +454,9 @@ works with or without a tray. It writes its log to your user journal
 
 Start the tray from the menu ("bwf") or with `bwf-tray`. In the tray, tick
 "Start at login" if you want the icon at login. The tray needs a desktop
-that shows StatusNotifierItem icons (see `laptops.md`). Its "Stop bwf"
+that shows StatusNotifierItem icons (see `laptops.md`). It also tells you
+when the first backup is done, when backups fail or stop, and when the
+box removes the laptop; untick "Notifications" to turn that off. Its "Stop bwf"
 runs `systemctl --user stop bwfd` for you, and "Start bwf" starts it
 again; `bwfd` also starts again at your next login.
 

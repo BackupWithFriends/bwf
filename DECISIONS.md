@@ -1328,3 +1328,18 @@ Built as contracts §28.5. A backup reads restic's `--json` status lines (with `
 - **"has not been reachable yet"** replaces "since never" for a box never seen (web, CLI, tray).
 - **`TestBackupProgressReal` runs restic with `GOMAXPROCS=1`** through a shell wrapper, so that a small backup lasts long enough to report progress; it skips on Windows.
 - `error_count` is read but not shown. No progress is logged and no event is made. No new dependency.
+
+### Device user experience (contracts §28), slice 6: notifications
+
+Built as contracts §28.6. On a device the tray tells the user, once each, that the first backup is done, that a backup failed (once per failure streak), that nothing was backed up for N days (default 3), and that the box removed the laptop. `tray.Decide` is a pure function of the status and of what the tray already told, which is kept with the settings in a file of the tray's own (`<UserConfigDir>/bwf/tray-<hex>.json`, not `bwfd`'s state). A "Notifications" checkbox and `bwf-tray --notifications on|off` / `--notify-after-days N` change it. Departures and notes (contracts §28.6.7):
+
+- **"since WHEN"** drops `when`'s leading "on" ("since Tuesday at 15:04").
+- **An empty error message** gives "The backup to BOX failed. Open bwf to see why." without ": ".
+- **The revoked key** falls back to the link's box key, then "unknown", so a status without a key is still told once.
+- **`Config.SettingsPath`** is new; without a notifier the file is never touched.
+- **An unusable settings file** (bad JSON, another version) is never overwritten: the checkbox says "Could not change it: …", the flags exit 1.
+- **Reload** takes only the settings from the file, and keeps the tray's own memory.
+- **The flags** print a line, and follow `BWF_TRAY_START_BWFD=1` to the default socket.
+- **Reliance:** the Windows notifier depends on `fyne.io/systray` v1.12.2's window class ("SystrayClass") and icon id (100); `TestSystrayVersionPinned` fails when the version changes. Its `NOTIFYICONDATAW` is the full 976-byte layout (the library's own copy is 984 bytes); a compile-time assertion checks it on 64-bit Windows.
+- **Dependencies:** no new module. `github.com/godbus/dbus/v5` (already direct, in `bwf-tray` only) also sends the Linux notifications; `golang.org/x/sys/windows` (already direct) gives `Shell_NotifyIconW` and `FindWindowExW` through `NewLazySystemDLL`, and `cmd/bwf-tray` may now import it.
+- **Known gaps:** nothing here runs on Windows or macOS (the balloon, `osascript`); the Linux D-Bus call is not exercised by a test. macOS shows the notifications as Script Editor's. No notifications on a box.
