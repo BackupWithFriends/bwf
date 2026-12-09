@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -119,5 +120,31 @@ func TestStopBwfd(t *testing.T) {
 	var ae *localapi.APIError
 	if _, err := StopBwfd(ctx, box.Client(), time.Second, nil); !errors.As(err, &ae) || ae.Code != localapi.CodeWrongRole {
 		t.Errorf("box: %v", err)
+	}
+}
+
+// TestStopBwfdStuck: a bwfd that does not answer the stop request gives
+// an error the tray classifies as NotAnswering, so "Stop bwf" ends the
+// launcher's child (stopBwfd).
+func TestStopBwfdStuck(t *testing.T) {
+	t.Parallel()
+	api := localapitest.New(t)
+	api.Handle("POST /v1/shutdown", func(_ http.ResponseWriter, r *http.Request, _ []byte) { <-r.Context().Done() })
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	_, err := StopBwfd(ctx, api.Client(), time.Second, nil)
+	if err == nil || Classify(err) != NotAnswering {
+		t.Fatalf("StopBwfd: %v (%v)", err, Classify(err))
+	}
+	ended := false
+	r := stopBwfd(context.Background(), nil, func(context.Context) (StopResult, error) { return 0, err }, api.Client(),
+		func() error { ended = true; return nil })
+	if !ended || r.stopFailed || r.notice != noticeEnded {
+		t.Errorf("stopBwfd: %+v, ended %v", r, ended)
+	}
+	// Without a child of the launcher it is a failed stop.
+	r = stopBwfd(context.Background(), nil, func(context.Context) (StopResult, error) { return 0, err }, api.Client(), nil)
+	if !r.stopFailed || !strings.HasPrefix(r.notice, stopFailedPrefix) {
+		t.Errorf("no child: %+v", r)
 	}
 }
