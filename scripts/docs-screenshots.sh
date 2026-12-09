@@ -513,6 +513,7 @@ post l1 /welcome/connect client-connecting "The client connecting: the six words
 run l1 connect status
 wait_for 180 "Alex's laptop to connect" sh -c "'$BIN/bwf' --socket '$(sock l1)' connect status --json | grep -q '\"state\": *\"active\"'"
 page l1 /welcome/folders client-folders-suggested "The folders step: the suggested folders of this computer"
+FOLDERS_COUNTED=$SECONDS # the home folder was counted empty here
 run l1 status
 
 newtx client-connect-cli "Sam's laptop: bwf connect CODE in the terminal (the code is a placeholder here)"
@@ -561,6 +562,13 @@ run l1 backup
 run l1 backup edit --suggested
 run l1 backup edit --exclude "*.tmp" --every 12h
 run l1 backup show
+# The size of the home folder was counted before its files were made: wait
+# until that count is no longer reused (browse.CacheFor, 2 minutes), start
+# a new one, then take the page.
+wait=$((125 - (SECONDS - FOLDERS_COUNTED)))
+[ "$wait" -le 0 ] || sleep "$wait"
+ws get l1 /backup warm-sizes >/dev/null && rm -f "$WORK/pages/warm-sizes.html"
+sleep 1
 page l1 /backup client-backup-page "The client's Backup page: folders, excludes, schedule"
 
 # ======================================================================
