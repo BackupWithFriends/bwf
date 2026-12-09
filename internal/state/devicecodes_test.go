@@ -49,3 +49,11 @@ func TestJoinNotice(t *testing.T) {
 		t.Error("dismissed")
 	}
 }
+
+func TestConfirmNeededRoundTrip(t *testing.T) {
+	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	d := Device{EnrolledAt: at, ConfirmNeeded: true, JoinNoticeDismissedAt: at}
+	if !d.JoinNotice(at.AddDate(0, 0, 30)) || !d.ConfirmBy().Equal(at.AddDate(0, 0, 7)) {
+		t.Error("confirm notice")
+	}
+}

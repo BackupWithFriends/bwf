@@ -18,6 +18,10 @@ import (
 // JoinNoticeDays is how long a box shows that a device joined.
 const JoinNoticeDays = 7
 
+// ConfirmDays is how long a device that continues an earlier set waits
+// for the owner's confirmation before the box revokes it (§29.12).
+const ConfirmDays = 7
+
 func migrateV9toV10(doc map[string]json.RawMessage) error {
 	var devices []map[string]json.RawMessage
 	if raw, ok := doc["devices"]; ok && string(raw) != "null" {

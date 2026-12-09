@@ -122,7 +122,13 @@ type Device struct {
 	// JoinNotice is "X (os/arch) connected on DATE. Not yours? …" (the
 	// owner's wording), shown for 7 days after the device joined until
 	// the owner dismisses it (contracts §29); "" otherwise.
-	JoinNotice            string      `json:"join_notice,omitempty"`
+	JoinNotice string `json:"join_notice,omitempty"`
+	// ConfirmNeeded: the device continues an earlier set and waits for
+	// the owner's confirmation until ConfirmBy (contracts §29.12); it gets
+	// nothing from the set until then. ContinuesSet is the set's label.
+	ConfirmNeeded         bool        `json:"confirm_needed,omitempty"`
+	ConfirmBy             time.Time   `json:"confirm_by,omitzero"`
+	ContinuesSet          string      `json:"continues_set,omitempty"`
 	TunnelAddress         string      `json:"tunnel_address"`
 	SetID                 string      `json:"set_id"`
 	OS                    string      `json:"os"`
@@ -197,6 +203,20 @@ func JoinNoticeText(name, os, arch, on string) string {
 	return fmt.Sprintf("%s (%s/%s) connected on %s. Not yours? Remove it: bwf device revoke %q", name, os, arch, on, name)
 }
 
+// ConfirmNoticeText is the join notice of a device that waits for the
+// owner's confirmation (contracts §29.12). on and by are dates in the
+// box's time zone.
+func ConfirmNoticeText(name, os, arch, on, set, by string) string {
+	return fmt.Sprintf("%s (%s/%s) connected on %s to continue the set %s. It waits for your confirmation and gets nothing from that set until then: bwf device confirm %q if it is yours, else bwf device revoke %q. Unconfirmed, it is removed on %s",
+		name, os, arch, on, set, name, name, by)
+}
+
+// ConfirmDeviceRequest is the body of POST /v1/devices/{ref}/confirm
+// (contracts §29.12).
+type ConfirmDeviceRequest struct {
+	WordsMatch bool `json:"words_match"`
+}
+
 // DeviceList is the answer of GET /v1/devices.
 type DeviceList struct {
 	Devices           []Device    `json:"devices"`
@@ -229,12 +249,15 @@ type DeviceEnrolment struct {
 	BoxName      string    `json:"box_name,omitempty"`
 	BoxPublicKey string    `json:"box_public_key,omitempty"`
 	DeviceName   string    `json:"device_name,omitempty"`
-	Words        string    `json:"words,omitempty"` // confirm_needed only
+	Words        string    `json:"words,omitempty"`
 	ExpiresAt    time.Time `json:"expires_at,omitzero"`
 	Rendezvous   string    `json:"rendezvous,omitempty"`
 	// CreatedAt is when the link was made: the enrolment's start (contracts
 	// §28.1.3).
 	CreatedAt time.Time `json:"created_at,omitzero"`
+	// AwaitingConfirm: the link is active but the box's owner has not
+	// confirmed this device yet (contracts §29.12), as the box last said.
+	AwaitingConfirm bool `json:"awaiting_confirm,omitempty"`
 }
 
 // DeviceSelf is the device's own view (GET /v1/device).
@@ -394,6 +417,13 @@ func (c *Client) UpdateDevice(ctx context.Context, ref string, req DeviceUpdate)
 func (c *Client) RevokeDevice(ctx context.Context, ref, confirmName string) (RevokeResult, error) {
 	var out RevokeResult
 	err := c.do(ctx, http.MethodPost, "/v1/devices/"+url.PathEscape(ref)+"/revoke", RevokeRequest{ConfirmName: confirmName}, &out)
+	return out, err
+}
+
+// ConfirmDevice calls POST /v1/devices/{ref}/confirm (contracts §29.12).
+func (c *Client) ConfirmDevice(ctx context.Context, ref string) (Device, error) {
+	var out Device
+	err := c.do(ctx, http.MethodPost, "/v1/devices/"+url.PathEscape(ref)+"/confirm", ConfirmDeviceRequest{WordsMatch: true}, &out)
 	return out, err
 }
 

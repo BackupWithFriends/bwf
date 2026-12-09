@@ -45,6 +45,10 @@ var (
 	ErrDeviceBusy = errors.New("busy")
 	// ErrDevicePaused answers 409 paused.
 	ErrDevicePaused = errors.New("paused")
+	// ErrDeviceAwaitingConfirm answers 409 awaiting_confirm: the device
+	// continues an earlier set and its owner has not confirmed it yet
+	// (contracts §29.12).
+	ErrDeviceAwaitingConfirm = errors.New("awaiting_confirm")
 	// ErrDeviceUnavailable answers 503 unavailable.
 	ErrDeviceUnavailable = errors.New("unavailable")
 	// ErrSessionNotFound answers 404 not_found (an unknown or expired
@@ -93,6 +97,9 @@ type DeviceConfig struct {
 	SetID         string `json:"set_id"`
 	BackupOldDays int    `json:"backup_old_days"` // in force for this device (0: off)
 	Paused        bool   `json:"paused"`          // the box's owner paused the device set
+	// AwaitingConfirm: the box's owner has not confirmed this device yet
+	// (contracts §29.12); it gets no session until then.
+	AwaitingConfirm bool `json:"awaiting_confirm,omitempty"`
 }
 
 // DeviceStatus is the 200 answer to GET /v1/device/status.
@@ -368,6 +375,8 @@ func (s *server) deviceError(w http.ResponseWriter, deviceID, op string, err err
 		writeJSON(w, http.StatusConflict, errorBody{Error: "busy", Message: "the box is busy with this device's backups", RetryAfterS: 60})
 	case errors.Is(err, ErrDevicePaused):
 		writeError(w, http.StatusConflict, "paused", "the box's owner paused this device's backups")
+	case errors.Is(err, ErrDeviceAwaitingConfirm):
+		writeError(w, http.StatusConflict, "awaiting_confirm", "the box's owner has not confirmed this device yet")
 	case errors.Is(err, ErrSessionNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "no such session: it is over")
 	case errors.Is(err, ErrDeviceUnavailable):

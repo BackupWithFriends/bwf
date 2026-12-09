@@ -132,12 +132,24 @@ type Device struct {
 	// dismissed "X joined"; zero while it shows (JoinNoticeDays after
 	// EnrolledAt).
 	JoinNoticeDismissedAt time.Time
+	// ConfirmNeeded (schema v10, contracts §29.12): the device joined
+	// with a code that continues an earlier set; it gets no session (so
+	// not the set's password) until the owner confirms it, at the latest
+	// ConfirmBy, after which the box revokes it.
+	ConfirmNeeded bool
 }
 
-// JoinNotice says whether the box still shows that the device joined.
+// JoinNotice says whether the box still shows that the device joined. A
+// device that waits for confirmation always shows.
 func (d *Device) JoinNotice(now time.Time) bool {
+	if d.ConfirmNeeded {
+		return true
+	}
 	return d.JoinNoticeDismissedAt.IsZero() && now.Before(d.EnrolledAt.AddDate(0, 0, JoinNoticeDays))
 }
+
+// ConfirmBy is when an unconfirmed device is revoked.
+func (d *Device) ConfirmBy() time.Time { return d.EnrolledAt.AddDate(0, 0, ConfirmDays) }
 
 // DeviceRun is one session of a device, as the box recorded it.
 type DeviceRun struct {
@@ -773,6 +785,7 @@ type diskDevice struct {
 	Runs               []diskDeviceRun `json:"runs"`
 	// v10 (contracts §29).
 	JoinNoticeDismissedAt *string `json:"join_notice_dismissed_at"`
+	ConfirmNeeded         bool    `json:"confirm_needed,omitempty"`
 }
 
 type diskDeviceRun struct {
@@ -927,7 +940,7 @@ func encodeDevices(s *State, d *diskState) {
 			FirstConnectedAt: nullTime(v.FirstConnectedAt), LastSeenAt: nullTime(v.LastSeenAt),
 			ConfirmedEndpoint: v.ConfirmedEndpoint, OurBlobCounter: v.OurBlobCounter,
 			PartnerBlobCounter: v.PartnerBlobCounter, BackupOldDays: v.BackupOldDays, QuotaBytes: v.QuotaBytes,
-			Runs: []diskDeviceRun{}, JoinNoticeDismissedAt: nullTime(v.JoinNoticeDismissedAt),
+			Runs: []diskDeviceRun{}, JoinNoticeDismissedAt: nullTime(v.JoinNoticeDismissedAt), ConfirmNeeded: v.ConfirmNeeded,
 		}
 		for _, r := range v.Runs {
 			dd.Runs = append(dd.Runs, encodeDeviceRun(r))
@@ -999,7 +1012,7 @@ func decodeDevices(d *diskState, s *State) error {
 			ID: dd.ID, Name: dd.Name, Rendezvous: dd.Rendezvous, ProtoVersion: dd.ProtoVersion, SetID: dd.SetID,
 			Software: dd.Software, OS: dd.OS, Arch: dd.Arch, ConfirmedEndpoint: dd.ConfirmedEndpoint,
 			OurBlobCounter: dd.OurBlobCounter, PartnerBlobCounter: dd.PartnerBlobCounter,
-			BackupOldDays: dd.BackupOldDays, QuotaBytes: dd.QuotaBytes,
+			BackupOldDays: dd.BackupOldDays, QuotaBytes: dd.QuotaBytes, ConfirmNeeded: dd.ConfirmNeeded,
 		}
 		fail := func(f string, err error) error { return fmt.Errorf("device %d: %s: %w", i, f, err) }
 		if v.PublicKey, err = tunnel.ParsePublicKey(dd.PublicKey); err != nil {
