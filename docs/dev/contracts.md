@@ -16283,6 +16283,8 @@ box-side schedule for devices (§25.5), any rendezvous change.
 
 ### 25.3 Device sets' destinations
 
+> **Amended 2026-12-09 (owner decision, DECISIONS.md "One friend is pre-selected"):** when this server has exactly one friend (an active pairing, not ending or blocked), that friend is pre-selected where a person chooses: the web form `/clients/new` shows its checkbox ticked, and the terminal question of `bwf client add` offers it as the default answer (Enter accepts it, `none` keeps the backups home only). "None ticked" below holds with zero or two or more friends. With no terminal, `--json` or a script nothing changes: home only unless a flag names a friend.
+
 - **`POST /v1/devices` without `all_friends`, `destinations` and
   `home_only` makes a home-only set** (no destinations, `all_friends`
   false). Replaces §24.3.5 step 4's default `true`. The three fields keep
@@ -16840,6 +16842,8 @@ registry value outside the data directory).
 | **home only** | A set with no destination and `all_friends` false: its backups stay on this box (§25.3) |
 
 ### 26.2 Part A: destinations always chosen
+
+> **Amended 2026-12-09 (owner decision, DECISIONS.md "One friend is pre-selected"):** when this server has exactly one friend (`localapi.SoleFriend`: active, not blocked), that friend is pre-selected in `GET /sets/new` and in the wizard's folders step (its box is ticked and can be unticked), and in the terminal question of `bwf set create` (Enter accepts it, `none` means this server only). "Every friend" is never pre-ticked. `GET /sets/{id}/edit` shows the set's real destinations. With zero or two or more friends, and with no terminal or `--json`, nothing changes. The "nothing ticked" wording below describes those cases.
 
 #### 26.2.1 The new-set form (`/sets/new`, `/sets/{id}/edit`)
 
@@ -22785,6 +22789,7 @@ and the old behaviour stays when it is not given.
    and no terminal (or with `--json`) print one line on standard error that
    the backups stay on this server only and how to add friends. The request
    is unchanged.
+   *Amended 2026-12-09:* at a terminal, with exactly one friend, the question offers that friend as the default answer (§25.3, §26.2); the notice is unchanged for no terminal and `--json`.
 7. **Later additions.** `bwf friend rename FRIEND NEW [--json]` (§33) and
    `bwf doctor --fix [--yes] [--json]` (§28.12); both answer in JSON, and
    `doctor --fix` never asks when there is no terminal.

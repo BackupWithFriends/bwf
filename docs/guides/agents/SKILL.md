@@ -59,7 +59,9 @@ backup), then 04 and 05 and 07 for each client, and 09 to test a restore.
   no `--confirm-name`, no `--without-proof`, no `--override-freeze`.
 - **Always give the friends flag** to `set create` and `client add`:
   `--to FRIEND`, `--all-friends` or `--home-only`. With none and no
-  terminal, data stays on this server only (bwf says so on standard error).
+  terminal, data stays on this server only (bwf says so on standard error),
+  even with exactly one friend: only a person at a terminal gets that friend
+  as a default answer.
 - **Single use**: an invite and a connection code work once and expire (24 h).
   Do not retry them; make a new one.
 - **Verify, do not assume**: `accept` can exit 0 before the tunnel is up;

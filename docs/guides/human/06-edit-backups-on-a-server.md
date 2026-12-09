@@ -43,7 +43,9 @@ Fill in:
 - **Leave out**: patterns of files to skip, one per line, such as
   `*.tmp` (optional).
 - **Copy to**: tick "Every friend, including friends you add later", or
-  some friends. Nothing ticked means this server only.
+  some friends. Nothing ticked means this server only. If you have exactly one
+  friend, that friend is already ticked on a new set; untick it to keep the set
+  on this server only.
 - **Schedule**: how often ("Back up every"), at what time ("Starting at",
   this server's time), and a random delay of up to 60 minutes. Leave the
   time empty and bwf chooses one.

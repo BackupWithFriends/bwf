@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"io"
 	"strings"
 	"testing"
@@ -121,5 +122,88 @@ func TestStatusHomeOnlyLine(t *testing.T) {
 	f.Set("GET /v1/status", 200, st)
 	if _, out, _ := runCLI(t, env, "", "status"); strings.Contains(out, "Kept on this server only") {
 		t.Errorf("status without an active friend:\n%s", out)
+	}
+}
+
+// One friend is the default answer at a terminal (owner decision
+// 2026-12-09): Enter accepts it, "none" keeps the set home only; with no
+// terminal, --json or end of input nothing is chosen.
+func TestSetCreateSoleFriendDefault(t *testing.T) {
+	args := []string{"set", "create", "--label", "Docs", "--source", "/srv/docs"}
+	const q = "Copy this set's backups to which friends?"
+	for _, c := range []struct {
+		name, input string
+		terminal    bool
+		extra       []string
+		asked       bool
+		want, not   []string
+	}{
+		{"Enter", "\n", true, nil, true, []string{`"destinations":["id-bob"]`, `"all_friends":false`}, nil},
+		{"none", "none\n", true, nil, true, nil, []string{"all_friends", "destinations"}},
+		{"end of input", "", true, nil, true, nil, []string{"all_friends", "destinations"}},
+		{"all", "all\n", true, nil, true, []string{`"all_friends":true`}, nil},
+		{"not a terminal", "\n", false, nil, false, nil, []string{"all_friends", "destinations"}},
+		{"--json", "\n", true, []string{"--json"}, false, nil, []string{"all_friends", "destinations"}},
+	} {
+		withTerminal(t, c.terminal)
+		f, env := setFake(t)
+		f.Set("GET /v1/status", 200, localapi.Status{Partners: []localapi.Partner{
+			{ID: "id-bob", Name: "Bob", Status: localapi.StatusActive},
+			{ID: "id-dave", Name: "Dave", Status: localapi.StatusUnpaired},
+		}, Sets: []localapi.Set{}})
+		code, out, errs := runCLI(t, env, c.input, append(append([]string{}, args...), c.extra...)...)
+		if code != 0 {
+			t.Fatalf("%s: exit %d %q", c.name, code, errs)
+		}
+		if asked := strings.Contains(out, q); asked != c.asked {
+			t.Errorf("%s: asked %v\n%s", c.name, asked, out)
+		}
+		if c.asked && !strings.Contains(out, "Enter for Bob") {
+			t.Errorf("%s: the default is not offered\n%s", c.name, out)
+		}
+		body := createBody(f)
+		for _, w := range c.want {
+			if !strings.Contains(body, w) {
+				t.Errorf("%s: body %s lacks %s", c.name, body, w)
+			}
+		}
+		for _, n := range c.not {
+			if strings.Contains(body, n) {
+				t.Errorf("%s: body %s has %s", c.name, body, n)
+			}
+		}
+	}
+}
+
+// bwf client add asks the same question with the same default.
+func TestClientAddSoleFriendDefault(t *testing.T) {
+	withTerminal(t, true)
+	f := localapitest.New(t)
+	f.Set("GET /v1/status", 200, localapi.Status{Partners: []localapi.Partner{
+		{ID: "id-bob", Name: "Bob", Status: localapi.StatusActive},
+	}})
+	cl := &cli{stdin: strings.NewReader("\n"), out: io.Discard, errw: io.Discard, api: localapi.NewClient(f.Socket)}
+	var req localapi.DeviceAddRequest
+	if err := cl.askDestinations(bufio.NewReader(cl.stdin), &req, false); err != nil {
+		t.Fatal(err)
+	}
+	if req.HomeOnly || req.Destinations == nil || len(*req.Destinations) != 1 || (*req.Destinations)[0] != "id-bob" {
+		t.Errorf("Enter did not pick the only friend: %+v", req)
+	}
+	cl = &cli{stdin: strings.NewReader("none\n"), out: io.Discard, errw: io.Discard, api: localapi.NewClient(f.Socket)}
+	req = localapi.DeviceAddRequest{}
+	if err := cl.askDestinations(bufio.NewReader(cl.stdin), &req, false); err != nil {
+		t.Fatal(err)
+	}
+	if !req.HomeOnly || req.Destinations != nil {
+		t.Errorf("none did not keep it home only: %+v", req)
+	}
+	// No terminal: no question, home only.
+	withTerminal(t, false)
+	cl = &cli{stdin: strings.NewReader("\n"), out: io.Discard, errw: io.Discard, api: localapi.NewClient(f.Socket)}
+	req = localapi.DeviceAddRequest{}
+	cl.askDestinations(bufio.NewReader(cl.stdin), &req, false)
+	if !req.HomeOnly || req.Destinations != nil {
+		t.Errorf("no terminal chose a friend: %+v", req)
 	}
 }

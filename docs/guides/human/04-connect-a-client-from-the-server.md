@@ -30,7 +30,7 @@ On your server's web page, open **Clients**, then **Add a client**.
 ![The Clients page before any client: No clients yet, and the link Add a client](../img/14-server-clients-empty.png)
 
 Type the client's name. Tick the friends that get a copy of its backups
-(nothing is ticked for you). A storage limit is optional. Choose how long
+(if you have exactly one friend that friend is already ticked, and you can untick it; with more, nothing is ticked for you). A storage limit is optional. Choose how long
 the code works: 24 hours or 1 hour. Then choose **Make a connection
 code**.
 

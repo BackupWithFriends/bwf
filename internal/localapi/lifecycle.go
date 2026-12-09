@@ -277,3 +277,19 @@ func (c *Client) CancelFetch(ctx context.Context, id string) (FetchJob, error) {
 	err := c.do(ctx, http.MethodPost, "/v1/fetches/"+url.PathEscape(id)+"/cancel", struct{}{}, &out)
 	return out, err
 }
+
+// SoleFriend returns the friend a person is offered as the default when
+// choosing destinations: the one partner whose pairing is active and not
+// blocked, when there is exactly one (owner decision of 2026-12-09,
+// contracts §25.3). With none or several it returns false.
+func SoleFriend(partners []Partner) (Partner, bool) {
+	var found Partner
+	n := 0
+	for _, p := range partners {
+		if p.Status == StatusActive && p.BlockedAt.IsZero() {
+			found = p
+			n++
+		}
+	}
+	return found, n == 1
+}

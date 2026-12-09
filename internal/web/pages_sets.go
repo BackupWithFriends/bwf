@@ -149,6 +149,17 @@ func choicesWith(v string) []string {
 	return append(append([]string{}, everyChoices...), v)
 }
 
+// preselected is the destinations a form starts with: the sole friend,
+// ticked, when this server has exactly one (the person can untick);
+// nothing otherwise. Only forms that choose destinations use it, never
+// the edit of an existing set.
+func preselected(partners []localapi.Partner) map[string]bool {
+	if p, ok := localapi.SoleFriend(partners); ok {
+		return map[string]bool{p.ID: true}
+	}
+	return nil
+}
+
 // friendChoices lists the partners, checking those in dest.
 func friendChoices(partners []localapi.Partner, dest map[string]bool) []friendChoice {
 	out := make([]friendChoice, 0, len(partners))
@@ -166,15 +177,16 @@ func (s *Server) setNewPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 		s.apiError(w, r, c, err, "/sets")
 		return
 	}
-	// Nothing ticked: a new set is home only until the owner chooses
-	// friends; "Every friend" is an explicit choice (contracts §26.2.1).
+	// Nothing is ticked, except the only friend when there is exactly one
+	// (the person can untick); "Every friend" is an explicit choice
+	// (contracts §26.2.1).
 	std, _ := localapi.KeepPresetRetention(localapi.KeepStandard)
 	f := setForm{
 		Every: "24h", Choices: everyChoices,
 		KeepDaily: strconv.Itoa(std.KeepDaily), KeepWeekly: strconv.Itoa(std.KeepWeekly),
 		KeepMonth: strconv.Itoa(std.KeepMonthly), KeepYear: strconv.Itoa(std.KeepYearly),
 		KeepSel: keepSel(localapi.KeepStandard),
-		Friends: friendChoices(st.Partners, nil),
+		Friends: friendChoices(st.Partners, preselected(st.Partners)),
 	}
 	f.FormExtras = s.extras(ctx, "/sets/new", "", nil)
 	p := s.newPage(c, "New backup set", "sets")

@@ -180,7 +180,8 @@ Still open:
    section 33) changes the name on this server; ask the human before
    renaming, and never rename a friend only because a name looks old.
 9. **Every set's destinations are still chosen**, even when the server has
-   one friend (an owner decision): pass `--to FRIEND`, `--all-friends` or
+   one friend (an owner decision; a person at a terminal is offered that
+   one friend as the default answer, a script is not): pass `--to FRIEND`, `--all-friends` or
    `--home-only`. Without them and without a terminal, the set stays on this
    server and bwf prints a note saying so.
 10. **`bwf doctor --fix` asks nothing without a terminal.** With no terminal

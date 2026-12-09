@@ -737,7 +737,9 @@ Useful options of `bwf set create` (`bwf help` lists all):
   the container.
 - `--exclude PATTERN` (repeatable) restic exclude patterns.
 - `--to FRIEND` (repeatable), `--all-friends` (every friend, present and
-  future), or `--home-only`.
+  future), or `--home-only`. At a terminal, with exactly one friend, the
+  question offers that friend as the default answer (Enter accepts it,
+  `none` keeps the set on this server only). In a script, name the friend.
 - `--every 1d`, `--at 02:30`, `--jitter 30m`: how often, when, with what
   random delay. The default is once a day.
 - `--keep standard` (7 daily, 4 weekly, 12 monthly and 3 yearly

@@ -234,3 +234,79 @@ func TestHomeOnlySets(t *testing.T) {
 		t.Errorf("Home without an active friend: %q", n)
 	}
 }
+
+// One friend is pre-selected (owner decision 2026-12-09): the new-set
+// form, the add-client form and the wizard's folders step show the only
+// friend's box ticked; two friends, or a friend that is not active,
+// leave nothing ticked; editing a set shows its real destinations.
+func TestSoleFriendPreselected(t *testing.T) {
+	ticked := func(p *webtest.Page, form string) bool {
+		return p.Forms()[form].Fields.Get("dest") == partnerID
+	}
+	set := func(e *env, f func(ps []localapi.Partner) []localapi.Partner) {
+		e.api.mu.Lock()
+		e.api.status.Partners = f(e.api.status.Partners)
+		e.api.mu.Unlock()
+	}
+	one := func(ps []localapi.Partner) []localapi.Partner {
+		ps[0].Status = localapi.StatusActive
+		return ps[:1]
+	}
+	for _, tc := range []struct {
+		name string
+		mod  func(ps []localapi.Partner) []localapi.Partner
+		want bool
+	}{
+		{"one active friend", one, true},
+		{"two friends", func(ps []localapi.Partner) []localapi.Partner {
+			ps = one(ps)
+			other := ps[0]
+			other.ID, other.Name = "aaaa0000aaaa0000aaaa0000aaaa0000", "Other"
+			return append(ps, other)
+		}, false},
+		{"one friend ending", func(ps []localapi.Partner) []localapi.Partner {
+			ps[0].Status = localapi.StatusUnpaired
+			return ps[:1]
+		}, false},
+		{"one friend blocked", func(ps []localapi.Partner) []localapi.Partner {
+			ps = one(ps)
+			ps[0].BlockedAt = time.Now()
+			return ps
+		}, false},
+	} {
+		e := newEnv(t, envOpts{})
+		set(e, tc.mod)
+		b := e.browser()
+		e.login(b)
+		if got := ticked(b.Get("/sets/new"), "set-form"); got != tc.want {
+			t.Errorf("%s: new set ticked %v, want %v", tc.name, got, tc.want)
+		}
+		if got := ticked(b.Get("/clients/new"), "device-new-form"); got != tc.want {
+			t.Errorf("%s: add client ticked %v, want %v", tc.name, got, tc.want)
+		}
+	}
+
+	// The wizard's folders step.
+	e, b := wizardEnv(t, true)
+	set(e, one)
+	p := b.Get("/welcome/folders")
+	if !ticked(p, "folders-form") {
+		t.Error("wizard: the only friend is not ticked")
+	}
+	if p.Forms()["folders-form"].Fields.Has("all_friends") {
+		t.Error("wizard: every friend is ticked")
+	}
+
+	// Editing a set that goes to nobody shows nobody ticked.
+	e = newEnv(t, envOpts{})
+	set(e, one)
+	e.api.mu.Lock()
+	e.api.status.Sets[0].AllFriends = false
+	e.api.status.Sets[0].Destinations = []localapi.SetDestination{}
+	e.api.mu.Unlock()
+	b = e.browser()
+	e.login(b)
+	if ticked(b.Get("/sets/"+setID+"/edit"), "set-form") {
+		t.Error("edit: a friend is ticked on a home-only set")
+	}
+}
