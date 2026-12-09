@@ -686,7 +686,12 @@ docker exec bwf bwf status
 ```
 
 The set's line shows the last run, and a "copy on FRIEND" line shows when
-the friend's copy is up to date. Your friend's box now holds your backup,
+the friend's copy is up to date. While the backup runs, a `progress`
+line below it says how far it is: "2.1 GB of 8.4 GB (25%), 1,234 of
+5,678 files, about 12 minutes left". `bwf set show Photos` and the set's
+page in the web UI show the same line (the page with a bar), and the
+tray says "Backing up Photos: 2.1 GB of 8.4 GB". In the first seconds
+restic is still counting the files, so the total can grow. Your friend's box now holds your backup,
 encrypted, and keeps it for the delete-protection period you and they
 chose (the default is 30 days, minimum 7): files you delete from the
 backup are held on their box before they are removed for good. See

@@ -200,6 +200,11 @@ from `bwf web token`) and a password, as on a box. Then the pages are:
 
 - **Home:** the box and its connection, the last backup, the next one,
   "Back up now", and what the box holds (size, copies on friends).
+  While a backup runs it shows how far it is, for example "2.1 GB of
+  8.4 GB (25%), 1,234 of 5,678 files, about 12 minutes left", with a
+  bar. While the backup waits for the box it says so: "Waiting for Home:
+  not reachable since today at 08:50. The backup starts as soon as it
+  is." The page reloads by itself in both cases.
 - **Backup:** folders, what to leave out, the schedule, pause.
 - **History:** the last 50 runs.
 - **Snapshots:** each backup on the box; open one to browse its folders,
@@ -284,6 +289,16 @@ says what to do. The other items:
   not start it again until you choose "Start bwf";
 - **Quit tray** closes the icon only. **`bwfd` keeps running** and keeps
   backing up.
+
+**While a backup runs**, the menu's first line says how much is done,
+for example "Backing up: 2.1 GB of 8.4 GB", and the line below it the
+files and the time left: "1,234 of 5,678 files, about 12 minutes left".
+In the first seconds restic is still counting the files, so the total
+can grow ("Backing up: 2.1 GB so far"). A backup that ends within a
+second or two only shows "Backing up now". **While the box is out of
+reach**, the menu says "Waiting for BOX" and below it "BOX not
+reachable since today at 08:50" (or "BOX has not been reachable yet").
+The backup starts by itself when the box is back.
 
 On a box, `bwf-tray` shows the box's status (its sets, friends, warnings
 and alerts) and "Open bwf", without "Back up now" or "Pause": a box has
@@ -411,6 +426,12 @@ past midnight if you like (`--window 22:00-01:30`, or "Start between
 ... and ..." on the Backup page); `--at` and `--jitter` still work. A
 laptop that was off or asleep during its window backs up once when it
 is on again. A backup that cannot reach the box waits for it.
+
+`bwf backup` and `bwf status` show a running backup's `progress` line,
+and while it waits for the box a `waiting` line: "for Home since
+2026-12-08 09:00 CET (Home not reachable since 2026-12-08 08:50 CET)".
+`bwf backup now --wait` prints the progress about every 10 seconds while
+it follows the backup in a terminal.
 
 ## Backing up from away
 

@@ -1317,3 +1317,14 @@ Built as contracts §28.4. A device's tray shows the next step: "Connect to a bo
 - **A seam in `cmd/bwf-tray`:** the contract's test assumed a fake systray layer, which did not exist. `buildMenu` and the `menuLayer` interface (in a file with no build tags) now build the menu; the systray backend implements the layer.
 - **"Restore files…" also shows, disabled, while bwf is stopped by the tray** (row 1a), like "Back up now".
 - No new dependency.
+
+### Device user experience (contracts §28), slice 5: backup progress
+
+Built as contracts §28.5. A backup reads restic's `--json` status lines (with `RESTIC_PROGRESS_FPS=1`); the daemon keeps one update per 2 s in the device's run state (`DeviceRunInfo.progress`) and in a box set's run view (`SetRun.progress`), and records since when a device waits for its box (`waiting_since`, memory only). The tray's headline reads "Backing up: 2.1 GB of 8.4 GB" (box: "Backing up LABEL: …"), the device's home and a set's page show the progress line and a bar, and `bwf backup`, `bwf status`, `bwf set show` and `bwf backup now --wait` print it. Departures and notes (contracts §28.5.8):
+
+- **Box sets are built**, not left as a gap.
+- **Four more exported helpers** (`ProgressBytes`, `ProgressPercent`, `ProgressFiles`, `ProgressLeft`) so the tray, pages and CLI share the words.
+- **The tray's waiting detail shows whenever the device waits**, also under another headline (paused, warnings), not only in row 10.
+- **"has not been reachable yet"** replaces "since never" for a box never seen (web, CLI, tray).
+- **`TestBackupProgressReal` runs restic with `GOMAXPROCS=1`** through a shell wrapper, so that a small backup lasts long enough to report progress; it skips on Windows.
+- `error_count` is read but not shown. No progress is logged and no event is made. No new dependency.

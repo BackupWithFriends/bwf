@@ -21095,6 +21095,50 @@ or the `time` partial (web), with "never" for zero (§28.1.1).
 while the box is away); `docs/user-guide.md` (the box's set page and
 `bwf status` show a running backup's progress).
 
+#### 28.5.8 As built
+
+- **Box sets are built**, not a gap: `setLive.progress`, cleared by
+  every `setLiveState` (so by the end of the backup and by the
+  maintenance that follows), copied into `SetRun.Progress` only while
+  the operation is `backup`.
+- **More helpers in `internal/localapi`** besides `FormatCount` and
+  `ProgressText`, so that the tray and the pages share the words:
+  `ProgressBytes` ("2.1 GB of 8.4 GB" / "2.1 GB so far"),
+  `ProgressPercent`, `ProgressFiles` and `ProgressLeft`.
+- **Text details:** "1,234 files" (no "of") while `files_total` is 0;
+  "1 of 1 file" for a single file; the percentage is also capped at 99
+  when `bytes_done` exceeds `bytes_total`. Minutes and hours round to
+  the nearest (149 s: "about 2 minutes", 150 s: "about 3 minutes").
+- **Waiting:** the run's `WaitingSince` is kept in `d.dev.run` itself
+  (set by `setDevRunStateLocked`, which every change of the device's run
+  state goes through), not in a separate `d.dev.waitingSince`. Leaving
+  `running` also clears `Progress`.
+- **A box never seen:** the web's waiting line reads "Waiting for BOX:
+  it has not been reachable yet." and the CLI's "(BOX has not been
+  reachable yet)", instead of "since never". The CLI leaves out "since
+  WHEN" when `waiting_since` is zero (an older daemon).
+- **Tray, device:** the waiting detail ("BOX not reachable since WHEN")
+  shows whenever the run state is `waiting` on an active link, also
+  under another headline (paused, warnings, last backup failed), so the
+  reason is never hidden. The box's tray keeps "Backing up now (LABEL)"
+  before the first progress.
+- **`bwf backup now --wait`** prints "Backing up: " and `ProgressText`,
+  at most every 10 s and only when the text changed, on a terminal and
+  not with `--json`.
+- **`error_count`** is read into `BackupProgress.Errors` but not shown
+  anywhere (its form was never seen, §28.5.1).
+- **Tests** as §28.5.6, and also `TestBoxSetPageProgress`
+  (`internal/web`), `TestBoxSetShowProgress` and
+  `TestBackupNowWaitProgress` (`cmd/bwf`). `TestDeviceProgressRate`
+  tests the rate limiter (`progressRecorder`) with a fake clock;
+  `TestDeviceProgressCleared` and `TestBoxSetProgress` run a fake
+  restic that waits on a file between its status lines and its summary.
+  `TestBackupProgressReal` runs the real restic through a shell wrapper
+  with `GOMAXPROCS=1` (8 files of 32 MiB, about 2.5 s here), so that a
+  small backup lasts long enough to report; it skips on Windows, and
+  checks the totals on the last status line. `test/e2e`'s
+  `TestTrayDevice` accepts any headline starting "Backing up".
+
 ### 28.6 Notifications [notify]
 
 The tray tells the user about the few changes that matter, on a device.
@@ -21684,7 +21728,9 @@ It exits 1 if any check failed. Output is ASCII only.
 | `GET /v1/doctor` → `Doctor` (both roles) | §28.7.2 |
 
 New `Client` methods: `WebSignInLinkTo`, `DeviceSuggestions`, `Doctor`.
-New helpers: `ValidLinkNext`, `FormatCount`, `ProgressText`. The
+New helpers: `ValidLinkNext`, `FormatCount`, `ProgressText` (and, as
+built, `ProgressBytes`, `ProgressPercent`, `ProgressFiles`,
+`ProgressLeft`, §28.5.8). The
 `Client.Enrol` call gains a form with `replace_pending` (`EnrolWith(ctx,
 EnrolRequest)`; `Enrol(ctx, code)` stays).
 
