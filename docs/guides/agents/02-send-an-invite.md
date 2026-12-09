@@ -1,0 +1,133 @@
+# 02. Send an invite
+
+**Purpose.** Make a one-time invite string so that a friend's box can pair
+with this box. This box offers the friend a quota (disk space on this box).
+
+**Where it runs.** On the box.
+
+- Docker: `docker exec bwf bwf ...`
+- Package: `bwf ...`
+- Archive: `bwf --data DIR ...`
+
+## Preconditions: check first (read-only)
+
+```
+bwf status --json
+bwf doctor --json
+```
+
+- `role` is `"box"`. `box.display_name` is a name the human is happy for the
+  friend to see.
+- `pending_invites[]` (`id`, `quota_bytes`, `expires_at`, `state`): at most
+  10 may wait. Cancel an old, unused one first (below).
+- `partners[]`: is the friend already there (`name`, `status`)? A second
+  pairing with the same box fails.
+- The friend has accepted nothing yet. The friend needs their own box
+  running (task 01) and a way to receive the invite from the human.
+
+Ask the human (do not guess):
+
+1. **The quota**: how much disk space this box offers the friend (`10G`,
+   `500G`, `1.5T`; decimal units; `200GiB` is binary). It is space on the
+   box's disk. Check `doctor` `disk` first.
+2. **How the invite reaches the friend**: a channel the human trusts (a
+   chat, a message). Not you, unless the human tells you to.
+
+## Steps
+
+```
+bwf invite --quota 10G
+```
+
+Output (the invite is the single line that starts with `bwf1:`):
+
+```
+Send this invite to your partner (it works once, until TIME):
+
+bwf1:...
+
+You offer 10 GB. Invite ID: ID (cancel with: bwf invite --cancel ID)
+```
+
+- **Do not use `--wait`.** It prints the invite and then blocks with no
+  deadline (it polls every 2 s), so a tool that returns only when the
+  command ends never shows you the invite while it is valid.
+- The invite string is a **secret**. It lasts **24 hours** and works
+  **once**. Show it to the human, once, in your reply, and say where to
+  send it. Do not write it to a file, a log or a commit. Do not repeat it
+  later. When the human prefers, they run the command in their own terminal
+  and you never see it.
+- Read the invite's ID from `bwf status --json`: `pending_invites[].id`
+  (the status never contains the invite string).
+
+Then wait for the friend to accept. Poll, do not loop:
+
+```
+bwf status --json
+```
+
+every 10 to 15 seconds, for at most a time you agree with the human (the
+invite lives 24 hours). Done when `pending_invites[]` no longer has the ID
+and `partners[]` has a new entry (its `status` is `active`). Then read:
+
+```
+bwf partner FRIEND --json
+```
+
+Fields: `verification_phrase` (six words), `connection` (`connecting`,
+`connected`, `disconnected`), `quota_offered_bytes` (what you give),
+`quota_received_bytes` (what the friend gives you), `last_error`.
+
+### Compare the verification phrase (human step)
+
+Show the six words to the human and ask them to **call the friend and read
+them to each other**. Wait for the human to say they match. Do not say the
+pairing is verified yourself. If they differ, someone interfered with the
+invite on its way: tell the human to stop. Unpairing (`bwf unpair`) is the
+human's decision (see README).
+
+### Cancel an unused invite
+
+```
+bwf invite --cancel ID
+```
+
+Prints `Invite cancelled.` Only for an invite nobody has used, and only when
+the human wants it or it is stale. A used invite cannot be cancelled.
+
+## Success criteria
+
+- `partners[]` has the friend, `status: "active"`.
+- `connection` becomes `connected` (see task 03 for the time it takes and
+  for `bwf diagnose --json` when it does not).
+- The human confirmed the six words with the friend.
+
+## Errors and what to do
+
+| Message | Meaning | Do |
+|---|---|---|
+| `invite needs --quota ...` (exit 2) | no `--quota` | give it |
+| `--quota: ...` (exit 2) | bad size, like `10 GB` or a minus | use `10G`, `500GB`, `1.5T`, `200GiB` |
+| `the quota is too large` (1) | over the maximum | a smaller size |
+| `N invites are already waiting; cancel one first (bwf invite --cancel ID)` (1) | 10 pending | cancel stale ones |
+| `this box's display name is not valid; set one with: bwf settings --display-name NAME` (1) | no good name | ask the human, task 01 |
+| rendezvous error (1) | the rendezvous cannot be reached | `bwf diagnose --json`; retry later |
+| `pairing failed: ...` (only with `--wait`) | the friend's attempt failed | make a new invite |
+| `the invite expired` / `cancelled` (only with `--wait`) | ended | make a new invite |
+
+The friend's side reports these when the invite is bad: `invite not found:
+it may have expired (invites last 24 hours), been cancelled, or the
+rendezvous may have restarted; ask for a new invite`, `this invite has
+already been used or cancelled, or it has expired`, `this invite has
+already been used by another box`. All mean: make a new invite.
+
+## Idempotent or not
+
+Not idempotent: each call makes a new invite (up to 10 waiting). An invite
+is **single use** and lasts 24 hours; a used or expired one is dead. Reads
+(`status`, `partner`) are safe to repeat.
+
+## Human-in-the-loop
+
+The quota; the channel; the verification phrase comparison by phone;
+what to do when the words differ; seeing the invite string at all.
