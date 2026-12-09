@@ -5,6 +5,9 @@
 <textarea id="invite" name="invite" rows="4" required autocomplete="off" autocapitalize="none" spellcheck="false"></textarea></p>
 <p><label for="quota">Space you offer your friend on this server (such as 500G)</label><br>
 <input id="quota" name="quota" type="text" required value="{{.Quota}}" autocapitalize="none" spellcheck="false"></p>
+{{template "free-space" .Space}}
+{{template "quota-suggest" .Space}}
+{{if .Space.Over}}{{template "over-free" "over_free"}}{{end}}
 <details><summary>A replace invite from a friend whose server cannot check your recovery sheet</summary>
 <p><label><input type="checkbox" name="without_proof" value="yes"> Accept without the recovery sheet check (only while your friend is on the phone with you)</label></p>
 </details>

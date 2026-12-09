@@ -109,11 +109,15 @@ func (s *Server) friendPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 type inviteFormData struct {
 	Quota  string
 	Wizard bool
+	Space  spaceInfo // contracts §32.3
 }
 
 func (s *Server) inviteNewPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
+	ctx, cancel := apiCtx(r, apiDefault)
+	defer cancel()
+	sp := s.spaceOf(ctx)
 	p := s.newPage(c, "Invite a friend", "friends")
-	p.Data = inviteFormData{Quota: "500G"}
+	p.Data = inviteFormData{Quota: sp.quotaDefault(), Space: sp}
 	s.render(w, http.StatusOK, "invite_new.html", p)
 }
 
@@ -129,17 +133,20 @@ type inviteCreatedData struct {
 func (s *Server) invitePost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 	quotaText := r.PostFormValue("quota")
 	wizard := r.PostFormValue("wizard") == "1"
+	ctx, cancel := apiCtx(r, apiInvite)
+	defer cancel()
+	sp := s.spaceOf(ctx)
 	fail := func(status int, msg string) {
 		if wizard {
 			p := s.newPage(c, "Invite a friend", "")
 			p.Error = msg
-			p.Data = welcomeFriendData{Step: 4, Quota: quotaText}
+			p.Data = welcomeFriendData{Step: 4, Quota: quotaText, AcceptQuota: sp.quotaDefault(), Space: sp, InviteOver: sp.Over}
 			s.render(w, status, "welcome_friend.html", p)
 			return
 		}
 		p := s.newPage(c, "Invite a friend", "friends")
 		p.Error = msg
-		p.Data = inviteFormData{Quota: quotaText}
+		p.Data = inviteFormData{Quota: quotaText, Space: sp}
 		s.render(w, status, "invite_new.html", p)
 	}
 	quota, err := localapi.ParseQuota(quotaText)
@@ -147,8 +154,11 @@ func (s *Server) invitePost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 		fail(http.StatusBadRequest, err.Error())
 		return
 	}
-	ctx, cancel := apiCtx(r, apiInvite)
-	defer cancel()
+	if overFree(r, sp, quota) {
+		sp.Over = true
+		fail(http.StatusConflict, overFreeMessage(sp))
+		return
+	}
 	inv, err := s.api.CreateInvite(ctx, quota)
 	if err != nil {
 		fail(apiMessage(err))
@@ -204,11 +214,15 @@ func (s *Server) inviteCancelPost(w http.ResponseWriter, r *http.Request, c *req
 type acceptData struct {
 	Quota  string
 	Wizard bool
+	Space  spaceInfo // contracts §32.3
 }
 
 func (s *Server) acceptPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
+	ctx, cancel := apiCtx(r, apiDefault)
+	defer cancel()
+	sp := s.spaceOf(ctx)
 	p := s.newPage(c, "Accept an invite", "friends")
-	p.Data = acceptData{Quota: "500G"}
+	p.Data = acceptData{Quota: sp.quotaDefault(), Space: sp}
 	s.render(w, http.StatusOK, "accept.html", p)
 }
 
@@ -217,17 +231,20 @@ func (s *Server) acceptPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 func (s *Server) acceptPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 	quotaText := r.PostFormValue("quota")
 	wizard := r.PostFormValue("wizard") == "1"
+	ctx, cancel := apiCtx(r, apiAccept)
+	defer cancel()
+	sp := s.spaceOf(ctx)
 	fail := func(status int, msg string) {
 		if wizard {
 			p := s.newPage(c, "Invite a friend", "")
 			p.Error = msg
-			p.Data = welcomeFriendData{Step: 4, Quota: quotaText}
+			p.Data = welcomeFriendData{Step: 4, Quota: sp.quotaDefault(), AcceptQuota: quotaText, Space: sp, AcceptOver: sp.Over}
 			s.render(w, status, "welcome_friend.html", p)
 			return
 		}
 		p := s.newPage(c, "Accept an invite", "friends")
 		p.Error = msg
-		p.Data = acceptData{Quota: quotaText}
+		p.Data = acceptData{Quota: quotaText, Space: sp}
 		s.render(w, status, "accept.html", p)
 	}
 	quota, err := localapi.ParseQuota(quotaText)
@@ -235,8 +252,11 @@ func (s *Server) acceptPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 		fail(http.StatusBadRequest, err.Error())
 		return
 	}
-	ctx, cancel := apiCtx(r, apiAccept)
-	defer cancel()
+	if overFree(r, sp, quota) {
+		sp.Over = true
+		fail(http.StatusConflict, overFreeMessage(sp))
+		return
+	}
 	pt, err := s.api.AcceptWith(ctx, localapi.AcceptRequest{Invite: r.PostFormValue("invite"), QuotaBytes: quota,
 		WithoutProof: r.PostFormValue("without_proof") == "yes"})
 	if err != nil {

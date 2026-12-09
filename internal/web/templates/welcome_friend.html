@@ -8,6 +8,9 @@
 <input type="hidden" name="wizard" value="1">
 <p><label for="invite-quota">Space you offer your friend on this server (such as 500G)</label><br>
 <input id="invite-quota" name="quota" type="text" required value="{{.Quota}}" autocapitalize="none" spellcheck="false"></p>
+{{template "free-space" .Space}}
+{{template "quota-suggest" .Space}}
+{{if .InviteOver}}{{template "over-free" "invite-over-free"}}{{end}}
 <p><button type="submit">Make an invite</button></p>
 </form>
 <h2>Accept a friend's invite</h2>
@@ -17,7 +20,9 @@
 <p><label for="accept-invite">Invite from your friend</label><br>
 <textarea id="accept-invite" name="invite" rows="3" required autocomplete="off" autocapitalize="none" spellcheck="false"></textarea></p>
 <p><label for="accept-quota">Space you offer your friend on this server (such as 500G)</label><br>
-<input id="accept-quota" name="quota" type="text" required value="{{.Quota}}" autocapitalize="none" spellcheck="false"></p>
+<input id="accept-quota" name="quota" type="text" required value="{{.AcceptQuota}}" autocapitalize="none" spellcheck="false"></p>
+{{template "free-space" .Space}}
+{{if .AcceptOver}}{{template "over-free" "accept-over-free"}}{{end}}
 <p><button type="submit">Accept and pair</button></p>
 </form>
 <h2>Later</h2>

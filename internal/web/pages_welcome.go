@@ -244,6 +244,12 @@ func (s *Server) recentlyAuthed(c *reqCtx) bool {
 type welcomeFriendData struct {
 	Step  int
 	Quota string
+	// AcceptQuota is the accept form's quota; Space what the forms say
+	// about space, and whether each form asks to confirm an offer above
+	// the free space (contracts §32.3).
+	AcceptQuota            string
+	Space                  spaceInfo
+	InviteOver, AcceptOver bool
 	// HomeOnly: the first of the box's own sets kept on this box only, and
 	// how many more there are (contracts §26.2.2, W4).
 	HomeOnly     *localapi.Set
@@ -266,7 +272,8 @@ func (s *Server) welcomeFriendPage(w http.ResponseWriter, r *http.Request, c *re
 	p := s.newPage(c, "Invite a friend", "")
 	s.withStatus(p, st)
 	p.SetupUnfinished = false
-	d := welcomeFriendData{Step: 4, Quota: "500G"}
+	sp := s.spaceOf(ctx)
+	d := welcomeFriendData{Step: 4, Quota: sp.quotaDefault(), AcceptQuota: sp.quotaDefault(), Space: sp}
 	for _, set := range st.Sets {
 		if isBoxSet(set) && homeOnly(set) {
 			if d.HomeOnly == nil {
