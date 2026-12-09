@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -185,6 +186,9 @@ func (c *cli) deviceAdd(g globals, args []string) error {
 	// ready to copy.
 	fmt.Fprintf(c.out, "On the laptop, choose \"Connect to a box…\" in the bwf tray menu and type the code, or run: bwf enrol %s\n", en.Code)
 	fmt.Fprintf(c.out, "The laptop joins as soon as it uses the code; bwf status then shows it here. Until then anyone with the code can use it: keep it private, or cancel it with: bwf device cancel %q\n", en.Name)
+	if en.SetID != "" {
+		fmt.Fprintf(c.out, "Because it continues an earlier set, the laptop gets nothing from that set until you confirm it here: bwf device confirm %q\n", en.Name)
+	}
 	if !*wait {
 		return nil
 	}
@@ -256,6 +260,10 @@ func (c *cli) waitJoined(en localapi.Enrolment, asJSON bool) error {
 		if dv.Connection == localapi.DeviceConnected {
 			if asJSON {
 				return printJSON(c.out, dv)
+			}
+			if dv.ConfirmNeeded {
+				fmt.Fprintf(c.out, "%s is connected. It continues the set %s once you confirm it: bwf device confirm %q\n", dv.Name, dv.ContinuesSet, dv.Name)
+				return nil
 			}
 			fmt.Fprintf(c.out, "%s is connected. Its backups go to the set %s.\n", dv.Name, dv.Name)
 			return nil
@@ -394,8 +402,49 @@ func (c *cli) findEnrolment(cx context.Context, ref string) (localapi.Enrolment,
 
 // deviceConfirm is a command of earlier builds (contracts §29): a device
 // now joins when it uses its code.
-func (c *cli) deviceConfirm(_ globals, _ []string) error {
-	fmt.Fprintln(c.out, "Confirmation is no longer needed: a laptop joins this box as soon as it uses its code. See it with: bwf device list")
+// deviceConfirm confirms a device that continues an earlier set
+// (contracts §29.12). Any other device needs no confirmation.
+func (c *cli) deviceConfirm(g globals, args []string) error {
+	fs := c.newFlagSet("device confirm", &g)
+	pos, err := parseArgs(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 {
+		fmt.Fprintln(c.out, "Confirmation is no longer needed: a laptop joins this box as soon as it uses its code. See it with: bwf device list")
+		return nil
+	}
+	if err := c.connect(g); err != nil {
+		return err
+	}
+	cx, cancel := ctx()
+	defer cancel()
+	d, err := c.api.Device(cx, pos[0])
+	if err != nil {
+		var ae *localapi.APIError
+		if errors.As(err, &ae) && ae.Status == http.StatusNotFound {
+			fmt.Fprintln(c.out, "Confirmation is no longer needed: a laptop joins this box as soon as it uses its code. See it with: bwf device list")
+			return nil
+		}
+		return err
+	}
+	if !d.ConfirmNeeded {
+		fmt.Fprintf(c.out, "%s needs no confirmation: a laptop joins this box as soon as it uses its code.\n", d.Name)
+		return nil
+	}
+	fmt.Fprintf(c.out, "%s (%s/%s, %s) joined on %s to continue the set %s.\n", d.Name, d.OS, d.Arch, d.Software, formatTime(d.EnrolledAt), d.ContinuesSet)
+	fmt.Fprintf(c.out, "Its words: %s\n", d.Words)
+	fmt.Fprintf(c.out, "Once confirmed it can read every backup in that set. Unconfirmed, it is removed on %s.\n", formatTime(d.ConfirmBy))
+	if !c.askYes(bufio.NewReader(c.stdin), "Is this your laptop, and does it show exactly these six words?") {
+		fmt.Fprintf(c.out, "Not confirmed. If it is not yours, remove it: bwf device revoke %q\n", d.Name)
+		return errNotConfirmed
+	}
+	cx2, cancel2 := ctx()
+	defer cancel2()
+	if _, err := c.api.ConfirmDevice(cx2, d.ID); err != nil {
+		return err
+	}
+	fmt.Fprintf(c.out, "%s is confirmed. It continues the set %s.\n", d.Name, d.ContinuesSet)
 	return nil
 }
 
@@ -535,6 +584,9 @@ func (c *cli) deviceShow(g globals, args []string) error {
 	}
 	if d.JoinNotice != "" {
 		w("notice", "%s", d.JoinNotice)
+	}
+	if d.ConfirmNeeded {
+		w("waiting", "for your confirmation to continue the set %s, until %s: bwf device confirm %q", d.ContinuesSet, formatTime(d.ConfirmBy), d.Name)
 	}
 	w("tunnel address", "%s", d.TunnelAddress)
 	w("enrolled", "%s", formatTime(d.EnrolledAt))
@@ -758,6 +810,9 @@ func (c *cli) enrol(g globals, args []string) error {
 		}
 		if !s.ExpiresAt.IsZero() {
 			fmt.Fprintf(c.out, "  expires %s\n", formatTime(s.ExpiresAt))
+		}
+		if s.AwaitingConfirm {
+			fmt.Fprintf(c.out, "Waiting for %s to confirm this laptop. Its owner confirms it on the box: bwf device confirm %q, or Devices in the box's web page.\n", boxWord(s), s.DeviceName)
 		}
 		if s.State == "confirm_needed" || s.State == "waiting_box" {
 			fmt.Fprintf(c.out, "Connecting to %s: it connects as soon as %s is online. If it does not, ask the box for a new code and start again: bwf enrol --cancel\n", boxWord(s), boxWord(s))

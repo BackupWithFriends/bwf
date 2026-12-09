@@ -20,8 +20,10 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/bwf/bwf/internal/control"
@@ -79,6 +81,11 @@ type deviceSide struct {
 	unsupported bool
 	boxPaused   bool
 	oldDays     int
+	// awaiting: the box's owner has not confirmed this device yet
+	// (contracts §29.12), as the box last said; confirmPollAt is when
+	// the device last asked again.
+	awaiting      atomic.Bool
+	confirmPollAt time.Time
 
 	run     localapi.DeviceRunInfo
 	running bool
@@ -88,6 +95,33 @@ type deviceSide struct {
 	retryAt time.Time
 	next    time.Time // the next scheduled run (with its jitter)
 	nextKey string    // the schedule next was computed for
+}
+
+// awaitingText says that the box's owner has not confirmed this device
+// (contracts §29.12).
+func awaitingText(box string) string { return "Waiting for " + box + " to confirm this laptop" }
+
+// pollConfirm asks the box again, at most every DeviceConfirmPoll,
+// whether its owner confirmed this device.
+func (d *Daemon) pollConfirm(ctx context.Context) {
+	d.dev.mu.Lock()
+	due := d.now().Sub(d.dev.confirmPollAt) >= d.timing.DeviceConfirmPoll
+	if due {
+		d.dev.confirmPollAt = d.now()
+	}
+	d.dev.mu.Unlock()
+	l := d.store.Get().DeviceLink
+	if !due || l == nil {
+		return
+	}
+	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	if cfg, err := d.control.DeviceConfig(cctx, tunnel.DeriveAddress(l.BoxPublicKey)); err == nil {
+		d.dev.awaiting.Store(cfg.AwaitingConfirm)
+		if !cfg.AwaitingConfirm {
+			d.event(evDevice, "", l.BoxName, "%s confirmed this laptop. Backups continue its set.", l.BoxName)
+		}
+	}
 }
 
 // ---- Enrolment (§24.3.6)
@@ -108,6 +142,8 @@ func (d *Daemon) linkView(l *state.DeviceLink) localapi.DeviceEnrolment {
 		e.ExpiresAt = l.ExpiresAt
 	case state.LinkWaitingBox:
 		e.ExpiresAt = d.pendingLinkEnd(l)
+	case state.LinkActive:
+		e.AwaitingConfirm = d.dev.awaiting.Load()
 	}
 	return e
 }
@@ -802,6 +838,7 @@ func (d *Daemon) onBoxConnected(ctx context.Context, b *boxLink) {
 	d.dev.mu.Lock()
 	d.dev.unsupported, d.dev.boxPaused, d.dev.oldDays = false, cfg.Paused, cfg.BackupOldDays
 	d.dev.mu.Unlock()
+	d.dev.awaiting.Store(cfg.AwaitingConfirm)
 	now := d.now().UTC()
 	first := false
 	var ep string
@@ -1047,6 +1084,9 @@ func (d *Daemon) deviceSelf() localapi.DeviceSelf {
 	if paused {
 		warn("box_paused", l.BoxName+"'s owner paused this device's backups.")
 	}
+	if l.State == state.LinkActive && d.dev.awaiting.Load() {
+		warn("box_confirm", awaitingText(l.BoxName)+". Its owner confirms it on the box: bwf device confirm "+strconv.Quote(l.DeviceName)+", or Devices in the box's web page.")
+	}
 	if view != nil && view.StoreFull != "" {
 		// The box refused an upload for lack of space (contracts §25.2).
 		warn("box_full", boxFullText(l.BoxName, view.StoreFull, view.QuotaBytes, view.UsedBytes))
@@ -1214,6 +1254,14 @@ func (d *Daemon) deviceRunnerLoop(ctx context.Context) {
 		l, cfg := st.DeviceLink, st.Device
 		now := d.now()
 		wait := time.Minute
+		if l != nil && l.State == state.LinkActive && d.dev.awaiting.Load() {
+			// Ask the box again whether its owner confirmed this device
+			// (contracts §29.12).
+			if d.boxConnected() {
+				d.pollConfirm(ctx)
+			}
+			wait = min(wait, d.timing.DeviceConfirmPoll)
+		}
 		active := l != nil && l.State == state.LinkActive && cfg != nil && len(cfg.Sources) > 0
 		if active {
 			// The next scheduled run, as a box set's (§24.9.4).
@@ -1245,7 +1293,7 @@ func (d *Daemon) deviceRunnerLoop(ctx context.Context) {
 				wait = min(wait, max(d.dev.retryAt.Sub(now), time.Second))
 			}
 			d.dev.mu.Unlock()
-			if pending != "" && d.boxConnected() {
+			if pending != "" && d.boxConnected() && !d.dev.awaiting.Load() {
 				kind := pending
 				pending = ""
 				d.dev.mu.Lock()
@@ -1309,6 +1357,14 @@ func (d *Daemon) runDeviceBackup(ctx context.Context, kind string) {
 	}()
 	d.event(evDevice, "", "", "Backup started (%s).", kind)
 	res, err := d.deviceBackupOnce(rctx, kind)
+	if errors.Is(err, errAwaitingConfirm) {
+		// It runs once the owner confirms this device.
+		d.dev.mu.Lock()
+		d.dev.waiting = kind
+		d.dev.mu.Unlock()
+		d.event(evDevice, "", "", "Backup waits: %s.", strings.TrimPrefix(err.Error(), errAwaitingConfirm.Error()+": "))
+		return
+	}
 	ended := d.now().UTC()
 	h := state.DeviceHistoryEntry{ID: id, Kind: kind, StartedAt: started, EndedAt: ended, Result: res.result,
 		Snapshot: res.snapshot, FilesNew: res.filesNew, FilesChanged: res.filesChanged, BytesAdded: res.bytesAdded,
@@ -1342,6 +1398,10 @@ func (d *Daemon) runDeviceBackup(ctx context.Context, kind string) {
 }
 
 var errBusyGaveUp = errors.New("the box stayed busy")
+
+// errAwaitingConfirm: the box's owner has not confirmed this device yet
+// (contracts §29.12). A run that meets it is not a failure: it waits.
+var errAwaitingConfirm = errors.New("not confirmed yet")
 
 // deviceProgress is the Progress callback of a device backup: it stores
 // the progress in the run state while the backup runs (contracts §28.5.4).
@@ -1393,6 +1453,10 @@ func (d *Daemon) openSession(ctx context.Context, kind string, retryBusy bool) (
 			return nil, errors.New(l.BoxName + " runs a bwf without device support; update it")
 		}
 		var re *control.ResponseError
+		if errors.As(err, &re) && re.Status == http.StatusConflict && re.Code == "awaiting_confirm" {
+			d.dev.awaiting.Store(true)
+			return nil, fmt.Errorf("%w: %s", errAwaitingConfirm, awaitingText(l.BoxName))
+		}
 		if errors.As(err, &re) && re.Status == http.StatusConflict && re.Code == "paused" {
 			d.dev.mu.Lock()
 			d.dev.boxPaused = true
@@ -1413,6 +1477,7 @@ func (d *Daemon) openSession(ctx context.Context, kind string, retryBusy bool) (
 	d.dev.mu.Lock()
 	d.dev.boxPaused = false
 	d.dev.mu.Unlock()
+	d.dev.awaiting.Store(false)
 	var tok [32]byte
 	if _, err := rand.Read(tok[:]); err != nil {
 		return nil, err

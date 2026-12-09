@@ -155,8 +155,8 @@ func TestDeviceEnrolWithWords(t *testing.T) {
 	if so := a.mustCLI("", "status"); strings.Contains(so, "notice: Laptop A") {
 		t.Errorf("bwf status shows a dismissed notice:\n%s", so)
 	}
-	// The old confirm command and routes say confirmation is gone.
-	if co, ce, cc := a.cli("", "device", "confirm", "Laptop A"); cc != 0 || !strings.Contains(co, "Confirmation is no longer needed") {
+	// An ordinary device needs no confirmation; the old routes are gone.
+	if co, ce, cc := a.cli("", "device", "confirm", "Laptop A"); cc != 0 || !strings.Contains(co, "Laptop A needs no confirmation") {
 		t.Errorf("bwf device confirm: %d %q %q", cc, co, ce)
 	}
 	if c, _ := a.call(http.MethodPost, "/v1/devices/enrolments/"+id+"/confirm", map[string]any{"words_match": true}); c != http.StatusGone {

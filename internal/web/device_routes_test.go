@@ -20,7 +20,7 @@ func TestRoleRouteTables(t *testing.T) {
 		"POST /settings/password", "GET /diagnostics", "GET /restores/0123456789abcdef0123456789abcdef", "GET /static/style.css"}
 	boxOnly := []string{"GET /devices", "GET /devices/new", "POST /devices/new", "GET /devices/0123456789abcdef0123456789abcdef",
 		"GET /devices/enrolments/0123456789abcdef0123456789abcdef", "GET /devices/0123456789abcdef0123456789abcdef/revoke",
-		"POST /devices/0123456789abcdef0123456789abcdef/edit", "POST /devices/0123456789abcdef0123456789abcdef/dismiss",
+		"POST /devices/0123456789abcdef0123456789abcdef/edit", "POST /devices/0123456789abcdef0123456789abcdef/dismiss", "POST /devices/0123456789abcdef0123456789abcdef/confirm",
 		"GET /sets", "GET /friends", "GET /recovery", "GET /welcome/name", "GET /welcome/sheet", "POST /settings/devices",
 		"POST /settings/alerts", "POST /settings/web/acme"}
 	deviceOnly := []string{"GET /welcome/enrol", "POST /welcome/enrol", "POST /welcome/enrol/cancel",

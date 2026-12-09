@@ -163,6 +163,7 @@ Devices (on a box):
                                      backups stay here only
   device cancel REF                  cancel a code nobody has used yet
   device dismiss REF                 hide the notice that a device joined
+  device confirm REF                 confirm a laptop that continues an earlier set
   device list [--json]               the devices (also: bwf devices)
   device show REF [--json]           one device, its last runs
   device rename REF NEW_NAME         rename a device (its set too)
@@ -558,7 +559,10 @@ func (c *cli) status(g globals, args []string) error {
 			fmt.Fprintln(c.out, l)
 		}
 		for _, d := range s.Devices {
-			if d.JoinNotice != "" {
+			switch {
+			case d.ConfirmNeeded:
+				fmt.Fprintf(c.out, "  waiting: %s.\n", d.JoinNotice)
+			case d.JoinNotice != "":
 				fmt.Fprintf(c.out, "  notice: %s. Yours? Hide this: bwf device dismiss %q\n", d.JoinNotice, d.Name)
 			}
 		}

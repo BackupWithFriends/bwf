@@ -8,11 +8,13 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/bwf/bwf/internal/control"
 	"github.com/bwf/bwf/internal/localapi"
 	"github.com/bwf/bwf/internal/pairing"
 	"github.com/bwf/bwf/internal/rendezvous"
@@ -240,5 +242,188 @@ func TestJoinNotice(t *testing.T) {
 	}
 	if !hasEvent(t, box, "The notice that laptop-a joined this box was dismissed.") {
 		t.Error("no event")
+	}
+}
+
+// reattachDevice enrols "laptop-a" on box with dev1, revokes it, and
+// enrols dev2 with a code that continues its set (contracts §29.12). It
+// returns the new device and the set's id.
+func reattachDevice(t *testing.T, box, dev1, dev2 *testBox) (localapi.Device, string) {
+	t.Helper()
+	ctx := context.Background()
+	old := enrolDevice(t, box, dev1, "laptop-a")
+	if os.Getenv("BWF_RESTIC") != "" {
+		// A history to continue.
+		if _, err := dev1.api.UpdateDeviceSettings(ctx, localapi.DeviceSettingsRequest{Sources: &[]string{sourceDir(t, "old")}}); err != nil {
+			t.Fatal(err)
+		}
+		if run := deviceBackup(t, dev1, 0); run.Result != state.RunResultOK {
+			t.Fatalf("old laptop's backup %+v", run)
+		}
+	}
+	if _, err := box.api.RevokeDevice(ctx, old.ID, "laptop-a"); err != nil {
+		t.Fatal(err)
+	}
+	dv := enrolDeviceWith(t, box, dev2, localapi.DeviceAddRequest{Name: "laptop-a", Set: old.SetID})
+	if dv.SetID != old.SetID || !dv.ConfirmNeeded || dv.ContinuesSet != "laptop-a" ||
+		!strings.Contains(dv.JoinNotice, "It waits for your confirmation") || !dv.ConfirmBy.Equal(dv.EnrolledAt.AddDate(0, 0, 7)) {
+		t.Fatalf("reattached device %+v", dv)
+	}
+	return dv, old.SetID
+}
+
+// awaiting reports whether dev shows that its box has not confirmed it.
+func awaiting(t *testing.T, dev *testBox) bool {
+	t.Helper()
+	self, err := dev.api.DeviceSelf(context.Background())
+	if err != nil {
+		return false
+	}
+	for _, w := range self.Warnings {
+		if w.Code == "box_confirm" && strings.HasPrefix(w.Message, "Waiting for Home to confirm this laptop.") {
+			return self.Link.AwaitingConfirm
+		}
+	}
+	return false
+}
+
+// TestReattachNeedsConfirm: a code that continues an earlier set joins,
+// but the device gets no session (so not the set's password) until the
+// owner confirms; across restarts too. Ordinary devices need no
+// confirmation (contracts §29.12).
+func TestReattachNeedsConfirm(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	w := newEchoWorld(t)
+	box := w.newBox("Home", deviceBoxConfig)
+	dev1 := w.newBox("laptop-old", deviceConfig)
+	dev2 := w.newBox("laptop-new", deviceConfig)
+	dv, _ := reattachDevice(t, box, dev1, dev2)
+	waitFor(t, 30*time.Second, "the laptop says it waits", func() bool { return awaiting(t, dev2) })
+	if _, err := dev2.d.openSession(ctx, control.DeviceSessionBackup, false); !errors.Is(err, errAwaitingConfirm) {
+		t.Fatalf("a session before the confirmation: %v", err)
+	}
+	if !hasEvent(t, box, `It gets nothing from that set until you confirm it: bwf device confirm "laptop-a"`) {
+		t.Error("no join event")
+	}
+	by, _, _ := doctorChecks(t, box)
+	if c := by[localapi.DoctorDevices]; c.Status != localapi.DoctorTodo || !strings.Contains(c.Fix, `bwf device confirm "laptop-a"`) {
+		t.Errorf("doctor %+v", c)
+	}
+
+	// Restarts keep the waiting state on both sides.
+	box.stop()
+	dev2.stop()
+	box.start()
+	dev2.start()
+	if d, _ := box.d.store.Get().DeviceByID(dv.ID); d == nil || !d.ConfirmNeeded {
+		t.Fatalf("after a restart: %+v", d)
+	}
+	waitFor(t, 60*time.Second, "the laptop says it waits after a restart", func() bool { return awaiting(t, dev2) })
+
+	// A backup asked for now waits; nothing is recorded as failed.
+	if _, err := dev2.api.UpdateDeviceSettings(ctx, localapi.DeviceSettingsRequest{Sources: &[]string{sourceDir(t, "new")}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dev2.api.DeviceRunNow(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 20*time.Second, "the run waits", func() bool {
+		self, err := dev2.api.DeviceSelf(ctx)
+		return err == nil && self.Run.State == localapi.DeviceRunWaiting
+	})
+	if h, err := dev2.api.DeviceHistory(ctx); err != nil || len(h.Runs) != 0 {
+		t.Fatalf("history before the confirmation: %+v %v", h, err)
+	}
+
+	// The confirmation needs words_match; then the waiting backup runs and
+	// continues the set.
+	if code, body := box.rawCall(http.MethodPost, "/v1/devices/"+dv.ID+"/confirm", `{"words_match":false}`); code != http.StatusBadRequest {
+		t.Errorf("words_match false: %d %s", code, body)
+	}
+	after, err := box.api.ConfirmDevice(ctx, dv.ID)
+	if err != nil || after.ConfirmNeeded || after.JoinNotice != "" {
+		t.Fatalf("confirm: %+v %v", after, err)
+	}
+	waitFor(t, 30*time.Second, "the laptop learns it is confirmed", func() bool { return !awaiting(t, dev2) && !dev2.d.dev.awaiting.Load() })
+	if os.Getenv("BWF_RESTIC") != "" {
+		var h localapi.DeviceHistory
+		waitFor(t, 90*time.Second, "the waiting backup runs", func() bool {
+			h, err = dev2.api.DeviceHistory(ctx)
+			return err == nil && len(h.Runs) == 1
+		})
+		if h.Runs[0].Result != state.RunResultOK {
+			t.Fatalf("backup after the confirmation %+v", h.Runs[0])
+		}
+		waitFor(t, 30*time.Second, "the set has both backups", func() bool {
+			bs, err := box.api.Set(ctx, dv.SetID)
+			return err == nil && bs.Run.Snapshots == 2
+		})
+	}
+	if !hasEvent(t, box, "laptop-a was confirmed. It continues the set laptop-a.") || !hasEvent(t, dev2, "Home confirmed this laptop.") {
+		t.Error("no confirm events")
+	}
+	// A second confirmation, like one of an ordinary device, is 409.
+	if code, body := box.rawCall(http.MethodPost, "/v1/devices/"+dv.ID+"/confirm", `{"words_match":true}`); code != http.StatusConflict ||
+		!strings.Contains(body, "needs no confirmation") {
+		t.Errorf("again: %d %s", code, body)
+	}
+}
+
+// TestReattachUnconfirmedRevoked: unconfirmed for 7 days, the device is
+// revoked with an event; the set stays and can be continued again.
+func TestReattachUnconfirmedRevoked(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	w := newEchoWorld(t)
+	bclk := &shiftClock{}
+	box := w.newBox("Home", func(c *Config) { deviceBoxConfig(c); c.Now = bclk.now })
+	dev1 := w.newBox("laptop-old", deviceConfig)
+	dev2 := w.newBox("laptop-new", deviceConfig)
+	dv, setID := reattachDevice(t, box, dev1, dev2)
+	bclk.shift(7*24*time.Hour - time.Hour)
+	time.Sleep(2 * time.Second)
+	if _, ok := box.d.store.Get().DeviceByID(dv.ID); !ok {
+		t.Fatal("revoked before 7 days")
+	}
+	bclk.shift(2 * time.Hour)
+	waitFor(t, 20*time.Second, "the unconfirmed device is revoked", func() bool {
+		_, ok := box.d.store.Get().DeviceByID(dv.ID)
+		return !ok
+	})
+	if !hasEvent(t, box, "laptop-a was not confirmed within 7 days and was removed. The set laptop-a is unchanged") {
+		t.Error("no event")
+	}
+	b, ok := box.d.store.Get().BackupSet(setID)
+	if !ok || b.DeviceID != "" {
+		t.Fatalf("set %+v %v", b, ok)
+	}
+	if _, err := box.api.AddDevice(ctx, localapi.DeviceAddRequest{Name: "laptop-a", Set: setID}); err != nil {
+		t.Errorf("the set cannot be continued again: %v", err)
+	}
+}
+
+// TestReattachReject: the owner rejects a waiting device by revoking it;
+// the device learns it and the set can be continued again.
+func TestReattachReject(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	w := newEchoWorld(t)
+	box := w.newBox("Home", deviceBoxConfig)
+	dev1 := w.newBox("laptop-old", deviceConfig)
+	dev2 := w.newBox("laptop-new", deviceConfig)
+	dv, setID := reattachDevice(t, box, dev1, dev2)
+	if _, err := box.api.RevokeDevice(ctx, dv.ID, "laptop-a"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 60*time.Second, "the laptop learns it was rejected", func() bool {
+		self, err := dev2.api.DeviceSelf(ctx)
+		return err == nil && self.Link.State == state.LinkRevoked
+	})
+	if b, ok := box.d.store.Get().BackupSet(setID); !ok || b.DeviceID != "" {
+		t.Fatalf("set %+v %v", b, ok)
+	}
+	if code, _ := box.rawCall(http.MethodPost, "/v1/devices/"+dv.ID+"/confirm", `{"words_match":true}`); code != http.StatusNotFound {
+		t.Errorf("confirming a rejected device: %d", code)
 	}
 }

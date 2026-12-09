@@ -585,6 +585,9 @@ func (d *Daemon) enrolCandidate(id string, c state.EnrolCandidate) (state.Device
 			}
 			b.DeviceID, b.DeviceRevokedAt = devID, time.Time{}
 			dev.SetID = b.ID
+			// It reads the set's history only once the owner confirms
+			// it (contracts §29.12).
+			dev.ConfirmNeeded = true
 			set = *b
 		} else {
 			if _, deviceSets := s.CountSets(); deviceSets >= state.MaxDeviceSets {
@@ -659,14 +662,18 @@ func (d *Daemon) enrolled(pe state.PendingEnrolment, dev state.Device, set state
 		"os", dev.OS, "arch", dev.Arch, "software", dev.Software)
 	what := fmt.Sprintf("Its backups go to the set %s (%s).", set.Label, where)
 	if pe.SetID != "" {
-		what = fmt.Sprintf("It continues the set %s (%s) and can read the backups in it.", set.Label, where)
+		d.event(evDevices, dev.ID, dev.Name, "%s (%s/%s) joined this box with its device code to continue the set %s (%s). It gets nothing from that set until you confirm it: bwf device confirm %q (by %s). Not yours? Remove it: bwf device revoke %q",
+			dev.Name, dev.OS, dev.Arch, set.Label, where, dev.Name, fmtDate(dev.ConfirmBy()), dev.Name)
+		what = ""
 	} else if where == "home only" && len(st.Pairings) > 0 {
 		// A new set is home only until the owner picks friends
 		// (contracts §25.3).
 		what += fmt.Sprintf(" To copy them to friends: bwf set edit %q --to FRIEND.", set.Label)
 	}
-	d.event(evDevices, dev.ID, dev.Name, "%s (%s/%s) joined this box with its device code. %s Not yours? Remove it: bwf device revoke %q",
-		dev.Name, dev.OS, dev.Arch, what, dev.Name)
+	if what != "" {
+		d.event(evDevices, dev.ID, dev.Name, "%s (%s/%s) joined this box with its device code. %s Not yours? Remove it: bwf device revoke %q",
+			dev.Name, dev.OS, dev.Arch, what, dev.Name)
+	}
 	d.wakeRunner()
 	d.wakeMirrors("")
 	d.wakeAlertCheck()
@@ -920,11 +927,17 @@ func (d *Daemon) handleRevokeDevice(_ http.ResponseWriter, r *http.Request) (any
 	if !strings.EqualFold(strings.TrimSpace(req.ConfirmName), dv.Name) {
 		return nil, badRequest("confirm_name: type the device's name, " + dv.Name + ", to remove it")
 	}
-	was := d.deviceView(st, *dv)
-	dev := *dv
+	return d.revokeDevice(*dv, "")
+}
+
+// revokeDevice removes a device (§24.8.4). why, when given, is the
+// event's text; else the event says it was removed.
+func (d *Daemon) revokeDevice(dev state.Device, why string) (localapi.RevokeResult, error) {
+	st := d.store.Get()
+	was := d.deviceView(st, dev)
 	keys := deviceKeys(dev)
 	now := d.now().UTC()
-	err = d.store.Update(func(s *state.State) error {
+	err := d.store.Update(func(s *state.State) error {
 		cur, ok := s.DeviceByID(dev.ID)
 		if !ok {
 			return notFound("the device was removed meanwhile")
@@ -944,7 +957,7 @@ func (d *Daemon) handleRevokeDevice(_ http.ResponseWriter, r *http.Request) (any
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return localapi.RevokeResult{}, err
 	}
 	d.stopDevice(dev, "revoked")
 	d.kickRetired()
@@ -955,10 +968,74 @@ func (d *Daemon) handleRevokeDevice(_ http.ResponseWriter, r *http.Request) (any
 		setView = d.setView(st, *b)
 	}
 	d.log.Info("device revoked", "device", dev.Name, "device_id", dev.ID)
-	d.event(evDevices, dev.ID, dev.Name, "%s was removed. Its backups stay on this box as the set %s (%s); delete the set if you no longer need them.",
-		dev.Name, setView.Label, goesTo(setView))
+	if why != "" {
+		d.event(evDevices, dev.ID, dev.Name, "%s", why)
+	} else {
+		d.event(evDevices, dev.ID, dev.Name, "%s was removed. Its backups stay on this box as the set %s (%s); delete the set if you no longer need them.",
+			dev.Name, setView.Label, goesTo(setView))
+	}
 	d.wakeAlertCheck()
 	return localapi.RevokeResult{Device: was, Set: setView}, nil
+}
+
+// handleConfirmDevice is POST /v1/devices/{ref}/confirm (contracts
+// §29.12): the owner confirms a device that continues an earlier set; it
+// may then open sessions and so read the set's history.
+func (d *Daemon) handleConfirmDevice(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var req localapi.ConfirmDeviceRequest
+	if err := decodeStrict(r, &req); err != nil {
+		return nil, err
+	}
+	if !req.WordsMatch {
+		return nil, badRequest("words_match: confirm only a device you are adding yourself, whose six words match these")
+	}
+	ref := r.PathValue("ref")
+	var after state.Device
+	err := d.store.Update(func(s *state.State) error {
+		dv, err := findDevice(s, ref)
+		if err != nil {
+			return err
+		}
+		if !dv.ConfirmNeeded {
+			return conflict(dv.Name + " needs no confirmation: a device joins its box as soon as it uses its code")
+		}
+		dv.ConfirmNeeded = false
+		dv.JoinNoticeDismissedAt = d.now().UTC()
+		after = *dv
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	st := d.store.Get()
+	label := after.Name
+	if b, ok := st.BackupSet(after.SetID); ok {
+		label = b.Label
+	}
+	d.event(evDevices, after.ID, after.Name, "%s was confirmed. It continues the set %s.", after.Name, label)
+	d.wakeAlertCheck()
+	return d.deviceView(st, after), nil
+}
+
+// expireUnconfirmed revokes a device that was not confirmed within
+// state.ConfirmDays (contracts §29.12). The set is untouched.
+func (d *Daemon) expireUnconfirmed() {
+	st := d.store.Get()
+	now := d.now()
+	for _, dv := range st.Devices {
+		if !dv.ConfirmNeeded || now.Before(dv.ConfirmBy()) {
+			continue
+		}
+		label := dv.Name
+		if b, ok := st.BackupSet(dv.SetID); ok {
+			label = b.Label
+		}
+		why := fmt.Sprintf("%s was not confirmed within %d days and was removed. The set %s is unchanged; to continue it, make a new code: bwf device add %q --set %q",
+			dv.Name, state.ConfirmDays, label, dv.Name, label)
+		if _, err := d.revokeDevice(dv, why); err != nil {
+			d.log.Warn("could not remove an unconfirmed device", "device", dv.Name, "err", err)
+		}
+	}
 }
 
 // handleUpdateDevice is PUT /v1/devices/{ref} (§24.8.5).
@@ -1080,7 +1157,15 @@ func (d *Daemon) deviceView(st *state.State, dv state.Device) localapi.Device {
 	if w, err := pairing.VerificationPhrase(d.ownPub, dv.PublicKey); err == nil {
 		v.Words = w
 	}
-	if dv.JoinNotice(d.now()) {
+	if dv.ConfirmNeeded {
+		v.ConfirmNeeded, v.ConfirmBy = true, dv.ConfirmBy()
+		label := dv.Name
+		if b, ok := st.BackupSet(dv.SetID); ok {
+			label = b.Label
+		}
+		v.ContinuesSet = label
+		v.JoinNotice = localapi.ConfirmNoticeText(dv.Name, dv.OS, dv.Arch, fmtDate(dv.EnrolledAt), label, fmtDate(dv.ConfirmBy()))
+	} else if dv.JoinNotice(d.now()) {
 		v.JoinNotice = localapi.JoinNoticeText(dv.Name, dv.OS, dv.Arch, fmtDate(dv.EnrolledAt))
 	}
 	// Where the set's backups are copied (contracts §25.3).
@@ -1195,7 +1280,7 @@ func (d *Daemon) controlDeviceConfig(id string) (control.DeviceConfig, error) {
 		return control.DeviceConfig{}, control.ErrSessionNotFound
 	}
 	c := control.DeviceConfig{DeviceID: dv.ID, Name: dv.Name, BoxName: st.DisplayName, SetID: dv.SetID,
-		BackupOldDays: st.DeviceBackupOldDaysInForce(dv)}
+		BackupOldDays: st.DeviceBackupOldDaysInForce(dv), AwaitingConfirm: dv.ConfirmNeeded}
 	if b, ok := st.BackupSet(dv.SetID); ok {
 		c.Paused = b.Paused
 	}
@@ -1297,6 +1382,11 @@ func (d *Daemon) controlDeviceSession(id string, req control.DeviceSessionReques
 	dv, ok := st.DeviceByID(id)
 	if !ok {
 		return control.DeviceSession{}, control.ErrSessionNotFound
+	}
+	if dv.ConfirmNeeded {
+		// No session, so not the set's password, before the owner
+		// confirms (contracts §29.12).
+		return control.DeviceSession{}, control.ErrDeviceAwaitingConfirm
 	}
 	b, ok := st.BackupSet(dv.SetID)
 	if !ok {
@@ -1605,6 +1695,7 @@ func (d *Daemon) sessionSweepLoop(ctx context.Context) {
 		}
 		d.expireSessions()
 		d.expireEnrolments(ctx)
+		d.expireUnconfirmed()
 	}
 }
 
@@ -1618,6 +1709,7 @@ func (d *Daemon) deviceBoxRoutes(handle func(string, func(http.ResponseWriter, *
 	handle("GET /v1/devices/{ref}", d.handleGetDevice)
 	handle("PUT /v1/devices/{ref}", d.handleUpdateDevice)
 	handle("POST /v1/devices/{ref}/revoke", d.handleRevokeDevice)
+	handle("POST /v1/devices/{ref}/confirm", d.handleConfirmDevice)
 }
 
 // deviceKeyUse reports whether pub is an enrolled device's key or the key

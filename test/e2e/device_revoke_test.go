@@ -172,6 +172,29 @@ func TestDeviceRevoke(t *testing.T) {
 	if c, mm := a.call(http.MethodDelete, "/v1/sets/"+setID, nil); c != http.StatusConflict {
 		t.Errorf("deleting a set that has a device = %d %v, want 409", c, mm)
 	}
+	// It continues the set only once the box's owner confirms it
+	// (contracts §29.12); until then the laptop says it waits.
+	if dev2["confirm_needed"] != true {
+		t.Fatalf("the reattached device needs no confirmation: %v", dev2)
+	}
+	waitFor(t, 60*time.Second, "the laptop says it waits for its box", func() string {
+		if out, _, _ := d.cli("", "enrol", "status"); !strings.Contains(out, "Waiting for ") || !strings.Contains(out, " to confirm this laptop") {
+			return out
+		}
+		return ""
+	})
+	if out, _, _ := a.cli("", "status"); !strings.Contains(out, "waiting: Laptop A") {
+		t.Errorf("bwf status on the box:\n%s", out)
+	}
+	if out := a.mustCLI("y\n", "device", "confirm", "Laptop A"); !strings.Contains(out, "Laptop A is confirmed") {
+		t.Fatalf("bwf device confirm: %s", out)
+	}
+	waitFor(t, 60*time.Second, "the laptop learns it is confirmed", func() string {
+		if out, _, _ := d.cli("", "enrol", "status"); strings.Contains(out, "to confirm this laptop") {
+			return out
+		}
+		return ""
+	})
 	addFile(t, src, "after-reattach.bin", 40_000)
 	d.deviceBackup(2 * time.Minute)
 	if n := len(snapshotsJSON(t, a.localRestic(t, setID))); n != 2 {

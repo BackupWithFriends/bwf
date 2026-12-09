@@ -30,6 +30,7 @@ func (s *Server) devicesRoutes(h func(string, access, handlerFunc)) {
 	h("POST /devices/enrolments/{id}/cancel", accessAdmin, s.enrolmentCancelPost)
 	h("POST /devices/{id}/edit", accessAdmin, s.deviceEditPost)
 	h("POST /devices/{id}/dismiss", accessAdmin, s.deviceDismissPost)
+	h("POST /devices/{id}/confirm", accessAdmin, s.deviceConfirmPost)
 	h("POST /devices/{id}/revoke", accessAdmin, s.deviceRevokePost)
 }
 
@@ -534,6 +535,33 @@ func (s *Server) deviceDismissPost(w http.ResponseWriter, r *http.Request, c *re
 	}
 	s.flash(c, "The notice that "+d.Name+" joined is hidden.")
 	s.redirect(w, r, back)
+}
+
+// deviceConfirmPost confirms a device that continues an earlier set
+// (contracts §29.12): the ticked box and the admin password.
+func (s *Server) deviceConfirmPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
+	id := r.PathValue("id")
+	if !validID(id) {
+		s.notFound(w, r)
+		return
+	}
+	fail := func(status int, msg string) { s.renderDevice(w, r, c, status, msg, nil) }
+	if r.PostFormValue("words_match") == "" {
+		fail(http.StatusBadRequest, "Tick the box only if this is your laptop and it shows these six words.")
+		return
+	}
+	if !s.reauth(w, r, c, "password", fail) {
+		return
+	}
+	ctx, cancel := apiCtx(r, apiDefault)
+	defer cancel()
+	d, err := s.api.ConfirmDevice(ctx, id)
+	if err != nil {
+		fail(apiMessage(err))
+		return
+	}
+	s.flash(c, d.Name+" is confirmed: it continues its earlier set.")
+	s.redirect(w, r, "/devices/"+id)
 }
 
 func devicesWithWarnings(list []localapi.Device) []localapi.Device {

@@ -146,8 +146,42 @@ func TestDeviceConfirmGone(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "Confirmation is no longer needed: a laptop joins this box as soon as it uses its code.") {
 		t.Errorf("%d %q", code, out)
 	}
-	if len(f.Calls()) != 0 {
-		t.Errorf("calls %v", f.Calls())
+	for _, c := range f.Calls() {
+		if c.Method != "GET" {
+			t.Errorf("calls %v", f.Calls())
+		}
+	}
+	// An ordinary device: no confirmation, nothing sent.
+	f.Set("GET /v1/devices/Laptop A", 200, localapi.Device{ID: "d1", Name: "Laptop A"})
+	if code, out, _ := runCLI(t, map[string]string{"BWF_SOCKET": f.Socket}, "", "device", "confirm", "Laptop A"); code != 0 ||
+		out != "Laptop A needs no confirmation: a laptop joins this box as soon as it uses its code.\n" {
+		t.Errorf("ordinary: %d %q", code, out)
+	}
+	if b := calls(f, "POST", "/v1/devices/d1/confirm"); len(b) != 0 {
+		t.Errorf("sent %v", b)
+	}
+}
+
+// TestDeviceConfirmReattach: a laptop that continues an earlier set is
+// confirmed with y, after the words are shown (contracts §29.12).
+func TestDeviceConfirmReattach(t *testing.T) {
+	f := localapitest.New(t)
+	env := map[string]string{"BWF_SOCKET": f.Socket}
+	dv := localapi.Device{ID: "d1", Name: "Laptop A", OS: "windows", Arch: "amd64", Software: "bwf 1", Words: "one two three four five six",
+		ConfirmNeeded: true, ContinuesSet: "Laptop A", ConfirmBy: time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)}
+	f.Set("GET /v1/devices/Laptop A", 200, dv)
+	f.Set("POST /v1/devices/d1/confirm", 200, localapi.Device{ID: "d1", Name: "Laptop A"})
+	code, out, errs := runCLI(t, env, "n\n", "device", "confirm", "Laptop A")
+	if code != 1 || !strings.Contains(out, "Its words: one two three four five six") || !strings.Contains(errs, "[y/N]") ||
+		!strings.Contains(out, `bwf device revoke "Laptop A"`) || len(calls(f, "POST", "/v1/devices/d1/confirm")) != 0 {
+		t.Fatalf("n: %d %q %q", code, out, errs)
+	}
+	code, out, errs = runCLI(t, env, "y\n", "device", "confirm", "Laptop A")
+	if code != 0 || !strings.Contains(out, "Laptop A is confirmed. It continues the set Laptop A.") {
+		t.Fatalf("y: %d %q %q", code, out, errs)
+	}
+	if b := calls(f, "POST", "/v1/devices/d1/confirm"); len(b) != 1 || !strings.Contains(b[0], `"words_match":true`) {
+		t.Errorf("sent %v", b)
 	}
 }
 

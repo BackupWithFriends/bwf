@@ -107,6 +107,10 @@ func TestDeriveDeviceRows(t *testing.T) {
 		{"3 revoked", func(d *localapi.DeviceSelf) { d.Link.State = "revoked"; d.Run.State = "running" }, icons.Error, "Removed from Home Box"},
 		{"4 confirm", func(d *localapi.DeviceSelf) { d.Link.State = "confirm_needed"; d.Run.State = "running" }, icons.Busy, "Connecting to Home Box"},
 		{"4 waiting_box", func(d *localapi.DeviceSelf) { d.Link.State = "waiting_box"; d.Link.BoxName = "" }, icons.Busy, "Connecting to your box"},
+		{"4 awaiting confirm", func(d *localapi.DeviceSelf) {
+			d.Warnings = []localapi.Warning{{Code: "box_confirm", Message: "Waiting for Home Box to confirm this laptop."}}
+			d.Run.LastError = "x"
+		}, icons.Warning, "Waiting for Home Box to confirm this laptop"},
 		{"5 running", func(d *localapi.DeviceSelf) { d.Run.State = "running"; d.Run.LastError = "x"; d.Paused = true }, icons.Busy, "Backing up now"},
 		{"6 unavailable", func(d *localapi.DeviceSelf) { d.Run.State = "unavailable"; d.Run.LastError = "restic\nmissing" }, icons.Error, "Cannot back up: restic missing"},
 		{"7 failed", func(d *localapi.DeviceSelf) { d.Run.LastError = "x"; d.Paused = true }, icons.Error, "Last backup failed"},

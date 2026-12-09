@@ -291,6 +291,9 @@ func deriveDevice(m *Model, in Input) (last, next time.Time) {
 		m.Icon, head = icons.Error, "Removed from "+box
 	case L == "confirm_needed" || L == "waiting_box":
 		m.Icon, head = icons.Busy, "Connecting to "+box
+	case slices.ContainsFunc(W, func(w localapi.Warning) bool { return w.Code == "box_confirm" }):
+		// The box's owner has not confirmed this laptop (contracts §29.12).
+		m.Icon, head = icons.Warning, "Waiting for "+box+" to confirm this laptop"
 	case R.State == "running":
 		m.Icon, head = icons.Busy, backingUp(R.Progress)
 	case R.State == "unavailable":

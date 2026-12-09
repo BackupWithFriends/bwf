@@ -555,6 +555,12 @@ func (f *fakeAPI) handler() http.Handler {
 			f.reply(w, f.device)
 		}
 	})
+	h("POST /v1/devices/{id}/confirm", func(w http.ResponseWriter, r *http.Request, _ string) {
+		if deviceOf(w, r.PathValue("id")) {
+			f.device.ConfirmNeeded = false
+			f.reply(w, f.device)
+		}
+	})
 	h("PUT /v1/devices/{id}", func(w http.ResponseWriter, r *http.Request, _ string) {
 		if deviceOf(w, r.PathValue("id")) {
 			f.reply(w, f.device)

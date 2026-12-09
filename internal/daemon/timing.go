@@ -162,6 +162,9 @@ type Timing struct {
 	DeviceRunRetry        time.Duration // a failed run's retry
 	DeviceSnapshotLag     time.Duration // §24.10 step 4
 	DeviceClockSkew       time.Duration // §24.10 step 4
+	// DeviceConfirmPoll: how often a device that waits for its owner's
+	// confirmation asks the box again (contracts §29.12).
+	DeviceConfirmPoll time.Duration
 }
 
 // DefaultTiming is the production schedule.
@@ -217,6 +220,7 @@ func DefaultTiming() Timing {
 		DeviceFetchLongDown:   60 * time.Second,
 		DeviceKeepaliveWindow: 10 * time.Minute,
 		SessionLease:          10 * time.Minute,
+		DeviceConfirmPoll:     time.Minute,
 		SessionRenew:          2 * time.Minute,
 		DeviceRunRetry:        30 * time.Minute,
 		DeviceSnapshotLag:     24 * time.Hour,
@@ -267,6 +271,7 @@ func FastTiming() Timing {
 	t.DeviceFetchLongDown = 6 * time.Second
 	t.DeviceKeepaliveWindow = time.Minute
 	t.SessionLease = time.Minute
+	t.DeviceConfirmPoll = 2 * time.Second
 	t.SessionRenew = 10 * time.Second
 	t.DeviceRunRetry = time.Minute
 	return t
@@ -334,6 +339,7 @@ func (t Timing) withDefaults() Timing {
 	fill(&t.DeviceFetchLongDown, d.DeviceFetchLongDown)
 	fill(&t.DeviceKeepaliveWindow, d.DeviceKeepaliveWindow)
 	fill(&t.SessionLease, d.SessionLease)
+	fill(&t.DeviceConfirmPoll, d.DeviceConfirmPoll)
 	fill(&t.SessionRenew, d.SessionRenew)
 	fill(&t.DeviceRunRetry, d.DeviceRunRetry)
 	fill(&t.DeviceSnapshotLag, d.DeviceSnapshotLag)

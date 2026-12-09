@@ -336,6 +336,18 @@ func (d *Daemon) doctorDevices(st *state.State) []localapi.DoctorCheck {
 	var out []localapi.DoctorCheck
 	now := d.now()
 	for _, dv := range st.Devices {
+		if dv.ConfirmNeeded {
+			label := dv.Name
+			if b, ok := st.BackupSet(dv.SetID); ok {
+				label = b.Label
+			}
+			out = append(out, localapi.DoctorCheck{ID: localapi.DoctorDevices, Status: localapi.DoctorTodo,
+				Message: fmt.Sprintf("%s (%s/%s) waits for your confirmation to continue the set %s", dv.Name, dv.OS, dv.Arch, label),
+				Fix: fmt.Sprintf("If it is yours: bwf device confirm %q. If not: bwf device revoke %q. Unconfirmed, it is removed on %s",
+					dv.Name, dv.Name, fmtDate(dv.ConfirmBy())),
+				At: dv.EnrolledAt})
+			continue
+		}
 		if !dv.JoinNotice(now) {
 			continue
 		}

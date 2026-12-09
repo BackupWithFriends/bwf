@@ -1,5 +1,18 @@
 {{define "content"}}{{with .Data}}{{$set := .Set}}{{with .D}}
-{{if .JoinNotice}}
+{{if .ConfirmNeeded}}
+<section aria-labelledby="h-confirm" id="confirm" class="warning-text">
+<h2 id="h-confirm">Waiting for your confirmation</h2>
+<p>{{.JoinNotice}}.</p>
+<p>{{.OS}}/{{.Arch}}, {{.Software}}. Its six words: <strong class="words" id="confirm-words">{{.Words}}</strong>. Confirm only if this is your laptop and it shows exactly these words: once confirmed it can read every backup in the set {{.ContinuesSet}}.</p>
+<form id="device-confirm-form" method="post" action="/devices/{{.ID}}/confirm">
+{{template "csrf" $}}
+<p><label><input type="checkbox" name="words_match" value="yes" required> This is my laptop and it shows these six words</label></p>
+<p><label for="confirm-password">Admin password</label><br>
+<input id="confirm-password" name="password" type="password" required autocomplete="current-password"></p>
+<p><button type="submit">Confirm</button> <a class="button secondary" href="/devices/{{.ID}}/revoke">Reject</a></p>
+</form>
+</section>
+{{else if .JoinNotice}}
 <div class="warning-text" id="join-notice-{{.ID}}" data-join-notice="{{.ID}}">
 <p><strong>New device:</strong> {{.JoinNotice}}</p>
 <form id="join-dismiss-{{.ID}}" method="post" action="/devices/{{.ID}}/dismiss">

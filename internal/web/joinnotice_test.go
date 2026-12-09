@@ -2,6 +2,7 @@ package web
 
 import (
 	"encoding/json"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -46,4 +47,48 @@ func TestJoinNotice(t *testing.T) {
 	if p := b.Get("/"); strings.Contains(p.Body, "connected on 2026") {
 		t.Errorf("a dismissed notice shows")
 	}
+}
+
+// TestConfirmReattach: a device that continues an earlier set shows
+// Confirm and Reject on the home and Devices pages; its page confirms it
+// with the ticked box and the admin password (contracts §29.12).
+func TestConfirmReattach(t *testing.T) {
+	f := newFakeAPI(t, false)
+	f.device = localapi.Device{ID: deviceID, Name: "Laptop X", SetID: setID, OS: "windows", Arch: "amd64", Words: "one two three four five six",
+		ConfirmNeeded: true, ContinuesSet: "Laptop X", Runs: []localapi.DeviceRun{}, Warnings: []localapi.Warning{}, Destinations: []string{},
+		JoinNotice: localapi.ConfirmNoticeText("Laptop X", "windows", "amd64", "2026-12-09 10:00", "Laptop X", "2026-12-16 10:00")}
+	f.status.Devices = []localapi.Device{f.device}
+	e := newEnv(t, envOpts{fakeData: f})
+	b := e.browser()
+	e.login(b)
+	for _, path := range []string{"/", "/devices"} {
+		p := b.Get(path)
+		if !strings.Contains(p.Body, `id="join-confirm-`+deviceID+`" href="/devices/`+deviceID+`#confirm"`) ||
+			!strings.Contains(p.Body, `id="join-reject-`+deviceID+`" href="/devices/`+deviceID+`/revoke"`) ||
+			!strings.Contains(p.Body, "Waiting for your confirmation") {
+			t.Errorf("%s:\n%s", path, p.Body)
+		}
+		if _, ok := p.Forms()["join-dismiss-"+deviceID]; ok {
+			t.Errorf("%s: a waiting device can be hidden", path)
+		}
+	}
+	p := b.Get("/devices/" + deviceID)
+	if !strings.Contains(p.Body, "one two three four five six") {
+		t.Fatalf("no words:\n%s", p.Body)
+	}
+	res := b.Submit(p, "device-confirm-form", url.Values{"words_match": {""}, "password": {testPassword}})
+	if res.Status != 400 {
+		t.Errorf("without the tick: %d", res.Status)
+	}
+	res = b.Submit(b.Get("/devices/"+deviceID), "device-confirm-form", url.Values{"words_match": {"yes"}, "password": {"wrong password!"}})
+	for _, c := range f.Calls() {
+		if c.Method == "POST" && c.Path == "/v1/devices/"+deviceID+"/confirm" {
+			t.Fatalf("confirmed with a wrong password (%d)", res.Status)
+		}
+	}
+	res = b.Submit(b.Get("/devices/"+deviceID), "device-confirm-form", url.Values{"words_match": {"yes"}, "password": {testPassword}})
+	if res.Status != 200 || !strings.Contains(res.Body, "Laptop X is confirmed") {
+		t.Fatalf("confirm: %d\n%s", res.Status, res.Body)
+	}
+	f.lastCall(t, "POST", "/v1/devices/"+deviceID+"/confirm")
 }
