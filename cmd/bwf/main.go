@@ -34,6 +34,10 @@ const usage = `usage: bwf [--data DIR] [--socket PATH] COMMAND [ARGS]
 
 Commands:
   status [--json]                    this server, its friends and pending invites
+  setup                              the first-run interview in the terminal (for a person,
+                                     over SSH): name, folders, recovery sheet, a friend;
+                                     each step can be skipped; needs a terminal. Scripts
+                                     and agents use the commands below instead
   invite --quota SIZE [--json] [--wait [--timeout DURATION]]
                                      make an invite string offering SIZE (e.g. 500G);
                                      --json prints one JSON object and nothing else;
@@ -484,6 +488,8 @@ func (c *cli) dispatch(args []string) error {
 	switch cmd {
 	case "status":
 		return c.status(g, rest)
+	case "setup":
+		return c.setup(g, rest)
 	case "invite":
 		return c.invite(g, rest)
 	case "accept":

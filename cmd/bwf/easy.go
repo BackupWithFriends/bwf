@@ -201,6 +201,13 @@ func (c *cli) askQuota(g globals, asJSON bool) (string, error) {
 	if err := c.connect(g); err != nil {
 		return "", err
 	}
+	return c.askQuotaIn(bufio.NewReader(c.stdin)), nil
+}
+
+// askQuotaIn is askQuota's question, read from in (bwf setup shares one
+// reader across its questions); the connection is already made. It
+// returns "" at the end of input with nothing to take.
+func (c *cli) askQuotaIn(in *bufio.Reader) string {
 	cx, cancel := ctx()
 	sp, err := c.api.Space(cx)
 	cancel()
@@ -211,7 +218,6 @@ func (c *cli) askQuota(g globals, asJSON bool) (string, error) {
 			def = localapi.QuotaField(sp.SuggestBytes)
 		}
 	}
-	in := bufio.NewReader(c.stdin)
 	for {
 		if def != "" {
 			fmt.Fprintf(c.out, "Space you offer your friend on this server [%s]: ", def)
@@ -222,17 +228,17 @@ func (c *cli) askQuota(g globals, asJSON bool) (string, error) {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			if rerr != nil || def != "" {
-				return def, nil
+				return def
 			}
 			continue
 		}
 		if _, err := localapi.ParseQuota(line); err != nil {
 			fmt.Fprintf(c.out, "%v\n", err)
 			if rerr != nil {
-				return "", nil
+				return ""
 			}
 			continue
 		}
-		return line, nil
+		return line
 	}
 }
