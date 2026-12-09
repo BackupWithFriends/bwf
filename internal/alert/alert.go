@@ -265,8 +265,8 @@ func (n Notification) Body() string {
 			fmt.Fprintf(&b, "%-11s %s\n", name+":", v)
 		}
 	}
-	field("Box", n.Box)
-	field("Partner", n.Partner)
+	field("Server", n.Box)
+	field("Friend", n.Partner)
 	field("Friend ID", n.PartnerID)
 	field("Condition", n.Condition)
 	field("Repository", n.Repository)

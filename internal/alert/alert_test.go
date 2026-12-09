@@ -83,7 +83,8 @@ func TestNotificationText(t *testing.T) {
 	if s := n.Subject(); strings.ContainsAny(s, "\r\n") {
 		t.Fatalf("subject keeps a line break: %q", s)
 	}
-	if b := n.Body(); !strings.Contains(b, n.Message) || !strings.Contains(b, "Condition:  quota_my_data") {
+	if b := n.Body(); !strings.Contains(b, n.Message) || !strings.Contains(b, "Condition:  quota_my_data") ||
+		!strings.Contains(b, "Server:     Alice's NAS\n") || !strings.Contains(b, "Friend:     ") || strings.Contains(b, "Box:") || strings.Contains(b, "Partner:") {
 		t.Fatalf("body:\n%s", b)
 	}
 	tn := NewTest("id1", "Alice's NAS", t0)
