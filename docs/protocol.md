@@ -17,15 +17,25 @@ before trusting it with their backups. It covers:
 - what each party learns;
 - what each party could do if it misbehaved.
 
+**Words.** The program and its documents for people say *server* (a
+household's always-on machine), *client* (a computer that backs up to a
+server), *friend*, *connection code* and *meeting point*. This document
+keeps the protocol's own names, which are also the names in messages,
+JSON fields and the state file: a server is a **box**, a client is a
+**device** (its role values are `"box"` and `"device"`), a friend's server
+is a **partner**, connecting a client is **enrolment** (its code is the
+device code, prefix `bwfdev1:`), and the meeting point is the
+**rendezvous** (the program `bwf-rendezvous`).
+
 ## 1. Parties
 
-- **Box:** a user's always-on machine running `bwfd`. Each box has one
+- **Box** (a *server* to the user): a user's always-on machine running `bwfd`. Each box has one
   WireGuard (Curve25519) key pair, generated locally on first run. The
   public key is the box's identity. The private key never leaves the box's
   state file (`state.json`, mode 0600).
-- **Partner:** another box paired with this one. Two boxes are paired after
+- **Partner** (a *friend*): another box paired with this one. Two boxes are paired after
   their owners exchange one invite string.
-- **Rendezvous:** a small public server (by default `rv.backupwithfriends.com`,
+- **Rendezvous** (the *meeting point*): a small public server (by default `rv.backupwithfriends.com`,
   or self-hosted) that stores small encrypted blobs and echoes UDP source
   addresses. It is never on the data path.
 - **Chat app:** whatever the two people use to send the invite string. bwf
@@ -83,7 +93,7 @@ Example: `bwf1:aaaqeayeaudaocajbifqydiob4@backupwithfriends.com`
   `http://` for exactly the same host and port (self-hosting and tests).
 - Only ASCII is accepted after the prefix. An unknown format such as
   `bwf2:` gives "this invite uses invite format 2, but this version of bwf
-  understands format 1; update bwf on this box". Errors about an invite
+  understands format 1; update bwf on this server". Errors about an invite
   never repeat its secret part (or its host).
 - The invite secret is never sent to the rendezvous. Anyone who holds the
   invite string can take part in the pairing it starts. Send it only to the
@@ -94,15 +104,15 @@ Example: `bwf1:aaaqeayeaudaocajbifqydiob4@backupwithfriends.com`
     mailbox's original expiry, so a later attempt gets HTTP 410 and the
     message "this invite has already been used or cancelled, or it has
     expired". If two boxes race, the second reply gets HTTP 409 and "this
-    invite has already been used by another box". A box that is already
+    invite has already been used by another server". A box that is already
     paired with the inviter gets "already paired with <name>", and a box
     cannot accept its own invite.
   - **Expiry.** The inviting box stores the expiry (creation + 24 h),
     stops waiting at that moment, and deletes the mailbox. The rendezvous
     forgets the mailbox 24 hours after its first write in any case. An
     acceptor that finds no mailbox is told "invite not found: it may have
-    expired (invites last 24 hours), been cancelled, or the rendezvous may
-    have restarted; ask for a new invite".
+    expired (invites last 24 hours), been cancelled, or the meeting point
+    may have restarted; ask for a new invite".
   - **Cancelling** an invite first reads slot `b` once. If a reply is
     already there, the other box has already stored the pairing, so the
     cancel completes the pairing instead and says so. Otherwise it deletes
@@ -799,7 +809,7 @@ own deletion), the record is removed, the box writes a retired blob
 ### 11.2 Replacing a lost box
 
 The surviving partner (Bob) opens Alice's entry and chooses "Replace
-device". This creates an ordinary-looking invite. Its slot `a` message has
+Alice's server". This creates an ordinary-looking invite. Its slot `a` message has
 `kind: "replace"`, and Bob's box remembers locally which pairing it
 replaces. Alice pastes it into her new box and the exchange in section 6
 runs. Replacing is also allowed while the pairing is in its grace period
@@ -854,10 +864,11 @@ removed from WireGuard, one blob with no candidates is published, and
 nothing more until he unblocks it or confirms a replacement. Alice's data
 on his box is kept.
 
-## 11A. Devices (laptops)
+## 11A. Devices (clients)
 
-A box can back up the laptops of its household. A laptop runs the same
-`bwfd` in **device mode** (`bwfd --mode device`); it is a WireGuard peer of
+A box can back up the other computers of its household, its *clients* in
+the user's words, called devices here. A device runs the same `bwfd` in
+**device mode** (`bwfd --mode client`); it is a WireGuard peer of
 its one box, reached through the rendezvous from anywhere, and writes
 into one backup set on that box. Friends see nothing new: device sets are
 ordinary sets of the box and are mirrored to friends like any other. The
@@ -869,9 +880,10 @@ documents cite, stay as they were.)
 
 Each data directory has a role, `box` or `device`, stored in
 `state.json` when the file is first written. `--mode` / `BWF_MODE` choose
-it for a new data directory (default `box`); afterwards the stored role
-decides, and a flag naming the other role is refused at start. The one
-exception: `--mode device` on an empty box (no friends, invites, sets,
+it for a new data directory: `server` for a box (the default) or
+`client` for a device (the older values `box` and `device` are accepted
+too); afterwards the stored role decides, and a flag naming the other
+role is refused at start. The one exception: `--mode client` on an empty box (no friends, invites, sets,
 devices or household key) converts it to a device. Nothing converts a
 device back.
 
@@ -884,7 +896,9 @@ device. The local API refuses the other role's routes with
 
 ### 11A.2 Enrolment
 
-The box's owner adds a device by name; the box shows a **device code**
+The box's owner adds a device by name (`bwf client add NAME`, or "Add a
+client" on the web); the box shows a **device code** (a *connection
+code* to the user)
 modelled on the box invite: `bwfdev1:` followed by a 256-bit secret in
 lowercase base32 (52 characters) and `@host[:port]` of the box's
 rendezvous, for example
@@ -939,7 +953,7 @@ days in `bwf status`, `bwf doctor` and the web pages) with the way to
 remove it.
 
 **Except a code that continues a set.** A code made to continue an
-earlier device's set would hand over that set's history. The laptop that
+earlier device's set would hand over that set's history. The device that
 uses it joins, but the box gives it no session, and so not the set's
 password, until the box's owner confirms it after comparing the six
 words; unconfirmed for seven days, the box removes it (contracts
@@ -953,7 +967,7 @@ things differ from a pairing:
 
 - the candidate source `local` is always published: the box publishes up
   to three LAN addresses (or its `local_endpoint` setting) so that a
-  laptop at home connects without the internet; a device publishes its
+  device at home connects without the internet; a device publishes its
   own. (A pairing carries them only between boxes on the same network,
   section 7.) Devices try them first, without the same-network test;
 - the retired value `revoked` (device links only): the box's last blob when it removes the
@@ -988,7 +1002,7 @@ route, or a device calling a partner route, gets `403 unknown_peer`.
 | `POST /v1/device/session/{id}/end` | the run's result, snapshot, counts and sanitized error |
 
 The password travels only inside the tunnel, for one session; the
-laptop never stores it. A session holds a lease of 10 minutes, renewed
+device never stores it. A session holds a lease of 10 minutes, renewed
 every 2. A box answers `409 busy` with a retry time while its retention
 or a restore holds the set, and `409 paused` when its owner paused the
 device's set. One backup session and two read sessions per device can be
@@ -1014,14 +1028,14 @@ gets when it is added); a refusal is `507`. `GET /v1/device/status`
 then also gives the device's limit (`quota_bytes`), what its set uses
 (`used_bytes`) and why the box refused (`store_full`: `quota` or `cap`;
 kept for 24 hours, cleared when the next backup session opens, when a
-backup succeeds or when the limit changes), so the laptop can say in
+backup succeeds or when the limit changes), so the device can say in
 words what is full and who can fix it. restic retries a `507` for many
-minutes, so the laptop asks for this status every 10 seconds while it
+minutes, so the device asks for this status every 10 seconds while it
 backs up and stops restic as soon as the box reports a refusal. Small lock
 files are exempt so that restores and listings still work on a full
 repository.
 
-On the laptop, restic reaches the box through a forwarder on
+On the device, restic reaches the box through a forwarder on
 `127.0.0.1` that lives as long as one session and requires a random
 32-byte token on the first request of each connection (HTTP Basic,
 user `bwf`). restic gets the URL in its environment, never on its
@@ -1030,7 +1044,7 @@ command line.
 ### 11A.6 Retention of device sets
 
 restic's `forget --keep-*` chooses by each snapshot's own time, which
-the writer chooses. A laptop (or a thief with one) could write snapshots
+the writer chooses. A device (or a thief with one) could write snapshots
 dated in the future or back-dated, fill every retention bucket with them,
 and make the box's own prune delete the genuine history. So the box plans
 retention for a device set itself: it takes each snapshot's **arrival
@@ -1171,10 +1185,10 @@ consequences are:
 ### 12.4 Devices (section 11A)
 
 - **Someone who sees the device code** can use it before the real
-  laptop does, until it expires. They get a new, empty set of their own
+  device does, until it expires. They get a new, empty set of their own
   on the box, up to its storage limit, which they can only add to; none
-  of the owner's data. The real laptop's attempt then fails, and the box
-  tells its owner at once, with "Not yours? Remove it: bwf device revoke
+  of the owner's data. The real device's attempt then fails, and the box
+  tells its owner at once, with "Not yours? Remove it: bwf client revoke
   NAME". A code made to continue an earlier device's set is the
   exception: it gives that set's history, so keep such a code private
   and short.
@@ -1183,9 +1197,9 @@ consequences are:
   code, so it cannot read or answer an enrolment. It never sees the
   device secret, the set password (which travels only in the tunnel) or
   a WireGuard key.
-- **A stolen laptop, until it is revoked**, can open sessions and so
-  read the laptop's backup history, including files deleted from the
-  laptop before the theft (full-disk encryption on the laptop prevents
+- **A stolen device, until it is revoked**, can open sessions and so
+  read the device's backup history, including files deleted from the
+  device before the theft (full-disk encryption on the device prevents
   this). It can append junk up to the device's quota and the box's
   device cap (both off by default). It **cannot** delete or overwrite
   anything in the set, write keys or the config, reach the box's other
@@ -1195,9 +1209,9 @@ consequences are:
   bait a prune, and what any prune deletes stays on friends' mirrors for
   their hold. After the revoke the device's key cannot complete a
   handshake, its sessions end and its storage connections are closed.
-- **Malware on an enrolled laptop** has the same reach towards the box,
-  and can read the laptop's files directly.
-- **Other accounts on the laptop** cannot read the data directory
+- **Malware on an enrolled device** has the same reach towards the box,
+  and can read the device's files directly.
+- **Other accounts on the device** cannot read the data directory
   (0700) or the socket. The device's web UI listens on loopback only
   (127.0.0.1 by default; a network address needs `--web-allow-remote`
   and then uses HTTPS) and asks for the admin password, set at the
@@ -1216,19 +1230,19 @@ consequences are:
   ends the session. A session forwarder needs its per-session token, which is never on
   a command line.
 - **A compromised box** can always read its household's backups. It
-  cannot choose which files a laptop sends (folders and schedule are set
-  on the laptop), start a run, or open a connection into the laptop.
+  cannot choose which files a device sends (folders and schedule are set
+  on the device), start a run, or open a connection into the device.
 - **A lost box:** the device set's history survives as its copies on
   friends and is recovered with the household sheet, adopted as a device
-  set without a device, and continued by enrolling the laptop again. A
-  set is recognised as a laptop's by any of its snapshots that carries
+  set without a device, and continued by enrolling the device again. A
+  set is recognised as a device's by any of its snapshots that carries
   the device tag, so a thief's untagged snapshot cannot make it look
   like a box's own set.
-- **A revoked laptop's set** stays on the box as an ordinary set: the
+- **A revoked device's set** stays on the box as an ordinary set: the
   box keeps applying its retention (by arrival times) and its periodic
   checks, and keeps copying it to friends.
 - **A friend** stores a device set as one more set id, with no hint that
-  it belongs to a laptop.
+  it belongs to a device.
 
 ### 12.5 The one-time sign-in link (bwf-tray, `bwf web open`)
 
@@ -1310,7 +1324,7 @@ directory anyway.
 
 | Part | Version marker | Negotiation |
 |---|---|---|
-| Invite string | prefix `bwf1:` | `bwf<N>:` gives "this invite uses invite format N, but this version of bwf understands format 1; update bwf on this box" |
+| Invite string | prefix `bwf1:` | `bwf<N>:` gives "this invite uses invite format N, but this version of bwf understands format 1; update bwf on this server" |
 | Pairing message and endpoint blob envelope | leading format byte `0x01`, bound in the AD | an unknown byte is rejected with a message naming it |
 | Pair protocol (key schedule after pairing, blob format) | `proto_versions` in the pairing message | highest common version; a clear error naming both lists. Additions within version 1 (the replace fields, the retired blob) are optional fields older readers ignore; the `local` source in a pairing's blob (boxes on the same network, section 7) is refused by builds older than it, none of which was released |
 | Control API | `control_versions` in `POST /v1/hello` | highest common version; 409 naming both lists. Features within version 1 are announced in the status answer (`hold`, `lifecycle`) |
