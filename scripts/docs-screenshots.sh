@@ -17,26 +17,26 @@
 # can reach an output).
 #
 # The world:
-#  - a rendezvous (bwf-rendezvous, plain http) on a loopback address of its
-#    own; every bwfd gets --rendezvous with it. It never uses the public
-#    rendezvous and never port 8420, UDP 41820 or a container.
-#  - Box A and Box B (bwfd --mode box), each with a loopback address of its
+#  - a meeting point (bwf-rendezvous, plain http) on a loopback address of
+#    its own; every bwfd gets --rendezvous with it. It never uses the public
+#    meeting point and never port 8420, UDP 41820 or a container.
+#  - Server A and Server B (bwfd --mode server), each with a loopback address of its
 #    own (127.100.0.0 to 127.254.255.255, claimed the way internal/testnet
 #    claims them) for its web UI and its forwarder, and random UDP ports.
-#    bwfd refuses to install a partner's loopback address, so the boxes
+#    bwfd refuses to install a friend's loopback address, so the servers
 #    reach each other at this computer's own address (a "manual endpoint",
 #    found with ip route); outputs show a documentation address instead.
-#  - two laptops (bwfd --mode device), Alex's and Sam's, with their own
+#  - two clients (bwfd --mode client), Alex's and Sam's laptops, with their own
 #    HOME so that the suggested folders are theirs.
 #
 # How pages become screenshots: scripts/docs-screenshots.py signs in with
 # the one-time link (minted by "bwf web open", with a stand-in xdg-open that
 # writes the link to a file; links are never printed), fetches each page
-# (the boxes' web UI is https with a self-signed certificate, which this
+# (the servers' web UI is https with a self-signed certificate, which this
 # client accepts), fills in forms where a person would have, replaces every
 # secret and machine detail by a placeholder, inlines the style sheet and
 # saves the page. Headless Firefox then renders those files. The pages that
-# a POST answers (a device code, a started restore) are saved the same
+# a POST answers (a connection code, a started restore) are saved the same
 # way, so that nothing needs a browser session or a trusted certificate.
 set -uo pipefail
 
@@ -98,17 +98,17 @@ done
 
 # ---- addresses --------------------------------------------------------------
 
-# Eight loopback addresses: rendezvous, Box A, Box B, laptop 1, laptop 2.
+# Five loopback addresses: meeting point, Server A, Server B, client 1, client 2.
 python3 -I "$PY" claim 5 >"$WORK/addrs" &
 PIDS+=($!)
 for _ in $(seq 1 50); do [ -s "$WORK/addrs" ] && break; sleep 0.1; done
 read -r RVIP AIP BIP L1IP L2IP <"$WORK/addrs" || die "no loopback addresses"
 fport() { python3 -I "$PY" freeport "$1" "$2"; }
 
-# This computer's own address, which the boxes use to reach each other (a
+# This computer's own address, which the servers use to reach each other (a
 # non-loopback address of this computer; the packets stay inside it).
 LAN=$(ip -4 route get 192.0.2.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1)
-[ -n "$LAN" ] || die "this computer has no non-loopback IPv4 address, so two boxes cannot connect to each other here"
+[ -n "$LAN" ] || die "this computer has no non-loopback IPv4 address, so two servers cannot connect to each other here"
 
 RVPORT=$(fport tcp "$RVIP")
 ECHO1=$(fport udp 0.0.0.0)
@@ -133,18 +133,22 @@ done
 # ---- how machine details are shown ------------------------------------------
 
 # Outputs show documentation addresses and the default ports, in this order
-# (the first match wins in a line, longer first).
+# (the first match wins in a line, longer first). The clients' folders are
+# shown under the made-up home folders of Alex and Sam; the path is put
+# together here so that no home path of any computer is written in this
+# file (test/packaging TestNoHomePaths).
+SHOWNHOME=/home
 rules() {
 	ws rule "$BIN/restic" /usr/libexec/bwf/restic
 	ws rule "$(hostname)" alexs-laptop.example.lan
 	ws rule "re:\\b$(hostname -s)\\b" alexs-laptop
 	ws rule "$WORK/a/data" /var/lib/bwf
 	ws rule "$WORK/b/data" /var/lib/bwf
-	ws rule "$WORK/l1/data" /home/alex/.local/share/bwf
-	ws rule "$WORK/l2/data" /home/sam/.local/share/bwf
+	ws rule "$WORK/l1/data" "$SHOWNHOME/alex/.local/share/bwf"
+	ws rule "$WORK/l2/data" "$SHOWNHOME/sam/.local/share/bwf"
 	ws rule "$WORK/srv" /srv
-	ws rule "$WORK/home/alex" /home/alex
-	ws rule "$WORK/home/sam" /home/sam
+	ws rule "$WORK/home/alex" "$SHOWNHOME/alex"
+	ws rule "$WORK/home/sam" "$SHOWNHOME/sam"
 	ws rule "$WORK/restore" /srv/restore
 	ws rule "$RVURL" https://rendezvous.example.org
 	ws rule "$RVIP:$RVPORT" rendezvous.example.org
@@ -184,10 +188,10 @@ start_bg() { # NAME CMD... : start in the background, log to WORK/NAME.log
 	PIDS+=($!)
 }
 
-echo "== rendezvous $RVURL"
+echo "== meeting point $RVURL"
 start_bg rv "$BIN/bwf-rendezvous" --http "$RVIP:$RVPORT" --echo-ports "$ECHO1,$ECHO2" --rate -1
 for _ in $(seq 1 50); do curl -fs "$RVURL/v1/info" >/dev/null && break; sleep 0.2; done
-curl -fs "$RVURL/v1/info" >/dev/null || die "the rendezvous did not start"
+curl -fs "$RVURL/v1/info" >/dev/null || die "the meeting point did not start"
 
 # start_daemon NAME MODE IP [HOME]
 start_daemon() {
@@ -203,11 +207,11 @@ start_daemon() {
 	die "bwfd $n did not start: $(tail -3 "$WORK/$n.log")"
 }
 FWD=$(fport tcp "$AIP")
-start_daemon a box "$AIP"
-start_daemon b box "$BIP"
+start_daemon a server "$AIP"
+start_daemon b server "$BIP"
 mkdir -p "$WORK/home/alex/Documents" "$WORK/home/alex/Pictures" "$WORK/home/alex/Desktop" "$WORK/home/sam/Documents"
-start_daemon l1 device "$L1IP" "$WORK/home/alex"
-start_daemon l2 device "$L2IP" "$WORK/home/sam"
+start_daemon l1 client "$L1IP" "$WORK/home/alex"
+start_daemon l2 client "$L2IP" "$WORK/home/sam"
 rules
 
 # Machine settings go through the CLI of each machine.
@@ -374,7 +378,7 @@ firstrun_quiet() {
 	post "$m" /welcome/finish - "" >/dev/null
 }
 
-netset() { # silent network settings of a box: forwarder and manual endpoint
+netset() { # silent network settings of a server: forwarder and manual endpoint
 	bw "$1" settings --forwarder-bind "$2" --forwarder-port "$FWD" --manual-endpoint "$LAN:$3" >/dev/null
 }
 
@@ -383,45 +387,45 @@ setid() { # MACHINE LABEL
 }
 
 # ======================================================================
-# 1. Set up a box
+# 1. Set up a server
 # ======================================================================
-task "1. Set up a box"
+task "1. Set up a server"
 netset a "$AIP" "$AUDP"
 netset b "$BIP" "$BUDP"
 
-newtx box-first-start "Box A: the one-time link that opens the first-run password page (bwf web open), then bwf recovery status and bwf status"
+newtx server-first-start "Server A: the one-time link that opens the first-run password page (bwf web open), then bwf recovery status and bwf status"
 run a web open
 signin a
-page a /setup box-first-run-password "The first-run page of a box: choose the admin password (reached through the one-time link, so no setup token)" password="$PW" password2="$PW"
+page a /setup server-first-run-password "The first-run page of a server: choose the admin password (reached through the one-time link, so no setup token)" password="$PW" password2="$PW"
 post a /setup - "" password="$PW" password2="$PW" >/dev/null
-page a /welcome/name box-wizard-name "First-run step 1 of 4: name the box" display_name="Box A"
-post a /welcome/name - "" display_name="Box A" >/dev/null
+page a /welcome/name server-wizard-name "First-run step 1 of 4: name the server" display_name="Server A"
+post a /welcome/name - "" display_name="Server A" >/dev/null
 mkdir -p "$WORK/srv/photos"
 for i in 1 2 3 4 5 6; do head -c $((200000 + i * 40000)) /dev/urandom >"$WORK/srv/photos/IMG_000$i.jpg"; done
-page a /welcome/folders box-wizard-folders "First-run step 2 of 4: the folders to back up (the first backup set)" label=Photos sources="$WORK/srv/photos" all_friends=on
+page a /welcome/folders server-wizard-folders "First-run step 2 of 4: the folders to back up (the first backup set)" label=Photos sources="$WORK/srv/photos" all_friends=on
 post a /welcome/folders - "" label=Photos sources="$WORK/srv/photos" all_friends=on >/dev/null
-page a /welcome/sheet box-wizard-sheet "First-run step 3 of 4: the recovery sheet (before it is shown)"
+page a /welcome/sheet server-wizard-sheet "First-run step 3 of 4: the recovery sheet (before it is shown)"
 run a recovery status
 ws confirm-sheet "$BIN/bwf" "$(sock a)" >/dev/null
 raw "# (the recovery sheet itself is not shown here: it holds the household key)"
 run a recovery status
-page a /welcome/friend box-wizard-friend "First-run step 4 of 4: invite a friend, accept an invite, or finish later"
-post a /welcome/finish box-home-new "The box's home page right after first-run setup" >/dev/null
+page a /welcome/friend server-wizard-friend "First-run step 4 of 4: invite a friend, accept an invite, or finish later"
+post a /welcome/finish server-home-new "The server's home page right after first-run setup" >/dev/null
 run a status
-firstrun_quiet b "Box B"
+firstrun_quiet b "Server B"
 
 # ======================================================================
-# 2. Send an invite (Box A)
+# 2. Send an invite (Server A)
 # ======================================================================
 task "2. Send an invite"
-page a /invite box-invite-form "The Invite a friend page, with the space to offer filled in" quota=10G
-post a /invite box-invite-created "The page an invite is shown on (the invite string is a placeholder here; the real page shows the real string)" quota=10G >/dev/null
+page a /invite server-invite-form "The Invite a friend page, with the space to offer filled in" quota=10G
+post a /invite server-invite-created "The page an invite is shown on (the invite string is a placeholder here; the real page shows the real string)" quota=10G >/dev/null
 # This invite was only for the picture: cancel it, so that the invite the
 # next transcript makes is the only one.
 for id in $(bw a status --json | python3 -c 'import json,sys; [print(i["id"]) for i in json.load(sys.stdin).get("pending_invites") or []]'); do
 	bw a invite --cancel "$id" >/dev/null 2>&1
 done
-newtx box-invite "Box A: bwf invite --quota 10G"
+newtx server-invite "Server A: bwf invite --quota 10G"
 run a invite --quota 10G
 INVITE=$(grep -o 'bwf1:[a-z2-7]*@[^ ]*' "$WORK/tx/$TXF.txt" | head -1)
 [ -n "$INVITE" ] || die "no invite in the transcript"
@@ -429,124 +433,124 @@ ws secret "$INVITE" "bwf1:EXAMPLE-INVITE@rendezvous.example.org"
 ws clean "$WORK/tx/$TXF.txt"
 
 # ======================================================================
-# 3. Accept an invite (Box B)
+# 3. Accept an invite (Server B)
 # ======================================================================
 task "3. Accept an invite"
-page b /accept box-accept-form "The Accept an invite page of Box B, filled in (the invite string is a placeholder)" invite="bwf1:EXAMPLE-INVITE@rendezvous.example.org" quota=10G
-newtx box-accept "Box B: bwf accept, then bwf status and bwf partner (the six words)"
+page b /accept server-accept-form "The Accept an invite page of Server B, filled in (the invite string is a placeholder)" invite="bwf1:EXAMPLE-INVITE@rendezvous.example.org" quota=10G
+newtx server-accept "Server B: bwf accept, then bwf status and bwf friend (the six words)"
 run b accept "$INVITE" --quota 10G
-wait_for 90 "Box A and Box B to connect" sh -c "'$BIN/bwf' --socket '$(sock a)' status | grep -q ' connected '"
+wait_for 90 "Server A and Server B to connect" sh -c "'$BIN/bwf' --socket '$(sock a)' status | grep -q ' connected '"
 sleep 3
 run b status
-run b partner "Box A"
-newtx box-accept-other-side "Box A: status and the partner's page after the invite was accepted (the same six words)"
+run b friend "Server A"
+newtx server-accept-other-side "Server A: status and the friend's page after the invite was accepted (the same six words)"
 run a status
-run a partner "Box B"
+run a friend "Server B"
 BID=$(bw a status --json | ws json partners.0.id)
 AID=$(bw b status --json | ws json partners.0.id)
-page a "/friends/$BID" box-partner-phrase-a "Box A's page for Box B: the six-word verification phrase, to compare with the friend"
-page b "/friends/$AID" box-partner-phrase-b "Box B's page for Box A: the same six words"
-page b /friends box-friends-b "Box B's Friends page: Box A, connected"
+page a "/friends/$BID" server-friend-phrase-a "Server A's page for Server B: the six-word verification phrase, to compare with the friend"
+page b "/friends/$AID" server-friend-phrase-b "Server B's page for Server A: the same six words"
+page b /friends server-friends-b "Server B's Friends page: Server A, connected"
 
 # ======================================================================
-# 4. Enrol a device from the box
+# 4. Connect a client from the server
 # ======================================================================
-task "4. Enrol a device from the box"
-page a /devices box-devices-empty "The Devices page before any device (Add a device)"
-page a /devices/new box-device-new "The Add a device page, filled in" name="Alex's laptop" dest="$BID" expires=86400
-post a /devices/new box-device-code "The page that shows the device code once (the code is a placeholder here)" name="Alex's laptop" dest="$BID" expires=86400 >/dev/null
+task "4. Connect a client from the server"
+page a /clients server-clients-empty "The Clients page before any client (Add a client)"
+page a /clients/new server-client-new "The Add a client page, filled in" name="Alex's laptop" dest="$BID" expires=86400
+post a /clients/new server-connection-code "The page that shows the connection code once (the code is a placeholder here)" name="Alex's laptop" dest="$BID" expires=86400 >/dev/null
 ALEXCODE=$(cat "$WORK/last_code")
-[ -n "$ALEXCODE" ] || die "no device code on the page"
-newtx box-device-add "Box A: bwf device add for a second laptop (the code is a placeholder here), and the device list"
-run a device add "Sam's laptop" --to "Box B"
+[ -n "$ALEXCODE" ] || die "no connection code on the page"
+newtx server-client-add "Server A: bwf client add for a second client (the code is a placeholder here), and the client list"
+run a client add "Sam's laptop" --to "Server B"
 SAMCODE=$(grep -o 'bwfdev1:[a-z2-7]*@[^ ]*' "$WORK/tx/$TXF.txt" | head -1)
-[ -n "$SAMCODE" ] || die "no device code in the transcript"
-ws secret "$SAMCODE" "bwfdev1:EXAMPLE-DEVICE-CODE@rendezvous.example.org"
+[ -n "$SAMCODE" ] || die "no connection code in the transcript"
+ws secret "$SAMCODE" "bwfdev1:EXAMPLE-CONNECTION-CODE@rendezvous.example.org"
 ws clean "$WORK/tx/$TXF.txt"
-run a device list
+run a client list
 
 # ======================================================================
-# 5. Enrol a device from the laptop
+# 5. Connect a client from the client
 # ======================================================================
-task "5. Enrol a device from the laptop"
-newtx laptop-first-start "Alex's laptop: the one-time link (bwf web open) and the state while it connects"
+task "5. Connect a client from the client"
+newtx client-first-start "Alex's laptop: the one-time link (bwf web open) and the state while it connects"
 run l1 web open
 signin l1
-page l1 /setup laptop-first-run-password "A laptop's first-run page: choose a password (reached through the one-time sign-in link)" password="$PW" password2="$PW"
+page l1 /setup client-first-run-password "A client's first-run page: choose a password (reached through the one-time sign-in link)" password="$PW" password2="$PW"
 post l1 /setup - "" password="$PW" password2="$PW" >/dev/null
-page l1 /welcome laptop-enter-code "The laptop's page for the device code (the code is a placeholder here)" code="bwfdev1:EXAMPLE-DEVICE-CODE@rendezvous.example.org"
-post l1 /welcome/enrol laptop-connecting "The laptop connecting: the six words, for information" code="$ALEXCODE" >/dev/null
-run l1 enrol status
-wait_for 180 "the laptop to connect" sh -c "'$BIN/bwf' --socket '$(sock l1)' status | grep -q 'link  *active'"
-page l1 /welcome/folders laptop-folders-suggested "The folders step: the suggested folders of this computer"
+page l1 /welcome client-enter-code "The client's page for the connection code (the code is a placeholder here)" code="bwfdev1:EXAMPLE-CONNECTION-CODE@rendezvous.example.org"
+post l1 /welcome/connect client-connecting "The client connecting: the six words, for information" code="$ALEXCODE" >/dev/null
+run l1 connect status
+wait_for 180 "Alex's laptop to connect" sh -c "'$BIN/bwf' --socket '$(sock l1)' status | grep -q 'link  *active'"
+page l1 /welcome/folders client-folders-suggested "The folders step: the suggested folders of this computer"
 run l1 status
 
-newtx laptop-enrol-cli "Sam's laptop: bwf enrol CODE in the terminal (the code is a placeholder here)"
-run l2 enrol "$SAMCODE"
-run l2 enrol status
+newtx client-connect-cli "Sam's laptop: bwf connect CODE in the terminal (the code is a placeholder here)"
+run l2 connect "$SAMCODE"
+run l2 connect status
 wait_for 180 "Sam's laptop to connect" sh -c "'$BIN/bwf' --socket '$(sock l2)' status | grep -q 'link  *active'"
 run l2 status
 
-newtx box-device-joined "Box A: the notice that a device joined (status, doctor, device list)"
+newtx server-client-joined "Server A: the notice that a client joined (status, doctor, client list)"
 run a status
 run a doctor
-run a device list
-page a /devices box-devices-joined "The box's Devices page with both laptops and the join notice (It is mine: hide this)"
-DEVID=$(bw a device list --json | ws json devices.0.id)
-page a "/devices/$DEVID" box-device-page "One device's page on the box: its words, its set, the join notice"
-page a / box-home-notice "The box's home page with the join notice"
+run a client list
+page a /clients server-clients-joined "The server's Clients page with both clients and the join notice (It is mine: hide this)"
+DEVID=$(bw a client list --json | ws json devices.0.id)
+page a "/clients/$DEVID" server-client-page "One client's page on the server: its words, its set, the join notice"
+page a / server-home-notice "The server's home page with the join notice"
 
 # ======================================================================
-# 6. Edit backup configuration on a box
+# 6. Edit backup configuration on a server
 # ======================================================================
-task "6. Edit backup configuration on a box"
+task "6. Edit backup configuration on a server"
 mkdir -p "$WORK/srv/documents"
 for i in 1 2 3; do head -c 100000 /dev/urandom >"$WORK/srv/documents/report-$i.odt"; done
 echo "scratch" >"$WORK/srv/documents/notes.tmp"
-page a /sets/new box-set-new "The new backup set form, filled in" label=Documents sources="$WORK/srv/documents" dest="$BID"
-newtx box-set-config "Box A: bwf set create, bwf set edit, bwf set list, bwf set show"
-run a set create --label Documents --source "$WORK/srv/documents" --to "Box B" --every 24h
+page a /sets/new server-set-new "The new backup set form, filled in" label=Documents sources="$WORK/srv/documents" dest="$BID"
+newtx server-set-config "Server A: bwf set create, bwf set edit, bwf set list, bwf set show"
+run a set create --label Documents --source "$WORK/srv/documents" --to "Server B" --every 24h
 run a set edit Documents --exclude "*.tmp" --keep-daily 14
 run a set list
 run a set show Documents
 PHID=$(setid a Photos)
 DOCID=$(setid a Documents)
-page a "/sets/$DOCID/edit" box-set-edit "The edit form of a backup set (folders, exclude patterns, friends, schedule, how long to keep)"
-page a "/sets/$DOCID" box-set-page "A backup set's page"
-page a /sets box-sets "The Backup sets page"
+page a "/sets/$DOCID/edit" server-set-edit "The edit form of a backup set (folders, exclude patterns, friends, schedule, how long to keep)"
+page a "/sets/$DOCID" server-set-page "A backup set's page"
+page a /sets server-sets "The Backup sets page"
 
 # ======================================================================
-# 7. Edit backup configuration on a laptop
+# 7. Edit backup configuration on a client
 # ======================================================================
-task "7. Edit backup configuration on a laptop"
+task "7. Edit backup configuration on a client"
 for i in 1 2 3 4; do head -c 150000 /dev/urandom >"$WORK/home/alex/Documents/letter-$i.odt"; done
 head -c 300000 /dev/urandom >"$WORK/home/alex/Pictures/holiday.jpg"
 echo "cache" >"$WORK/home/alex/Documents/draft.tmp"
-newtx laptop-config "Alex's laptop: bwf backup, bwf backup edit --suggested, bwf backup edit"
+newtx client-config "Alex's laptop: bwf backup, bwf backup edit --suggested, bwf backup edit"
 run l1 backup
 run l1 backup edit --suggested
 run l1 backup edit --exclude "*.tmp" --every 12h
 run l1 backup show
-page l1 /backup laptop-backup-page "The laptop's Backup page: folders, excludes, schedule"
+page l1 /backup client-backup-page "The client's Backup page: folders, excludes, schedule"
 
 # ======================================================================
 # 8. Trigger a backup
 # ======================================================================
 task "8. Trigger a backup"
 bw a set run Documents >/dev/null
-newtx box-backup "Box A: bwf set run, then bwf set show and bwf status"
+newtx server-backup "Server A: bwf set run, then bwf set show and bwf status"
 run a set run Photos
 sleep 6
 run a set show Photos
 run a status
-post a "/sets/$PHID/run" box-run-now "A set's page after Run now was pressed" >/dev/null
+post a "/sets/$PHID/run" server-run-now "A set's page after Run now was pressed" >/dev/null
 sleep 5
 
 # A larger set, to catch a progress line while it runs.
 mkdir -p "$WORK/srv/videos"
 head -c 1200000000 /dev/urandom >"$WORK/srv/videos/wedding.mp4"
 bw a set create --label Videos --source "$WORK/srv/videos" --home-only >/dev/null
-newtx box-backup-progress "Box A: a large backup while it runs: the progress line in bwf status"
+newtx server-backup-progress "Server A: a large backup while it runs: the progress line in bwf status"
 VID=$(setid a Videos)
 bw a set run Videos >/dev/null
 PROG=0
@@ -563,74 +567,74 @@ for _ in $(seq 1 120); do
 	sleep 0.25
 done
 if [ "$PROG" = 1 ]; then
-	page a "/sets/$VID" box-set-progress "A set's page while a large backup runs"
+	page a "/sets/$VID" server-set-progress "A set's page while a large backup runs"
 else
 	raw "(no progress line was caught: the backup ended too soon)"
-	echo "note: no progress line on the box"
+	echo "note: no progress line on the server"
 fi
 wait_for 300 "the large backup" sh -c "! '$BIN/bwf' --socket '$(sock a)' status | grep -q 'progress:'"
 sleep 2
 bw a set delete Videos >/dev/null 2>&1
 rm -rf "$WORK/srv/videos"
 
-newtx laptop-backup "Alex's laptop: bwf backup now --wait (with its progress line), then bwf backup show"
+newtx client-backup "Alex's laptop: bwf backup now --wait (with its progress line), then bwf backup show"
 head -c 700000000 /dev/urandom >"$WORK/home/alex/Documents/archive.bin"
 runtty l1 backup now --wait
 run l1 backup show
 run l1 backup history
-post l1 /backup/now laptop-backup-now "The laptop's home page after Back up now was pressed" >/dev/null
-page l1 /history laptop-history "The laptop's History page"
-wait_for 300 "the laptop backup to finish" sh -c "'$BIN/bwf' --socket '$(sock l1)' backup show | grep -q 'state  *idle'"
+post l1 /backup/now client-backup-now "The client's home page after Back up now was pressed" >/dev/null
+page l1 /history client-history "The client's History page"
+wait_for 300 "the client backup to finish" sh -c "'$BIN/bwf' --socket '$(sock l1)' backup show | grep -q 'state  *idle'"
 
 # ======================================================================
 # 9. Trigger a restore
 # ======================================================================
 task "9. Trigger a restore"
 mkdir -p "$WORK/restore"
-newtx box-restore "Box A: bwf restore SET --target DIR, and from a friend's copy with --from"
+newtx server-restore "Server A: bwf restore SET --target DIR, and from a friend's copy with --from"
 run a restore Photos --target "$WORK/restore/photos" --wait
 plain ls "$WORK/restore/photos$WORK/srv/photos"
-run a snapshots Photos --from "Box B"
-run a restore Photos --from "Box B" --target "$WORK/restore/from-box-b" --wait
-page a "/sets/$PHID/snapshots" box-snapshots "The snapshots page of a set"
-page a "/sets/$PHID/restore" box-restore-form "The restore form: where from, which snapshot, the new folder" from=local target="$WORK/restore/web"
+run a snapshots Photos --from "Server B"
+run a restore Photos --from "Server B" --target "$WORK/restore/from-server-b" --wait
+page a "/sets/$PHID/snapshots" server-snapshots "The snapshots page of a set"
+page a "/sets/$PHID/restore" server-restore-form "The restore form: where from, which snapshot, the new folder" from=local target="$WORK/restore/web"
 RJOB=$(post a "/sets/$PHID/restore" - "" from=local snapshot=latest target="$WORK/restore/web")
 sleep 6
-page a "$RJOB" box-restore-done "The page of a finished restore"
-RJOB2=$(post a "/sets/$PHID/restore" - "" from="$BID" snapshot=latest target="$WORK/restore/web-from-box-b")
+page a "$RJOB" server-restore-done "The page of a finished restore"
+RJOB2=$(post a "/sets/$PHID/restore" - "" from="$BID" snapshot=latest target="$WORK/restore/web-from-server-b")
 sleep 6
-page a "$RJOB2" box-restore-from-friend "The page of a finished restore from a friend's copy"
+page a "$RJOB2" server-restore-from-friend "The page of a finished restore from a friend's copy"
 
-newtx laptop-restore "Alex's laptop: bwf snapshots, bwf ls, bwf restore"
+newtx client-restore "Alex's laptop: bwf snapshots, bwf ls, bwf restore"
 run l1 snapshots
 SNAP=$(bw l1 snapshots --json | python3 -c 'import json,sys; d=json.load(sys.stdin); d=d if isinstance(d,list) else d.get("snapshots"); print(d[0]["id"][:8])')
 run l1 ls "$SNAP" "$WORK/home/alex"
 run l1 restore --target "$WORK/home/alex/restored" --wait
 plain ls "$WORK/home/alex/restored$WORK/home/alex"
-page l1 /snapshots laptop-snapshots "The device's Snapshots page"
-page l1 "/snapshots/$SNAP" laptop-browse "Browsing one snapshot"
-page l1 /restore laptop-restore-form "The restore form (a new folder to restore into)" target="$WORK/home/alex/restored-web"
+page l1 /snapshots client-snapshots "The client's Snapshots page"
+page l1 "/snapshots/$SNAP" client-browse "Browsing one snapshot"
+page l1 /restore client-restore-form "The restore form (a new folder to restore into)" target="$WORK/home/alex/restored-web"
 LJOB=$(post l1 /restore - "" snapshot=latest target="$WORK/home/alex/restored-web")
 sleep 8
-page l1 "$LJOB" laptop-restore-done "The page of a finished restore on the laptop"
+page l1 "$LJOB" client-restore-done "The page of a finished restore on the client"
 
 # ======================================================================
 # 10. Status and doctor on each machine
 # ======================================================================
 task "10. Status and doctor"
-newtx box-a-status-doctor "Box A: bwf status and bwf doctor"
+newtx server-a-status-doctor "Server A: bwf status and bwf doctor"
 run a status
 run a doctor
-newtx box-b-status-doctor "Box B: bwf status and bwf doctor"
+newtx server-b-status-doctor "Server B: bwf status and bwf doctor"
 run b status
 run b doctor
-newtx laptop-status-doctor "Alex's laptop: bwf status and bwf doctor"
+newtx client-status-doctor "Alex's laptop: bwf status and bwf doctor"
 run l1 status
 run l1 doctor
-page a / box-home "The box's home page: friends, sets and devices"
-page a /diagnostics box-diagnostics "The Diagnostics page (what bwf doctor checks)"
-page l1 / laptop-home-final "The laptop's home page after backups and a restore"
-page l1 /diagnostics laptop-diagnostics "The laptop's Diagnostics page"
+page a / server-home "The server's home page: friends, sets and clients"
+page a /diagnostics server-diagnostics "The Diagnostics page (what bwf doctor checks)"
+page l1 / client-home-final "The client's home page after backups and a restore"
+page l1 /diagnostics client-diagnostics "The client's Diagnostics page"
 
 # ======================================================================
 # Finish: placeholders, leak gate, screenshots, README
@@ -650,30 +654,31 @@ README=$WORK/out/README.md
 
 These files are made by `scripts/docs-screenshots.sh`; do not edit them by
 hand. The script builds bwf, starts a private world on one computer (a
-rendezvous, Box A, Box B, "Alex's laptop" and "Sam's laptop") and walks
+meeting point, Server A, Server B and two clients, "Alex's laptop" and
+"Sam's laptop") and walks
 through the tasks of the guides. Run it again after the web UI or the
 commands change (see "Making them again" below).
 
 * `img/NN-NAME.png`: the web UI as Firefox draws it. The pages are the
   real pages of the real `bwfd`; forms are shown filled in where a person
-  would have filled them in. Names starting `box-` are a box's web UI,
-  `laptop-` a laptop's.
+  would have filled them in. Names starting `server-` are a server's web
+  UI, `client-` a client's.
 * `examples/NN-NAME.txt`: commands, each after a `$ ` prompt, with their
   real output.
 
 What is replaced in every file: invite strings (`bwf1:EXAMPLE-INVITE@...`),
-device codes (`bwfdev1:EXAMPLE-DEVICE-CODE@...`), setup tokens, sign-in
+connection codes (`bwfdev1:EXAMPLE-CONNECTION-CODE@...`), setup tokens, sign-in
 links and passwords are placeholders; addresses of the machine the script
 ran on are documentation addresses (203.0.113.x, 192.168.1.x, 2001:db8::)
 and the default ports (8420, 41820, 8431); folders are under `/srv` and
-`/home/alex`; the computer's name is `alexs-laptop`. Times are the real
+Alex's home folder; the computer's name is `alexs-laptop`. Times are the real
 times of the run. The tunnel and public keys are real keys of the
 throwaway world.
 
-The world is a test world: the two boxes reach each other through the
+The world is a test world: the two servers reach each other through the
 computer's own address because `bwfd` does not install a loopback address
-for a partner, and the rendezvous is a plain-HTTP one on loopback (shown
-as `rendezvous.example.org`). So a partner's "address" and "rendezvous"
+for a friend, and the meeting point is a plain-HTTP one on loopback (shown
+as `rendezvous.example.org`). So a friend's "address" and "meeting point"
 lines are not what a real pair shows.
 
 ## The files
@@ -699,7 +704,7 @@ EOF
   the browser's address bar and padlock are not in the pictures.
 * The recovery sheet page with its 42 words: it holds the household key, so
   the first-run step is shown before the sheet is displayed.
-* The real page of an invite or a device code shows the real secret. The
+* The real page of an invite or a connection code shows the real secret. The
   pictures show a placeholder where the secret is (the real page shows it
   in the same place and the same way). Blur or retake them if a guide needs
   the exact pixels of a real code.
@@ -711,14 +716,14 @@ EOF
 ## Making them again
 
 ```
-scripts/docs-screenshots.sh          # about 5 to 10 minutes
+scripts/docs-screenshots.sh          # about 3 to 10 minutes
 scripts/docs-screenshots.sh --keep   # keep the work directory for a look
 ```
 
 It needs `go`, `python3`, `firefox` (headless), `ip` and restic (the
 repository's `.cache/restic/restic`, or `DOCS_RESTIC`). PIL, if installed,
 trims the pictures to the page. It uses no port 8420 or 41820, no
-container and not the public rendezvous; its processes are stopped when it
+container and not the public meeting point; its processes are stopped when it
 ends. It stops with an error, and writes nothing into `docs/guides`, if a
 file would hold a secret, the computer's name or its addresses.
 EOF

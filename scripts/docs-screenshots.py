@@ -52,7 +52,7 @@ def p(*a):
 
 # Patterns that are secrets whatever their value.
 PATTERNS = [
-    (re.compile(r"bwfdev1:[a-z2-7]{20,}(@[A-Za-z0-9.:\[\]_-]+)?"), "bwfdev1:EXAMPLE-DEVICE-CODE@rendezvous.example.org"),
+    (re.compile(r"bwfdev1:[a-z2-7]{20,}(@[A-Za-z0-9.:\[\]_-]+)?"), "bwfdev1:EXAMPLE-CONNECTION-CODE@rendezvous.example.org"),
     (re.compile(r"bwf1:[a-z2-7]{10,}(@[A-Za-z0-9.:\[\]_-]+)?"), "bwf1:EXAMPLE-INVITE@rendezvous.example.org"),
     (re.compile(r"\b(?:[a-z2-7]{4}-){7}[a-z2-7]{4}\b"), "xxxx-xxxx-xxxx-xxxx-xxxx-xxxx-xxxx-xxxx"),
     (re.compile(r"/signin\?token=[A-Za-z0-9_-]+"), "/signin?token=EXAMPLE"),
@@ -133,7 +133,7 @@ def conn_for(base):
     u = urllib.parse.urlsplit(base)
     if u.scheme == "https":
         ctx = ssl.create_default_context()
-        # A box's certificate is self-signed; this is a private throwaway
+        # A server's certificate is self-signed; this is a private throwaway
         # world on this computer.
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE
