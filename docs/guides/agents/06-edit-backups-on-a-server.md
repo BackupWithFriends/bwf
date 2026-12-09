@@ -60,7 +60,9 @@ bwf set create --label Photos --source /srv/photos --exclude '*.tmp' \
   process, which in Docker is inside the container.
 - **Friends: always one of** `--to FRIEND` (repeatable), `--all-friends`
   (every friend, present and future) or `--home-only`. With none, and no
-  terminal, the set is home only (one line on standard error says so).
+  terminal, the set is home only (one line on standard error says so), even
+  with exactly one friend: the one-friend default is only for a person at a
+  terminal.
 - Schedule: `--every` (`1h` to `12h`: 1, 2, 3, 4, 6, 8 or 12 hours; or `1d`
   to `7d`), `--at HH:MM` (local time of the server; Docker uses `TZ`),
   `--jitter` (0 to 1h). Default: once a day.

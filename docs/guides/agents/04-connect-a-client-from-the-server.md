@@ -52,7 +52,9 @@ bwf client add "Alex's laptop" --to FRIEND --quota 200G --expires 1h --json
 
 Always give one of `--to`, `--all-friends`, `--home-only` (with none, and
 no terminal, it is `--home-only`, and bwf says so in one line on standard
-error). `--set REF` takes the set's destinations
+error), even when the server has exactly one friend: the pre-selected friend
+is only for a person at a terminal or in the web page, never for a script.
+`--set REF` takes the set's destinations
 and cannot be combined with those three. Use `--json`: without `--wait` it
 prints the pending connection and returns at once. Fields:
 

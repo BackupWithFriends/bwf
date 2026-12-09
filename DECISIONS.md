@@ -87,7 +87,7 @@ Builder's notes: the §23.8.3 fixture recipe used `--udp-port 0`, which cannot c
 
 ## Owner decisions after the laptop follow-ups (2026-12-07)
 
-- **Destinations are always chosen, never defaulted, for every backup set.** This covers laptop sets and the box's own sets, in the web UI, the first-run wizard and the CLI. A new set is home only until the owner picks friends; "Every friend" stays available as an explicit choice.
+- **Destinations are always chosen, never defaulted, for every backup set.** This covers laptop sets and the box's own sets, in the web UI, the first-run wizard and the CLI. A new set is home only until the owner picks friends; "Every friend" stays available as an explicit choice. (Amended 2026-12-09: when this server has exactly one friend, that friend is pre-selected for a person to accept or untick; see "One friend is pre-selected".)
 - **The WireGuard netstack investigation report stays out of the repository.** It is kept locally as an uncommitted file.
 - **New dependency approved for the tray app (`bwf-tray`):** a system-tray library, for example `fyne.io/systray`. On macOS it needs cgo; `bwfd` and `bwf` stay pure Go.
 
@@ -1468,3 +1468,13 @@ Owner request of 2026-12-09, two of the three parts built.
 - **"Server B now calls itself X. Rename?" is not built.** A friend's display name is sent only in the pairing message; the control hello carries only the software string and the meeting point only addresses. The note needs a new protocol field. Never renamed automatically.
 - **"One friend: copy to that friend by default" is NOT built.** It contradicts an owner decision (above, "Destinations are always chosen, never defaulted, for every backup set", 2026-12-07; contracts §25.3, §26.2). `--no-friends`, the pre-selected question and the "Copies go to ..." line were not added. The owner can lift the decision; the places to change are `bwf set create`, `bwf client add`, the web set and client forms, the wizard's folders step, and the "Home-only notice" of §31.6.
 - **`bwf doctor --fix`.** Fixes exist only for findings with a local API action: the first backup of a set that never ran (and of a client), and a stuck copy to a friend (a new `copies` check, shown only while a copy is in the `error` state; the retry is a new additive route, `POST /v1/sets/{ref}/copy/retry`, which only asks for a mirror round now; an earlier draft re-ran the set's backup, which also runs retention, and was dropped for that reason). There is no local API action for a mount or a check, so none was invented. Nothing restarts bwfd, changes a firewall or deletes. At a terminal each fix is asked; `--yes` makes them without asking; with no terminal and no `--yes` they are only listed; `--json` makes them only with `--yes`. The exit status is the checklist's, or 1 when a fix was refused.
+
+### One friend is pre-selected (owner decision 2026-12-09, contracts §25.3, §26.2, §31.6)
+
+The "middle way". It amends "Destinations are always chosen, never defaulted" (2026-12-07): destinations are still chosen by a person, but when this server has exactly one friend, that friend is pre-selected. Nothing is chosen for anyone without a person.
+
+- **One friend** means exactly one pairing that is active and not blocked (`localapi.SoleFriend`). An ending (unpaired) or blocked pairing does not count; with none or two or more friends nothing changes.
+- **Web:** the new-set form, the add-client form and the first-run wizard's folders step show that friend's checkbox already ticked. The person can untick it. "Every friend" is never pre-ticked. Editing an existing set shows its real destinations.
+- **CLI at a terminal:** the question in `bwf set create` and `bwf client add` offers that friend as the default answer: Enter accepts it, `none` keeps the backups on this server only, `all` and names work as before. The end of input is still none.
+- **No terminal, `--json`, or a script:** unchanged. No friend unless a flag names one (`--to`, `--all-friends`); the home-only notice of §31.6 stays. Scripts and agents must still pass a friend flag.
+- The "One friend: copy to that friend by default" request of the 2026-12-09 section above is still not built as a silent default; this is its pre-selected form.

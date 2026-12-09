@@ -134,8 +134,9 @@ client never becomes a server: use another `--data` directory instead.
    `bwfdev1:ibaueq2eivdeoscjjjfuytkoj5ifcustkrkvmv2ylfnfwxc5lzpq@rv.backupwithfriends.com`
    and returns. The code works once, for 24 hours (`--expires 1h` for
    less, from 10 minutes). At a terminal it first asks to which friends
-   the client's backups are copied (names, `all`, or Enter for none);
-   nothing is chosen for you. With no friend chosen the backups stay on
+   the client's backups are copied (names, `all`, or Enter for none; with
+   exactly one friend, that friend is the default answer and `none` keeps
+   it on this server only). With no friend chosen the backups stay on
    Server A only, and are lost with it, until you add friends with `bwf set
    edit "Alex's laptop" --to FRIEND`. In a script, pass `--to FRIEND`
    (repeatable), `--all-friends` or `--home-only`. `--quota 200G` gives
@@ -174,8 +175,8 @@ that client gets nothing from the set until you confirm it on Server A (see
 "A new client, a reinstalled client, a new server" below).
 
 **With the web UI instead of the command line:** on Server A open Clients,
-"Add a client" (tick the friends that get copies, none are ticked for
-you; the storage limit is filled in with the server's default; choose how
+"Add a client" (tick the friends that get copies; none are ticked, except an only friend, who is
+ticked for you and can be unticked; the storage limit is filled in with the server's default; choose how
 long the code works, 24 hours or 1 hour). The page shows the code once;
 the next page shows when the client has joined. On Alex's laptop choose
 **Connect to a server…** in the tray (or open its own web page, next
