@@ -22077,13 +22077,22 @@ are three kinds of finding that have one, and only these:
 
 | Finding (check id) | Fix (`DoctorFix.action`) | Local API action |
 |---|---|---|
-| `last_backup` "No backup of LABEL yet" (a server; every set that never ran, not paused) or "No backup yet" (a client) | `first_backup` | `POST /v1/sets/{id}/run`; on a client `POST /v1/device/run` |
-| `copies`, new: "The copy of LABEL to FRIEND is stuck: ERR", one for each copy whose mirror state is `error` (a server, not paused, not a client's set). The line exists only while a copy is stuck | `retry_copy` | `POST /v1/sets/{id}/run` (a backup, then a round to each friend) |
+| `last_backup` "No backup of LABEL yet" (a server; every set that never ran, not paused) or "No backup yet" (a client) | `first_backup` | `POST /v1/sets/{id}/run`; on a client `POST /v1/device/run`. Only with the "never ran" case below |
+| `copies`, new: "The copy of LABEL to FRIEND is stuck: ERR", one for each copy whose mirror state is `error` (a server, a set not paused, a client's set too). The line exists only while a copy is stuck | `retry_copy` | new, additive: `POST /v1/sets/{ref}/copy/retry` (`Client.RetryCopy`), body `{}`, answers the `Set`. It marks the set's copy on each of its friends for a round now (`wakeMirrors`), ignoring the back-off, and starts no backup. `409` for a set whose copy must be brought home first |
+
+Two limits of what is offered. `last_backup` is one line, the worst
+case: while a set's last backup **failed**, the "never ran" fixes of other
+sets are not shown (run `bwf doctor --fix` again after the failure is
+dealt with). The first backup of a set that never ran makes no
+retention or prune (there is nothing to forget); `retry_copy` runs none.
 
 Mirror states that need the owner (`quota_full`, `set_limit`,
 `unsupported`, `damaged`) have no fix. **There is no fix for a mount or a
-check:** bwf has no local API action that restarts either, so none was
-invented. **Never** restarted, changed or deleted by `--fix`: bwfd, a
+check:** the routes of `bwfd` were all read (sets, `run`, `fetch`,
+`restore`, `restores` and `fetches` with `cancel`, `diagnose` and `doctor`
+(read only), `partners` actions, `recovery`, `devices`, `enrol`, `web`,
+`settings`, `shutdown`); none restarts a mount or a data check (scrub is
+internal to `bwfd`), so none was invented. **Never** restarted, changed or deleted by `--fix`: bwfd, a
 firewall, any data.
 
 - `DoctorCheck` gains `fixes` (`[]DoctorFix`, omitted when empty):
@@ -22105,7 +22114,8 @@ firewall, any data.
   running). A fix starts work and does not wait for it: the output says
   to run `bwf doctor` again in a minute.
 - Tests: `internal/daemon` `TestDoctorBox` (the `first_backup` fix),
-  `TestDoctorCopies`; `cmd/bwf` `TestDoctorFix`, `TestDoctorFixJSON`
+  `TestDoctorCopies` (the finding, the retry route, an unknown set);
+  `cmd/bwf` `TestDoctorFix`, `TestDoctorFixJSON`
   (the four ways of asking, one call for two stuck copies of a set, a
   client's route, a refused fix, usage).
 
@@ -22857,10 +22867,15 @@ rows show both.
 **Tests.** `internal/daemon` `TestRenamePartner` (name and id, every kind
 of reference, set destinations, event, refusals, same name, back to the
 display name, unknown keys), `TestRenameEndedPairing`,
-`TestRenameInAlerts`; `cmd/bwf` `TestFriendRename`,
+`TestRenameInAlerts`, `TestSwapPairingFields` (a replace keeps the alias);
+`cmd/bwf` `TestFriendRename`,
 `TestFriendNamedRename`; `internal/web` `TestFriendRenameForm`; e2e
 `TestRenameFriend` (two real servers: the form, the sheet, a set, the
 friend renaming itself, a duplicate, a restart).
 
 **Not built.** The "now calls itself" note (above); renaming an ended
-pairing; renaming from the tray.
+pairing; renaming from the tray. **Known gap:** uniqueness is checked only
+when renaming. A new pairing, or a replace, can bring a display name equal
+to an alias already used for another friend; a reference to that name then
+finds the alias first only if it is an exact (case-insensitive) match of
+one, else it is `409` "matches more than one friend" and the id works.

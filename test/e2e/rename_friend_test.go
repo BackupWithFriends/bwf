@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bwf/bwf/internal/localapi"
 )
@@ -76,6 +77,10 @@ func TestRenameFriend(t *testing.T) {
 	nm := "Bob's new name"
 	if _, err := b.api.UpdateSettings(ctx(t), localapi.Settings{DisplayName: &nm}); err != nil {
 		t.Fatal(err)
+	}
+	time.Sleep(time.Second) // nothing tells alice; the name stays
+	if p, err := a.api.Partner(ctx(t), id); err != nil || p.Name != "Server B" || p.DisplayName != "bob" {
+		t.Errorf("after bob renamed itself: %+v, %v", p, err)
 	}
 	w.pair(a, w.startWebBox("carol", 4, false), 1<<20, 1<<20) // a second friend: names stay apart
 	if _, err := a.api.RenamePartner(ctx(t), "carol", "Server B"); err == nil {

@@ -268,8 +268,8 @@ func (c *cli) makeFixes(fixes []localapi.DoctorFix, rep *localapi.DoctorReport, 
 // runFix makes one fix with an existing local API action.
 func (c *cli) runFix(cx context.Context, f localapi.DoctorFix) (string, error) {
 	switch f.Action {
-	case localapi.DoctorFixFirstBackup, localapi.DoctorFixRetryCopy:
-		if f.SetID == "" && f.Action == localapi.DoctorFixFirstBackup {
+	case localapi.DoctorFixFirstBackup:
+		if f.SetID == "" {
 			if _, err := c.api.DeviceRunNow(cx); err != nil {
 				return "", err
 			}
@@ -279,10 +279,13 @@ func (c *cli) runFix(cx context.Context, f localapi.DoctorFix) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if f.Action == localapi.DoctorFixRetryCopy {
-			return "Started a backup of " + set.Label + "; it retries the copy to your friends when it ends.", nil
-		}
 		return "Started the first backup of " + set.Label + ".", nil
+	case localapi.DoctorFixRetryCopy:
+		set, err := c.api.RetryCopy(cx, f.SetID)
+		if err != nil {
+			return "", err
+		}
+		return "Asked for another try of the copy of " + set.Label + ".", nil
 	}
 	return "", fmt.Errorf("this bwf does not know the fix %q", f.Action)
 }

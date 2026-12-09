@@ -66,9 +66,8 @@ const (
 	// DoctorFixFirstBackup starts the first backup of a set (POST
 	// /v1/sets/{id}/run) or, on a client, POST /v1/device/run (SetID "").
 	DoctorFixFirstBackup = "first_backup"
-	// DoctorFixRetryCopy retries a copy to a friend that failed (POST
-	// /v1/sets/{id}/run, which makes a backup and then a round to each
-	// friend).
+	// DoctorFixRetryCopy asks for a round of a copy to a friend that
+	// failed, now (POST /v1/sets/{id}/copy/retry; no backup is made).
 	DoctorFixRetryCopy = "retry_copy"
 )
 

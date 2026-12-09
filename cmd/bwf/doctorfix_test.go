@@ -17,6 +17,7 @@ func fixDaemon(t *testing.T, role string, checks ...localapi.DoctorCheck) (env m
 	f.Set("GET /v1/doctor", 200, localapi.Doctor{Role: role, DataDir: "/data", Checks: checks})
 	f.Set("GET /v1/web", 200, localapi.WebStatus{})
 	f.Set("POST /v1/sets/set1/run", 200, localapi.Set{ID: "set1", Label: "Photos"})
+	f.Set("POST /v1/sets/set1/copy/retry", 200, localapi.Set{ID: "set1", Label: "Photos"})
 	f.Set("POST /v1/device/run", 200, localapi.DeviceRunInfo{})
 	f.Set("POST /v1/sets/set2/run", 409, localapi.ErrorBody{Error: "conflict", Message: "a backup of \"Docs\" is already running"})
 	return map[string]string{"BWF_SOCKET": f.Socket}, func() []string {
@@ -67,8 +68,8 @@ func TestDoctorFix(t *testing.T) {
 	// --yes without a terminal: made, once per set and action.
 	env, posts = fixDaemon(t, "box", neverRun, stuckCopy, stuckCopy)
 	code, out, _ = runWithStdin(t, env, "", "doctor", "--fix", "--yes")
-	if code != 0 || strings.Join(posts(), " ") != "/v1/sets/set1/run /v1/sets/set1/run" ||
-		!strings.Contains(out, "Started the first backup of Photos.") || !strings.Contains(out, "retries the copy") {
+	if code != 0 || strings.Join(posts(), " ") != "/v1/sets/set1/run /v1/sets/set1/copy/retry" ||
+		!strings.Contains(out, "Started the first backup of Photos.") || !strings.Contains(out, "another try of the copy") {
 		t.Errorf("--yes: %d %v\n%s", code, posts(), out)
 	}
 
@@ -76,7 +77,7 @@ func TestDoctorFix(t *testing.T) {
 	withTerminal(t, true)
 	env, posts = fixDaemon(t, "box", neverRun, stuckCopy)
 	code, out, _ = runWithStdin(t, env, "n\ny\n", "doctor", "--fix")
-	if code != 0 || len(posts()) != 1 || !strings.Contains(out, "retries the copy") || strings.Contains(out, "Started the first backup") {
+	if code != 0 || strings.Join(posts(), " ") != "/v1/sets/set1/copy/retry" || !strings.Contains(out, "another try of the copy") || strings.Contains(out, "Started the first backup") {
 		t.Errorf("terminal: %d %v\n%s", code, posts(), out)
 	}
 

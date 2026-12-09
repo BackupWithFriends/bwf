@@ -114,6 +114,7 @@ func (d *Daemon) apiHandler() http.Handler {
 	handle("PUT /v1/sets/{ref}", d.handleUpdateSet)
 	handle("DELETE /v1/sets/{ref}", d.handleDeleteSet)
 	handle("POST /v1/sets/{ref}/run", d.handleRunSet)
+	handle("POST /v1/sets/{ref}/copy/retry", d.handleRetryCopy)
 	handle("GET /v1/sets/{ref}/snapshots", d.handleSnapshots)
 	handle("POST /v1/sets/{ref}/restore", d.handleRestore)
 	handle("GET /v1/restores", d.handleListRestores)
@@ -795,7 +796,7 @@ func findPartner(st *state.State, ref string) (*state.Pairing, error) {
 	}
 	var list []string
 	for _, p := range matches {
-		list = append(list, fmt.Sprintf("%s (%s)", p.PartnerDisplayName, p.ID))
+		list = append(list, fmt.Sprintf("%s (%s)", p.Name(), p.ID))
 	}
 	sort.Strings(list)
 	return nil, conflict(fmt.Sprintf("%q matches more than one friend: %s; use the ID", ref, strings.Join(list, ", ")))

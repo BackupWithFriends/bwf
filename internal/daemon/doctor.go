@@ -436,7 +436,7 @@ func (d *Daemon) doctorBoxBackup(st *state.State) localapi.DoctorCheck {
 func (d *Daemon) doctorCopies(st *state.State) []localapi.DoctorCheck {
 	var out []localapi.DoctorCheck
 	for _, s := range d.setsOf(st) {
-		if s.Source == state.SetSourceDevice || s.Paused {
+		if s.Paused {
 			continue
 		}
 		for _, dest := range s.Destinations {
@@ -448,7 +448,7 @@ func (d *Daemon) doctorCopies(st *state.State) []localapi.DoctorCheck {
 				msg += ": " + e
 			}
 			out = append(out, localapi.DoctorCheck{ID: localapi.DoctorCopies, Status: localapi.DoctorWarn, Message: msg,
-				Fix: "bwf set run \"" + s.Label + "\" tries again; bwf set show \"" + s.Label + "\" has the details",
+				Fix: "bwf doctor --fix asks for another try now; bwf set show \"" + s.Label + "\" has the details",
 				At:  dest.Mirror.LastRoundAt,
 				Fixes: []localapi.DoctorFix{{Action: localapi.DoctorFixRetryCopy, SetID: s.ID,
 					Question: "Retry the copy of " + s.Label + " to " + dest.Partner + " now?"}}})

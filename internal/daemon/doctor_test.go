@@ -386,7 +386,26 @@ func TestDoctorCopies(t *testing.T) {
 		len(c.Fixes) != 1 || c.Fixes[0].Action != localapi.DoctorFixRetryCopy || c.Fixes[0].SetID != set.ID {
 		t.Errorf("copies: %+v", c)
 	}
+
+	// The fix asks for a round now: the copy is marked for one, and no
+	// backup is started.
+	got, err := a.api.RetryCopy(ctx, set.ID)
+	if err != nil || got.ID != set.ID {
+		t.Fatalf("RetryCopy: %+v, %v", got, err)
+	}
+	ml := a.d.mirrorOf(set.ID, bob)
+	a.d.runner.mu.Lock()
+	dirty, state := ml.dirty, ml.state
+	a.d.runner.mu.Unlock()
+	if !dirty && state == localapi.MirrorError {
+		t.Errorf("no round was asked for: dirty %v, state %s", dirty, state)
+	}
+	if st, _ := apiCode(errOf2(a.api.RetryCopy(ctx, "nothing"))); st != 404 {
+		t.Errorf("unknown set: %d", st)
+	}
 }
+
+func errOf2(_ localapi.Set, err error) error { return err }
 
 // TestDoctorBoxBackupFailed: the worst set decides, and a failed one is
 // a failure with its own label.

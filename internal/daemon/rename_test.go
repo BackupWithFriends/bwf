@@ -60,6 +60,19 @@ func TestRenamePartner(t *testing.T) {
 	if len(set.Destinations) != 1 || set.Destinations[0].Partner != "Robert" || set.Destinations[0].PartnerID != bob {
 		t.Errorf("destinations: %+v", set.Destinations)
 	}
+	hl, err := a.api.Hold(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, hp := range hl.Partners {
+		if hp.PartnerID == bob && hp.Partner != "Robert" {
+			t.Errorf("hold list names the friend %q", hp.Partner)
+		}
+	}
+	// A hold change speaks of the friend by the new name.
+	if _, err := a.api.SetHold(ctx, "Robert", localapi.HoldValue{UntilApproved: true}); err != nil {
+		t.Fatal(err)
+	}
 	ev, err := a.api.Events(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -70,6 +83,11 @@ func TestRenamePartner(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("no rename event: %+v", ev.Events)
+	}
+	for _, e := range ev.Events {
+		if e.Kind == "hold" && e.PartnerID == bob && !strings.Contains(e.Message, "Robert") {
+			t.Errorf("hold event with the old name: %q", e.Message)
+		}
 	}
 
 	// Refused: another friend's name or alias (any case), an empty or
