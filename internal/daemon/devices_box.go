@@ -477,7 +477,10 @@ func (d *Daemon) runEnrolWorker(ctx context.Context, pe state.PendingEnrolment) 
 	}
 }
 
-// completeEnrolment handles slot b: check it and store the candidate.
+// completeEnrolment handles slot b (contracts §29): check it and enrol
+// the device at once, in one write: there is no confirmation. Whatever
+// refuses the device ends the enrolment as failed, with an event that
+// says what to do.
 func (d *Daemon) completeEnrolment(pe state.PendingEnrolment, mailbox pairing.MailboxID, key pairing.PairingKey, body []byte) {
 	fail := func(msg string) {
 		d.log.Warn("device enrolment failed", "enrolment", pe.ID, "name", pe.Name, "reason", msg)
@@ -508,48 +511,165 @@ func (d *Daemon) completeEnrolment(pe state.PendingEnrolment, mailbox pairing.Ma
 		fail("the device's reply is invalid")
 		return
 	}
-	now := d.now().UTC()
-	var until time.Time
-	err = d.store.Update(func(s *state.State) error {
-		p, ok := s.PendingEnrolmentByID(pe.ID)
-		if !ok {
-			return errNoChange // cancelled meanwhile
-		}
-		if reason := d.keyInUse(s, msg.PublicKey, pe.ID); reason != "" {
-			return errors.New(reason)
-		}
-		p.Candidate = &state.EnrolCandidate{
-			PublicKey: msg.PublicKey, DeviceSecret: state.PairSecret(ds), ProtoVersion: v,
-			Software: msg.Software, OS: msg.OS, Arch: msg.Arch, ReceivedAt: now,
-		}
-		// The admin may confirm until the code's own expiry, and at least
-		// EnrolConfirm after the answer (contracts §29).
-		p.ExpiresAt = confirmUntil(p.ExpiresAt, now, d.timing.EnrolConfirm)
-		until = p.ExpiresAt
-		return nil
-	})
+	c := state.EnrolCandidate{
+		PublicKey: msg.PublicKey, DeviceSecret: state.PairSecret(ds), ProtoVersion: v,
+		Software: msg.Software, OS: msg.OS, Arch: msg.Arch, ReceivedAt: d.now().UTC(),
+	}
+	dev, set, err := d.enrolCandidate(pe.ID, c)
 	if errors.Is(err, errNoChange) {
-		return
+		return // cancelled meanwhile
 	}
 	if err != nil {
-		fail(err.Error())
+		fail(enrolFailText(err))
 		return
 	}
 	d.deleteMailbox(pe.Rendezvous, mailbox)
 	d.stopEnrolWorkerEntry(pe.ID)
-	d.log.Info("a device answered a device code", "enrolment", pe.ID, "name", pe.Name, "device_key", msg.PublicKey,
-		"os", msg.OS, "arch", msg.Arch, "software", msg.Software)
-	d.event(evDevices, "", "", "A device answered the code for %s. Compare the six words on both screens and confirm on this box until %s: bwf device confirm %q, or Devices in the web UI.", pe.Name, until.Local().Format("2006-01-02 15:04"), pe.Name)
+	d.enrolled(pe, dev, set)
 }
 
-// confirmUntil is the end of the box's confirm window for a device that
-// answered at answered a code that expires at codeExpires: the code's own
-// expiry, but at least least after the answer (contracts §29).
-func confirmUntil(codeExpires, answered time.Time, least time.Duration) time.Time {
-	if end := answered.Add(least); end.After(codeExpires) {
-		return end
+// enrolFailText is what an event says when a device's answer cannot be
+// enrolled: the reason and the next step.
+func enrolFailText(err error) string {
+	if errors.Is(err, errSetsNeedImport) {
+		return err.Error()
 	}
-	return codeExpires
+	return err.Error() + "; make a new code"
+}
+
+// enrolCandidate turns the pending enrolment id into a device with the
+// answer c, in one store.Update (contracts §24.3.5's single write, done
+// when slot b arrives, §29). errNoChange: the enrolment is gone.
+func (d *Daemon) enrolCandidate(id string, c state.EnrolCandidate) (state.Device, state.BackupSet, error) {
+	devID, err := state.NewID()
+	if err != nil {
+		return state.Device{}, state.BackupSet{}, err
+	}
+	key, err := household.NewKey() // used only if the box has none yet
+	if err != nil {
+		return state.Device{}, state.BackupSet{}, err
+	}
+	holdsRepo := d.setsDirHoldsRepo()
+	caps := d.friendCaps()
+	now := c.ReceivedAt
+	var dev state.Device
+	var set state.BackupSet
+	keyMade := false
+	err = d.store.Update(func(s *state.State) error {
+		keyMade = false
+		p, ok := s.PendingEnrolmentByID(id)
+		if !ok {
+			return errNoChange
+		}
+		pe := *p
+		if !now.Before(p.ExpiresAt) {
+			return errors.New("the device code expired before the device's answer was read")
+		}
+		if reason := d.keyInUse(s, c.PublicKey, id); reason != "" {
+			return errors.New(reason)
+		}
+		// The name is checked against everything but this enrolment.
+		removeEnrolment(s, id)
+		if deviceNameTaken(s, pe.Name, pe.SetID, "") {
+			return errors.New("the name " + pe.Name + " is now used by another device or set")
+		}
+		dev = state.Device{
+			ID: devID, Name: pe.Name, PublicKey: c.PublicKey, DeviceSecret: c.DeviceSecret,
+			Rendezvous: pe.Rendezvous, ProtoVersion: c.ProtoVersion, Software: c.Software, OS: c.OS, Arch: c.Arch,
+			CreatedAt: pe.CreatedAt, EnrolledAt: now, QuotaBytes: pe.QuotaBytes,
+		}
+		if pe.SetID != "" {
+			b, ok := s.BackupSet(pe.SetID)
+			if !ok || !b.IsDeviceSet() || b.DeviceID != "" {
+				return errors.New("the set to continue is gone or has a device now")
+			}
+			b.DeviceID, b.DeviceRevokedAt = devID, time.Time{}
+			dev.SetID = b.ID
+			set = *b
+		} else {
+			if _, deviceSets := s.CountSets(); deviceSets >= state.MaxDeviceSets {
+				return errors.New(deviceCeilingMessage)
+			}
+			sid, err := state.NewID()
+			if err != nil {
+				return err
+			}
+			b := state.BackupSet{
+				ID: sid, Label: pe.Name, Sources: []string{}, Excludes: []string{},
+				Schedule:  state.Schedule{Interval: defaultSetInterval, At: "12:00", Jitter: defaultSetJitter},
+				Retention: state.DefaultRetention(), CreatedAt: now,
+				Source: state.SetSourceDevice, DeviceID: devID,
+			}
+			all := pe.AllFriends
+			dests := slices.Clone(pe.Destinations)
+			sreq := localapi.SetRequest{AllFriends: &all}
+			if !all {
+				sreq.Destinations = &dests
+			}
+			if err := applyDestinations(s, &b, sreq, now); err != nil {
+				return err
+			}
+			if err := checkPerFriendCap(s, nil, &b, caps); err != nil {
+				return err
+			}
+			dev.SetID = sid
+			s.Sets = append(s.Sets, b)
+			set = b
+		}
+		if s.Recovery.HouseholdKey.IsZero() {
+			if holdsRepo {
+				return errSetsNeedImport
+			}
+			s.Recovery = state.Recovery{HouseholdKey: key.Secret(), CreatedAt: now}
+			keyMade = true
+		}
+		s.Devices = append(s.Devices, dev)
+		return nil
+	})
+	if err != nil {
+		return state.Device{}, state.BackupSet{}, err
+	}
+	if keyMade {
+		d.log.Info("household key created with the first device")
+		d.event(evRecovery, "", "", "A household key was created. Save the recovery sheet: bwf recovery show, then bwf recovery confirm.")
+		d.kickLifecycles()
+	}
+	return dev, set, nil
+}
+
+// enrolled starts serving a device that has just joined and tells the
+// owner (contracts §29): an event, and the join notice in status.
+func (d *Daemon) enrolled(pe state.PendingEnrolment, dev state.Device, set state.BackupSet) {
+	outcome := enrolmentView(d.store.Get(), pe)
+	outcome.State, outcome.DeviceID = localapi.EnrolDone, dev.ID
+	outcome.PublicKey, outcome.OS, outcome.Arch, outcome.Software, outcome.ReceivedAt = dev.PublicKey.String(), dev.OS, dev.Arch, dev.Software, dev.EnrolledAt
+	if w, err := pairing.VerificationPhrase(d.ownPub, dev.PublicKey); err == nil {
+		outcome.Words = w
+	}
+	d.devs.mu.Lock()
+	d.devs.outcomes[pe.ID] = enrolOutcome{e: outcome, at: d.now()}
+	d.devs.mu.Unlock()
+	if err := d.startDevice(dev); err != nil {
+		d.log.Warn("could not start serving a new device", "device", dev.Name, "err", err)
+	}
+	d.spawn(func() { d.initDeviceRepo(d.runCtx, set.ID) })
+	st := d.store.Get()
+	where := goesTo(d.setView(st, set))
+	d.log.Info("device added", "device", dev.Name, "device_id", dev.ID, "device_key", dev.PublicKey, "set_id", dev.SetID,
+		"os", dev.OS, "arch", dev.Arch, "software", dev.Software)
+	what := fmt.Sprintf("Its backups go to the set %s (%s).", set.Label, where)
+	if pe.SetID != "" {
+		what = fmt.Sprintf("It continues the set %s (%s) and can read the backups in it.", set.Label, where)
+	} else if where == "home only" && len(st.Pairings) > 0 {
+		// A new set is home only until the owner picks friends
+		// (contracts §25.3).
+		what += fmt.Sprintf(" To copy them to friends: bwf set edit %q --to FRIEND.", set.Label)
+	}
+	d.event(evDevices, dev.ID, dev.Name, "%s (%s/%s) joined this box with its device code. %s Not yours? Remove it: bwf device revoke %q",
+		dev.Name, dev.OS, dev.Arch, what, dev.Name)
+	d.wakeRunner()
+	d.wakeMirrors("")
+	d.wakeAlertCheck()
 }
 
 // stopEnrolWorkerEntry forgets a worker that ends by itself.
@@ -654,151 +774,15 @@ func (d *Daemon) handleGetEnrolment(_ http.ResponseWriter, r *http.Request) (any
 	return nil, notFound("no such enrolment (finished enrolments are kept for 24 hours)")
 }
 
-// handleConfirmEnrolment is POST /v1/devices/enrolments/{id}/confirm.
-func (d *Daemon) handleConfirmEnrolment(_ http.ResponseWriter, r *http.Request) (any, error) {
-	var req localapi.ConfirmEnrolmentRequest
-	if err := decodeStrict(r, &req); err != nil {
-		return nil, err
-	}
-	if req.PublicKey == "" || !req.WordsMatch {
-		return nil, badRequest("public_key and words_match: true are required: confirm only when the six words match")
-	}
-	pub, err := tunnel.ParsePublicKey(req.PublicKey)
-	if err != nil {
-		return nil, badRequest("public_key: " + err.Error())
-	}
-	d.expireEnrolments(r.Context())
-	id := r.PathValue("id")
-	devID, err := state.NewID()
-	if err != nil {
-		return nil, err
-	}
-	key, err := household.NewKey() // used only if the box has none yet
-	if err != nil {
-		return nil, err
-	}
-	holdsRepo := d.setsDirHoldsRepo()
-	caps := d.friendCaps()
-	now := d.now().UTC()
-	var dev state.Device
-	var set state.BackupSet
-	var pe state.PendingEnrolment
-	keyMade := false
-	err = d.store.Update(func(s *state.State) error {
-		keyMade = false
-		p, ok := s.PendingEnrolmentByID(id)
-		if !ok {
-			return notFound("no such enrolment")
-		}
-		pe = *p
-		c := p.Candidate
-		if c == nil {
-			return conflict("no device has answered this code yet")
-		}
-		if !now.Before(p.ExpiresAt) {
-			return conflict("the device's reply has expired; make a new code")
-		}
-		if c.PublicKey != pub {
-			return conflict("the device's reply changed; reload the page and compare the words again")
-		}
-		if reason := d.keyInUse(s, pub, id); reason != "" {
-			return conflict(reason)
-		}
-		// The name is checked against everything but this enrolment.
-		removeEnrolment(s, id)
-		if deviceNameTaken(s, pe.Name, pe.SetID, "") {
-			return conflict("the name " + pe.Name + " is now used by another device or set; cancel and make a new code")
-		}
-		dev = state.Device{
-			ID: devID, Name: pe.Name, PublicKey: c.PublicKey, DeviceSecret: c.DeviceSecret,
-			Rendezvous: pe.Rendezvous, ProtoVersion: c.ProtoVersion, Software: c.Software, OS: c.OS, Arch: c.Arch,
-			CreatedAt: pe.CreatedAt, EnrolledAt: now, QuotaBytes: pe.QuotaBytes,
-		}
-		if pe.SetID != "" {
-			b, ok := s.BackupSet(pe.SetID)
-			if !ok || !b.IsDeviceSet() || b.DeviceID != "" {
-				return conflict("the set to continue is gone or has a device now")
-			}
-			b.DeviceID, b.DeviceRevokedAt = devID, time.Time{}
-			dev.SetID = b.ID
-			set = *b
-		} else {
-			if _, deviceSets := s.CountSets(); deviceSets >= state.MaxDeviceSets {
-				return conflict(deviceCeilingMessage)
-			}
-			sid, err := state.NewID()
-			if err != nil {
-				return err
-			}
-			b := state.BackupSet{
-				ID: sid, Label: pe.Name, Sources: []string{}, Excludes: []string{},
-				Schedule:  state.Schedule{Interval: defaultSetInterval, At: "12:00", Jitter: defaultSetJitter},
-				Retention: state.DefaultRetention(), CreatedAt: now,
-				Source: state.SetSourceDevice, DeviceID: devID,
-			}
-			all := pe.AllFriends
-			dests := slices.Clone(pe.Destinations)
-			sreq := localapi.SetRequest{AllFriends: &all}
-			if !all {
-				sreq.Destinations = &dests
-			}
-			if err := applyDestinations(s, &b, sreq, now); err != nil {
-				return err
-			}
-			if err := checkPerFriendCap(s, nil, &b, caps); err != nil {
-				return err
-			}
-			dev.SetID = sid
-			s.Sets = append(s.Sets, b)
-			set = b
-		}
-		if s.Recovery.HouseholdKey.IsZero() {
-			if holdsRepo {
-				return errSetsNeedImport
-			}
-			s.Recovery = state.Recovery{HouseholdKey: key.Secret(), CreatedAt: now}
-			keyMade = true
-		}
-		s.Devices = append(s.Devices, dev)
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	d.stopEnrolWorker(id)
-	outcome := enrolmentView(d.store.Get(), pe)
-	outcome.State, outcome.DeviceID, outcome.PublicKey = localapi.EnrolDone, devID, ""
-	d.devs.mu.Lock()
-	d.devs.outcomes[id] = enrolOutcome{e: outcome, at: d.now()}
-	d.devs.mu.Unlock()
-	if keyMade {
-		d.log.Info("household key created with the first device")
-		d.event(evRecovery, "", "", "A household key was created. Save the recovery sheet: bwf recovery show, then bwf recovery confirm.")
-		d.kickLifecycles()
-	}
-	if err := d.startDevice(dev); err != nil {
-		d.log.Warn("could not start serving a new device", "device", dev.Name, "err", err)
-	}
-	d.spawn(func() { d.initDeviceRepo(d.runCtx, set.ID) })
-	st := d.store.Get()
-	where := goesTo(d.setView(st, set))
-	d.log.Info("device added", "device", dev.Name, "device_id", dev.ID, "device_key", dev.PublicKey, "set_id", dev.SetID)
-	hint := ""
-	if where == "home only" && len(st.Pairings) > 0 {
-		// A new set is home only until the owner picks friends
-		// (contracts §25.3).
-		hint = fmt.Sprintf(" To copy them to friends: bwf set edit %s --to FRIEND.", set.Label)
-	}
-	d.event(evDevices, dev.ID, dev.Name, "%s was added as a device. Its backups go to the set %s (%s).%s", dev.Name, set.Label, where, hint)
-	d.wakeRunner()
-	d.wakeMirrors("")
-	d.wakeAlertCheck()
-	nd, _ := st.DeviceByID(dev.ID)
-	if nd == nil {
-		return nil, notFound("the device was removed meanwhile")
-	}
-	return d.deviceView(st, *nd), nil
+// handleConfirmEnrolment is POST /v1/devices/enrolments/{id}/confirm, a
+// route of earlier builds (contracts §29): a device now joins when it
+// answers its code.
+func (d *Daemon) handleConfirmEnrolment(_ http.ResponseWriter, _ *http.Request) (any, error) {
+	return nil, gone(confirmGone)
 }
+
+// confirmGone answers the confirmation routes of earlier builds.
+const confirmGone = "confirmation is no longer needed: a device joins its box as soon as it uses its code"
 
 // handleCancelEnrolment is DELETE /v1/devices/enrolments/{id}.
 func (d *Daemon) handleCancelEnrolment(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -1087,6 +1071,9 @@ func (d *Daemon) deviceView(st *state.State, dv state.Device) localapi.Device {
 		BackupOldDaysInForce: st.DeviceBackupOldDaysInForce(&dv),
 		Runs:                 []localapi.DeviceRun{}, Warnings: []localapi.Warning{},
 		Destinations: []string{},
+	}
+	if w, err := pairing.VerificationPhrase(d.ownPub, dv.PublicKey); err == nil {
+		v.Words = w
 	}
 	// Where the set's backups are copied (contracts §25.3).
 	if b, ok := st.BackupSet(dv.SetID); ok {

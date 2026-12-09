@@ -146,7 +146,7 @@ func (b *box) restartSame() {
 }
 
 // ---------------------------------------------------------------------
-// The box's side: add a device, confirm, list, revoke.
+// The box's side: add a device, list, revoke.
 
 // addDevice is POST /v1/devices (§24.11.2). It returns the status and the
 // Enrolment answer (which has the code).
@@ -186,16 +186,6 @@ func (b *box) waitEnrolState(id, state string, budget time.Duration) map[string]
 		return ""
 	})
 	return m
-}
-
-// confirmEnrolment is POST .../confirm with the candidate's key.
-func (b *box) confirmEnrolment(id, pub string, wordsMatch any) (int, map[string]any) {
-	b.w.t.Helper()
-	body := map[string]any{"public_key": pub}
-	if wordsMatch != nil {
-		body["words_match"] = wordsMatch
-	}
-	return b.call(http.MethodPost, "/v1/devices/enrolments/"+id+"/confirm", body)
 }
 
 // devices is GET /v1/devices: the enrolled devices.
@@ -247,8 +237,8 @@ func (d *box) enrol(code string) (int, map[string]any) {
 	return d.call(http.MethodPost, "/v1/enrol", map[string]any{"code": code})
 }
 
-// waitLinkState waits for the device's link state ("confirm_needed",
-// "waiting_box", "active", "revoked") on GET /v1/enrol.
+// waitLinkState waits for the device's link state ("waiting_box",
+// "active", "revoked") on GET /v1/enrol.
 func (d *box) waitLinkState(state string, budget time.Duration) map[string]any {
 	d.w.t.Helper()
 	var m map[string]any
@@ -267,9 +257,9 @@ func (d *box) waitLinkState(state string, budget time.Duration) map[string]any {
 }
 
 // enrolDevice does the whole enrolment through the local API, as two
-// users would: the box makes a code, the device enters it, both show the
-// same six words, both confirm. It returns the enrolled device as the box
-// lists it. dev must be a device-mode daemon and home a box. extra is
+// users would: the box makes a code, the device enters it and joins
+// (contracts §29: no confirmation); both show the same six words for
+// information. It returns the enrolled device as the box lists it. dev must be a device-mode daemon and home a box. extra is
 // added to the POST /v1/devices request.
 func enrolDevice(t *testing.T, home, dev *box, name string, extra map[string]any) map[string]any {
 	t.Helper()
@@ -279,16 +269,9 @@ func enrolDevice(t *testing.T, home, dev *box, name string, extra map[string]any
 	if code/100 != 2 {
 		t.Fatalf("%s: POST /v1/enrol = %d %v", dev.name, code, de)
 	}
-	cand := home.waitEnrolState(id, "confirm_needed", 30*time.Second)
-	if bw, dw := jstr(cand, "words"), jstr(de, "words"); bw == "" || bw != dw {
+	done := home.waitEnrolState(id, "done", 30*time.Second)
+	if bw, dw := jstr(done, "words"), jstr(de, "words"); bw == "" || bw != dw {
 		t.Fatalf("the two screens show different words: box %q, device %q", bw, dw)
-	}
-	if c, m := dev.call(http.MethodPost, "/v1/enrol/confirm", map[string]any{
-		"box_public_key": jstr(de, "box_public_key"), "words_match": true}); c/100 != 2 {
-		t.Fatalf("%s: POST /v1/enrol/confirm = %d %v", dev.name, c, m)
-	}
-	if c, m := home.confirmEnrolment(id, jstr(cand, "public_key"), true); c/100 != 2 {
-		t.Fatalf("%s: confirm enrolment = %d %v", home.name, c, m)
 	}
 	dev.waitLinkState("active", 60*time.Second)
 	return home.device(name)
@@ -340,7 +323,7 @@ func (d *box) deviceBackup(budget time.Duration) map[string]any {
 }
 
 // ---------------------------------------------------------------------
-// The real CLI, asynchronously (bwf enrol blocks until the box confirms).
+// The real CLI, asynchronously (bwf device add --wait waits for the laptop).
 
 // asyncCLI is a bwf process the test talks to through stdin.
 type asyncCLI struct {

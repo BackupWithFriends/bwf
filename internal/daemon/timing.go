@@ -141,13 +141,13 @@ type Timing struct {
 
 	// Devices (contracts §24.18).
 	// Device codes (contracts §29): EnrolCode is a code's default life
-	// (MinEnrolCode to MaxEnrolCode with expires_seconds); EnrolConfirm the
-	// least time the box's admin has to confirm after a device answers;
-	// EnrolWait how long a device keeps its pending link (confirm_needed
-	// or waiting_box) from its answer, at least MaxEnrolCode +
-	// EnrolConfirm so that it never ends while the box may still confirm.
+	// (10 minutes to MaxEnrolCode with expires_seconds); EnrolPost how
+	// long a device keeps trying to post its answer (confirm_needed);
+	// EnrolWait how long a device waits for its box after its answer
+	// (waiting_box), longer than MaxEnrolCode: a box that was offline may
+	// read the answer until the code expires.
 	EnrolCode             time.Duration
-	EnrolConfirm          time.Duration
+	EnrolPost             time.Duration
 	EnrolWait             time.Duration
 	NetWatch              time.Duration // the device's net watch tick
 	WakeGap               time.Duration // the wake rule (§24.5.5)
@@ -206,7 +206,7 @@ func DefaultTiming() Timing {
 		UnpairRetry:         30 * time.Second,
 
 		EnrolCode:             MaxEnrolCode,
-		EnrolConfirm:          time.Hour,
+		EnrolPost:             time.Hour,
 		EnrolWait:             MaxEnrolCode + time.Hour + 10*time.Minute,
 		NetWatch:              5 * time.Second,
 		WakeGap:               10 * time.Second,
@@ -323,7 +323,7 @@ func (t Timing) withDefaults() Timing {
 	fill(&t.ReplaceConfirm, d.ReplaceConfirm)
 	fill(&t.UnpairRetry, d.UnpairRetry)
 	fill(&t.EnrolCode, d.EnrolCode)
-	fill(&t.EnrolConfirm, d.EnrolConfirm)
+	fill(&t.EnrolPost, d.EnrolPost)
 	fill(&t.EnrolWait, d.EnrolWait)
 	fill(&t.NetWatch, d.NetWatch)
 	fill(&t.WakeGap, d.WakeGap)

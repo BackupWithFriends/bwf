@@ -46,8 +46,16 @@ func deviceConfig(c *Config) {
 // waits until the link is active and the box sees the device connected.
 func enrolDevice(t *testing.T, box, dev *testBox, name string) localapi.Device {
 	t.Helper()
+	return enrolDeviceWith(t, box, dev, localapi.DeviceAddRequest{Name: name})
+}
+
+// enrolDeviceWith is enrolDevice with a chosen add request (contracts
+// §29: the device joins when it uses the code; both sides show the same
+// six words, for information).
+func enrolDeviceWith(t *testing.T, box, dev *testBox, req localapi.DeviceAddRequest) localapi.Device {
+	t.Helper()
 	ctx := context.Background()
-	en, err := box.api.AddDevice(ctx, localapi.DeviceAddRequest{Name: name})
+	en, err := box.api.AddDevice(ctx, req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,26 +63,23 @@ func enrolDevice(t *testing.T, box, dev *testBox, name string) localapi.Device {
 	if err != nil {
 		t.Fatalf("enrol: %v", err)
 	}
-	if de.State != state.LinkConfirmNeeded || de.Words == "" || de.DeviceName != name {
+	if de.State != state.LinkWaitingBox || de.Words == "" || de.DeviceName != req.Name {
 		t.Fatalf("device enrolment = %+v", de)
 	}
-	var cand localapi.Enrolment
-	waitFor(t, 20*time.Second, "the box sees the device's answer", func() bool {
-		cand, err = box.api.Enrolment(ctx, en.ID)
-		return err == nil && cand.State == localapi.EnrolConfirmNeeded
+	var done localapi.Enrolment
+	waitFor(t, 20*time.Second, "the box enrols the device", func() bool {
+		done, err = box.api.Enrolment(ctx, en.ID)
+		return err == nil && done.State == localapi.EnrolDone
 	})
-	if cand.Words != de.Words {
-		t.Fatalf("words differ: box %q, device %q", cand.Words, de.Words)
+	if done.Words != de.Words {
+		t.Fatalf("words differ: box %q, device %q", done.Words, de.Words)
 	}
-	if cand.PublicKey != dev.status().Box.PublicKey {
-		t.Fatalf("candidate key %s is not the device's", cand.PublicKey)
+	if done.PublicKey != dev.status().Box.PublicKey {
+		t.Fatalf("enrolled key %s is not the device's", done.PublicKey)
 	}
-	if _, err := dev.api.EnrolConfirm(ctx, de.BoxPublicKey); err != nil {
-		t.Fatalf("device confirm: %v", err)
-	}
-	dv, err := box.api.ConfirmEnrolment(ctx, en.ID, cand.PublicKey)
-	if err != nil {
-		t.Fatalf("box confirm: %v", err)
+	dv, err := box.api.Device(ctx, done.DeviceID)
+	if err != nil || dv.Words != de.Words {
+		t.Fatalf("box's device view: %+v %v", dv, err)
 	}
 	waitFor(t, 30*time.Second, "the device link is active", func() bool {
 		s, err := dev.api.EnrolStatus(ctx)
@@ -588,69 +593,20 @@ func TestBoxDeviceSettings(t *testing.T) {
 	}
 }
 
-// TestDeviceConfirmNeedsWords: the device's confirm (POST
-// /v1/enrol/confirm) is the step at which its user says the six words
-// match; nothing is sent to the box and no peer is added before it.
-// Without words_match: true it answers 400, and with a box key other than
-// the one the words were made from it answers 409; in each case the link
-// stays confirm_needed and the box's peer is not added. The real confirm
-// then succeeds.
-func TestDeviceConfirmNeedsWords(t *testing.T) {
+// TestConfirmRoutesGone: the confirmation routes of earlier builds
+// answer 410 with what to know (contracts §29).
+func TestConfirmRoutesGone(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
 	w := newEchoWorld(t)
 	box := w.newBox("Home", deviceBoxConfig)
 	dev := w.newBox("laptop-a", deviceConfig)
-	en, err := box.api.AddDevice(ctx, localapi.DeviceAddRequest{Name: "laptop-a"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	de, err := dev.api.Enrol(ctx, en.Code)
-	if err != nil {
-		t.Fatalf("enrol: %v", err)
-	}
-	// Wait until the device's reply is posted: before that a confirm is
-	// 409 for another reason.
-	waitFor(t, 20*time.Second, "the box sees the device's answer", func() bool {
-		c, err := box.api.Enrolment(ctx, en.ID)
-		return err == nil && c.State == localapi.EnrolConfirmNeeded
-	})
-	waitFor(t, 20*time.Second, "the device's reply is posted", func() bool {
-		l := dev.d.store.Get().DeviceLink
-		return l != nil && l.Setup == nil
-	})
-	boxKey := mustKey(t, de.BoxPublicKey)
-	other := mustKey(t, dev.status().Box.PublicKey) // a valid key, not the box's
-	unchanged := func(what string) {
-		t.Helper()
-		l := dev.d.store.Get().DeviceLink
-		if l == nil || l.State != state.LinkConfirmNeeded || !l.ConfirmedAt.IsZero() {
-			t.Fatalf("%s: the link changed: %+v", what, l)
-		}
-		if _, err := dev.d.tun.PeerStats(boxKey); !errors.Is(err, tunnel.ErrUnknownPeer) {
-			t.Fatalf("%s: the box's peer was added (%v)", what, err)
-		}
-	}
 	for _, c := range []struct {
-		what, body string
-		want       int
-	}{
-		{"no words_match", fmt.Sprintf(`{"box_public_key":%q}`, de.BoxPublicKey), http.StatusBadRequest},
-		{"words_match false", fmt.Sprintf(`{"box_public_key":%q,"words_match":false}`, de.BoxPublicKey), http.StatusBadRequest},
-		{"another box key", fmt.Sprintf(`{"box_public_key":%q,"words_match":true}`, other.String()), http.StatusConflict},
-	} {
-		if code, body := dev.rawCall(http.MethodPost, "/v1/enrol/confirm", c.body); code != c.want {
-			t.Errorf("%s: confirm = %d %s, want %d", c.what, code, body, c.want)
+		b    *testBox
+		path string
+	}{{box, "/v1/devices/enrolments/0123456789abcdef0123456789abcdef/confirm"}, {dev, "/v1/enrol/confirm"}} {
+		code, body := c.b.rawCall(http.MethodPost, c.path, `{"words_match":true}`)
+		if code != http.StatusGone || !strings.Contains(body, "confirmation is no longer needed: a device joins its box as soon as it uses its code") {
+			t.Errorf("%s: %d %s", c.path, code, body)
 		}
-		unchanged(c.what)
-	}
-	if _, err := dev.api.EnrolConfirm(ctx, de.BoxPublicKey); err != nil {
-		t.Fatalf("the real confirm: %v", err)
-	}
-	if l := dev.d.store.Get().DeviceLink; l == nil || l.State != state.LinkWaitingBox {
-		t.Fatalf("after the confirm: %+v", l)
-	}
-	if _, err := dev.d.tun.PeerStats(boxKey); err != nil {
-		t.Fatalf("after the confirm the box's peer is missing: %v", err)
 	}
 }

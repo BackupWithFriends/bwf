@@ -42,7 +42,7 @@ func TestDeviceAddReturnsAtOnce(t *testing.T) {
 		"Copies: ",
 		"Storage limit: none.\n",
 		"On the laptop, choose \"Connect to a box…\" in the bwf tray menu and type the code, or run: bwf enrol bwfdev1:ibaueq2eivdeoscjjjfuytkoj5ifcustkrkvmv2ylfnfwxc5lzpq@rv.example.org\n",
-		"When the laptop shows six words, confirm them here with: bwf device confirm \"Laptop A\" (or on the Devices page of the web UI).\n",
+		"The laptop joins as soon as it uses the code; bwf status then shows it here. Until then anyone with the code can use it: keep it private, or cancel it with: bwf device cancel \"Laptop A\"\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in %q", want, out)
@@ -95,23 +95,59 @@ func TestDeviceAddExpires(t *testing.T) {
 }
 
 func TestDeviceAddWait(t *testing.T) {
-	old := enrolPoll
-	t.Cleanup(func() { enrolPoll = old })
+	oldPoll, oldJoin := enrolPoll, joinWait
+	t.Cleanup(func() { enrolPoll, joinWait = oldPoll, oldJoin })
 	enrolPoll = time.Millisecond
 	f, env := addFake(t, 24*time.Hour)
-	f.Set("GET /v1/devices/enrolments/e1", 200, localapi.Enrolment{ID: "e1", Name: "Laptop A", State: localapi.EnrolConfirmNeeded,
+	f.Set("GET /v1/devices/enrolments/e1", 200, localapi.Enrolment{ID: "e1", Name: "Laptop A", State: localapi.EnrolDone, DeviceID: "d1",
 		PublicKey: "pk", Words: "one two three four five six", OS: "linux", Arch: "amd64", Software: "bwf 1"})
-	f.Set("POST /v1/devices/enrolments/e1/confirm", 200, localapi.Device{ID: "d1", Name: "Laptop A", SetID: "s1234567890"})
-	code, out, errs := runCLI(t, env, "y\n", "device", "add", "Laptop A", "--home-only", "--wait")
+	f.Set("GET /v1/devices/d1", 200, localapi.Device{ID: "d1", Name: "Laptop A", Connection: localapi.DeviceConnected})
+	code, out, errs := runCLI(t, env, "", "device", "add", "Laptop A", "--home-only", "--wait")
 	if code != 0 {
 		t.Fatalf("exit %d %q %q", code, out, errs)
 	}
-	if !strings.Contains(out, "Waiting for the device to answer") || !strings.Contains(out, "Its words: one two three four five six") ||
-		!strings.Contains(errs, "Does the device show exactly these six words? [y/N]") || !strings.Contains(out, "Laptop A is added") {
-		t.Errorf("out %q, errs %q", out, errs)
+	for _, want := range []string{"Waiting for the laptop to use the code", "Laptop A joined: linux/amd64, bwf 1.",
+		"Its words: one two three four five six (the laptop shows the same).", "Laptop A is connected."} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in %q", want, out)
+		}
 	}
-	if p := calls(f, "POST", "/v1/devices/enrolments/e1/confirm"); len(p) != 1 || !strings.Contains(p[0], `"words_match":true`) {
-		t.Errorf("confirm posts %q", p)
+	if strings.Contains(errs, "[y/N]") {
+		t.Errorf("it asked: %q", errs)
+	}
+
+	// Joined, never connected: it stops after joinWait and says where to look.
+	joinWait = 0
+	f.Set("GET /v1/devices/d1", 200, localapi.Device{ID: "d1", Name: "Laptop A", Connection: localapi.DeviceNeverConnected})
+	if code, out, _ := runCLI(t, env, "", "device", "add", "Laptop A", "--home-only", "--wait"); code != 0 ||
+		!strings.Contains(out, `Laptop A joined but has not connected yet. See it with: bwf device show "Laptop A"`) {
+		t.Errorf("not connected: %d %q", code, out)
+	}
+
+	// The code expires unused: exit 1.
+	f.Set("GET /v1/devices/enrolments/e1", 200, localapi.Enrolment{ID: "e1", Name: "Laptop A", State: localapi.EnrolExpired})
+	if code, _, errs := runCLI(t, env, "", "device", "add", "Laptop A", "--home-only", "--wait"); code != 1 ||
+		!strings.Contains(errs, "the device code for Laptop A expired before a laptop used it; make a new one") {
+		t.Errorf("expired: %d %q", code, errs)
+	}
+
+	// bwfd restarted and forgot the outcome: the device list has it.
+	f.SetError("GET /v1/devices/enrolments/e1", 404, "not_found", "no such enrolment")
+	f.Set("GET /v1/devices", 200, localapi.DeviceList{Devices: []localapi.Device{{ID: "d1", Name: "Laptop A"}}})
+	f.Set("GET /v1/devices/d1", 200, localapi.Device{ID: "d1", Name: "Laptop A", Connection: localapi.DeviceConnected})
+	if code, out, errs := runCLI(t, env, "", "device", "add", "Laptop A", "--home-only", "--wait"); code != 0 || !strings.Contains(out, "Laptop A is connected.") {
+		t.Errorf("after a restart: %d %q %q", code, out, errs)
+	}
+}
+
+func TestDeviceConfirmGone(t *testing.T) {
+	f := localapitest.New(t)
+	code, out, _ := runCLI(t, map[string]string{"BWF_SOCKET": f.Socket}, "", "device", "confirm", "Laptop A")
+	if code != 0 || !strings.Contains(out, "Confirmation is no longer needed: a laptop joins this box as soon as it uses its code.") {
+		t.Errorf("%d %q", code, out)
+	}
+	if len(f.Calls()) != 0 {
+		t.Errorf("calls %v", f.Calls())
 	}
 }
 
@@ -122,6 +158,32 @@ func TestLifeText(t *testing.T) {
 	} {
 		if got := lifeText(d); got != want {
 			t.Errorf("lifeText(%v) = %q, want %q", d, got, want)
+		}
+	}
+}
+
+// TestEnrolReturnsAtOnce: bwf enrol CODE shows the words for information
+// and returns; nothing asks, nothing confirms (contracts §29).
+func TestEnrolReturnsAtOnce(t *testing.T) {
+	f := localapitest.New(t)
+	f.SetError("GET /v1/enrol", 404, "not_found", "this device is not enrolled with a box (bwf enrol CODE)")
+	f.Set("POST /v1/enrol", 200, localapi.DeviceEnrolment{State: localapi.LinkWaitingBox, BoxName: "Home", DeviceName: "Laptop A",
+		Words: "one two three four five six"})
+	withTerminal(t, true)
+	code, out, errs := runCLI(t, map[string]string{"BWF_SOCKET": f.Socket}, "", "enrol", "bwfdev1:x@h")
+	if code != 0 || strings.Contains(errs, "[y/N]") {
+		t.Fatalf("exit %d %q %q", code, out, errs)
+	}
+	for _, want := range []string{"Box: Home\n", "This device is called: Laptop A\n",
+		"Words: one two three four five six (the box shows the same on this device's page)\n",
+		"This device joined Home and connects by itself within a minute or two. Check with: bwf enrol status\n"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in %q", want, out)
+		}
+	}
+	for _, c := range f.Calls() {
+		if c.Path == "/v1/enrol/confirm" {
+			t.Error("it confirmed")
 		}
 	}
 }

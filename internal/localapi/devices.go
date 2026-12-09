@@ -13,7 +13,7 @@ import (
 // Enrolment states (box role).
 const (
 	EnrolWaiting       = "waiting"        // slot a posted, no reply yet
-	EnrolConfirmNeeded = "confirm_needed" // a device answered: compare the words
+	EnrolConfirmNeeded = "confirm_needed" // earlier builds only: a device answered, waiting for the words
 	EnrolDone          = "done"
 	EnrolExpired       = "expired"
 	EnrolCancelled     = "cancelled"
@@ -112,9 +112,12 @@ type Enrolment struct {
 
 // Device is an enrolled device as the box sees it.
 type Device struct {
-	ID                    string      `json:"id"`
-	Name                  string      `json:"name"`
-	PublicKey             string      `json:"public_key"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	PublicKey string `json:"public_key"`
+	// Words are the six verification words of this box's and the device's
+	// keys, for information: the device shows the same (contracts §29).
+	Words                 string      `json:"words,omitempty"`
 	TunnelAddress         string      `json:"tunnel_address"`
 	SetID                 string      `json:"set_id"`
 	OS                    string      `json:"os"`
@@ -198,13 +201,6 @@ type RevokeResult struct {
 	Set    Set    `json:"set"`    // the kept set
 }
 
-// ConfirmEnrolmentRequest is the body of POST
-// /v1/devices/enrolments/{id}/confirm.
-type ConfirmEnrolmentRequest struct {
-	PublicKey  string `json:"public_key"`
-	WordsMatch bool   `json:"words_match"`
-}
-
 // EnrolRequest is the body of POST /v1/enrol. The code is a secret.
 type EnrolRequest struct {
 	Code string `json:"code"`
@@ -212,12 +208,6 @@ type EnrolRequest struct {
 	// or waiting_box), as cancel does, then enrols with the new code
 	// (contracts §28.1.3). It changes nothing for an active link.
 	ReplacePending bool `json:"replace_pending,omitempty"`
-}
-
-// EnrolConfirmRequest is the body of POST /v1/enrol/confirm.
-type EnrolConfirmRequest struct {
-	BoxPublicKey string `json:"box_public_key"`
-	WordsMatch   bool   `json:"words_match"`
 }
 
 // DeviceEnrolment is the device's link as the device sees it.
@@ -366,14 +356,6 @@ func (c *Client) Enrolment(ctx context.Context, id string) (Enrolment, error) {
 	return out, err
 }
 
-// ConfirmEnrolment calls POST /v1/devices/enrolments/{id}/confirm.
-func (c *Client) ConfirmEnrolment(ctx context.Context, id, publicKey string) (Device, error) {
-	var out Device
-	err := c.do(ctx, http.MethodPost, "/v1/devices/enrolments/"+url.PathEscape(id)+"/confirm",
-		ConfirmEnrolmentRequest{PublicKey: publicKey, WordsMatch: true}, &out)
-	return out, err
-}
-
 // CancelEnrolment calls DELETE /v1/devices/enrolments/{id}.
 func (c *Client) CancelEnrolment(ctx context.Context, id string) (Enrolment, error) {
 	var out Enrolment
@@ -420,13 +402,6 @@ func (c *Client) EnrolWith(ctx context.Context, req EnrolRequest) (DeviceEnrolme
 func (c *Client) EnrolStatus(ctx context.Context) (DeviceEnrolment, error) {
 	var out DeviceEnrolment
 	err := c.do(ctx, http.MethodGet, "/v1/enrol", nil, &out)
-	return out, err
-}
-
-// EnrolConfirm calls POST /v1/enrol/confirm.
-func (c *Client) EnrolConfirm(ctx context.Context, boxPublicKey string) (DeviceEnrolment, error) {
-	var out DeviceEnrolment
-	err := c.do(ctx, http.MethodPost, "/v1/enrol/confirm", EnrolConfirmRequest{BoxPublicKey: boxPublicKey, WordsMatch: true}, &out)
 	return out, err
 }
 

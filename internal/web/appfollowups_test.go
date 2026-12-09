@@ -120,6 +120,7 @@ func TestDeviceFormsKeepLimits(t *testing.T) {
 		Destinations *[]string `json:"destinations"`
 		HomeOnly     bool      `json:"home_only"`
 		QuotaBytes   *uint64   `json:"quota_bytes"`
+		Expires      int64     `json:"expires_seconds"`
 	}
 	add := func(values url.Values) addReq {
 		t.Helper()
@@ -131,7 +132,7 @@ func TestDeviceFormsKeepLimits(t *testing.T) {
 			t.Fatalf("the add form shows the default limit as %q, want 1 GiB", q)
 		}
 		res := b.Submit(p, "device-new-form", values)
-		if res.Status != 200 || !strings.Contains(res.Body, "abcde-fghjk") {
+		if res.Status != 200 || !strings.Contains(res.Body, "bwfdev1:abcdefghjk") {
 			t.Fatalf("POST /devices/new: %d %s", res.Status, res.Body)
 		}
 		var req addReq
@@ -144,6 +145,13 @@ func TestDeviceFormsKeepLimits(t *testing.T) {
 	req := add(url.Values{"name": {"Laptop A"}})
 	if !req.HomeOnly || req.Destinations != nil || req.AllFriends != nil || req.QuotaBytes == nil || *req.QuotaBytes != def {
 		t.Errorf("add with only a name sent %+v (quota %v), want home only with %d bytes", req, u64(req.QuotaBytes), def)
+	}
+	if req.Expires != 86400 {
+		t.Errorf("default code life sent %d, want 86400", req.Expires)
+	}
+	// One hour chosen (contracts §29).
+	if req = add(url.Values{"name": {"Laptop C"}, "expires": {"3600"}}); req.Expires != 3600 {
+		t.Errorf("1 hour sent %d", req.Expires)
 	}
 	// A friend ticked: that friend, not home only.
 	req = add(url.Values{"name": {"Laptop B"}, "dest": {partnerID}})

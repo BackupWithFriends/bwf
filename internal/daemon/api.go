@@ -45,6 +45,7 @@ func (e *apiError) Error() string { return e.msg }
 func badRequest(msg string) error {
 	return &apiError{http.StatusBadRequest, localapi.CodeBadRequest, msg}
 }
+func gone(msg string) error     { return &apiError{http.StatusGone, localapi.CodeGone, msg} }
 func notFound(msg string) error { return &apiError{http.StatusNotFound, localapi.CodeNotFound, msg} }
 func conflict(msg string) error { return &apiError{http.StatusConflict, localapi.CodeConflict, msg} }
 func pairingFailed(msg string) error {

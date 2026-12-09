@@ -1,28 +1,14 @@
 {{define "content"}}{{with .Data}}{{with .Link}}
-{{if eq .State "confirm_needed"}}
-<p>The box <strong>{{.BoxName}}</strong> will back up this device as <strong>{{.DeviceName}}</strong>.</p>
-<p>The box's page shows six words. They must be exactly these:</p>
-<p class="words" id="enrol-words"><strong>{{.Words}}</strong></p>
-<p>If they differ, someone else may have answered with the code: say they do not match, and ask for a new code.</p>
-<form id="enrol-confirm-form" method="post" action="/welcome/enrol/confirm">
-{{template "csrf" $}}
-<input type="hidden" name="box_public_key" value="{{.BoxPublicKey}}">
-<p><button type="submit">They match</button></p>
-</form>
-<form id="enrol-cancel-form" method="post" action="/welcome/enrol/cancel">
-{{template "csrf" $}}
-<p><button type="submit" class="secondary">They do not match</button></p>
-</form>
-{{else if eq .State "waiting_box"}}
-<p id="enrol-waiting">Now confirm on the box: open {{.BoxName}}'s web page, Devices, {{.DeviceName}}, and confirm there (or run <code>bwf device confirm</code> on the box).</p>
-<p>This device connects to its box as soon as the box's owner has confirmed.</p>
-<p id="enrol-since">Waiting since {{when .CreatedAt}}. If the box's owner cancelled this device, or the code expired on the box, choose Cancel and start again, then enter a new code.</p>
+{{if or (eq .State "confirm_needed") (eq .State "waiting_box")}}
+<p id="enrol-waiting">Connecting to <strong>{{.BoxName}}</strong>. This device joined it as <strong>{{.DeviceName}}</strong> and connects as soon as {{.BoxName}} is online, usually within a minute.</p>
+{{with .Words}}<p>Six words of this link, for information (the box shows the same on this device's page): <strong class="words" id="enrol-words">{{.}}</strong></p>{{end}}
+<p id="enrol-since">Connecting since {{when .CreatedAt}}. If it does not connect, ask the box for a new code, choose Cancel and start again, then enter the new code.</p>
 <form id="enrol-cancel-form" method="post" action="/welcome/enrol/cancel">
 {{template "csrf" $}}
 <p><button type="submit" class="secondary">Cancel and start again</button></p>
 </form>
 {{else}}
-<p>This device backs up to a box: a home server running bwf. On the box's web page, open Devices and "Add a device": it shows a device code. Type it here.</p>
+<p>This device backs up to a box: a home server running bwf. On the box's web page, open Devices and "Add a device": it shows a device code. Paste it here.</p>
 <form id="enrol-form" method="post" action="/welcome/enrol"{{if $.Error}} aria-describedby="form-error"{{end}}>
 {{template "csrf" $}}
 <p><label for="code">Device code</label><br>

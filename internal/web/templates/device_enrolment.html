@@ -1,36 +1,15 @@
 {{define "content"}}{{with .Data}}{{with .E}}
 <p id="enrolment-state" data-state="{{.State}}">{{enrolWord .State}}</p>
 {{if eq .State "waiting"}}
-<p>Enter the code on the laptop. This page shows the six words as soon as the laptop has done so. The code stays valid until {{template "time" .ExpiresAt}}.</p>
+<p>Enter the code on the laptop. It joins this box as soon as it uses the code, and this page shows it then. The code stays valid until {{template "time" .ExpiresAt}}; until then anyone who has it can use it, so keep it private.</p>
 <form id="enrolment-cancel-form" method="post" action="/devices/enrolments/{{.ID}}/cancel">
 {{template "csrf" $}}
 <p><button type="submit" class="secondary">Cancel this code</button></p>
 </form>
-{{else if eq .State "confirm_needed"}}
-<p>A device answered with this code:</p>
-<dl>
-<dt>Name</dt><dd>{{.Name}}</dd>
-<dt>System</dt><dd>{{.OS}} {{.Arch}}</dd>
-<dt>Software</dt><dd>{{.Software}}</dd>
-<dt>Answered</dt><dd>{{template "time" .ReceivedAt}}</dd>
-</dl>
-<p>The laptop shows six words. They must be exactly these:</p>
-<p class="words" id="enrolment-words"><strong>{{.Words}}</strong></p>
-<p>If they differ, someone else may have used the code: decline, and make a new code.</p>
-<form id="enrolment-confirm-form" method="post" action="/devices/enrolments/{{.ID}}/confirm"{{if $.Error}} aria-describedby="form-error"{{end}}>
-{{template "csrf" $}}
-<input type="hidden" name="public_key" value="{{.PublicKey}}">
-<p><input id="words_match" name="words_match" type="checkbox" value="yes" required>
-<label for="words_match">The six words on the device match these</label></p>
-<p><label for="password">Your admin password</label><br><input id="password" name="password" type="password" autocomplete="current-password" required></p>
-<p><button type="submit">Confirm: add this device</button></p>
-</form>
-<form id="enrolment-decline-form" method="post" action="/devices/enrolments/{{.ID}}/cancel">
-{{template "csrf" $}}
-<p><button type="submit" class="secondary">Decline</button></p>
-</form>
 {{else if eq .State "done"}}
-<p>The device is enrolled. <a href="/devices/{{.DeviceID}}">Open its page</a></p>
+<p id="enrolment-joined">{{.Name}} joined this box{{with .OS}} ({{.}} {{$.Data.E.Arch}}){{end}} {{template "time" .ReceivedAt}}.</p>
+{{with .Words}}<p>Its six words, for information (the laptop shows the same): <strong class="words" id="enrolment-words">{{.}}</strong></p>{{end}}
+<p><a href="/devices/{{.DeviceID}}">Open its page</a>. Not yours? Remove it there.</p>
 {{else}}
 {{with .Error}}<p class="problem-text"><strong>Problem:</strong> {{plainError .}}</p>{{end}}
 <p>This code can no longer be used. <a href="/devices/new">Make a new code</a></p>

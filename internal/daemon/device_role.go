@@ -98,23 +98,24 @@ func (d *Daemon) linkView(l *state.DeviceLink) localapi.DeviceEnrolment {
 	}
 	e := localapi.DeviceEnrolment{State: l.State, BoxName: l.BoxName, DeviceName: l.DeviceName,
 		BoxPublicKey: l.BoxPublicKey.String(), Rendezvous: l.Rendezvous, CreatedAt: l.CreatedAt}
+	// The six words, for information (contracts §29): the box shows the
+	// same on the device's page.
+	if w, err := pairing.VerificationPhrase(l.BoxPublicKey, d.ownPub); err == nil {
+		e.Words = w
+	}
 	switch l.State {
 	case state.LinkConfirmNeeded:
 		e.ExpiresAt = l.ExpiresAt
-		if w, err := pairing.VerificationPhrase(l.BoxPublicKey, d.ownPub); err == nil {
-			e.Words = w
-		}
 	case state.LinkWaitingBox:
 		e.ExpiresAt = d.pendingLinkEnd(l)
 	}
 	return e
 }
 
-// pendingLinkEnd is when the device gives up a waiting_box link: EnrolWait
-// after its answer, so never while the box may still confirm (contracts
-// §29). A confirm_needed link ends at its own expires_at, set to the same
-// time when it was made (a link made by an older bwfd keeps its shorter
-// one).
+// pendingLinkEnd is when the device gives up a waiting_box link, one that
+// has posted its answer and waits to connect: EnrolWait after the answer,
+// longer than any code lives, since a box that was offline reads the
+// answer when it is back, until the code expires (contracts §29).
 func (d *Daemon) pendingLinkEnd(l *state.DeviceLink) time.Time {
 	return l.CreatedAt.Add(d.timing.EnrolWait)
 }
@@ -167,7 +168,7 @@ func (d *Daemon) handleEnrol(_ http.ResponseWriter, r *http.Request) (any, error
 	body, err := rv.GetMailbox(ctx, mailbox, rendezvous.SlotA, 0)
 	switch {
 	case errors.Is(err, rendezvous.ErrNotFound):
-		return nil, pairingFailed("device code not found: check the code, or it may have expired or been cancelled; make a new one on the box")
+		return nil, pairingFailed("device code not found: it may have been used already, cancelled or expired, or a character is wrong; make a new one on the box")
 	case errors.Is(err, rendezvous.ErrGone):
 		return nil, pairingFailed("this device code has already been used, cancelled or has expired")
 	case err != nil:
@@ -208,7 +209,7 @@ func (d *Daemon) handleEnrol(_ http.ResponseWriter, r *http.Request) (any, error
 	link := &state.DeviceLink{
 		State: state.LinkConfirmNeeded, BoxPublicKey: msg.PublicKey, BoxName: msg.DisplayName, DeviceName: msg.DeviceName,
 		DeviceSecret: state.PairSecret(ds), Rendezvous: addr.String(), ProtoVersion: v, CreatedAt: now,
-		ExpiresAt: now.Add(d.timing.EnrolWait), Setup: &state.DeviceSetup{MessageB: msgB},
+		ExpiresAt: now.Add(d.timing.EnrolPost), Setup: &state.DeviceSetup{MessageB: msgB},
 	}
 	if err := d.store.Update(func(s *state.State) error {
 		if s.DeviceLink != nil && s.DeviceLink.State != state.LinkRevoked {
@@ -222,18 +223,11 @@ func (d *Daemon) handleEnrol(_ http.ResponseWriter, r *http.Request) (any, error
 	}); err != nil {
 		return nil, err
 	}
-	d.event(evDevice, "", msg.DisplayName, "Enrolling with %s: compare the six words on both screens.", msg.DisplayName)
 	// 8.
 	err = rv.PutMailbox(ctx, mailbox, rendezvous.SlotB, msgB)
 	switch {
 	case err == nil:
-		_ = d.store.Update(func(s *state.State) error {
-			if s.DeviceLink == nil || s.DeviceLink.Setup == nil {
-				return errNoChange
-			}
-			s.DeviceLink.Setup = nil
-			return nil
-		})
+		d.answerPosted()
 	case errors.Is(err, rendezvous.ErrConflict), errors.Is(err, rendezvous.ErrGone):
 		_ = d.store.Update(func(s *state.State) error { s.DeviceLink = nil; return nil })
 		return nil, pairingFailed("this device code has already been used")
@@ -255,6 +249,26 @@ func (d *Daemon) ownRendezvous() (rendezvous.Address, string, error) {
 	return a, s, err
 }
 
+// answerPosted moves the link on once slot b is stored (contracts §29):
+// there is no confirmation, so the device starts connecting at once.
+func (d *Daemon) answerPosted() {
+	var box string
+	err := d.store.Update(func(s *state.State) error {
+		l := s.DeviceLink
+		if l == nil || l.State != state.LinkConfirmNeeded {
+			return errNoChange
+		}
+		l.State, l.Setup, l.ConfirmedAt, l.ExpiresAt = state.LinkWaitingBox, nil, d.now().UTC(), time.Time{}
+		box = l.BoxName
+		return nil
+	})
+	if err != nil {
+		return
+	}
+	d.event(evDevice, "", box, "Connecting to %s: this device answered its code.", box)
+	d.startBoxLink()
+}
+
 // retrySlotB posts slot b again until it is stored or the link expires.
 func (d *Daemon) retrySlotB(ctx context.Context, rv *rendezvous.Client, mailbox pairing.MailboxID, msgB []byte) {
 	wait := 30 * time.Second
@@ -269,59 +283,23 @@ func (d *Daemon) retrySlotB(ctx context.Context, rv *rendezvous.Client, mailbox 
 		err := rv.PutMailbox(ctx, mailbox, rendezvous.SlotB, msgB)
 		switch {
 		case err == nil:
-			_ = d.store.Update(func(s *state.State) error {
-				if s.DeviceLink == nil || s.DeviceLink.Setup == nil {
-					return errNoChange
-				}
-				s.DeviceLink.Setup = nil
-				return nil
-			})
+			d.answerPosted()
 			return
 		case errors.Is(err, rendezvous.ErrConflict), errors.Is(err, rendezvous.ErrGone):
-			_ = d.store.Update(func(s *state.State) error { s.DeviceLink = nil; return nil })
-			d.event(evDevice, "", "", "This device code had already been used; the enrolment was removed.")
+			// An earlier try may have been stored, and the box may have
+			// enrolled this device and removed the mailbox: try to
+			// connect; the link ends at its time if the box never answers.
+			d.answerPosted()
 			return
 		}
 		wait = max(min(wait*2, 5*time.Minute), rendezvousBackoff(err))
 	}
 }
 
-// handleEnrolConfirm is POST /v1/enrol/confirm.
-func (d *Daemon) handleEnrolConfirm(_ http.ResponseWriter, r *http.Request) (any, error) {
-	var req localapi.EnrolConfirmRequest
-	if err := decodeStrict(r, &req); err != nil {
-		return nil, err
-	}
-	if req.BoxPublicKey == "" || !req.WordsMatch {
-		return nil, badRequest("box_public_key and words_match: true are required: confirm only when the six words match")
-	}
-	pub, err := tunnel.ParsePublicKey(req.BoxPublicKey)
-	if err != nil {
-		return nil, badRequest("box_public_key: " + err.Error())
-	}
-	now := d.now().UTC()
-	err = d.store.Update(func(s *state.State) error {
-		l := s.DeviceLink
-		switch {
-		case l == nil || l.State != state.LinkConfirmNeeded:
-			return conflict("there is no enrolment to confirm")
-		case !now.Before(l.ExpiresAt):
-			return conflict("the enrolment has expired; ask the box for a new code")
-		case l.BoxPublicKey != pub:
-			return conflict("the box's key differs; reload and compare the words again")
-		case l.Setup != nil:
-			return conflict("the reply to the box is not posted yet; try again in a moment")
-		}
-		l.State, l.ConfirmedAt, l.ExpiresAt = state.LinkWaitingBox, now, time.Time{}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	st := d.store.Get()
-	d.event(evDevice, "", st.DeviceLink.BoxName, "Confirmed on this device. Now confirm on %s.", st.DeviceLink.BoxName)
-	d.startBoxLink()
-	return d.linkView(st.DeviceLink), nil
+// handleEnrolConfirm is POST /v1/enrol/confirm, a route of earlier
+// builds (contracts §29): the device goes on once its answer is posted.
+func (d *Daemon) handleEnrolConfirm(_ http.ResponseWriter, _ *http.Request) (any, error) {
+	return nil, gone(confirmGone)
 }
 
 // pendingLink reports an enrolment in progress (not finished on both
@@ -1050,9 +1028,9 @@ func (d *Daemon) deviceSelf() localapi.DeviceSelf {
 	}
 	switch l.State {
 	case state.LinkConfirmNeeded:
-		warn("enrol_pending", "Compare the six words with the box and confirm on this device: bwf enrol status.")
+		warn("enrol_pending", "Connecting to "+l.BoxName+": sending this device's answer to its code.")
 	case state.LinkWaitingBox:
-		warn("enrol_pending", "Now confirm on the box: Devices, "+l.DeviceName+", Confirm. If that is not possible any more, start again: bwf enrol --cancel, or Cancel and start again in bwf.")
+		warn("enrol_pending", "Connecting to "+l.BoxName+". If it does not connect, ask the box for a new code and start again: bwf enrol --cancel, or Cancel and start again in bwf.")
 	case state.LinkRevoked:
 		warn("revoked", revokedMessage(l.BoxName))
 	case state.LinkActive:
@@ -1877,12 +1855,33 @@ func (d *Daemon) startDeviceRole(ctx context.Context) {
 	if d.convertedToDevice {
 		d.event(evDevice, "", "", "This data directory was an empty box; it is now a device.")
 	}
-	// Expire links that were never confirmed or never connected.
+	d.endUnpostedLink()
+	// Expire links whose answer was never posted or that never connected.
 	d.spawn(func() { d.linkSweepLoop(ctx) })
 	d.spawn(func() { d.netWatchLoop(ctx) })
 	d.spawn(func() { d.deviceRunnerLoop(ctx) })
 	d.startBoxLink()
 	_ = os.MkdirAll(filepath.Join(d.cfg.DataDir, "cache"), 0o700)
+}
+
+// endUnpostedLink, at start, ends a link whose answer was not posted
+// before bwfd stopped (contracts §29): the mailbox it was for is not kept,
+// so the code must be entered again. A link of an earlier build that
+// waited for this device's confirmation ends the same way.
+func (d *Daemon) endUnpostedLink() {
+	var box string
+	err := d.store.Update(func(s *state.State) error {
+		l := s.DeviceLink
+		if l == nil || l.State != state.LinkConfirmNeeded {
+			return errNoChange
+		}
+		box = l.BoxName
+		s.DeviceLink = nil
+		return nil
+	})
+	if err == nil {
+		d.event(evDevice, "", box, "The connection to %s was interrupted before this device answered its code; enter the code again, or ask the box for a new one.", box)
+	}
 }
 
 // linkSweepLoop removes a confirm_needed link at its expiry and a
@@ -1897,9 +1896,9 @@ func (d *Daemon) linkSweepLoop(ctx context.Context) {
 		var msg string
 		switch {
 		case l.State == state.LinkConfirmNeeded && !now.Before(l.ExpiresAt):
-			msg = "The enrolment was not confirmed on this device in time."
+			msg = "This device could not send its answer to " + l.BoxName + " in time; enter the code again, or ask the box for a new one."
 		case l.State == state.LinkWaitingBox && !now.Before(d.pendingLinkEnd(l)):
-			msg = l.BoxName + " did not confirm this device in time; make a new code on the box."
+			msg = "This device could not connect to " + l.BoxName + "; ask the box for a new code and enter it here."
 		default:
 			continue
 		}

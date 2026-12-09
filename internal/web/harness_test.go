@@ -533,7 +533,7 @@ func (f *fakeAPI) handler() http.Handler {
 		var req localapi.DeviceAddRequest
 		json.Unmarshal([]byte(body), &req)
 		f.reply(w, localapi.Enrolment{ID: enrolID, Name: req.Name, State: localapi.EnrolWaiting,
-			Code: "abcde-fghjk@127.0.0.1:41820", ExpiresAt: time.Now().Add(time.Hour), CreatedAt: time.Now()})
+			Code: "bwfdev1:abcdefghjkabcdefghjkabcdefghjkabcdefghjkabcdefghjkab@127.0.0.1:41820", ExpiresAt: time.Now().Add(time.Hour), CreatedAt: time.Now()})
 	})
 	deviceOf := func(w http.ResponseWriter, id string) bool {
 		if f.device.ID == "" || id != f.device.ID {

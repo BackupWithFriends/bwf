@@ -1,11 +1,12 @@
 package daemon
 
-// Device codes that wait (contracts §29): a code's life, the box's
-// confirm window after the device answers, the device's own wait, and a
-// restart in the middle.
+// Device codes like invites (contracts §29): a code's life, the device
+// that joins as soon as it answers, a box that reads the answer later or
+// after a restart, and the device's own wait.
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/bwf/bwf/internal/localapi"
+	"github.com/bwf/bwf/internal/pairing"
 	"github.com/bwf/bwf/internal/rendezvous"
 	"github.com/bwf/bwf/internal/state"
 )
@@ -26,37 +28,18 @@ func (c *shiftClock) shift(by time.Duration) { c.off.Add(int64(by)) }
 func TestEnrolTimingDefaults(t *testing.T) {
 	t.Parallel()
 	d := DefaultTiming()
-	if d.EnrolCode != 24*time.Hour || d.EnrolConfirm != time.Hour {
-		t.Fatalf("EnrolCode %v, EnrolConfirm %v; want 24h and 1h", d.EnrolCode, d.EnrolConfirm)
+	if d.EnrolCode != 24*time.Hour || d.EnrolPost != time.Hour {
+		t.Fatalf("EnrolCode %v, EnrolPost %v; want 24h and 1h", d.EnrolCode, d.EnrolPost)
 	}
 	// A code never outlives its mailbox at the rendezvous.
 	if MaxEnrolCode != rendezvous.MailboxTTL || localapi.MaxCodeLife != rendezvous.MailboxTTL {
 		t.Fatalf("MaxEnrolCode %v, mailbox %v", MaxEnrolCode, rendezvous.MailboxTTL)
 	}
-	// The device waits at least as long as the box may confirm: the
-	// longest code, answered at its last moment, plus the confirm window.
+	// The device waits longer than any code lives: a box that was offline
+	// reads the answer until the code expires.
 	for _, tm := range []Timing{d, FastTiming()} {
-		if tm.EnrolWait < MaxEnrolCode+tm.EnrolConfirm {
-			t.Fatalf("EnrolWait %v < %v + %v", tm.EnrolWait, MaxEnrolCode, tm.EnrolConfirm)
-		}
-	}
-}
-
-func TestConfirmUntil(t *testing.T) {
-	t.Parallel()
-	t0 := time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC)
-	code := t0.Add(24 * time.Hour)
-	for _, c := range []struct {
-		answered time.Time
-		want     time.Time
-	}{
-		{t0.Add(5 * time.Minute), code},                      // early: the code's own expiry
-		{code.Add(-time.Hour), code},                         // exactly an hour left
-		{code.Add(-time.Minute), code.Add(59 * time.Minute)}, // near expiry: still an hour
-		{code.Add(-time.Second), code.Add(time.Hour - time.Second)},
-	} {
-		if got := confirmUntil(code, c.answered, time.Hour); !got.Equal(c.want) {
-			t.Errorf("answered %v: until %v, want %v", c.answered, got, c.want)
+		if tm.EnrolWait <= MaxEnrolCode {
+			t.Fatalf("EnrolWait %v <= %v", tm.EnrolWait, MaxEnrolCode)
 		}
 	}
 }
@@ -77,6 +60,9 @@ func TestAddDeviceExpires(t *testing.T) {
 	}
 	if life := en.ExpiresAt.Sub(en.CreatedAt); life != 24*time.Hour {
 		t.Errorf("default life %v", life)
+	}
+	if !strings.HasPrefix(en.Code, "bwfdev1:") {
+		t.Errorf("code %q", en.Code)
 	}
 	en, err = box.api.AddDevice(ctx, localapi.DeviceAddRequest{Name: "laptop-b", ExpiresSeconds: 3600})
 	if err != nil {
@@ -102,111 +88,100 @@ func TestAddDeviceExpires(t *testing.T) {
 	}
 }
 
-// TestConfirmWindowNearExpiry: a device that answers a minute before the
-// code expires still leaves the box an hour; the box can confirm after
-// the code's expiry, and the device's link outlives the box's window.
-// Both sides keep the enrolment and its expiry across a restart, then
-// finish it.
-func TestConfirmWindowNearExpiry(t *testing.T) {
+// TestDeviceJoinsAtOnce: the box enrols the device when its answer
+// arrives, with no confirmation on either side, and says so in an event
+// that tells how to remove it.
+func TestDeviceJoinsAtOnce(t *testing.T) {
+	t.Parallel()
+	w := newEchoWorld(t)
+	box := w.newBox("Home", deviceBoxConfig)
+	dev := w.newBox("laptop-a", deviceConfig)
+	dv := enrolDevice(t, box, dev, "laptop-a")
+	waitFor(t, 10*time.Second, "the join event", func() bool {
+		return hasEvent(t, box, "laptop-a ("+dv.OS+"/"+dv.Arch+") joined this box with its device code. Its backups go to the set laptop-a (home only).") &&
+			hasEvent(t, box, `Not yours? Remove it: bwf device revoke "laptop-a"`)
+	})
+}
+
+// TestBoxOfflineJoinsLater: a device answers while its box is stopped;
+// both restart; the box reads the answer when it runs again and the
+// device connects. The device's link and its end, and the box's pending
+// enrolment and its expiry, survive the restarts.
+func TestBoxOfflineJoinsLater(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	w := newEchoWorld(t)
-	bclk, dclk := &shiftClock{}, &shiftClock{}
-	box := w.newBox("Home", func(c *Config) { deviceBoxConfig(c); c.Now = bclk.now })
-	dev := w.newBox("laptop-a", func(c *Config) { deviceConfig(c); c.Now = dclk.now })
-	en, err := box.api.AddDevice(ctx, localapi.DeviceAddRequest{Name: "laptop-a", ExpiresSeconds: 600})
-	if err != nil {
-		t.Fatal(err)
-	}
-	bclk.shift(9 * time.Minute) // a minute before the code expires
-	de, err := dev.api.Enrol(ctx, en.Code)
-	if err != nil {
-		t.Fatalf("enrol: %v", err)
-	}
+	box := w.newBox("Home", deviceBoxConfig)
+	dev := w.newBox("laptop-a", deviceConfig)
+	de, en := pendingDevice(t, box, dev, "laptop-a")
 	if want := de.CreatedAt.Add(DefaultTiming().EnrolWait); !de.ExpiresAt.Equal(want) {
-		t.Errorf("device link expires %v, want %v", de.ExpiresAt, want)
+		t.Errorf("device link ends %v, want %v", de.ExpiresAt, want)
 	}
-	var cand localapi.Enrolment
-	waitFor(t, 20*time.Second, "the box sees the answer", func() bool {
-		cand, err = box.api.Enrolment(ctx, en.ID)
-		return err == nil && cand.State == localapi.EnrolConfirmNeeded
-	})
-	if want := cand.ReceivedAt.Add(time.Hour); !cand.ExpiresAt.Equal(want) {
-		t.Fatalf("confirm window ends %v, want an hour after the answer, %v", cand.ExpiresAt, want)
+	if pe, ok := box.d.store.Get().PendingEnrolmentByID(en.ID); !ok || !pe.ExpiresAt.Equal(en.ExpiresAt) {
+		t.Fatalf("the stopped box's pending enrolment: %+v %v", pe, ok)
 	}
-	waitFor(t, 10*time.Second, "the answer's event", func() bool {
-		return hasEvent(t, box, `A device answered the code for laptop-a. Compare the six words on both screens and confirm on this box until `) &&
-			hasEvent(t, box, `bwf device confirm "laptop-a", or Devices in the web UI.`)
-	})
-	if de, err = dev.api.EnrolConfirm(ctx, de.BoxPublicKey); err != nil || de.State != state.LinkWaitingBox {
-		t.Fatalf("device confirm: %+v %v", de, err)
-	}
-	linkEnd := de.ExpiresAt
-	if linkEnd.Before(cand.ExpiresAt) {
-		t.Fatalf("the device gives up at %v, before the box's window ends at %v", linkEnd, cand.ExpiresAt)
-	}
-
-	// Both restart; the enrolment and its times stay.
-	box.stop()
-	box.start()
 	dev.stop()
 	dev.start()
-	after, err := box.api.Enrolment(ctx, en.ID)
-	if err != nil || after.State != localapi.EnrolConfirmNeeded || !after.ExpiresAt.Equal(cand.ExpiresAt) {
-		t.Fatalf("after a restart: %+v %v (was until %v)", after, err, cand.ExpiresAt)
-	}
-	if s, err := dev.api.EnrolStatus(ctx); err != nil || s.State != state.LinkWaitingBox || !s.ExpiresAt.Equal(linkEnd) {
+	if s, err := dev.api.EnrolStatus(ctx); err != nil || s.State != state.LinkWaitingBox || !s.ExpiresAt.Equal(de.ExpiresAt) || s.Words != de.Words {
 		t.Fatalf("device after a restart: %+v %v", s, err)
 	}
-
-	// Past the code's own expiry, inside the hour: the box confirms.
-	bclk.shift(30 * time.Minute)
-	dv, err := box.api.ConfirmEnrolment(ctx, en.ID, cand.PublicKey)
-	if err != nil {
-		t.Fatalf("box confirm after the code's expiry: %v", err)
+	box.start()
+	var done localapi.Enrolment
+	waitFor(t, 30*time.Second, "the box reads the answer", func() bool {
+		var err error
+		done, err = box.api.Enrolment(ctx, en.ID)
+		return err == nil && done.State == localapi.EnrolDone
+	})
+	if done.Words != de.Words {
+		t.Errorf("words: box %q, device %q", done.Words, de.Words)
 	}
 	waitFor(t, 30*time.Second, "the device link is active", func() bool {
 		s, err := dev.api.EnrolStatus(ctx)
 		return err == nil && s.State == state.LinkActive
 	})
-	if dv.Name != "laptop-a" {
-		t.Errorf("device %+v", dv)
-	}
 }
 
-// TestConfirmWindowEnds: past the window the candidate expires and the
-// box refuses to confirm.
-func TestConfirmWindowEnds(t *testing.T) {
+// TestCodeExpiresUnused: a code nobody used expires; then the device's
+// enrol fails.
+func TestCodeExpiresUnused(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	w := newEchoWorld(t)
 	bclk := &shiftClock{}
 	box := w.newBox("Home", func(c *Config) { deviceBoxConfig(c); c.Now = bclk.now })
 	dev := w.newBox("laptop-a", deviceConfig)
-	_, en := pendingDevice(t, box, dev, "laptop-a", true)
-	var cand localapi.Enrolment
-	var err error
-	waitFor(t, 20*time.Second, "the box sees the answer", func() bool {
-		cand, err = box.api.Enrolment(ctx, en.ID)
-		return err == nil && cand.State == localapi.EnrolConfirmNeeded
+	en, err := box.api.AddDevice(ctx, localapi.DeviceAddRequest{Name: "laptop-a", ExpiresSeconds: 600})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bclk.shift(10*time.Minute + time.Second)
+	waitFor(t, 70*time.Second, "the code expires", func() bool {
+		e, err := box.api.Enrolment(ctx, en.ID)
+		return err == nil && e.State == localapi.EnrolExpired
 	})
-	// A 24 hour code answered at once: the box may confirm until the
-	// code's own expiry.
-	if !cand.ExpiresAt.Equal(en.ExpiresAt) {
-		t.Fatalf("window %v, want the code's expiry %v", cand.ExpiresAt, en.ExpiresAt)
+	code, err := pairing.ParseDeviceCode(en.Code)
+	if err != nil {
+		t.Fatal(err)
 	}
-	bclk.shift(24*time.Hour + time.Second)
-	if _, err := box.api.ConfirmEnrolment(ctx, en.ID, cand.PublicKey); err == nil {
-		t.Fatal("confirmed after the window")
+	mb, _ := pairing.DeriveEnrolKeys(pairing.DeriveEnrolRoot(code.Secret))
+	rv, err := box.d.clientFor(w.rvAddr)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if e, err := box.api.Enrolment(ctx, en.ID); err != nil || e.State != localapi.EnrolExpired {
-		t.Fatalf("after the window: %+v %v", e, err)
+	waitFor(t, 20*time.Second, "the box deletes the mailbox", func() bool {
+		_, err := rv.GetMailbox(ctx, mb, rendezvous.SlotA, 0)
+		return errors.Is(err, rendezvous.ErrGone)
+	})
+	if _, err := dev.api.Enrol(ctx, en.Code); err == nil {
+		t.Fatal("an expired code was used")
+	}
+	if l := dev.d.store.Get().DeviceLink; l != nil {
+		t.Fatalf("link %+v", l)
 	}
 }
 
-// TestDeviceWaitsForTheBox: the device's pending link stays until
-// EnrolWait after its answer, longer than any box window, then ends with
-// an event.
+// TestDeviceWaitsForTheBox: the device's link waits EnrolWait after its
+// answer, longer than any code lives, then ends with an event.
 func TestDeviceWaitsForTheBox(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -214,18 +189,17 @@ func TestDeviceWaitsForTheBox(t *testing.T) {
 	dclk := &shiftClock{}
 	box := w.newBox("Home", deviceBoxConfig)
 	dev := w.newBox("laptop-a", func(c *Config) { deviceConfig(c); c.Now = dclk.now })
-	de, _ := pendingDevice(t, box, dev, "laptop-a", true)
-	dclk.shift(MaxEnrolCode + time.Hour) // the box's longest window has just ended
-	time.Sleep(1500 * time.Millisecond)  // a sweep tick
+	pendingDevice(t, box, dev, "laptop-a")
+	dclk.shift(MaxEnrolCode + time.Minute) // past the longest code
+	time.Sleep(1500 * time.Millisecond)    // a sweep tick
 	if s, err := dev.api.EnrolStatus(ctx); err != nil || s.State != state.LinkWaitingBox {
-		t.Fatalf("the device stopped waiting at %v: %+v %v", MaxEnrolCode+time.Hour, s, err)
+		t.Fatalf("the device stopped waiting before EnrolWait: %+v %v", s, err)
 	}
-	dclk.shift(DefaultTiming().EnrolWait - MaxEnrolCode - time.Hour)
+	dclk.shift(DefaultTiming().EnrolWait - MaxEnrolCode)
 	waitFor(t, 10*time.Second, "the device gives up", func() bool {
 		return dev.d.store.Get().DeviceLink == nil
 	})
-	if !hasEvent(t, dev, "Home did not confirm this device in time; make a new code on the box.") {
+	if !hasEvent(t, dev, "This device could not connect to Home; ask the box for a new code and enter it here.") {
 		t.Error("no event")
 	}
-	_ = de
 }

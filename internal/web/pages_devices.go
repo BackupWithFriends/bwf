@@ -9,11 +9,11 @@ import (
 	"github.com/bwf/bwf/internal/localapi"
 )
 
-// Devices on a box (contracts §24.13.3): the list, "add a device" with its
-// one-time code, the enrolment with the six words to compare, a device's
-// page (rename, alert days, quota) and revoke. Every change is a POST with
-// the CSRF token; confirming an enrolment and revoking also need the
-// admin password. The device code is a secret: it is rendered once,
+// Devices on a box (contracts §24.13.3, §29): the list, "add a device"
+// with its one-time code, the enrolment page that shows when the laptop
+// joins, a device's page (rename, alert days, quota) and revoke. Every
+// change is a POST with the CSRF token; revoking also needs the admin
+// password. The device code is a secret: it is rendered once,
 // directly in the answer to the POST (the ⚑ rule of §20.8), and never put
 // in a URL, a log line or a form field.
 
@@ -27,7 +27,6 @@ func (s *Server) devicesRoutes(h func(string, access, handlerFunc)) {
 	// as ServeMux patterns (neither is more specific), so one pattern
 	// takes both and devicesSubPage tells them apart.
 	h("GET /devices/{a}/{b}", accessAdmin, s.devicesSubPage)
-	h("POST /devices/enrolments/{id}/confirm", accessAdmin, s.enrolmentConfirmPost)
 	h("POST /devices/enrolments/{id}/cancel", accessAdmin, s.enrolmentCancelPost)
 	h("POST /devices/{id}/edit", accessAdmin, s.deviceEditPost)
 	h("POST /devices/{id}/revoke", accessAdmin, s.deviceRevokePost)
@@ -95,6 +94,7 @@ type deviceNewData struct {
 	Friends    []friendChoice
 	AllFriends bool
 	Quota      string      // storage limit as typed; "" = none (§25.2)
+	Expires    string      // the code's life in seconds: "86400" or "3600" (§29)
 	Reattach   []setChoice // device sets without a device
 }
 
@@ -140,6 +140,7 @@ func (s *Server) deviceNewPost(w http.ResponseWriter, r *http.Request, c *reqCtx
 	name := strings.TrimSpace(r.PostFormValue("name"))
 	allFriends := r.PostFormValue("all_friends") != ""
 	quota := strings.TrimSpace(r.PostFormValue("quota"))
+	expires := r.PostFormValue("expires")
 	set := r.PostFormValue("set")
 	dest := map[string]bool{}
 	ids := []string{}
@@ -181,6 +182,16 @@ func (s *Server) deviceNewPost(w http.ResponseWriter, r *http.Request, c *reqCtx
 		}
 		req.QuotaBytes = &q
 	}
+	// The code's life (contracts §29): the form offers 1 or 24 hours.
+	switch expires {
+	case "3600", "86400":
+		req.ExpiresSeconds, _ = strconv.ParseInt(expires, 10, 64)
+	case "":
+	default:
+		if formErr == "" {
+			formErr = "The code works for: choose 1 hour or 24 hours."
+		}
+	}
 	// Making a code posts a mailbox to the rendezvous (and may create the
 	// household key), so it gets the invite's time.
 	ctx, cancel := apiCtx(r, apiInvite)
@@ -201,7 +212,9 @@ func (s *Server) deviceNewPost(w http.ResponseWriter, r *http.Request, c *reqCtx
 			s.withStatus(p, st)
 		}
 		p.Error = msg
-		p.Data = deviceNewForm(st, name, allFriends, quota, set, dest)
+		form := deviceNewForm(st, name, allFriends, quota, set, dest)
+		form.Expires = expires
+		p.Data = form
 		s.render(w, status, "device_new.html", p)
 		return
 	}
@@ -242,31 +255,6 @@ func (s *Server) renderEnrolment(w http.ResponseWriter, r *http.Request, c *reqC
 	s.render(w, status, "device_enrolment.html", p)
 }
 
-func (s *Server) enrolmentConfirmPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
-	id := r.PathValue("id")
-	if !validID(id) {
-		s.notFound(w, r)
-		return
-	}
-	fail := func(status int, msg string) { s.renderEnrolment(w, r, c, id, status, msg) }
-	if r.PostFormValue("words_match") == "" {
-		fail(http.StatusBadRequest, "Tick the box to confirm that the six words on the device match these.")
-		return
-	}
-	if !s.reauth(w, r, c, "password", fail) {
-		return
-	}
-	ctx, cancel := apiCtx(r, apiDefault)
-	defer cancel()
-	dev, err := s.api.ConfirmEnrolment(ctx, id, r.PostFormValue("public_key"))
-	if err != nil {
-		fail(apiMessage(err))
-		return
-	}
-	s.flash(c, dev.Name+" is enrolled. It connects within a minute and backs up on its own schedule.")
-	s.redirect(w, r, "/devices/"+dev.ID)
-}
-
 func (s *Server) enrolmentCancelPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 	id := r.PathValue("id")
 	if !validID(id) {
@@ -279,7 +267,7 @@ func (s *Server) enrolmentCancelPost(w http.ResponseWriter, r *http.Request, c *
 		s.apiError(w, r, c, err, "/devices/enrolments/"+id)
 		return
 	}
-	s.flash(c, "The enrolment was declined. Make a new code to add the device.")
+	s.flash(c, "The device code was cancelled. Make a new code to add the device.")
 	s.redirect(w, r, "/devices")
 }
 
@@ -472,11 +460,9 @@ func (s *Server) settingsDevicesPost(w http.ResponseWriter, r *http.Request, c *
 func enrolWord(st string) string {
 	switch st {
 	case localapi.EnrolWaiting:
-		return "◐ Waiting for the device to enter the code"
-	case localapi.EnrolConfirmNeeded:
-		return "! Compare the six words and confirm"
+		return "◐ Waiting for the laptop to use the code"
 	case localapi.EnrolDone:
-		return "✓ Enrolled"
+		return "✓ Joined"
 	case localapi.EnrolExpired:
 		return "○ The code expired"
 	case localapi.EnrolCancelled:

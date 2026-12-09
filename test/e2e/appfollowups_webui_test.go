@@ -154,13 +154,7 @@ func TestAppFollowupsAddDeviceForm(t *testing.T) {
 		t.Fatalf("enrol: %d %v", c, de)
 	}
 	id := jstr(e, "id")
-	cand := a.waitEnrolState(id, "confirm_needed", 30*time.Second)
-	if c, mm := d.call(http.MethodPost, "/v1/enrol/confirm", map[string]any{"box_public_key": jstr(d.deviceSelf()["box"].(map[string]any), "public_key"), "words_match": true}); c/100 != 2 {
-		t.Fatalf("device confirm: %d %v", c, mm)
-	}
-	if c, mm := a.confirmEnrolment(id, jstr(cand, "public_key"), true); c/100 != 2 {
-		t.Fatalf("box confirm: %d %v", c, mm)
-	}
+	a.waitEnrolState(id, "done", 30*time.Second)
 	d.waitLinkState("active", 60*time.Second)
 	dev := a.device("Laptop A")
 	if asInt(dev["quota_bytes"]) != 2e9 || asBool(dev["home_only"]) {

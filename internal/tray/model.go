@@ -23,7 +23,7 @@ const (
 	ItemWarnings                // disabled label
 	ItemHelp                    // disabled label: where the log is (contracts §28.1.4)
 	ItemNotice                  // disabled label, the last action's result
-	ItemConnect                 // "Connect to a box…" / "Finish connecting to BOX…", device only (contracts §28.4)
+	ItemConnect                 // "Connect to a box…" / "Connecting to BOX…", device only (contracts §28.4)
 	ItemFolders                 // "Choose folders…", device only (contracts §28.4)
 	ItemBackupNow               // device only
 	ItemPause                   // "Pause backups" / "Resume backups", device only
@@ -149,10 +149,11 @@ const (
 	pageRestore = "/snapshots"
 )
 
-// finishConnecting is ItemConnect's title while an enrolment waits; a
+// finishConnecting is ItemConnect's title while an enrolment is in
+// progress (contracts §29: it opens the page that says so); a
 // name cut with "…" does not get a second one.
 func finishConnecting(box string) string {
-	return "Finish connecting to " + strings.TrimSuffix(box, "…") + "…"
+	return "Connecting to " + strings.TrimSuffix(box, "…") + "…"
 }
 
 // Derive computes the model (contracts §26.5). It is pure.
@@ -289,7 +290,7 @@ func deriveDevice(m *Model, in Input) (last, next time.Time) {
 	case L == "revoked":
 		m.Icon, head = icons.Error, "Removed from "+box
 	case L == "confirm_needed" || L == "waiting_box":
-		m.Icon, head = icons.Warning, "Connecting to "+box+": finish in bwf"
+		m.Icon, head = icons.Busy, "Connecting to "+box
 	case R.State == "running":
 		m.Icon, head = icons.Busy, backingUp(R.Progress)
 	case R.State == "unavailable":

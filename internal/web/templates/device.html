@@ -7,6 +7,7 @@
 {{with .LastError}}<p class="problem-text"><strong>Problem:</strong> {{plainError .}}</p>{{end}}
 {{template "warnings" .Warnings}}
 <p>Enrolled {{template "time" .EnrolledAt}} · {{.OS}} {{.Arch}} · {{.Software}}</p>
+{{with .Words}}<p>Six words of this link, for information (the laptop shows the same): <strong class="words" id="device-words">{{.}}</strong></p>{{end}}
 <p id="device-copies">Its backups are the set <a href="/sets/{{.SetID}}">{{if $set}}{{$set.Label}}{{else}}{{short .SetID}}{{end}}</a>, {{if .HomeOnly}}kept on this box only (home only): choose friends on the set's page{{else if .AllFriends}}copied to every friend{{else}}copied to {{copies .AllFriends .HomeOnly .Destinations}}{{end}}.</p>
 </section>
 

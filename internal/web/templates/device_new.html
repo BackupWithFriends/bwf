@@ -1,5 +1,5 @@
 {{define "content"}}{{with .Data}}
-<p>This box makes a one-time code. On the laptop, install bwf and enter the code (<code>bwf enrol CODE</code>, or the laptop's own web page). Both screens then show six words: they must be the same before you confirm.</p>
+<p>This box makes a one-time code. On the laptop, install bwf and paste the code ("Connect to a box…" in the bwf tray menu, <code>bwf enrol CODE</code>, or the laptop's own web page). The laptop joins this box as soon as it uses the code; this box then tells you. Until then anyone who has the code can use it, so give it only to the laptop's owner.</p>
 <form id="device-new-form" method="post" action="/devices/new"{{if $.Error}} aria-describedby="form-error"{{end}}>
 {{template "csrf" $}}
 <p><label for="name">Name of the device (for example "Sam's laptop")</label><br>
@@ -14,6 +14,8 @@
 </fieldset>
 <p><label for="quota">Storage limit on this box (for example 200G; empty: no limit)</label><br>
 <input id="quota" name="quota" type="text" value="{{.Quota}}" autocapitalize="none" spellcheck="false"></p>
+<p><label for="expires">The code works for</label><br>
+<select id="expires" name="expires"><option value="86400"{{if ne .Expires "3600"}} selected{{end}}>24 hours</option><option value="3600"{{if eq .Expires "3600"}} selected{{end}}>1 hour</option></select></p>
 {{if .Reattach}}
 <p><label for="set">Continue an earlier device's backups (optional; its friends stay as they are)</label><br>
 <select id="set" name="set">

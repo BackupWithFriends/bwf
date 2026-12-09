@@ -160,12 +160,8 @@ func (d *Daemon) doctorLink(ds localapi.DeviceSelf) localapi.DoctorCheck {
 	case localapi.LinkActive:
 		c.Status, c.Message = localapi.DoctorOK, "Connected to "+box
 	case localapi.LinkConfirmNeeded, localapi.LinkWaitingBox:
-		in := "waiting for you to compare the six words and confirm on this device"
-		if ds.Link.State == localapi.LinkWaitingBox {
-			in = "waiting for the box to confirm"
-		}
-		c.Status, c.Message = localapi.DoctorTodo, "Connecting to "+box+": "+in
-		c.Fix = "Finish in bwf, or start again: bwf enrol --cancel"
+		c.Status, c.Message = localapi.DoctorTodo, "Connecting to "+box
+		c.Fix = "It connects as soon as " + box + " is online. If it does not, ask the box for a new code and start again: bwf enrol --cancel"
 	case localapi.LinkRevoked:
 		c.Status, c.Message = localapi.DoctorFail, box+" removed this device"
 		c.Fix = "Ask for a new code, then: bwf enrol --forget and bwf enrol CODE"

@@ -76,7 +76,7 @@ func (c *cli) device(g globals, args []string) error {
 	case "revoke":
 		return c.deviceRevoke(g, args)
 	default:
-		return usagef("unknown device command %q (add, confirm, cancel, list, show, rename, edit, revoke)", sub)
+		return usagef("unknown device command %q (add, cancel, list, show, rename, edit, revoke)", sub)
 	}
 }
 
@@ -182,27 +182,90 @@ func (c *cli) deviceAdd(g globals, args []string) error {
 	// The next steps (contracts §29): the command with the code itself is
 	// ready to copy.
 	fmt.Fprintf(c.out, "On the laptop, choose \"Connect to a box…\" in the bwf tray menu and type the code, or run: bwf enrol %s\n", en.Code)
-	fmt.Fprintf(c.out, "When the laptop shows six words, confirm them here with: bwf device confirm %q (or on the Devices page of the web UI).\n", en.Name)
+	fmt.Fprintf(c.out, "The laptop joins as soon as it uses the code; bwf status then shows it here. Until then anyone with the code can use it: keep it private, or cancel it with: bwf device cancel %q\n", en.Name)
 	if !*wait {
 		return nil
 	}
-	fmt.Fprintln(c.out, "Waiting for the device to answer... (you may stop this with Ctrl-C and confirm later)")
-	for {
+	return c.waitJoined(en, *asJSON)
+}
+
+// joinWait is how long bwf device add --wait waits for a device that
+// joined to connect.
+var joinWait = 10 * time.Minute
+
+// waitJoined is bwf device add --wait (contracts §29): it waits until the
+// laptop uses the code, prints the six words, then waits until it
+// connects. It ends with an error when the code expires or the enrolment
+// fails.
+func (c *cli) waitJoined(en localapi.Enrolment, asJSON bool) error {
+	fmt.Fprintln(c.out, "Waiting for the laptop to use the code... (Ctrl-C stops waiting; the code stays valid)")
+	devID := ""
+	for devID == "" {
 		time.Sleep(enrolPoll)
 		cx, cancel := ctx()
 		cur, err := c.api.Enrolment(cx, en.ID)
+		if ae := (*localapi.APIError)(nil); errors.As(err, &ae) && ae.Status == 404 {
+			// bwfd restarted and forgot the outcome: look for the device.
+			if l, lerr := c.api.Devices(cx); lerr == nil {
+				for _, dv := range l.Devices {
+					if strings.EqualFold(dv.Name, en.Name) {
+						devID = dv.ID
+					}
+				}
+			}
+			cancel()
+			if devID == "" {
+				return fmt.Errorf("the device code for %s is no longer waiting; see bwf device list", en.Name)
+			}
+			break
+		}
 		cancel()
 		if err != nil {
 			return err
 		}
 		switch cur.State {
 		case localapi.EnrolWaiting:
-			continue
-		case localapi.EnrolConfirmNeeded:
-			return c.askConfirmEnrolment(in, cur, *asJSON)
+		case localapi.EnrolDone:
+			devID = cur.DeviceID
+			if !asJSON {
+				fmt.Fprintf(c.out, "%s joined: %s/%s, %s.\n", en.Name, cur.OS, cur.Arch, cur.Software)
+				if cur.Words != "" {
+					fmt.Fprintf(c.out, "Its words: %s (the laptop shows the same).\n", cur.Words)
+				}
+			}
+		case localapi.EnrolExpired:
+			return fmt.Errorf("the device code for %s expired before a laptop used it; make a new one", en.Name)
 		default:
-			return fmt.Errorf("the enrolment ended: %s %s", cur.State, cur.Error)
+			msg := "the enrolment of " + en.Name + " ended: " + cur.State
+			if cur.Error != "" {
+				msg += ": " + cur.Error
+			}
+			return errors.New(msg)
 		}
+	}
+	deadline := time.Now().Add(joinWait)
+	for {
+		cx, cancel := ctx()
+		dv, err := c.api.Device(cx, devID)
+		cancel()
+		if err != nil {
+			return err
+		}
+		if dv.Connection == localapi.DeviceConnected {
+			if asJSON {
+				return printJSON(c.out, dv)
+			}
+			fmt.Fprintf(c.out, "%s is connected. Its backups go to the set %s.\n", dv.Name, dv.Name)
+			return nil
+		}
+		if time.Now().After(deadline) {
+			if asJSON {
+				return printJSON(c.out, dv)
+			}
+			fmt.Fprintf(c.out, "%s joined but has not connected yet. See it with: bwf device show %q\n", dv.Name, dv.Name)
+			return nil
+		}
+		time.Sleep(enrolPoll)
 	}
 }
 
@@ -313,29 +376,6 @@ func pickFriends(line string, partners []localapi.Partner) (ids []string, unknow
 	return ids, ""
 }
 
-// askConfirmEnrolment shows a device's answer and asks for the words.
-func (c *cli) askConfirmEnrolment(in *bufio.Reader, e localapi.Enrolment, asJSON bool) error {
-	fmt.Fprintf(c.out, "A device answered for %s: %s/%s, %s.\n", e.Name, e.OS, e.Arch, e.Software)
-	fmt.Fprintf(c.out, "Its words: %s\n", e.Words)
-	cx, cancel := ctx()
-	defer cancel()
-	if !c.askYes(in, "Does the device show exactly these six words?") {
-		if _, err := c.api.CancelEnrolment(cx, e.ID); err != nil {
-			return err
-		}
-		return errors.New("declined: the device was not added")
-	}
-	dv, err := c.api.ConfirmEnrolment(cx, e.ID, e.PublicKey)
-	if err != nil {
-		return err
-	}
-	if asJSON {
-		return printJSON(c.out, dv)
-	}
-	fmt.Fprintf(c.out, "%s is added; its backups go to the set %s.\n", dv.Name, shortID(dv.SetID))
-	return nil
-}
-
 // findEnrolment resolves a pending enrolment by id or name.
 func (c *cli) findEnrolment(cx context.Context, ref string) (localapi.Enrolment, error) {
 	l, err := c.api.Devices(cx)
@@ -350,29 +390,11 @@ func (c *cli) findEnrolment(cx context.Context, ref string) (localapi.Enrolment,
 	return localapi.Enrolment{}, fmt.Errorf("no pending enrolment %q (bwf device list)", ref)
 }
 
-func (c *cli) deviceConfirm(g globals, args []string) error {
-	fs := c.newFlagSet("device confirm", &g)
-	asJSON := fs.Bool("json", false, "print JSON")
-	pos, err := parseArgs(fs, args)
-	if err != nil {
-		return err
-	}
-	if len(pos) != 1 {
-		return usagef("usage: bwf device confirm REF")
-	}
-	if err := c.connect(g); err != nil {
-		return err
-	}
-	cx, cancel := ctx()
-	e, err := c.findEnrolment(cx, pos[0])
-	cancel()
-	if err != nil {
-		return err
-	}
-	if e.State != localapi.EnrolConfirmNeeded {
-		return fmt.Errorf("the enrolment of %s is %s; no device has answered yet", e.Name, e.State)
-	}
-	return c.askConfirmEnrolment(bufio.NewReader(c.stdin), e, *asJSON)
+// deviceConfirm is a command of earlier builds (contracts §29): a device
+// now joins when it uses its code.
+func (c *cli) deviceConfirm(_ globals, _ []string) error {
+	fmt.Fprintln(c.out, "Confirmation is no longer needed: a laptop joins this box as soon as it uses its code. See it with: bwf device list")
+	return nil
 }
 
 func (c *cli) deviceCancel(g globals, args []string) error {
@@ -483,6 +505,9 @@ func (c *cli) deviceShow(g globals, args []string) error {
 	w("connection", "%s %s", d.Connection, d.Endpoint)
 	w("system", "%s/%s, %s", d.OS, d.Arch, d.Software)
 	w("public key", "%s", d.PublicKey)
+	if d.Words != "" {
+		w("words", "%s (the laptop shows the same)", d.Words)
+	}
 	w("tunnel address", "%s", d.TunnelAddress)
 	w("enrolled", "%s", formatTime(d.EnrolledAt))
 	w("last seen", "%s", formatTime(d.LastSeenAt))
@@ -707,7 +732,7 @@ func (c *cli) enrol(g globals, args []string) error {
 			fmt.Fprintf(c.out, "  expires %s\n", formatTime(s.ExpiresAt))
 		}
 		if s.State == "confirm_needed" || s.State == "waiting_box" {
-			fmt.Fprintln(c.out, "To start again: bwf enrol --cancel")
+			fmt.Fprintf(c.out, "Connecting to %s: it connects as soon as %s is online. If it does not, ask the box for a new code and start again: bwf enrol --cancel\n", boxWord(s), boxWord(s))
 		}
 		return nil
 	case len(pos) != 1:
@@ -726,36 +751,13 @@ func (c *cli) enrol(g globals, args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(c.out, "Box: %s\nThis device will be called: %s\n", s.BoxName, s.DeviceName)
-	fmt.Fprintf(c.out, "Words: %s\n", s.Words)
-	if !c.askYes(bufio.NewReader(c.stdin), "Does your box show exactly these six words?") {
-		_ = c.api.EnrolCancel(cx)
-		return errors.New("cancelled: the words were not confirmed")
+	fmt.Fprintf(c.out, "Box: %s\nThis device is called: %s\n", s.BoxName, s.DeviceName)
+	if s.Words != "" {
+		fmt.Fprintf(c.out, "Words: %s (the box shows the same on this device's page)\n", s.Words)
 	}
-	if _, err := c.api.EnrolConfirm(cx, s.BoxPublicKey); err != nil {
-		return err
-	}
-	fmt.Fprintf(c.out, "Now confirm on the box: Devices, %s, Confirm (or bwf device confirm %s on the box).\n", s.DeviceName, s.DeviceName)
-	for {
-		time.Sleep(enrolPoll)
-		wx, wcancel := context.WithTimeout(context.Background(), 30*time.Second)
-		cur, err := c.api.EnrolStatus(wx)
-		wcancel()
-		if err != nil {
-			var ae *localapi.APIError
-			if errors.As(err, &ae) && ae.Status == 404 {
-				return errors.New("the enrolment ended without the box's confirmation; ask for a new code")
-			}
-			return err
-		}
-		switch cur.State {
-		case "active":
-			fmt.Fprintf(c.out, "This device is now backed up by %s. Run bwf backup to see the suggested folders.\n", cur.BoxName)
-			return nil
-		case "revoked":
-			return errors.New("the box removed this device")
-		}
-	}
+	fmt.Fprintf(c.out, "This device joined %s and connects by itself within a minute or two. Check with: bwf enrol status\n", s.BoxName)
+	fmt.Fprintln(c.out, "Then choose the folders to back up: run bwf backup to see the suggested folders.")
+	return nil
 }
 
 // pendingLink is the device's link when an enrolment is in progress.

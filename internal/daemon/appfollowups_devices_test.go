@@ -18,33 +18,6 @@ import (
 
 // Owner follow-ups after laptop app slice 1 (contracts §25): devices.
 
-// enrolDeviceWith is enrolDevice with a chosen add request.
-func enrolDeviceWith(t *testing.T, box, dev *testBox, req localapi.DeviceAddRequest) localapi.Device {
-	t.Helper()
-	ctx := context.Background()
-	en, err := box.api.AddDevice(ctx, req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	de, err := dev.api.Enrol(ctx, en.Code)
-	if err != nil {
-		t.Fatalf("enrol: %v", err)
-	}
-	var cand localapi.Enrolment
-	waitFor(t, 20*time.Second, "the box sees the device's answer", func() bool {
-		cand, err = box.api.Enrolment(ctx, en.ID)
-		return err == nil && cand.State == localapi.EnrolConfirmNeeded
-	})
-	if _, err := dev.api.EnrolConfirm(ctx, de.BoxPublicKey); err != nil {
-		t.Fatalf("device confirm: %v", err)
-	}
-	dv, err := box.api.ConfirmEnrolment(ctx, en.ID, cand.PublicKey)
-	if err != nil {
-		t.Fatalf("box confirm: %v", err)
-	}
-	return dv
-}
-
 // TestDeviceAddHomeOnlyAndQuota: a new device's set is home only unless
 // the request names friends (contracts §25.3); its storage limit is the
 // request's, else the box's default for new devices at that moment, and

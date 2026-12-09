@@ -8,34 +8,25 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/bwf/bwf/internal/localapi"
 	"github.com/bwf/bwf/internal/state"
 )
 
-// pendingDevice starts an enrolment on dev and returns the code's box
-// side and the device's link view once the link waits for the box (or
-// needs confirming, per toWaiting).
-func pendingDevice(t *testing.T, box, dev *testBox, name string, toWaiting bool) (localapi.DeviceEnrolment, localapi.Enrolment) {
+// pendingDevice makes a code on box, stops box, and enrols dev with it:
+// the device's answer is posted and its link waits for the box
+// (waiting_box) until the box runs again (box.start()) and reads it.
+func pendingDevice(t *testing.T, box, dev *testBox, name string) (localapi.DeviceEnrolment, localapi.Enrolment) {
 	t.Helper()
 	ctx := context.Background()
 	en, err := box.api.AddDevice(ctx, localapi.DeviceAddRequest{Name: name})
 	if err != nil {
 		t.Fatal(err)
 	}
+	box.stop()
 	de, err := dev.api.Enrol(ctx, en.Code)
-	if err != nil {
-		t.Fatalf("enrol: %v", err)
-	}
-	waitFor(t, 20*time.Second, "the device's reply is posted", func() bool {
-		l := dev.d.store.Get().DeviceLink
-		return l != nil && l.Setup == nil
-	})
-	if toWaiting {
-		if de, err = dev.api.EnrolConfirm(ctx, de.BoxPublicKey); err != nil || de.State != state.LinkWaitingBox {
-			t.Fatalf("confirm: %+v %v", de, err)
-		}
+	if err != nil || de.State != state.LinkWaitingBox {
+		t.Fatalf("enrol: %+v %v", de, err)
 	}
 	return de, en
 }
@@ -60,14 +51,13 @@ func TestForgetEndsPending(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	w := newEchoWorld(t)
-	box := w.newBox("Home", deviceBoxConfig)
 	for _, c := range []struct {
-		name      string
-		toWaiting bool
-		want      string
-	}{{"laptop-a", false, state.LinkConfirmNeeded}, {"laptop-b", true, state.LinkWaitingBox}} {
+		name string
+		want string
+	}{{"laptop-b", state.LinkWaitingBox}} {
+		box := w.newBox("Home", deviceBoxConfig)
 		dev := w.newBox(c.name, deviceConfig)
-		de, _ := pendingDevice(t, box, dev, c.name, c.toWaiting)
+		de, _ := pendingDevice(t, box, dev, c.name)
 		if de.CreatedAt.IsZero() {
 			t.Errorf("%s: created_at is empty", c.want)
 		}
@@ -104,9 +94,10 @@ func TestEnrolReplacePending(t *testing.T) {
 	ctx := context.Background()
 	w := newEchoWorld(t)
 	box := w.newBox("Home", deviceBoxConfig)
+	box2 := w.newBox("Home 2", deviceBoxConfig)
 	dev := w.newBox("laptop-a", deviceConfig)
-	_, _ = pendingDevice(t, box, dev, "laptop-a", false)
-	en2, err := box.api.AddDevice(ctx, localapi.DeviceAddRequest{Name: "laptop-c"})
+	_, _ = pendingDevice(t, box, dev, "laptop-a")
+	en2, err := box2.api.AddDevice(ctx, localapi.DeviceAddRequest{Name: "laptop-c"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +111,7 @@ func TestEnrolReplacePending(t *testing.T) {
 	}
 	// With it: the old link ends and the new one starts.
 	de, err := dev.api.EnrolWith(ctx, localapi.EnrolRequest{Code: en2.Code, ReplacePending: true})
-	if err != nil || de.State != state.LinkConfirmNeeded || de.DeviceName != "laptop-c" {
+	if err != nil || de.State != state.LinkWaitingBox || de.DeviceName != "laptop-c" {
 		t.Fatalf("replace: %+v %v", de, err)
 	}
 	if !hasEvent(t, dev, "The enrolment with Home was cancelled.") {
@@ -163,13 +154,13 @@ func TestEnrolPendingWarning(t *testing.T) {
 	w := newEchoWorld(t)
 	box := w.newBox("Home", deviceBoxConfig)
 	dev := w.newBox("laptop-a", deviceConfig)
-	pendingDevice(t, box, dev, "laptop-a", true)
+	pendingDevice(t, box, dev, "laptop-a")
 	self, err := dev.api.DeviceSelf(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, wn := range self.Warnings {
-		if wn.Code == "enrol_pending" && strings.Contains(wn.Message, "If that is not possible any more, start again: bwf enrol --cancel, or Cancel and start again in bwf.") {
+		if wn.Code == "enrol_pending" && strings.Contains(wn.Message, "Connecting to Home. If it does not connect, ask the box for a new code and start again: bwf enrol --cancel, or Cancel and start again in bwf.") {
 			return
 		}
 	}

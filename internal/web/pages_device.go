@@ -15,7 +15,7 @@ import (
 )
 
 // A device's own pages (contracts §24.13.2): its first-run wizard (enter
-// the box's code, compare the six words, choose folders), home with "Back
+// the box's code, choose folders), home with "Back
 // up now", the backup settings, the history, the snapshots with browsing
 // and restore, and its settings with "Forget this box". The box's pages
 // are not registered on a device, and these are not registered on a box.
@@ -28,7 +28,6 @@ func (s *Server) deviceRoleRoutes(h func(string, access, handlerFunc)) {
 	h("GET /welcome", accessAdmin, s.deviceWelcomePage)
 	h("GET /welcome/enrol", accessAdmin, s.enrolPage)
 	h("POST /welcome/enrol", accessAdmin, s.enrolPost)
-	h("POST /welcome/enrol/confirm", accessAdmin, s.enrolConfirmPost)
 	h("POST /welcome/enrol/cancel", accessAdmin, s.enrolCancelPost)
 	h("GET /welcome/folders", accessAdmin, s.deviceFoldersPage)
 	h("POST /welcome/folders", accessAdmin, s.deviceFoldersPost)
@@ -146,9 +145,10 @@ func (s *Server) enrolPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 	s.renderEnrol(w, r, c, http.StatusOK, "", nil)
 }
 
-// renderEnrol shows the enrolment step: the code form, the words to
-// compare, or "now confirm on the box". link, when given, is the answer of
-// the call just made; otherwise the page asks for the link's state.
+// renderEnrol shows the enrolment step: the code form, or "connecting to
+// BOX" with the six words for information (contracts §29). link, when
+// given, is the answer of the call just made; otherwise the page asks for
+// the link's state.
 func (s *Server) renderEnrol(w http.ResponseWriter, r *http.Request, c *reqCtx, status int, msg string, link *localapi.DeviceEnrolment) {
 	ctx, cancel := apiCtx(r, apiDefault)
 	defer cancel()
@@ -169,7 +169,7 @@ func (s *Server) renderEnrol(w http.ResponseWriter, r *http.Request, c *reqCtx, 
 		s.withStatus(p, st)
 	}
 	p.SetupUnfinished = false
-	if link.State == localapi.LinkWaitingBox {
+	if link.State == localapi.LinkWaitingBox || link.State == localapi.LinkConfirmNeeded {
 		s.autoRefresh(p, r, refreshEnrol)
 	}
 	p.Error = msg
@@ -188,8 +188,8 @@ func (s *Server) enrolStatus(ctx context.Context) (localapi.DeviceEnrolment, err
 	return l, err
 }
 
-// enrolPost enters a device code. The answer shows the six words directly;
-// the code is never filled back in.
+// enrolPost enters a device code. The answer shows "connecting" and the
+// six words for information; the code is never filled back in.
 func (s *Server) enrolPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 	code := strings.TrimSpace(r.PostFormValue("code"))
 	if code == "" {
@@ -211,18 +211,6 @@ func (s *Server) enrolPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 		return
 	}
 	s.renderEnrol(w, r, c, http.StatusOK, "", &link)
-}
-
-// enrolConfirmPost is "They match".
-func (s *Server) enrolConfirmPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
-	ctx, cancel := apiCtx(r, apiDefault)
-	defer cancel()
-	if _, err := s.api.EnrolConfirm(ctx, r.PostFormValue("box_public_key")); err != nil {
-		status, msg := apiMessage(err)
-		s.renderEnrol(w, r, c, status, msg, nil)
-		return
-	}
-	s.redirect(w, r, "/welcome/enrol")
 }
 
 // enrolCancelPost is "They do not match" (or cancelling while the box has
@@ -659,10 +647,8 @@ func (s *Server) deviceForgetPost(w http.ResponseWriter, r *http.Request, c *req
 // linkWord is a device link's state in plain words.
 func linkWord(st string) string {
 	switch st {
-	case localapi.LinkConfirmNeeded:
-		return "! Compare the six words"
-	case localapi.LinkWaitingBox:
-		return "◐ Waiting for the box to confirm"
+	case localapi.LinkConfirmNeeded, localapi.LinkWaitingBox:
+		return "◐ Connecting to its box"
 	case localapi.LinkActive:
 		return "✓ Connected to its box"
 	case localapi.LinkRevoked:

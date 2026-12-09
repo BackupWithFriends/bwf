@@ -88,7 +88,7 @@ func TestForgetPending(t *testing.T) {
 	}
 	// enrol status says how to start again.
 	_, env = pendingFake(t)
-	if code, out, _ := runCLI(t, env, "", "enrol", "status"); code != 0 || !strings.Contains(out, "To start again: bwf enrol --cancel") {
+	if code, out, _ := runCLI(t, env, "", "enrol", "status"); code != 0 || !strings.Contains(out, "Connecting to Home: it connects as soon as Home is online. If it does not, ask the box for a new code and start again: bwf enrol --cancel") {
 		t.Errorf("status: %d %q", code, out)
 	}
 }

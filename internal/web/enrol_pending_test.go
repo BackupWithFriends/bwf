@@ -23,7 +23,7 @@ func pendingEnv(t *testing.T, state string) *env {
 	return newEnv(t, envOpts{fakeData: f, configure: func(c *Config) { c.Role = RoleDevice }})
 }
 
-// TestEnrolWaitingCancelAndStartAgain: the waiting page says since when,
+// TestEnrolWaitingCancelAndStartAgain: the connecting page says since when,
 // and its one button is "Cancel and start again" (contracts §28.1.3).
 func TestEnrolWaitingCancelAndStartAgain(t *testing.T) {
 	e := pendingEnv(t, localapi.LinkWaitingBox)
@@ -33,7 +33,7 @@ func TestEnrolWaitingCancelAndStartAgain(t *testing.T) {
 	if p.Status != 200 {
 		t.Fatalf("status %d", p.Status)
 	}
-	for _, want := range []string{"Waiting since ", "Cancel and start again", "choose Cancel and start again, then enter a new code"} {
+	for _, want := range []string{"Connecting since ", "Cancel and start again", "choose Cancel and start again, then enter the new code", "Connecting to <strong>Home</strong>"} {
 		if !strings.Contains(p.Body, want) {
 			t.Errorf("page lacks %q:\n%s", want, p.Body)
 		}

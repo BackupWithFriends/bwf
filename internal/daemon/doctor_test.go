@@ -274,8 +274,8 @@ func TestDoctorLink(t *testing.T) {
 	d := &Daemon{}
 	for _, tc := range []struct{ state, status, msg, fix string }{
 		{localapi.LinkNone, "todo", "Not connected to a box yet", "bwf enrol CODE"},
-		{localapi.LinkConfirmNeeded, "todo", "Connecting to Home: waiting for you to compare", "bwf enrol --cancel"},
-		{localapi.LinkWaitingBox, "todo", "Connecting to Home: waiting for the box to confirm", "bwf enrol --cancel"},
+		{localapi.LinkConfirmNeeded, "todo", "Connecting to Home", "bwf enrol --cancel"},
+		{localapi.LinkWaitingBox, "todo", "Connecting to Home", "It connects as soon as Home is online"},
 		{localapi.LinkActive, "ok", "Connected to Home", ""},
 		{localapi.LinkRevoked, "fail", "Home removed this device", "bwf enrol --forget and bwf enrol CODE"},
 	} {

@@ -44,9 +44,9 @@ func TestDeriveDeviceItems(t *testing.T) {
 		{"no link state (older daemon)", Input{Status: withLink(""), Role: roleDevice},
 			[3]want{{"Connect to a box…", true}, {}, {}}},
 		{"confirm needed", Input{Status: withLink("confirm_needed"), Role: roleDevice},
-			[3]want{{"Finish connecting to Home Box…", true}, {}, {}}},
+			[3]want{{"Connecting to Home Box…", true}, {}, {}}},
 		{"waiting for the box", Input{Status: withLink("waiting_box"), Role: roleDevice},
-			[3]want{{"Finish connecting to Home Box…", true}, {}, {}}},
+			[3]want{{"Connecting to Home Box…", true}, {}, {}}},
 		{"active, no folders", Input{Status: withLink("active"), Role: roleDevice},
 			[3]want{{}, {"Choose folders…", true}, {"Restore files…", true}}},
 		{"active, folders", Input{Status: withLink("active", "/home/u/Documents"), Role: roleDevice},
@@ -81,7 +81,7 @@ func TestDeriveDeviceItems(t *testing.T) {
 	st := withLink("waiting_box")
 	st.Device.Link.BoxName = strings.Repeat("b", 80)
 	got := Derive(Input{Status: st, Role: roleDevice, Now: now, Loc: zone}).Items[ItemConnect].Title
-	if !strings.HasPrefix(got, "Finish connecting to bbb") || !strings.HasSuffix(got, "b…") || len([]rune(got)) != len("Finish connecting to ")+maxName {
+	if !strings.HasPrefix(got, "Connecting to bbb") || !strings.HasSuffix(got, "b…") || len([]rune(got)) != len("Connecting to ")+maxName {
 		t.Errorf("long name: %q", got)
 	}
 }

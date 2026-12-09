@@ -523,6 +523,7 @@ const (
 	CodeBadRequest      = "bad_request"
 	CodeNotFound        = "not_found"
 	CodeConflict        = "conflict"
+	CodeGone            = "gone" // a route of an earlier build that is no longer needed (contracts §29)
 	CodePairingFailed   = "pairing_failed"
 	CodeNotImplemented  = "not_implemented"
 	CodeRendezvousError = "rendezvous_error"

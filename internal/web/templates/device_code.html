@@ -1,10 +1,10 @@
 {{define "content"}}{{with .Data}}
-<p>Enter this code on the laptop within {{until .Enrolment.ExpiresAt}}. It works once.</p>
+<p>Enter this code on the laptop within {{until .Enrolment.ExpiresAt}}. It works once: the laptop joins this box as soon as it uses it. Until then anyone who has the code can use it, so keep it private.</p>
 <p class="code" id="device-code"><code>{{.Enrolment.Code}}</code></p>
 <p>On the laptop, run:</p>
 <pre id="enrol-command"><code>{{.Command}}</code></pre>
 {{template "copy-button" .Command}}
-<p>or open the laptop's own bwf web page and type the code there.</p>
-<p>This page shows the code only once: it is not stored anywhere you can open again. If you lose it, decline this enrolment and make a new code.</p>
-<p><a href="/devices/enrolments/{{.Enrolment.ID}}">Next: compare the six words</a></p>
+<p>or choose "Connect to a box…" in the laptop's bwf tray menu, or open the laptop's own bwf web page, and paste the code there.</p>
+<p>This page shows the code only once: it is not stored anywhere you can open again. If you lose it, cancel it and make a new code.</p>
+<p><a href="/devices/enrolments/{{.Enrolment.ID}}">Next: see when the laptop joins</a></p>
 {{end}}{{end}}

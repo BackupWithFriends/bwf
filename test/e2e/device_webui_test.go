@@ -206,59 +206,34 @@ func TestDeviceWebFlows(t *testing.T) {
 	if strings.Contains(dp.Body, canonicalCode(m)) {
 		t.Errorf("the device's page fills the code back in")
 	}
-	cand := a.waitEnrolState(enrID, "confirm_needed", 30*time.Second)
-	words := jstr(cand, "words")
+	// The device joins at once (contracts §29): its page says it is
+	// connecting and shows the six words for information; nothing asks
+	// to compare or confirm.
+	done := a.waitEnrolState(enrID, "done", 30*time.Second)
+	words := jstr(done, "words")
 	if !strings.Contains(strings.ToLower(dp.visibleText()), words) {
 		t.Errorf("the device page does not show the six words %q: %s", words, dp.visibleText())
 	}
-	for _, want := range []string{a.name, "Laptop A"} {
+	for _, want := range []string{a.name, "Laptop A", "Connecting to"} {
 		if !strings.Contains(dp.visibleText(), want) {
-			t.Errorf("the device page does not name %q: %s", want, dp.visibleText())
+			t.Errorf("the device page does not say %q: %s", want, dp.visibleText())
 		}
 	}
-	// The box page shows the same words and what the device is.
+	if _, f := devFindForm(dp, "/welcome/enrol/confirm"); f != nil {
+		t.Errorf("the device page still asks to confirm")
+	}
+	if _, f := devFindForm(dp, "/welcome/enrol/cancel"); f == nil {
+		t.Errorf("the device page has no Cancel and start again form")
+	}
+	// The box page shows the same words, what the device is and its page.
 	ep = brA.get("/devices/enrolments/" + enrID)
 	if !strings.Contains(strings.ToLower(ep.visibleText()), words) || !strings.Contains(ep.visibleText(), runtime.GOOS) {
 		t.Errorf("the box's enrolment page lacks the words %q or the device's OS: %s", words, ep.visibleText())
 	}
-	cfKey, cf := devMustForm(t, ep, "/confirm")
-
-	// --- The device's user says "They match".
-	if _, no := devFindForm(dp, "/welcome/enrol/cancel"); no == nil {
-		t.Errorf("the device page has no \"They do not match\" form")
+	if _, f := devFindForm(ep, "/confirm"); f != nil {
+		t.Errorf("the box's enrolment page still asks to confirm")
 	}
-	mk, _ := devMustForm(t, dp, "/welcome/enrol/confirm")
-	waiting := dp.submit(mk, nil)
-	if waiting.Status != 200 {
-		t.Fatalf("They match: %d %s", waiting.Status, waiting.notice())
-	}
-	d.waitLinkState("waiting_box", 20*time.Second)
-	waiting = brD.get("/welcome/enrol")
-	if !strings.Contains(strings.ToLower(waiting.visibleText()), "confirm on the box") && !strings.Contains(strings.ToLower(waiting.visibleText()), "now confirm") {
-		t.Errorf("the waiting page does not say to confirm on the box: %s", waiting.visibleText())
-	}
-	if _, ok := waiting.metaRefresh(); !ok {
-		t.Errorf("the waiting page does not refresh itself")
-	}
-
-	// --- The box's admin: refused without the ticked box, refused with a
-	// wrong password, then confirmed.
-	noTick := ep.submit(cfKey, fill(cf, "", webTestPassword, false))
-	if noTick.Status != http.StatusBadRequest {
-		t.Errorf("confirming without ticking \"the six words match\" = %d, want 400", noTick.Status)
-	}
-	badPw := ep.submit(cfKey, fill(cf, "", "not the password at all", true))
-	if badPw.Status == 200 && strings.Contains(badPw.URL, "/devices/") && !strings.Contains(badPw.URL, "/enrolments/") {
-		t.Errorf("confirming with a wrong password enrolled the device")
-	}
-	if n := len(a.devices()); n != 0 {
-		t.Fatalf("%d devices enrolled by a refused confirmation", n)
-	}
-	done := ep.submit(cfKey, fill(cf, "", webTestPassword, true))
-	if done.Status != 200 || !regexp.MustCompile(`/devices/[0-9a-f]{32}$`).MatchString(done.URL) {
-		t.Fatalf("confirming ended at %s (%d) %s", done.URL, done.Status, done.notice())
-	}
-	devID := regexp.MustCompile(`/devices/([0-9a-f]{32})$`).FindStringSubmatch(done.URL)[1]
+	devID := ep.linkMatching(regexp.MustCompile(`/devices/([0-9a-f]{32})$`))[1]
 	d.waitLinkState("active", 60*time.Second)
 	dev := a.device("Laptop A")
 	setID := deviceSetID(t, dev)

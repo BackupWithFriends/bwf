@@ -1,16 +1,17 @@
 package e2e
 
-// Enrolment of a laptop (contracts §24.3, §24.19.2 item 1): the box makes
-// a code, the device enters it, both users compare six words, both
-// confirm. And what must fail: a wrong or invented code, a reused code, an
-// expired code, a tampered or replayed exchange, a device that does not
-// like the words.
+// Enrolment of a laptop (contracts §24.3, §24.19.2 item 1, §29): the box
+// makes a code, the device enters it and joins; both show the same six
+// words for information. And what must fail: a wrong, old or invented
+// code, a reused code, an expired or cancelled code, a tampered or
+// replayed exchange.
 
 import (
 	"bytes"
 	"io"
 	"net/http"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -35,12 +36,13 @@ func canonicalCode(display string) string {
 }
 
 // TestDeviceEnrolWithWords is the whole enrolment through the real CLI on
-// both sides: `bwf device add --no-wait`, `bwf enrol CODE` (answer y),
-// `bwf device confirm` (answer y). The two screens show the same six
-// words, which are the words of both WireGuard keys (§2.2); until both
-// users confirmed nothing is enrolled and the device is not connected; a
-// confirmation with another key or without "words match" is refused; and
-// neither the code nor any secret ends up in a log or state file.
+// both sides (contracts §29): `bwf device add` returns at once with the
+// code, `bwf enrol CODE` returns at once, and the laptop joins with no
+// confirmation. The two screens show the same six words, which are the
+// words of both WireGuard keys (§2.2), for information; the box records
+// an event that says how to remove the laptop; `bwf device confirm` only
+// says it is no longer needed; and neither the code nor any secret ends up
+// in a log or state file.
 func TestDeviceEnrolWithWords(t *testing.T) {
 	t.Parallel()
 	findRestic(t)
@@ -48,12 +50,15 @@ func TestDeviceEnrolWithWords(t *testing.T) {
 	a := w.startHome("box-a", 2, nil)
 	d := w.startDevice("device-1", false, nil)
 
-	out := a.mustCLI("", "device", "add", "Laptop A", "--no-wait")
+	out := a.mustCLI("", "device", "add", "Laptop A")
 	m := codeLine.FindStringSubmatch(out)
 	if m == nil || !codeShape.MatchString(m[1]) {
 		t.Fatalf("bwf device add printed no code like bwfdev1:...@127.0.0.1:PORT:\n%s", out)
 	}
 	code := m[1]
+	if !strings.Contains(out, "The laptop joins as soon as it uses the code") || !strings.Contains(out, "(in 24 hours)") {
+		t.Errorf("bwf device add does not say what happens next:\n%s", out)
+	}
 	if len(a.devices()) != 0 {
 		t.Errorf("a device is enrolled before anything was entered on the laptop")
 	}
@@ -69,82 +74,46 @@ func TestDeviceEnrolWithWords(t *testing.T) {
 		t.Errorf("the code is shown again by GET /v1/devices (only POST /v1/devices has it, §24.11.2)")
 	}
 
-	// The laptop: bwf enrol CODE. It asks, and waits for the box.
-	enrol := d.startCLI("enrol", code)
-	enrol.waitOutput(t, regexp.MustCompile(`\[y/N\]`), 60*time.Second)
-	cand := a.waitEnrolState(id, "confirm_needed", 30*time.Second)
-
-	// What the two users compare.
-	words := jstr(cand, "words")
+	// The laptop: bwf enrol CODE returns at once; nothing asks.
+	eo, ee, ec := d.cli("", "enrol", code)
+	if ec != 0 || strings.Contains(eo+ee, "[y/N]") {
+		t.Fatalf("bwf enrol: exit %d\n%s\n%s", ec, eo, ee)
+	}
+	done := a.waitEnrolState(id, "done", 30*time.Second)
+	words := jstr(done, "words")
 	if len(strings.Fields(words)) != 6 {
 		t.Fatalf("the box shows %q, want six words", words)
 	}
-	if shown := squash(enrol.out.String()); !strings.Contains(shown, words) {
-		t.Errorf("the laptop does not show the box's words %q:\n%s", words, shown)
+	if !strings.Contains(squash(eo), words) {
+		t.Errorf("the laptop does not show the box's words %q:\n%s", words, eo)
 	}
-	for _, want := range []string{a.name, "Laptop A"} {
-		if !strings.Contains(enrol.out.String(), want) {
-			t.Errorf("the laptop's prompt does not name %q:\n%s", want, enrol.out.String())
+	for _, want := range []string{a.name, "Laptop A", "bwf enrol status"} {
+		if !strings.Contains(eo, want) {
+			t.Errorf("bwf enrol does not say %q:\n%s", want, eo)
 		}
 	}
 	boxKey, _ := tunnel.ParsePublicKey(jstr(a.mustAPI("GET", "/v1/status", nil), "box", "public_key"))
-	devKey, err := tunnel.ParsePublicKey(jstr(cand, "public_key"))
+	devKey, err := tunnel.ParsePublicKey(jstr(done, "public_key"))
 	if err != nil {
-		t.Fatalf("the candidate's public key: %v", err)
+		t.Fatalf("the enrolled public key: %v", err)
 	}
 	if want, _ := pairing.VerificationPhrase(boxKey, devKey); want != words {
 		t.Errorf("the words are %q, VerificationPhrase of the two keys is %q", words, want)
 	}
 	for _, f := range []string{"os", "arch", "software"} {
-		if jstr(cand, f) == "" {
+		if jstr(done, f) == "" {
 			t.Errorf("the box does not show the device's %s", f)
 		}
 	}
-
-	// The device's user confirms; the box has not: still nothing enrolled,
-	// no tunnel (the device sends no packet before its own confirmation,
-	// and the box adds no peer before its own).
-	enrol.send("y")
-	d.waitLinkState("waiting_box", 30*time.Second)
-	time.Sleep(3 * time.Second)
-	if len(a.devices()) != 0 {
-		t.Errorf("the box lists a device before its admin confirmed")
-	}
-	if c := jstr(d.deviceSelf(), "box", "connection"); c == "connected" {
-		t.Errorf("the device is connected to the box before the box confirmed")
-	}
-
-	// A confirmation must carry the candidate's key and "words match".
-	if c, m := a.confirmEnrolment(id, devKey.String()[:len(devKey.String())-4]+"AAA=", true); c != 409 && c != 400 {
-		t.Errorf("confirm with another key = %d %v, want 409", c, m)
-	}
-	if c, m := a.confirmEnrolment(id, boxKey.String(), true); c != 409 {
-		t.Errorf("confirm with the box's own key = %d %v, want 409", c, m)
-	}
-	if c, m := a.confirmEnrolment(id, devKey.String(), nil); c != 400 {
-		t.Errorf("confirm without words_match = %d %v, want 400", c, m)
-	}
-	if c, m := a.confirmEnrolment(id, devKey.String(), false); c != 400 {
-		t.Errorf("confirm with words_match false = %d %v, want 400", c, m)
-	}
-	if len(a.devices()) != 0 {
-		t.Fatalf("a refused confirmation enrolled the device")
-	}
-
-	// The box's admin confirms on the CLI, answering y.
-	conf, e, code2 := a.cli("y\n", "device", "confirm", "Laptop A")
-	if code2 != 0 {
-		t.Fatalf("bwf device confirm: exit %d\n%s\n%s", code2, conf, e)
-	}
-	if !strings.Contains(squash(conf+e), words) {
-		t.Errorf("bwf device confirm does not show the words %q:\n%s%s", words, conf, e)
-	}
-	if o, c := enrol.wait(t, 90*time.Second); c != 0 {
-		t.Fatalf("bwf enrol exited %d:\n%s", c, o)
-	}
-	d.waitLinkState("active", 30*time.Second)
+	d.waitLinkState("active", 60*time.Second)
 
 	dev := a.device("Laptop A")
+	if jstr(dev, "words") != words {
+		t.Errorf("the box's device view shows the words %q, want %q", jstr(dev, "words"), words)
+	}
+	if so := a.mustCLI("", "device", "show", "Laptop A"); !strings.Contains(squash(so), words) {
+		t.Errorf("bwf device show does not show the words:\n%s", so)
+	}
 	setID := deviceSetID(t, dev)
 	set := a.getSet(setID)
 	if jstr(set, "source") != "device" || jstr(set, "label") != "Laptop A" || jstr(set, "device_id") != jstr(dev, "id") {
@@ -160,15 +129,28 @@ func TestDeviceEnrolWithWords(t *testing.T) {
 		return ""
 	})
 	if n := len(a.pendingEnrolments()); n != 0 {
-		t.Errorf("%d enrolments still pending after the confirmation", n)
+		t.Errorf("%d enrolments still pending after the device joined", n)
 	}
-	// A box with a new device lists it in its status.
 	if l, _ := a.mustAPI("GET", "/v1/status", nil)["devices"].([]any); len(l) != 1 {
 		t.Errorf("GET /v1/status devices = %v, want one", l)
 	}
+	if ev := a.eventsText(); !strings.Contains(ev, "Laptop A ("+runtime.GOOS+"/"+runtime.GOARCH+") joined this box with its device code.") ||
+		!strings.Contains(ev, `Not yours? Remove it: bwf device revoke \"Laptop A\"`) {
+		t.Errorf("no join event:\n%s", ev)
+	}
+	// The old confirm command and routes say confirmation is gone.
+	if co, ce, cc := a.cli("", "device", "confirm", "Laptop A"); cc != 0 || !strings.Contains(co, "Confirmation is no longer needed") {
+		t.Errorf("bwf device confirm: %d %q %q", cc, co, ce)
+	}
+	if c, _ := a.call(http.MethodPost, "/v1/devices/enrolments/"+id+"/confirm", map[string]any{"words_match": true}); c != http.StatusGone {
+		t.Errorf("POST .../confirm = %d, want 410", c)
+	}
+	if c, _ := d.call(http.MethodPost, "/v1/enrol/confirm", map[string]any{"words_match": true}); c != http.StatusGone {
+		t.Errorf("POST /v1/enrol/confirm = %d, want 410", c)
+	}
 
 	// Secrets: the code, in either form, is in no log and no file of
-	// either side (it is not stored, §24.3.2).
+	// either side (it is not stored, §24.3.2, §29).
 	forms := canaryForms(canonicalCode(code))
 	for k, v := range canaryForms(strings.SplitN(code, "@", 2)[0]) {
 		forms["display-"+k] = v
@@ -181,16 +163,15 @@ func TestDeviceEnrolWithWords(t *testing.T) {
 			t.Errorf("%s: the enrolment code is on disk: %v", x.name, got)
 		}
 	}
-	// The same goes for what the CLI printed on the device after the code.
 	if strings.Contains(a.eventsText(), canonicalCode(code)) || strings.Contains(d.eventsText(), canonicalCode(code)) {
 		t.Errorf("an event carries the enrolment code")
 	}
 }
 
-// TestDeviceEnrolDeviceDeclines: the laptop's user sees other words and
-// answers n. The enrolment ends on the laptop, the box can decline the
-// candidate, nothing is enrolled, and the code cannot be used again.
-func TestDeviceEnrolDeviceDeclines(t *testing.T) {
+// TestDeviceEnrolCancelled: the box's admin cancels a code nobody used;
+// the laptop that enters it later is refused, nothing is enrolled, and
+// no set is made.
+func TestDeviceEnrolCancelled(t *testing.T) {
 	t.Parallel()
 	findRestic(t)
 	w := newWorld(t)
@@ -199,74 +180,28 @@ func TestDeviceEnrolDeviceDeclines(t *testing.T) {
 
 	enr := a.mustAddDevice("Laptop A", nil)
 	id, code := jstr(enr, "id"), jstr(enr, "code")
-	e := d.startCLI("enrol", code)
-	e.waitOutput(t, regexp.MustCompile(`\[y/N\]`), 60*time.Second)
-	a.waitEnrolState(id, "confirm_needed", 30*time.Second)
-	e.send("n")
-	if o, c := e.wait(t, 30*time.Second); c == 0 {
-		t.Errorf("bwf enrol exits 0 although the user answered n:\n%s", o)
-	}
-	if c, m := d.call(http.MethodGet, "/v1/enrol", nil); c == 200 && jstr(m, "state") != "none" {
-		t.Errorf("the device keeps a link after the user declined: %v", m)
-	}
-	// The box's admin sees the same words and declines.
 	if _, e2, c := a.cli("", "device", "cancel", "Laptop A"); c != 0 {
 		t.Fatalf("bwf device cancel: exit %d %s", c, e2)
 	}
-	if n := len(a.devices()); n != 0 {
-		t.Errorf("%d devices enrolled after both declined", n)
+	a.waitEnrolState(id, "cancelled", 10*time.Second)
+	if c, m := d.enrol(code); c != http.StatusUnprocessableEntity {
+		t.Errorf("a cancelled code worked: %d %v", c, m)
 	}
-	if got := a.waitEnrolState(id, "declined", 10*time.Second); got == nil {
-		t.Errorf("the enrolment does not end as declined")
+	if c, m := d.call(http.MethodGet, "/v1/enrol", nil); c == 200 && jstr(m, "state") != "none" {
+		t.Errorf("the device keeps a link after a cancelled code: %v", m)
+	}
+	if n := len(a.devices()); n != 0 {
+		t.Errorf("%d devices enrolled with a cancelled code", n)
 	}
 	if n := len(a.mustAPI("GET", "/v1/sets", nil)["sets"].([]any)); n != 0 {
-		t.Errorf("a declined enrolment left %d sets on the box", n)
-	}
-	// The code is spent.
-	if c, m := d.enrol(code); c != http.StatusUnprocessableEntity {
-		t.Errorf("a declined code worked again: %d %v", c, m)
+		t.Errorf("a cancelled code left %d sets on the box", n)
 	}
 }
 
-// TestDeviceEnrolBoxDeclines: the laptop's user confirms, the box's admin
-// does not. The device never connects, the box never adds a peer, and
-// nothing reaches the box from the device.
-func TestDeviceEnrolBoxDeclines(t *testing.T) {
-	t.Parallel()
-	findRestic(t)
-	w := newWorld(t)
-	a := w.startHome("box-a", 2, nil)
-	d := w.startDevice("device-1", false, nil)
-
-	enr := a.mustAddDevice("Laptop A", nil)
-	id := jstr(enr, "id")
-	code, de := d.enrol(jstr(enr, "code"))
-	if code/100 != 2 {
-		t.Fatalf("enrol = %d %v", code, de)
-	}
-	a.waitEnrolState(id, "confirm_needed", 30*time.Second)
-	if c, m := d.call(http.MethodPost, "/v1/enrol/confirm", map[string]any{"box_public_key": jstr(de, "box_public_key"), "words_match": true}); c/100 != 2 {
-		t.Fatalf("device confirm = %d %v", c, m)
-	}
-	if c, m := a.call(http.MethodDelete, "/v1/devices/enrolments/"+id, nil); c/100 != 2 || jstr(m, "state") != "declined" {
-		t.Fatalf("declining the candidate = %d %v", c, m)
-	}
-	time.Sleep(8 * time.Second)
-	if c := jstr(d.deviceSelf(), "box", "connection"); c == "connected" {
-		t.Errorf("the device connected to a box that declined it")
-	}
-	if st := jstr(d.deviceSelf(), "link", "state"); st == "active" {
-		t.Errorf("the device link is active after the box declined")
-	}
-	if len(a.devices()) != 0 {
-		t.Errorf("a declined device is listed")
-	}
-}
-
-// TestDeviceEnrolBadCodes: a code that does not parse, an invite, a
-// well-formed code nobody made, and the last character of a real code
-// changed all fail with 422 and a message that does not echo the input;
-// a failed guess does not use up the real enrolment.
+// TestDeviceEnrolBadCodes: a code that does not parse, an invite, an
+// old-style 10-character code, a well-formed code nobody made, and a real
+// code with one character changed all fail with 422 and a message that
+// does not echo the input; a failed guess does not use up the real code.
 func TestDeviceEnrolBadCodes(t *testing.T) {
 	t.Parallel()
 	findRestic(t)
@@ -280,30 +215,28 @@ func TestDeviceEnrolBadCodes(t *testing.T) {
 	}
 	enr := a.mustAddDevice("Laptop A", nil)
 	real := jstr(enr, "code")
-	host := ""
-	if i := strings.Index(real, "@"); i >= 0 {
-		host = real[i:]
-	}
-	if host == "" {
+	secret, host, ok := strings.Cut(strings.TrimPrefix(real, pairing.DeviceCodePrefix), "@")
+	if !ok || host == "" {
 		// A code without @host would make the device use the default
 		// (public) rendezvous: never in a test.
 		t.Fatalf("the box's code %q has no @host although its rendezvous is not the default", real)
 	}
-	flipped := []byte(strings.SplitN(real, "@", 2)[0])
-	if flipped[len(flipped)-1] == '7' {
-		flipped[len(flipped)-1] = '8'
+	host = "@" + host
+	flipped := []byte(secret)
+	if flipped[0] == 'a' {
+		flipped[0] = 'b'
 	} else {
-		flipped[len(flipped)-1] = '7'
+		flipped[0] = 'a'
 	}
-	cases := []struct{ name, code string }{
-		{"empty", ""},
-		{"words", "my laptop please"},
-		{"nine characters", "k7qpm-x2rt" + host},
-		{"eleven characters", "k7qpm-x2rtab" + host},
-		{"the letter u", "k7qpm-x2rtu" + host},
-		{"an invite", inv.Invite},
-		{"nobody made it", "zzzzz-zzzzz" + host},
-		{"one character wrong", string(flipped) + host},
+	cases := []struct{ name, code, says string }{
+		{"empty", "", ""},
+		{"words", "my laptop please", ""},
+		{"too short", pairing.DeviceCodePrefix + secret[:51] + host, ""},
+		{"an invite", inv.Invite, "invite"},
+		{"an old-style code", "k7qpm-x2rta" + host, "older version of bwf"},
+		{"a newer code", "bwfdev2:" + secret + host, "update bwf"},
+		{"nobody made it", pairing.DeviceCodePrefix + strings.Repeat("a", 52) + host, ""},
+		{"one character wrong", pairing.DeviceCodePrefix + string(flipped) + host, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -318,8 +251,11 @@ func TestDeviceEnrolBadCodes(t *testing.T) {
 			if c.code != "" && len(c.code) > 8 && strings.Contains(msg, c.code) {
 				t.Errorf("the message echoes the input: %q", msg)
 			}
-			if c.name == "an invite" && !strings.Contains(strings.ToLower(msg), "invite") {
-				t.Errorf("the message for an invite does not say so: %q", msg)
+			if strings.Contains(msg, secret[:20]) {
+				t.Errorf("the message echoes the secret: %q", msg)
+			}
+			if c.says != "" && !strings.Contains(strings.ToLower(msg), c.says) {
+				t.Errorf("the message does not say %q: %q", c.says, msg)
 			}
 			if cc, mm := d.call(http.MethodGet, "/v1/enrol", nil); cc == 200 && jstr(mm, "state") != "none" {
 				t.Errorf("a failed attempt left a link: %v", mm)
@@ -330,19 +266,20 @@ func TestDeviceEnrolBadCodes(t *testing.T) {
 	if code, m := d.enrol(real); code/100 != 2 {
 		t.Fatalf("the real code no longer works: %d %v", code, m)
 	}
-	// And a device code is refused by the box's accept (§24.3.2 wording).
+	// And a device code is refused by the box's accept, saying where it
+	// belongs.
 	if _, err := a.api.Accept(ctx(t), real, 1000); err == nil {
 		t.Errorf("a box accepted a device code as an invite")
 	} else if !strings.Contains(strings.ToLower(err.Error()), "device") {
-		t.Logf("accepting a device code says %q (the contract suggests it mentions the device)", err)
+		t.Errorf("accepting a device code says %q, want it to mention the device", err)
 	}
 }
 
-// TestDeviceEnrolReusedCode: a rogue computer enters the code first. The
-// box shows the rogue's words and, because the real laptop's own words
-// will differ, its admin does not confirm; the real laptop meanwhile gets
-// "already used" (a second warning). A code used by a finished
-// enrolment is refused too.
+// TestDeviceEnrolReusedCode: a stranger's computer uses the code first
+// (contracts §29, threat analysis): it joins at once, fenced to its own
+// set; the box tells the owner in an event that says how to remove it,
+// and the real laptop is refused. The owner revokes the stranger; the
+// code stays spent.
 func TestDeviceEnrolReusedCode(t *testing.T) {
 	t.Parallel()
 	findRestic(t)
@@ -357,38 +294,37 @@ func TestDeviceEnrolReusedCode(t *testing.T) {
 	if rc/100 != 2 {
 		t.Fatalf("the rogue's enrol = %d %v", rc, rde)
 	}
-	cand := a.waitEnrolState(id, "confirm_needed", 30*time.Second)
+	done := a.waitEnrolState(id, "done", 30*time.Second)
+	if jstr(done, "words") != jstr(rde, "words") {
+		t.Errorf("the box's words %q differ from the rogue's own screen %q", jstr(done, "words"), jstr(rde, "words"))
+	}
 	c, m := real.enrol(code)
-	if c != http.StatusUnprocessableEntity || !strings.Contains(strings.ToLower(jstr(m, "message")), "already") {
-		t.Errorf("the real laptop's enrol after the rogue = %d %v, want 422 'already used'", c, m)
+	if c != http.StatusUnprocessableEntity {
+		t.Errorf("the real laptop's enrol after the rogue = %d %v, want 422", c, m)
 	}
 	if cc, mm := real.call(http.MethodGet, "/v1/enrol", nil); cc == 200 && jstr(mm, "state") != "none" {
 		t.Errorf("the real laptop kept a link: %v", mm)
 	}
-	// The words the box shows are the rogue's, and they are not the real
-	// laptop's (which never got to show any).
-	if jstr(cand, "words") != jstr(rde, "words") {
-		t.Errorf("the box's words %q differ from the rogue's own screen %q", jstr(cand, "words"), jstr(rde, "words"))
+	// The rogue holds only its own, new set.
+	if l := a.devices(); len(l) != 1 || jstr(l[0], "name") != "Laptop A" {
+		t.Fatalf("devices %v", l)
 	}
-	// The admin declines the candidate. A new code is needed.
-	if c, _ := a.call(http.MethodDelete, "/v1/devices/enrolments/"+id, nil); c/100 != 2 {
-		t.Fatalf("declining = %d", c)
+	if n := len(a.mustAPI("GET", "/v1/sets", nil)["sets"].([]any)); n != 1 {
+		t.Errorf("%d sets on the box, want only the rogue's own", n)
 	}
+	if !strings.Contains(a.eventsText(), `Not yours? Remove it: bwf device revoke \"Laptop A\"`) {
+		t.Errorf("no join event:\n%s", a.eventsText())
+	}
+	a.mustCLI("", "device", "revoke", "Laptop A", "--confirm-name", "Laptop A")
 	if len(a.devices()) != 0 {
-		t.Errorf("the rogue was enrolled")
+		t.Errorf("the rogue is still listed after the revoke")
 	}
-	// A finished enrolment's code is spent as well.
-	enrol2 := enrolDevice(t, a, real, "Laptop B", nil)
-	if jstr(enrol2, "name") != "Laptop B" {
-		t.Fatalf("enrolment of the real laptop: %v", enrol2)
+	// The real laptop gets a new code; the old one stays spent.
+	if jstr(enrolDevice(t, a, real, "Laptop B", nil), "name") != "Laptop B" {
+		t.Fatal("the real laptop did not enrol")
 	}
-	// The rogue still holds its unconfirmed link, and a device with a link
-	// answers 409 before it looks at a code (§24.3.6), so it cancels that
-	// link first; the old code must then be refused as used (422).
-	if c, m := rogue.call(http.MethodPost, "/v1/enrol/cancel", nil); c/100 != 2 {
-		t.Fatalf("the rogue's cancel = %d %v", c, m)
-	}
-	if c, m := rogue.enrol(code); c != http.StatusUnprocessableEntity {
+	third := w.startDevice("device-3", false, nil)
+	if c, m := third.enrol(code); c != http.StatusUnprocessableEntity {
 		t.Errorf("a code from an earlier enrolment worked: %d %v", c, m)
 	}
 }
@@ -460,7 +396,7 @@ func TestDeviceEnrolCaps(t *testing.T) {
 		{d, "POST", "/v1/invites", map[string]any{"quota_bytes": 1000}},
 		{d, "POST", "/v1/sets", map[string]any{"label": "x", "sources": []string{"/tmp"}}},
 		{d, "PUT", "/v1/settings", map[string]any{"forwarder_bind": "127.0.0.9"}},
-		{a, "POST", "/v1/enrol", map[string]any{"code": "zzzzz-zzzzz"}},
+		{a, "POST", "/v1/enrol", map[string]any{"code": "bwfdev1:zz@x"}},
 		{a, "GET", "/v1/device", nil},
 		{a, "POST", "/v1/device/run", map[string]any{}},
 		{a, "GET", "/v1/device/snapshots", nil},
@@ -533,11 +469,7 @@ func TestDeviceEnrolTampered(t *testing.T) {
 		if len(a.devices()) != 0 || len(a.pendingEnrolments()) != 0 {
 			t.Errorf("a tampered reply left a device or a pending enrolment: %v %v", a.devices(), a.pendingEnrolments())
 		}
-		// The device's user may still confirm; nothing ever connects.
-		if st := jstr(d.deviceSelf(), "link", "state"); st == "confirm_needed" {
-			d.call(http.MethodPost, "/v1/enrol/confirm", map[string]any{
-				"box_public_key": jstr(d.deviceSelf(), "link", "box_public_key"), "words_match": true})
-		}
+		// Nothing ever connects.
 		time.Sleep(5 * time.Second)
 		if jstr(d.deviceSelf(), "link", "state") == "active" {
 			t.Errorf("the device became active after a failed enrolment")
