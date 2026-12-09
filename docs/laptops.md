@@ -228,7 +228,26 @@ The icon has four states, which differ by shape as well as by colour:
 
 The tooltip says the same in words. The menu shows the state, the last
 backup ("today at 14:05"), the next one, the box's connection and the
-warnings, then:
+warnings, then the next step you need. Each of these opens a page of
+the laptop's web UI already signed in, as "Open bwf" does below (on
+first run, the page first asks you to choose a password):
+
+- **Connect to a box…** shows while the laptop is not connected to a
+  box. It opens the step where you paste the code from your box. It is
+  the first item of the menu.
+- **Finish connecting to BOX…** shows while a connection waits for you
+  or for the box. It opens the same step, where you see what is left to
+  do (or choose "Cancel and start again").
+- **Choose folders…** shows once the laptop is connected but no folder
+  is chosen. It opens the folder step, filled in with suggested folders.
+  Nothing is backed up until you save.
+- **Restore files…** shows once the laptop is connected. It opens the
+  list of backups, where you pick files to bring back. If the box is
+  out of reach the page says so. While `bwfd` does not answer, the item
+  stays in the menu but cannot be chosen.
+
+After a laptop is removed from its box, none of these show: "Open bwf"
+says what to do. The other items:
 
 - **Back up now** starts a backup (if the box is out of reach it starts
   when the box is back);

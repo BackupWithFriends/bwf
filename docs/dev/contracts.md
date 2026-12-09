@@ -20901,6 +20901,29 @@ otherwise follows §26.5.
 
 `docs/laptops.md`: the tray's menu, item by item, per state.
 
+#### 28.4.5 As built
+
+- `NumItems` is 17: `ItemNotify` arrives with §28.6. `SeparatorBefore`
+  is `ItemConnect` and `ItemAutostart`.
+- **The fake systray layer.** `cmd/bwf-tray` had none: `build` called
+  `fyne.io/systray` directly, in a file built only where the library
+  is. `cmd/bwf-tray/menu.go` (no build tags) now has `menuLayer`
+  (`AddSeparator`, `AddItem(id, checkbox)`) and `buildMenu`, which walks
+  the items; `systrayBackend` implements the layer, and
+  `TestBuildSeparators` drives `buildMenu` with a fake.
+- **The connect page** is read from the model last applied by its title:
+  "Connect to a box…" opens `/welcome`, any other title `/welcome/enrol`.
+  `Item` gains no field, so `Model` stays as it was.
+- A device with no link state (an older daemon) counts as `none`, as in
+  §26.5.3. A box name cut to 40 runes (ending in "…") is not given a
+  second "…" in "Finish connecting to BOX…".
+- In the stopped state (row 1a, "bwf is stopped") "Restore files…" also
+  shows, disabled, like "Back up now".
+- Tests as §28.4.3. `TestTrayConnect` (`test/e2e`) runs on a daemon
+  with no password yet: the link is a setup link, and after the password
+  the browser ends on `/welcome/enrol`. `TestTrayDevice` also checks
+  that an enrolled device with folders shows "Restore files…" only.
+
 ### 28.5 Backup progress [progress]
 
 #### 28.5.1 What restic reports (measured)

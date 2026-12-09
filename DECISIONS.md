@@ -1308,3 +1308,12 @@ Built as contracts §28.3 (owner decision 2 above). The device's folder step is 
 - **"Connect this device to a box first"** is printed for a link that is none or revoked, not while an enrolment is in progress.
 - **Windows known folders** use `windows.KnownFolderPath` from `golang.org/x/sys` (already a direct dependency); unverified on a real Windows here (the CI of §28.8 runs `TestKnownFolderReal`).
 - No new dependency.
+
+### Device user experience (contracts §28), slice 4: tray menu for device users
+
+Built as contracts §28.4. A device's tray shows the next step: "Connect to a box…" (not enrolled, the first action of the menu), "Finish connecting to BOX…" (an enrolment waits), "Choose folders…" (enrolled, no folders) and "Restore files…" (enrolled). Each opens its page of the web UI with a one-time sign-in link (`openPage`); on first run that link is a setup link. Departures and notes (contracts §28.4.5):
+
+- **`NumItems` is 17**, not 18: `ItemNotify` comes with §28.6.
+- **A seam in `cmd/bwf-tray`:** the contract's test assumed a fake systray layer, which did not exist. `buildMenu` and the `menuLayer` interface (in a file with no build tags) now build the menu; the systray backend implements the layer.
+- **"Restore files…" also shows, disabled, while bwf is stopped by the tray** (row 1a), like "Back up now".
+- No new dependency.
