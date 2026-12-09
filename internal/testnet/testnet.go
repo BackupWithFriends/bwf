@@ -58,3 +58,23 @@ func Addr(t testing.TB) string {
 	t.Fatalf("testnet: no free loopback address after 200 draws: %v", last)
 	return ""
 }
+
+// Port returns a TCP port that is free on ip, an address from Addr, for a
+// daemon the test starts. The listener that finds it is closed at once;
+// as only t uses ip, no other test binds that address and port in the
+// meantime. A fixed port such as the web UI's 8420 is not used: a process
+// outside the tests (a bwfd on the same host) may hold it on every
+// address.
+func Port(t testing.TB, ip string) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", net.JoinHostPort(ip, "0"))
+	if err != nil {
+		t.Fatalf("testnet: no free port on %s: %v", ip, err)
+	}
+	defer ln.Close()
+	_, port, err := net.SplitHostPort(ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return port
+}

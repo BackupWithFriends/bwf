@@ -439,11 +439,13 @@ func acmeBwfdStart(t *testing.T, ca *webtest.ACMECA) *acmeBwfd {
 		t.Fatal(err)
 	}
 	// The UI's address is fixed before bwfd starts, so that the fake knows
-	// its target before bwfd's first attempt: port 8420 on a loopback
-	// address of the test's own. (A port taken from a 127.0.0.1:0 listener
-	// and closed again could be taken by a parallel test before bwfd
-	// binds it.)
-	addr := net.JoinHostPort(testnet.Addr(t), "8420")
+	// its target before bwfd's first attempt: a free port on a loopback
+	// address of the test's own (testnet.Port). (A port taken from a
+	// 127.0.0.1:0 listener and closed again could be taken by a parallel
+	// test before bwfd binds it; on the test's own address it cannot. A
+	// fixed 8420 fails where a real bwfd on the host holds it.)
+	ip := testnet.Addr(t)
+	addr := net.JoinHostPort(ip, testnet.Port(t, ip))
 	ca.SetTarget(addr)
 
 	sockDir, err := os.MkdirTemp("", "bwf")

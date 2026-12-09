@@ -37,7 +37,8 @@ func TestStopRealBwfd(t *testing.T) {
 	}
 	t.Cleanup(func() { os.RemoveAll(sockDir) })
 	socket := filepath.Join(sockDir, "s.sock")
-	web := net.JoinHostPort(testnet.Addr(t), "8420")
+	ip := testnet.Addr(t)
+	web := net.JoinHostPort(ip, testnet.Port(t, ip))
 	cmd := exec.Command(bin, "--mode", "device", "--data", filepath.Join(tmp, "data"), "--socket", socket,
 		"--udp-port", "0", "--rendezvous", w.rvAddr, "--web", web)
 	cmd.Env = append(os.Environ(), "BWF_DATA=", "BWF_SOCKET=", "BWF_WEB=", "BWF_MODE=", "BWF_UDP_PORT=")
