@@ -96,11 +96,12 @@ func (s *Sizer) Get(p string) Size {
 		}
 	}
 	s.evictLocked()
-	c = &count{size: Size{State: SizeCounting}, started: now}
+	first := Size{State: SizeCounting}
+	c = &count{size: first, started: now}
 	s.cache[real] = c
 	s.mu.Unlock()
 	s.spawn(func() { s.run(real, c) })
-	return c.size
+	return first // not c.size: the count may already be writing it
 }
 
 // evictLocked drops finished entries, oldest first, while the cache is
