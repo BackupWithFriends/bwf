@@ -83,7 +83,7 @@ var pageTemplates = []string{
 	"error.html", "setup.html", "login.html", "signin_done.html",
 	"welcome_name.html", "welcome_folders.html", "welcome_sheet.html", "welcome_friend.html",
 	"dashboard.html", "friends.html", "friend.html",
-	"invite_new.html", "invite_created.html", "invite.html", "accept.html",
+	"invite_new.html", "invite_created.html", "invite.html", "accept.html", "accept_link.html",
 	"sets.html", "set.html", "set_form.html", "set_delete.html", "snapshots.html", "restore_form.html", "restore_job.html",
 	"recovery.html", "recovery_sheet.html", "recovery_confirm.html", "recovery_import.html", "recovery_remote.html",
 	"settings.html", "diagnostics.html", "hold_approve.html",

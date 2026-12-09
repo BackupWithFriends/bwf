@@ -240,6 +240,21 @@ func (s *Server) acceptPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 	s.render(w, http.StatusOK, "accept.html", p)
 }
 
+// acceptLinkPage is the first stop of an invite link (contracts §34.4):
+// the page at backupwithfriends.com/i opens /accept/link#INVITE. That
+// navigation comes from another site, so the browser does not send the
+// SameSite=Strict session cookie with it; this page reads no session and
+// sets no cookie (so a signed-in browser keeps its own), and app.js
+// navigates on to /accept with the fragment. That navigation starts on
+// this site, so the cookie goes with it. The fragment never reaches the
+// server.
+func (s *Server) acceptLinkPage(w http.ResponseWriter, r *http.Request, _ *reqCtx) {
+	p := s.newPage(nil, "Accept an invite", "")
+	p.Script = true
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	s.render(w, http.StatusOK, "accept_link.html", p)
+}
+
 // acceptPost pairs with a friend's invite. The invite string is never
 // re-filled into the form after an error.
 func (s *Server) acceptPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {

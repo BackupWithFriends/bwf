@@ -107,6 +107,13 @@
     return /^bwf1:[a-z2-7]{26}@[a-z0-9.:\[\]-]{1,270}$/i.test(s) ? s : "";
   })();
   if (hashInvite) {
+    // The first stop (/accept/link, reached from another site without
+    // the session cookie): go on to /accept from here, so the cookie is
+    // sent. replace() keeps this stop out of the history.
+    if (document.getElementById("accept-link")) {
+      window.location.replace("/accept" + window.location.hash);
+      return;
+    }
     var inviteField = document.getElementById("invite");
     if (inviteField && inviteField.form && inviteField.form.id === "accept-form") {
       if (!inviteField.value) { inviteField.value = hashInvite; }

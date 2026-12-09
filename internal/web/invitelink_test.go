@@ -49,6 +49,15 @@ func TestInviteCreatedMessage(t *testing.T) {
 func TestAcceptFragmentFill(t *testing.T) {
 	e := newEnv(t, envOpts{})
 	b := e.browser()
+	// The first stop, reached from another site without the session
+	// cookie: public, sets no cookie, loads app.js.
+	first := b.Get("/accept/link")
+	if first.Status != 200 || !strings.Contains(first.URL, "/accept/link") || first.Header.Get("Set-Cookie") != "" {
+		t.Errorf("/accept/link: %d at %s, Set-Cookie %q", first.Status, first.URL, first.Header.Get("Set-Cookie"))
+	}
+	if _, ok := first.ByID("accept-link"); !ok || !strings.Contains(first.Body, `src="/static/app.js"`) || !strings.Contains(first.Body, `href="/accept"`) {
+		t.Error("/accept/link has no #accept-link, app.js or link to /accept")
+	}
 	lp := b.Get("/login")
 	if !strings.Contains(lp.Body, `src="/static/app.js"`) {
 		t.Error("the sign-in page does not load app.js")
@@ -76,7 +85,7 @@ func TestAcceptFragmentFill(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := string(js)
-	for _, want := range []string{`window.location.hash`, `getElementById("invite")`, `"accept-form"`, `getElementById("login-form")`, `"/accept"`, `replaceState`} {
+	for _, want := range []string{`window.location.hash`, `getElementById("accept-link")`, `window.location.replace("/accept" + window.location.hash)`, `getElementById("invite")`, `"accept-form"`, `getElementById("login-form")`, `"/accept"`, `replaceState`} {
 		if !strings.Contains(src, want) {
 			t.Errorf("app.js has no %s", want)
 		}

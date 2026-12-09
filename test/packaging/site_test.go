@@ -102,8 +102,9 @@ func TestInvitePageScript(t *testing.T) {
 			t.Errorf("invite.js uses #%s, which the page does not have", m[1])
 		}
 	}
-	// The server's own page that it opens is the web UI's accept route.
-	if !strings.Contains(js, `u.pathname = "/accept"`) || !strings.Contains(js, "u.hash") || strings.Contains(js, "u.search = \"?") {
+	// The server's own page that it opens is the web UI's first stop for
+	// an invite link (internal/web: GET /accept/link).
+	if !strings.Contains(js, `u.pathname = "/accept/link"`) || !strings.Contains(js, "u.hash") || strings.Contains(js, "u.search = \"?") {
 		t.Error("invite.js does not open /accept with the invite after the #")
 	}
 	if !strings.Contains(page, `http-equiv="Content-Security-Policy"`) || !strings.Contains(page, "script-src 'self'") {

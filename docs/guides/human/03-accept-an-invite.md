@@ -29,7 +29,8 @@ invite, with a **Copy the invite** button. If your server is running, type
 its address (such as `https://192.168.1.10:8420`; on the server itself
 `https://localhost:8420` is already there) and choose **Open my server's
 page**: your server's **Accept an invite** page opens with the invite filled
-in (sign in first if it asks; the invite stays filled in). Then go on with
+in (sign in if it asks; if the invite is not filled in, copy it from the
+link's page). Then go on with
 step 1 from "type the space you offer". The invite is the part of the link
 after the `#`: a browser never sends that part to the website, and neither
 page sends it anywhere else.
