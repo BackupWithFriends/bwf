@@ -335,11 +335,11 @@ func (u *failUnit) Failure(context.Context) (UnitFailure, error) { return u.f, n
 func TestUnitFailureShown(t *testing.T) {
 	api := deviceAPI(t)
 	api.Down()
-	u := &failUnit{f: UnitFailure{Text: "this data directory belongs to a box, not a laptop", Fatal: true}}
+	u := &failUnit{f: UnitFailure{Text: "this data directory belongs to a server, not a client", Fatal: true}}
 	u.api = api
 	h := startWith(t, api, func(c *Config) { c.Unit = u }, nil)
 	m := h.waitModel("the reason", func(m Model) bool { return m.Items[ItemHeadline].Title == "bwf cannot start" })
-	if m.Items[ItemDetail].Title != "this data directory belongs to a box, not a laptop" ||
+	if m.Items[ItemDetail].Title != "this data directory belongs to a server, not a client" ||
 		m.Items[ItemHelp].Title != "Log: journalctl --user -u bwfd" || m.Icon != icons.Error {
 		t.Errorf("model %+v", m)
 	}

@@ -35,17 +35,17 @@ func TestDeriveDeviceItems(t *testing.T) {
 		in   Input
 		want [3]want // Connect, Folders, Restore
 	}{
-		{"unreachable device", Input{Err: nr, Role: roleDevice},
+		{"unreachable client", Input{Err: nr, Role: roleDevice},
 			[3]want{{}, {}, {titleRestore, false}}},
-		{"stopped device", Input{Err: nr, Role: roleDevice, Control: Control{Shown: true, Stopped: true}},
+		{"stopped client", Input{Err: nr, Role: roleDevice, Control: Control{Shown: true, Stopped: true}},
 			[3]want{{}, {}, {titleRestore, false}}},
-		{"not enrolled", Input{Status: withLink("none"), Role: roleDevice},
-			[3]want{{"Connect to a box…", true}, {}, {}}},
+		{"not connected", Input{Status: withLink("none"), Role: roleDevice},
+			[3]want{{"Connect to a server…", true}, {}, {}}},
 		{"no link state (older daemon)", Input{Status: withLink(""), Role: roleDevice},
-			[3]want{{"Connect to a box…", true}, {}, {}}},
+			[3]want{{"Connect to a server…", true}, {}, {}}},
 		{"confirm needed", Input{Status: withLink("confirm_needed"), Role: roleDevice},
 			[3]want{{"Connecting to Home Box…", true}, {}, {}}},
-		{"waiting for the box", Input{Status: withLink("waiting_box"), Role: roleDevice},
+		{"waiting for the server", Input{Status: withLink("waiting_box"), Role: roleDevice},
 			[3]want{{"Connecting to Home Box…", true}, {}, {}}},
 		{"active, no folders", Input{Status: withLink("active"), Role: roleDevice},
 			[3]want{{}, {"Choose folders…", true}, {"Restore files…", true}}},
@@ -54,7 +54,7 @@ func TestDeriveDeviceItems(t *testing.T) {
 		{"revoked", Input{Status: withLink("revoked"), Role: roleDevice},
 			[3]want{{}, {}, {}}},
 		{"box", Input{Status: box, Role: "box"}, [3]want{{}, {}, {}}},
-		{"box unreachable", Input{Err: nr, Role: "box"}, [3]want{{}, {}, {}}},
+		{"server unreachable", Input{Err: nr, Role: "box"}, [3]want{{}, {}, {}}},
 		{"no role yet", Input{Err: nr}, [3]want{{}, {}, {}}},
 	} {
 		c.in.Now, c.in.Loc = now, zone
@@ -68,11 +68,11 @@ func TestDeriveDeviceItems(t *testing.T) {
 				t.Errorf("%s: item %d = %+v, want %q enabled %v", c.name, id, it, w.title, w.enabled)
 			}
 		}
-		if c.name == "not enrolled" {
+		if c.name == "not connected" {
 			// "Connect to a box…" is the first action of the menu.
 			for id := ItemNotice + 1; id < ItemConnect; id++ {
 				if m.Items[id].Visible {
-					t.Errorf("item %d shows before Connect to a box…", id)
+					t.Errorf("item %d shows before Connect to a server…", id)
 				}
 			}
 		}
@@ -119,8 +119,8 @@ func TestOpenPageNext(t *testing.T) {
 		next    string
 	}{
 		{"none", nil, ItemConnect, "/welcome"},
-		{"confirm_needed", nil, ItemConnect, "/welcome/enrol"},
-		{"waiting_box", nil, ItemConnect, "/welcome/enrol"},
+		{"confirm_needed", nil, ItemConnect, "/welcome/connect"},
+		{"waiting_box", nil, ItemConnect, "/welcome/connect"},
 		{"active", nil, ItemFolders, "/welcome/folders"},
 		{"active", nil, ItemRestore, "/snapshots"},
 		{"active", []string{"/d"}, ItemRestore, "/snapshots"},

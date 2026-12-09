@@ -143,7 +143,7 @@ func TestDecide(t *testing.T) {
 				}},
 			{after: 10 * day, mut: func(d *localapi.DeviceSelf, _ time.Time) { d.Paused = true }},
 		}},
-		{"revoked once, then a new box's", on, told, false, []step{
+		{"revoked once, then a new server's", on, told, false, []step{
 			{mut: revoked("K1"), want: []NotifyKind{NotifyRevoked}, title: "Removed from Home Box",
 				body: "This computer no longer backs up to Home Box. Open bwf to see what to do."},
 			{after: time.Hour, mut: revoked("K1")},
@@ -213,11 +213,11 @@ func TestDecide(t *testing.T) {
 	// Not a device: nothing, the memory unchanged.
 	mem := NotifyMemory{InFailure: true}
 	if got, m := Decide(&localapi.Status{Role: "box"}, now, zone, on, mem, false); got != nil || !m.Equal(mem) {
-		t.Errorf("box: %v %+v", got, m)
+		t.Errorf("server: %v %+v", got, m)
 	}
 	// Long texts from the daemon are cleaned and cut.
 	st := notifyDev()
-	st.Device.Link.BoxName = strings.Repeat("‮Very long box name ", 5)
+	st.Device.Link.BoxName = strings.Repeat("‮Very long server name ", 5)
 	st.Device.Run.LastError = "-" + strings.Repeat("restic said\tno ", 30)
 	got, _ := Decide(st, now, zone, on, told, false)
 	checkTexts(t, "long", got)
@@ -420,8 +420,8 @@ func TestNotifyItem(t *testing.T) {
 		want bool
 	}{
 		{"device", Input{Status: notifyDev(), Role: roleDevice, Notifier: true, NotifyOn: true}, true},
-		{"device, no notifier", Input{Status: notifyDev(), Role: roleDevice}, false},
-		{"device unreachable", Input{Err: nr, Role: roleDevice, Notifier: true}, true},
+		{"client, no notifier", Input{Status: notifyDev(), Role: roleDevice}, false},
+		{"client unreachable", Input{Err: nr, Role: roleDevice, Notifier: true}, true},
 		{"box", Input{Status: &localapi.Status{Role: "box"}, Role: "box", Notifier: true}, false},
 		{"no role yet", Input{Err: nr, Notifier: true}, false},
 	} {

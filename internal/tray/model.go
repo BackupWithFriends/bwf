@@ -23,7 +23,7 @@ const (
 	ItemWarnings                // disabled label
 	ItemHelp                    // disabled label: where the log is (contracts §28.1.4)
 	ItemNotice                  // disabled label, the last action's result
-	ItemConnect                 // "Connect to a box…" / "Connecting to BOX…", device only (contracts §28.4)
+	ItemConnect                 // "Connect to a server…" / "Connecting to SERVER…", device only (contracts §28.4)
 	ItemFolders                 // "Choose folders…", device only (contracts §28.4)
 	ItemBackupNow               // device only
 	ItemPause                   // "Pause backups" / "Resume backups", device only
@@ -127,7 +127,7 @@ const (
 	titlePause     = "Pause backups"
 	titleResume    = "Resume backups"
 	titleOpen      = "Open bwf"
-	titleConnect   = "Connect to a box…"
+	titleConnect   = "Connect to a server…"
 	titleFolders   = "Choose folders…"
 	titleRestore   = "Restore files…"
 	titleStop      = "Stop bwf"
@@ -144,7 +144,7 @@ const (
 // Pages the device's items open (contracts §28.4.1).
 const (
 	pageWelcome = "/welcome"
-	pageEnrol   = "/welcome/enrol"
+	pageConnect = "/welcome/connect"
 	pageFolders = "/welcome/folders"
 	pageRestore = "/snapshots"
 )
@@ -280,20 +280,20 @@ func deriveDevice(m *Model, in Input) (last, next time.Time) {
 		box = clean(B.Name, maxName)
 	}
 	if box == "" {
-		box = "your box"
+		box = "your server"
 	}
 	var head string
 	m.Icon = icons.OK
 	switch {
 	case L == "none":
-		m.Icon, head = icons.Error, "Not connected to a box yet"
+		m.Icon, head = icons.Error, "Not connected to a server yet"
 	case L == "revoked":
 		m.Icon, head = icons.Error, "Removed from "+box
 	case L == "confirm_needed" || L == "waiting_box":
 		m.Icon, head = icons.Busy, "Connecting to "+box
 	case slices.ContainsFunc(W, func(w localapi.Warning) bool { return w.Code == "box_confirm" }):
 		// The box's owner has not confirmed this laptop (contracts §29.12).
-		m.Icon, head = icons.Warning, "Waiting for "+box+" to confirm this laptop"
+		m.Icon, head = icons.Warning, "Waiting for "+box+" to confirm this computer"
 	case R.State == "running":
 		m.Icon, head = icons.Busy, backingUp(R.Progress)
 	case R.State == "unavailable":
@@ -471,7 +471,7 @@ func deriveBox(m *Model, in Input) (last, next time.Time) {
 	case len(warnings) > 0:
 		m.Icon, head = icons.Warning, plural(len(warnings), "warning")
 	case len(sets) == 0:
-		head = "No backup sets on this box"
+		head = "No backup sets on this server"
 	default:
 		head = "Backups are up to date"
 	}

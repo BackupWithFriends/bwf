@@ -161,7 +161,7 @@ func TestTrayDevice(t *testing.T) {
 		t.Errorf("first model: %s", describe(m))
 	}
 	// Enrolled, with folders (from the status's sources): Restore files…,
-	// no Choose folders… or Connect to a box… (contracts §28.4.1).
+	// no Choose folders… or Connect to a server… (contracts §28.4.1).
 	if title(m, tray.ItemRestore) != "Restore files…" || !m.Items[tray.ItemRestore].Enabled || m.Items[tray.ItemFolders].Visible || m.Items[tray.ItemConnect].Visible {
 		t.Errorf("page items: %s", describe(m))
 	}
@@ -319,7 +319,7 @@ func TestTrayFirstRunLink(t *testing.T) {
 }
 
 // TestTrayConnect: a device's daemon not enrolled, no admin password yet
-// (contracts §28.4). The tray's first action is "Connect to a box…"; its
+// (contracts §28.4). The tray's first action is "Connect to a server…"; its
 // link sets the first password and ends on the enrol step.
 func TestTrayConnect(t *testing.T) {
 	t.Parallel()
@@ -327,9 +327,9 @@ func TestTrayConnect(t *testing.T) {
 	d := w.startDevice("device-cn", true, nil)
 	base, _ := d.webInfo()
 	r := startTray(t, d)
-	m := r.wait(60*time.Second, "Connect to a box…", func(m tray.Model) string {
-		if it := m.Items[tray.ItemConnect]; !it.Visible || !it.Enabled || it.Title != "Connect to a box…" {
-			return "no Connect to a box…"
+	m := r.wait(60*time.Second, "Connect to a server…", func(m tray.Model) string {
+		if it := m.Items[tray.ItemConnect]; !it.Visible || !it.Enabled || it.Title != "Connect to a server…" {
+			return "no Connect to a server…"
 		}
 		return ""
 	})
@@ -353,7 +353,7 @@ func TestTrayConnect(t *testing.T) {
 		t.Fatalf("the setup link: %d %s", p.Status, p.notice())
 	}
 	done := br.get("/setup").submit("setup-form", url.Values{"password": {webTestPassword}, "password2": {webTestPassword}})
-	if done.Status != 200 || !strings.HasSuffix(done.URL, "/welcome/enrol") || !br.signedIn() {
+	if done.Status != 200 || !strings.HasSuffix(done.URL, "/welcome/connect") || !br.signedIn() {
 		t.Fatalf("after the password: %s (%d) %s", done.URL, done.Status, done.notice())
 	}
 	if tok := u.Query().Get("token"); strings.Contains(r.logs.String(), tok) || strings.Contains(w.logs.String(), tok) {

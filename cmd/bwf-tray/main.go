@@ -100,10 +100,10 @@ not stop bwfd; "Stop bwf" in its menu does, where the tray starts bwfd
   --socket PATH     bwfd's local API socket (default BWF_SOCKET)
   --log-file PATH   append the log to this file (default standard error)
   --start-bwfd      start this user's bwfd (the bwfd next to bwf-tray, with
-                    --mode device) when none answers; its output goes to
+                    --mode client) when none answers; its output goes to
                     bwfd.log in the default data directory (default
                     BWF_TRAY_START_BWFD=1). Needs the default socket.
-  --stop-bwfd       stop this user's bwfd (a laptop's; a box refuses) and
+  --stop-bwfd       stop this user's bwfd (a client's; a server refuses) and
                     exit, without a tray: asks it to stop and ends it if
                     it has not after 30 seconds. Exit status 0 when it is
                     stopped or was not running. The Windows installer runs

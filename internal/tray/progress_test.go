@@ -51,7 +51,7 @@ func TestDeriveProgress(t *testing.T) {
 	// A device not enrolled shows no detail even with a stale state.
 	m := derive(devStatus(), func(d *localapi.DeviceSelf) { d.Link.State = "none"; d.Run.State = "waiting" })
 	if _, ok := shown(m)[ItemDetail]; ok {
-		t.Errorf("not enrolled shows a detail: %v", shown(m))
+		t.Errorf("not connected shows a detail: %v", shown(m))
 	}
 
 	// Box row 2: the first running set by label.
@@ -59,14 +59,14 @@ func TestDeriveProgress(t *testing.T) {
 	st.Sets[0].Run.State, st.Sets[0].Run.Operation, st.Sets[0].Run.Progress = "running", "backup", full
 	m = deriveBoxWith(st, &localapi.AlertList{})
 	if m.Icon != icons.Busy || m.Items[ItemHeadline].Title != "Backing up "+st.Sets[0].Label+": 2.1 GB of 8.4 GB" {
-		t.Errorf("box with progress: %v %q", m.Icon, m.Items[ItemHeadline].Title)
+		t.Errorf("server with progress: %v %q", m.Icon, m.Items[ItemHeadline].Title)
 	}
 	st.Sets[0].Run.Progress = &localapi.RunProgress{BytesDone: 5_000_000}
 	if h := deriveBoxWith(st, nil).Items[ItemHeadline].Title; h != "Backing up "+st.Sets[0].Label+": 5 MB so far" {
-		t.Errorf("box scanning: %q", h)
+		t.Errorf("server scanning: %q", h)
 	}
 	st.Sets[0].Run.Progress = nil
 	if h := deriveBoxWith(st, nil).Items[ItemHeadline].Title; h != "Backing up now ("+st.Sets[0].Label+")" {
-		t.Errorf("box before progress: %q", h)
+		t.Errorf("server before progress: %q", h)
 	}
 }

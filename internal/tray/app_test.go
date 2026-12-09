@@ -302,7 +302,7 @@ func TestPollIntervals(t *testing.T) {
 		t.Fatalf("first model %+v", m.Items[ItemHeadline])
 	}
 	if d := h.tick(5 * time.Second); d != 5*time.Second {
-		t.Errorf("device interval %s", d)
+		t.Errorf("client interval %s", d)
 	}
 	// The daemon stops: back-off 1, 2, 4, 8, 16, 30, 30.
 	api.Down()
@@ -341,10 +341,10 @@ func TestPollBox(t *testing.T) {
 	api.Set("GET /v1/alerts", 200, localapi.AlertList{Active: []localapi.Alert{{Message: "a"}}})
 	h := start(t, api)
 	if d := h.tick(15 * time.Second); d != 15*time.Second {
-		t.Errorf("box interval %s", d)
+		t.Errorf("server interval %s", d)
 	}
 	if m := h.be.last(); m.Items[ItemHeadline].Title != "1 alert" || m.Items[ItemBackupNow].Visible || m.Items[ItemPause].Visible {
-		t.Errorf("box model %+v", m.Items)
+		t.Errorf("server model %+v", m.Items)
 	}
 	// An older daemon without alerts: unknown, the poll does not fail.
 	api.SetError("GET /v1/alerts", 404, localapi.CodeUnknownAPI, "no")
@@ -463,9 +463,9 @@ func TestPauseResume(t *testing.T) {
 	if len(acts) != 1 || acts[0].Body != `{"paused":false}` || h.notice() != "Backups resumed." {
 		t.Errorf("resume: %+v %q", acts, h.notice())
 	}
-	api.SetError("PUT /v1/device", 409, "conflict", "not enrolled")
+	api.SetError("PUT /v1/device", 409, "conflict", "not connected")
 	h.click(ItemPause)
-	if h.notice() != "Could not change it: not enrolled" {
+	if h.notice() != "Could not change it: not connected" {
 		t.Errorf("error: %q", h.notice())
 	}
 }

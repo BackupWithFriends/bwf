@@ -116,10 +116,10 @@ func TestStopBwfd(t *testing.T) {
 		t.Errorf("older bwfd: %v", err)
 	}
 	box := localapitest.New(t)
-	box.SetError("POST /v1/shutdown", 409, localapi.CodeWrongRole, "This is a box")
+	box.SetError("POST /v1/shutdown", 409, localapi.CodeWrongRole, "This is a server")
 	var ae *localapi.APIError
 	if _, err := StopBwfd(ctx, box.Client(), time.Second, nil); !errors.As(err, &ae) || ae.Code != localapi.CodeWrongRole {
-		t.Errorf("box: %v", err)
+		t.Errorf("server: %v", err)
 	}
 }
 

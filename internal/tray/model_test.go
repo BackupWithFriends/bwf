@@ -102,15 +102,15 @@ func TestDeriveDeviceRows(t *testing.T) {
 		icon icons.State
 		head string
 	}{
-		{"2 none", func(d *localapi.DeviceSelf) { d.Link.State = "none"; d.Run.LastError = "x" }, icons.Error, "Not connected to a box yet"},
-		{"2 empty", func(d *localapi.DeviceSelf) { d.Link.State = "" }, icons.Error, "Not connected to a box yet"},
+		{"2 none", func(d *localapi.DeviceSelf) { d.Link.State = "none"; d.Run.LastError = "x" }, icons.Error, "Not connected to a server yet"},
+		{"2 empty", func(d *localapi.DeviceSelf) { d.Link.State = "" }, icons.Error, "Not connected to a server yet"},
 		{"3 revoked", func(d *localapi.DeviceSelf) { d.Link.State = "revoked"; d.Run.State = "running" }, icons.Error, "Removed from Home Box"},
 		{"4 confirm", func(d *localapi.DeviceSelf) { d.Link.State = "confirm_needed"; d.Run.State = "running" }, icons.Busy, "Connecting to Home Box"},
-		{"4 waiting_box", func(d *localapi.DeviceSelf) { d.Link.State = "waiting_box"; d.Link.BoxName = "" }, icons.Busy, "Connecting to your box"},
+		{"4 waiting_box", func(d *localapi.DeviceSelf) { d.Link.State = "waiting_box"; d.Link.BoxName = "" }, icons.Busy, "Connecting to your server"},
 		{"4 awaiting confirm", func(d *localapi.DeviceSelf) {
-			d.Warnings = []localapi.Warning{{Code: "box_confirm", Message: "Waiting for Home Box to confirm this laptop."}}
+			d.Warnings = []localapi.Warning{{Code: "box_confirm", Message: "Waiting for Home Box to confirm this computer."}}
 			d.Run.LastError = "x"
-		}, icons.Warning, "Waiting for Home Box to confirm this laptop"},
+		}, icons.Warning, "Waiting for Home Box to confirm this computer"},
 		{"5 running", func(d *localapi.DeviceSelf) { d.Run.State = "running"; d.Run.LastError = "x"; d.Paused = true }, icons.Busy, "Backing up now"},
 		{"6 unavailable", func(d *localapi.DeviceSelf) { d.Run.State = "unavailable"; d.Run.LastError = "restic\nmissing" }, icons.Error, "Cannot back up: restic missing"},
 		{"7 failed", func(d *localapi.DeviceSelf) { d.Run.LastError = "x"; d.Paused = true }, icons.Error, "Last backup failed"},
@@ -254,7 +254,7 @@ func boxStatus() *localapi.Status {
 			{Label: "Photos", Source: "box", Run: localapi.SetRun{State: "idle", LastSuccessAt: now.Add(-2 * time.Hour), NextRunAt: now.Add(3 * time.Hour)}},
 			{Label: "Docs", Run: localapi.SetRun{State: "idle", LastSuccessAt: now.Add(-3 * time.Hour), NextRunAt: now.Add(2 * time.Hour)}},
 			// A device's set counts for warnings only.
-			{Label: "Laptop", Source: "device", Run: localapi.SetRun{State: "running", LastError: "x", LastSuccessAt: now, NextRunAt: now.Add(time.Minute)}},
+			{Label: "Client", Source: "device", Run: localapi.SetRun{State: "running", LastError: "x", LastSuccessAt: now, NextRunAt: now.Add(time.Minute)}},
 		},
 	}
 }
@@ -302,7 +302,7 @@ func TestDeriveBox(t *testing.T) {
 		{"5 unknown alerts", func(s *localapi.Status) {
 			s.Warnings = []localapi.Warning{{Message: "restic is missing"}}
 		}, nil, icons.Warning, "1 warning", "Warning: restic is missing (alerts unknown)"},
-		{"6 no sets", func(s *localapi.Status) { s.Sets = s.Sets[2:] }, nil, icons.OK, "No backup sets on this box", "No warnings (alerts unknown)"},
+		{"6 no sets", func(s *localapi.Status) { s.Sets = s.Sets[2:] }, nil, icons.OK, "No backup sets on this server", "No warnings (alerts unknown)"},
 	} {
 		st := boxStatus()
 		if c.mut != nil {
@@ -313,14 +313,14 @@ func TestDeriveBox(t *testing.T) {
 			t.Errorf("%s: %v %q %q", c.name, m.Icon, m.Items[ItemHeadline].Title, m.Items[ItemWarnings].Title)
 		}
 		if m.Items[ItemBackupNow].Visible || m.Items[ItemPause].Visible || !m.Items[ItemOpen].Enabled {
-			t.Errorf("%s: run or pause shown on a box", c.name)
+			t.Errorf("%s: run or pause shown on a server", c.name)
 		}
 	}
 	// Lines: the box sets only; the earliest next of the unpaused ones.
 	st := boxStatus()
 	sh := shown(deriveBoxWith(st, none))
 	if sh[ItemLast] != "Last backup: today at 13:04" || sh[ItemNext] != "Next backup: today at 17:04" || sh[ItemConn] != "Friends: 1 of 2 connected" {
-		t.Errorf("box lines %v", sh)
+		t.Errorf("server lines %v", sh)
 	}
 	st.Sets[1].Paused = true
 	st.Partners = st.Partners[2:]
@@ -360,5 +360,19 @@ func TestModelComparable(t *testing.T) {
 func TestWhenZero(t *testing.T) {
 	if got := when(time.Time{}, now, zone); got != "never" {
 		t.Errorf("when(zero) = %q", got)
+	}
+}
+
+// TestPagesAreLinkDestinations: every page the tray opens is a destination
+// a sign-in link accepts (contracts §28.2.1), and the connect page is the
+// renamed one.
+func TestPagesAreLinkDestinations(t *testing.T) {
+	for _, p := range []string{pageWelcome, pageConnect, pageFolders, pageRestore} {
+		if !localapi.ValidLinkNext(p) {
+			t.Errorf("%q is not a valid link destination", p)
+		}
+	}
+	if pageConnect != "/welcome/connect" {
+		t.Errorf("pageConnect = %q", pageConnect)
 	}
 }

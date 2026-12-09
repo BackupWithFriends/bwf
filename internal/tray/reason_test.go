@@ -16,7 +16,7 @@ import (
 	"github.com/bwf/bwf/internal/tray/icons"
 )
 
-const roleText = "bwfd: this data directory belongs to a box, not a laptop: /d holds 2 friends.\n  bwfd was started as a laptop (--mode device).\n  If this computer is that box, start bwfd without --mode device.\n"
+const roleText = "bwfd: this data directory belongs to a server, not a client: /d holds 2 friends.\n  bwfd was started as a client (--mode client).\n  If this computer is that server, start bwfd without --mode client.\n"
 
 // writer is a StartFunc whose child writes text to the log and then
 // exits with the status the test sends.
@@ -57,7 +57,7 @@ func TestLauncherFatalStops(t *testing.T) {
 		t.Errorf("notice %q", notice)
 	}
 	st := l.State()
-	if !st.Fatal || !strings.HasPrefix(st.Failure, "this data directory belongs to a box, not a laptop") || st.Missing || st.LogPath == "" {
+	if !st.Fatal || !strings.HasPrefix(st.Failure, "this data directory belongs to a server, not a client") || st.Missing || st.LogPath == "" {
 		t.Fatalf("state %+v", st)
 	}
 	for _, d := range []time.Duration{time.Minute, time.Hour, 24 * time.Hour} {
@@ -196,7 +196,7 @@ func TestDeriveUnreachable(t *testing.T) {
 	}{
 		{"1a", Input{Err: nr, Control: Control{Shown: true, Stopped: true}, LogHint: "Log: x"}, "bwf is stopped: no backups run", "", ""},
 		{"1b", Input{Err: nr, Launch: LaunchState{Missing: true}, LogHint: "Log: /l"}, "bwf cannot start", "bwfd is not installed next to bwf-tray: install bwf again", "Log: /l"},
-		{"1c", Input{Err: nr, Launch: LaunchState{Fatal: true, Failure: "belongs to a box"}, LogHint: "Log: /l"}, "bwf cannot start", "belongs to a box", "Log: /l"},
+		{"1c", Input{Err: nr, Launch: LaunchState{Fatal: true, Failure: "belongs to a server"}, LogHint: "Log: /l"}, "bwf cannot start", "belongs to a server", "Log: /l"},
 		{"1d", Input{Err: nr, Launch: LaunchState{Failure: "port in use"}, LogHint: "Log: /l"}, "bwfd stopped", "port in use", "Log: /l"},
 		{"1e launcher", Input{Err: nr, Control: Control{Shown: true}, LogHint: "Log: /l"}, "bwfd is not running", "Starting it again…", "Log: /l"},
 		{"1e unit", Input{Err: nr, Control: Control{Shown: true, ByUnit: true}, LogHint: "Log: journalctl --user -u bwfd"}, "bwfd is not running", "Choose Start bwf to start it", "Log: journalctl --user -u bwfd"},
@@ -295,7 +295,7 @@ func TestUnitFailure(t *testing.T) {
 			return []byte(fakeJournal(journal, args)), nil
 		}}
 	f, err := u.Failure(context.Background())
-	if err != nil || !f.Fatal || !strings.HasPrefix(f.Text, "this data directory belongs to a box, not a laptop") {
+	if err != nil || !f.Fatal || !strings.HasPrefix(f.Text, "this data directory belongs to a server, not a client") {
 		t.Fatalf("%+v %v", f, err)
 	}
 	if got := strings.Join(ran[0], " "); got != "systemctl show bwfd.service --property=ActiveState,ExecMainStatus" {

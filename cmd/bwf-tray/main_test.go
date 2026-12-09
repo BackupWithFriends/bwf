@@ -21,11 +21,11 @@ import (
 )
 
 func TestEscapeTitle(t *testing.T) {
-	const s = "Bob & Carol_s box"
+	const s = "Bob & Carol_s server"
 	for goos, want := range map[string]string{
-		"windows": "Bob && Carol_s box",
-		"linux":   "Bob & Carol__s box",
-		"freebsd": "Bob & Carol__s box",
+		"windows": "Bob && Carol_s server",
+		"linux":   "Bob & Carol__s server",
+		"freebsd": "Bob & Carol__s server",
 		"darwin":  s,
 	} {
 		if got := escapeTitle(goos, s); got != want {
@@ -130,7 +130,7 @@ func TestRun(t *testing.T) {
 	case <-time.After(20 * time.Second):
 		t.Fatal("bwf-tray did not quit")
 	}
-	if len(be.models) == 0 || be.models[0].Items[tray.ItemHeadline].Title != "Not connected to a box yet" {
+	if len(be.models) == 0 || be.models[0].Items[tray.ItemHeadline].Title != "Not connected to a server yet" {
 		t.Errorf("models %+v", be.models)
 	}
 	calls := api.Calls()
@@ -293,16 +293,16 @@ func TestStopBwfdFlag(t *testing.T) {
 // is gone at once is a clean stop.
 func TestStopBwfdFlagAnswers(t *testing.T) {
 	box := localapitest.New(t)
-	box.SetError("POST /v1/shutdown", 409, localapi.CodeWrongRole, "This is a box: stop it with what started it")
+	box.SetError("POST /v1/shutdown", 409, localapi.CodeWrongRole, "This is a server: stop it with what started it")
 	sys, _, errb := testSystem(t, nil, nil)
-	if code := run([]string{"--stop-bwfd", "--socket", box.Socket}, sys); code != 1 || !strings.Contains(errb.String(), "This is a box") {
-		t.Errorf("box: %d %q", code, errb)
+	if code := run([]string{"--stop-bwfd", "--socket", box.Socket}, sys); code != 1 || !strings.Contains(errb.String(), "This is a server") {
+		t.Errorf("server: %d %q", code, errb)
 	}
 	dev := localapitest.New(t)
 	dev.Set("POST /v1/shutdown", 200, localapi.ShutdownResponse{PID: deadPID(t)})
 	sys, _, errb = testSystem(t, nil, nil)
 	if code := run([]string{"--stop-bwfd", "--socket", dev.Socket}, sys); code != 0 || !strings.Contains(errb.String(), "bwfd stopped") {
-		t.Errorf("device: %d %q", code, errb)
+		t.Errorf("client: %d %q", code, errb)
 	}
 }
 

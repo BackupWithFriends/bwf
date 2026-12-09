@@ -113,7 +113,7 @@ func Decide(st *localapi.Status, now time.Time, loc *time.Location,
 		box = clean(dv.Box.Name, maxName)
 	}
 	if box == "" {
-		box = "your box"
+		box = "your server"
 	}
 	var out []Notification
 	add := func(kind NotifyKind, title, body string) {

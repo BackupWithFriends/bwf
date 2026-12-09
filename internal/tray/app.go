@@ -439,7 +439,7 @@ func (a *App) connectPage() string {
 	if a.shown.Items[ItemConnect].Title == titleConnect {
 		return pageWelcome
 	}
-	return pageEnrol
+	return pageConnect
 }
 
 // setNotice shows a launcher notice; "" leaves the current one.
@@ -575,7 +575,7 @@ func (a *App) boxName() string {
 			return n
 		}
 	}
-	return "your box"
+	return "your server"
 }
 
 // failed is the notice for an action's error: the daemon's message
