@@ -56,6 +56,10 @@ func (a *App) openPage(ctx context.Context, next string) string {
 	if err != nil {
 		return failed(err, "Could not open bwf: ")
 	}
+	if ae.Code == localapi.CodeWebNotLocal && !ws.PasswordSet {
+		// No link for a UI off loopback, and no password yet either.
+		notice = "Finish setting up bwf in your browser: it asks for the setup token (bwf web token)."
+	}
 	addr := localapi.WebPlainAddress(ws)
 	if addr == "" {
 		return "Could not open bwf: the web UI is not listening now"

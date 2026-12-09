@@ -511,7 +511,7 @@ func TestDisabledClicks(t *testing.T) {
 func TestOpenBWF(t *testing.T) {
 	const link = "http://127.0.0.1:8420/signin?token=SECRETSECRETSECRETSECRETSECRETSECRETSECRET"
 	api := deviceAPI(t)
-	api.Set("GET /v1/web", 200, localapi.WebStatus{Enabled: true, Scheme: "http", Addresses: []string{"127.0.0.1:8420"}, URLs: []string{"http://127.0.0.1:8420/"}})
+	api.Set("GET /v1/web", 200, localapi.WebStatus{Enabled: true, PasswordSet: true, Scheme: "http", Addresses: []string{"127.0.0.1:8420"}, URLs: []string{"http://127.0.0.1:8420/"}})
 	api.Set("POST /v1/web/signin-link", 200, localapi.WebSignInLink{URL: link, ExpiresAt: now.Add(time.Minute)})
 	h := start(t, api)
 	h.click(ItemOpen)
@@ -649,8 +649,12 @@ func TestOpenSetupNotice(t *testing.T) {
 	}
 	opened = nil
 	api.SetError("POST /v1/web/signin-link", 409, localapi.CodeWebNotLocal, "x")
-	app.openPage(context.Background(), "/snapshots")
+	n := app.openPage(context.Background(), "/snapshots")
 	if len(opened) != 1 || opened[0] != "http://127.0.0.1:8420/snapshots" {
 		t.Errorf("fallback with a page: %v", opened)
+	}
+	// web_not_local with no password yet: the page asks for the token.
+	if n != "Finish setting up bwf in your browser: it asks for the setup token (bwf web token)." {
+		t.Errorf("web_not_local in S0: %q", n)
 	}
 }

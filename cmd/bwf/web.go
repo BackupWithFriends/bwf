@@ -298,7 +298,7 @@ func (c *cli) webOpen(g globals, page string) error {
 	link, err := c.api.WebSignInLinkTo(cx, page)
 	if err == nil {
 		if oerr := openBrowser(link.URL); oerr != nil {
-			return c.couldNotOpen(oerr)
+			return c.couldNotOpen(oerr, link.Setup, page)
 		}
 		if link.Setup {
 			fmt.Fprintln(c.out, "Opened bwf in your browser: choose a password there (the link works once, for 60 seconds).")
@@ -325,13 +325,19 @@ func (c *cli) webOpen(g globals, page string) error {
 	if err != nil {
 		return err
 	}
+	setupNeeded := ae.Code == localapi.CodeWebSetupNeeded
+	if ae.Code == localapi.CodeWebNotLocal && !ws.PasswordSet {
+		// No link for a UI off loopback, and no password yet either.
+		setupNeeded = true
+		why = "bwf has no admin password yet: the page asks for the setup token (bwf web token)."
+	}
 	addr := localapi.WebPlainAddress(ws)
 	if addr == "" {
 		return errors.New("the web UI is not listening now")
 	}
 	addr += strings.TrimPrefix(page, "/")
 	if oerr := openBrowser(addr); oerr != nil {
-		if ae.Code == localapi.CodeWebSetupNeeded {
+		if setupNeeded {
 			return fmt.Errorf("Could not open a browser (%v). Open %s and enter the setup token (bwf web token).", oerr, addr)
 		}
 		return fmt.Errorf("Could not open a browser (%v). Open %s and sign in with your password.", oerr, addr)
@@ -341,15 +347,19 @@ func (c *cli) webOpen(g globals, page string) error {
 }
 
 // couldNotOpen is the error when the browser cannot be opened for a
-// link: the plain address instead, never the link.
-func (c *cli) couldNotOpen(oerr error) error {
+// link: the plain address (and the page) instead, never the link. For a
+// setup link (no password yet) the page there asks for the setup token.
+func (c *cli) couldNotOpen(oerr error, setup bool, page string) error {
 	cx, cancel := ctx()
 	defer cancel()
 	addr := "the web UI"
 	if ws, err := c.api.Web(cx); err == nil {
 		if a := localapi.WebPlainAddress(ws); a != "" {
-			addr = a
+			addr = a + strings.TrimPrefix(page, "/")
 		}
+	}
+	if setup {
+		return fmt.Errorf("Could not open a browser (%v). Open %s and enter the setup token (bwf web token).", oerr, addr)
 	}
 	return fmt.Errorf("Could not open a browser (%v). Open %s and sign in with your password.", oerr, addr)
 }

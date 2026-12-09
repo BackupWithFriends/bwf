@@ -15,7 +15,7 @@ import (
 // webFake answers GET /v1/web for a device on 127.0.0.1:8420.
 func webFake(t *testing.T) (*localapitest.Server, map[string]string) {
 	f := localapitest.New(t)
-	f.Set("GET /v1/web", 200, localapi.WebStatus{Enabled: true, Scheme: "http",
+	f.Set("GET /v1/web", 200, localapi.WebStatus{Enabled: true, PasswordSet: true, Scheme: "http",
 		Addresses: []string{"127.0.0.1:8420"}, URLs: []string{"http://127.0.0.1:8420/"}})
 	return f, map[string]string{"BWF_SOCKET": f.Socket}
 }
@@ -141,7 +141,25 @@ func TestWebOpenSetup(t *testing.T) {
 	code, out, errs := runCLI(t, env, "", "web", "open")
 	if code != 0 || len(opened) != 1 || opened[0] != link ||
 		!strings.Contains(out, "Opened bwf in your browser: choose a password there (the link works once, for 60 seconds).") ||
-		strings.Contains(out+errs, "SECRET") || strings.Contains(out+errs, "token") {
+		strings.Contains(out+errs, "SECRET") || strings.Contains(out+errs, "token=") {
 		t.Fatalf("web open in S0: %d %q %q", code, out, errs)
+	}
+	// No browser (an SSH session): the address and the setup token, not
+	// a password that does not exist yet.
+	withOpener(t, func(string) error { return errors.New("no desktop session") })
+	code, out, errs = runCLI(t, env, "", "web", "open")
+	if code != 1 || !strings.Contains(errs, "Could not open a browser (no desktop session). Open http://127.0.0.1:8420/ and enter the setup token (bwf web token).") ||
+		strings.Contains(out+errs, "SECRET") {
+		t.Errorf("S0 without a browser: %d %q %q", code, out, errs)
+	}
+	// A UI off loopback in S0 (web_not_local, no password): the token.
+	opened = nil
+	withOpener(t, func(u string) error { opened = append(opened, u); return nil })
+	f.Set("GET /v1/web", 200, localapi.WebStatus{Enabled: true, Scheme: "https",
+		Addresses: []string{"192.0.2.7:8420"}, URLs: []string{"https://192.0.2.7:8420/"}})
+	f.SetError("POST /v1/web/signin-link", 409, localapi.CodeWebNotLocal, "x")
+	code, out, errs = runCLI(t, env, "", "web", "open")
+	if code != 0 || len(opened) != 1 || !strings.Contains(out, "the page asks for the setup token (bwf web token)") {
+		t.Errorf("web_not_local in S0: %d %q %q %v", code, out, errs, opened)
 	}
 }
