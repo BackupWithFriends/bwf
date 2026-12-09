@@ -13,11 +13,19 @@
 {{with .LastError}}<p id="last-error" class="problem-text"><strong>Problem:</strong> {{plainError .}} <a href="/diagnostics">Diagnostics</a></p>{{end}}
 <dl>
 <dt>Their name for their server</dt><dd>{{.DisplayName}}</dd>
+<dt>Your name for them</dt><dd>{{.Name}}</dd>
 <dt>Last answered</dt><dd>{{template "time" .LastLivenessReplyAt}}</dd>
 {{with .Endpoint}}<dt>Address</dt><dd><code>{{.}}</code></dd>{{end}}
 {{with .PartnerSoftware}}<dt>Their software</dt><dd>{{.}}</dd>{{end}}
 <dt>Paired</dt><dd>{{template "time" .CreatedAt}}</dd>
 </dl>
+{{if not .Unpair}}
+<form id="rename-form" method="post" action="/friends/{{$fid}}/rename">{{template "csrf" $page}}
+<p><label for="friend-name">Call this friend</label><br><input id="friend-name" name="name" type="text" required maxlength="64" value="{{.Name}}">
+<button type="submit" class="secondary">Rename</button></p>
+<p class="muted">Only on this server. Their own name for their server does not change, and neither do your backups or this page's address.</p>
+</form>
+{{end}}
 </section>
 
 <section aria-labelledby="h-space">

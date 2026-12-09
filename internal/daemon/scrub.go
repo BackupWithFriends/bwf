@@ -126,7 +126,7 @@ func (d *Daemon) scrubLoop(ctx context.Context) {
 				return
 			}
 			if err != nil {
-				d.log.Warn("scrub pass failed", "partner", p.PartnerDisplayName, "err", err)
+				d.log.Warn("scrub pass failed", "partner", p.Name(), "err", err)
 			}
 			d.recordScrub(p, repos, res)
 		}
@@ -213,12 +213,12 @@ func (d *Daemon) recordScrub(p state.Pairing, repos []scrub.Repo, res []scrub.Re
 		return nil
 	})
 	if err != nil && err != errNoChange {
-		d.log.Warn("could not store the scrub results", "partner", p.PartnerDisplayName, "err", err)
+		d.log.Warn("could not store the scrub results", "partner", p.Name(), "err", err)
 	}
 	for _, r := range newlyCorrupt {
-		d.log.Warn("scrub found damaged files", "partner", p.PartnerDisplayName, "repository", r.ID, "files", r.Corrupt, "first", r.CorruptFiles[0])
-		d.event(evScrub, p.ID, p.PartnerDisplayName, "Scrub found %d damaged files in %s's repository %s on this server (first: %s). They are left as they are; %s should run restic check.",
-			r.Corrupt, p.PartnerDisplayName, shortID(r.ID), r.CorruptFiles[0], p.PartnerDisplayName)
+		d.log.Warn("scrub found damaged files", "partner", p.Name(), "repository", r.ID, "files", r.Corrupt, "first", r.CorruptFiles[0])
+		d.event(evScrub, p.ID, p.Name(), "Scrub found %d damaged files in %s's repository %s on this server (first: %s). They are left as they are; %s should run restic check.",
+			r.Corrupt, p.Name(), shortID(r.ID), r.CorruptFiles[0], p.Name())
 	}
 	if countsChanged || len(newlyCorrupt) > 0 {
 		d.wakeAlertCheck()

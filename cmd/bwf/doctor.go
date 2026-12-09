@@ -6,6 +6,7 @@ package main
 // when bwfd does not answer.
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -22,6 +23,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -156,12 +158,17 @@ func isLoopbackHost(h string) bool {
 func (c *cli) doctor(g globals, args []string) error {
 	fs := c.newFlagSet("doctor", &g)
 	asJSON := fs.Bool("json", false, "print JSON")
+	fix := fs.Bool("fix", false, "make the safe fixes it offers (asks first at a terminal)")
+	yes := fs.Bool("yes", false, "with --fix: make them without asking")
 	pos, err := parseArgs(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(pos) > 0 {
 		return usagef("doctor takes no arguments")
+	}
+	if *yes && !*fix {
+		return usagef("--yes belongs to --fix: bwf doctor --fix --yes")
 	}
 	if err := c.connect(g); err != nil {
 		return err
@@ -173,17 +180,114 @@ func (c *cli) doctor(g globals, args []string) error {
 			rep.Failed++
 		}
 	}
+	fixes := doctorFixes(rep)
+	fixFailed := false
+	if *fix && *asJSON {
+		// No questions in JSON: the fixes are made only with --yes.
+		if *yes {
+			fixFailed = c.makeFixes(fixes, &rep, true)
+		}
+	}
 	if *asJSON {
 		if err := printJSON(c.out, rep); err != nil {
 			return err
 		}
 	} else {
 		c.printDoctor(rep)
+		if *fix {
+			fixFailed = c.fixInteractively(fixes, *yes)
+		}
 	}
-	if rep.Failed > 0 {
+	if rep.Failed > 0 || fixFailed {
 		return errExit1
 	}
 	return nil
+}
+
+// doctorFixes lists the safe fixes of a report once each: two stuck
+// copies of one set to two friends are retried by one run of the set.
+func doctorFixes(rep localapi.DoctorReport) []localapi.DoctorFix {
+	var out []localapi.DoctorFix
+	for _, ck := range rep.Checks {
+		for _, f := range ck.Fixes {
+			if !slices.ContainsFunc(out, func(o localapi.DoctorFix) bool { return o.SetID == f.SetID && o.Action == f.Action }) {
+				out = append(out, f)
+			}
+		}
+	}
+	return out
+}
+
+// fixInteractively is bwf doctor --fix after the checklist: it asks about
+// each fix at a terminal, makes them all with --yes, and with no terminal
+// and no --yes only lists them. It reports whether a fix failed.
+func (c *cli) fixInteractively(fixes []localapi.DoctorFix, yes bool) bool {
+	if len(fixes) == 0 {
+		fmt.Fprintln(c.out, "Nothing for --fix to do.")
+		return false
+	}
+	if !yes && !stdinIsTerminal(c.stdin) {
+		fmt.Fprintln(c.out, "These fixes are available (bwf doctor --fix --yes makes them; at a terminal bwf asks about each):")
+		for _, f := range fixes {
+			fmt.Fprintf(c.out, "  %s\n", f.Question)
+		}
+		return false
+	}
+	var rep localapi.DoctorReport
+	failed := c.makeFixes(fixes, &rep, yes)
+	for _, r := range rep.Fixed {
+		fmt.Fprintf(c.out, "  %s\n", r.Message)
+	}
+	if len(rep.Fixed) > 0 {
+		fmt.Fprintln(c.out, "Run bwf doctor again in a minute to see the result.")
+	}
+	return failed
+}
+
+// makeFixes makes each fix (after asking, unless yes) and records the
+// results in rep.Fixed. It reports whether one failed.
+func (c *cli) makeFixes(fixes []localapi.DoctorFix, rep *localapi.DoctorReport, yes bool) (failed bool) {
+	in := bufio.NewReader(c.stdin)
+	for _, f := range fixes {
+		if !yes && !c.askYes(in, f.Question) {
+			continue
+		}
+		cx, cancel := ctx()
+		msg, err := c.runFix(cx, f)
+		cancel()
+		r := localapi.DoctorFixResult{Action: f.Action, SetID: f.SetID, Done: err == nil, Message: msg}
+		if err != nil {
+			r.Message = "Could not do it (" + strings.TrimSuffix(strings.ToLower(f.Question), " now?") + "): " + err.Error()
+			failed = true
+		}
+		rep.Fixed = append(rep.Fixed, r)
+	}
+	return failed
+}
+
+// runFix makes one fix with an existing local API action.
+func (c *cli) runFix(cx context.Context, f localapi.DoctorFix) (string, error) {
+	switch f.Action {
+	case localapi.DoctorFixFirstBackup:
+		if f.SetID == "" {
+			if _, err := c.api.DeviceRunNow(cx); err != nil {
+				return "", err
+			}
+			return "Started the first backup.", nil
+		}
+		set, err := c.api.RunSet(cx, f.SetID)
+		if err != nil {
+			return "", err
+		}
+		return "Started the first backup of " + set.Label + ".", nil
+	case localapi.DoctorFixRetryCopy:
+		set, err := c.api.RetryCopy(cx, f.SetID)
+		if err != nil {
+			return "", err
+		}
+		return "Asked for another try of the copy of " + set.Label + ".", nil
+	}
+	return "", fmt.Errorf("this bwf does not know the fix %q", f.Action)
 }
 
 // doctorReport asks bwfd and builds the whole checklist.

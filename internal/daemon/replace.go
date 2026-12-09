@@ -65,7 +65,7 @@ func (d *Daemon) controlRegisterIdentity(pid string, pub []byte) (control.Identi
 		if !ok {
 			return errPairingGone
 		}
-		name = p.PartnerDisplayName
+		name = p.Name()
 		if p.Unpair != nil {
 			return control.ErrUnpaired
 		}
@@ -152,14 +152,14 @@ func (d *Daemon) lifecycleStatus(p state.Pairing, now time.Time, resp *control.S
 func proofStillValid(p *state.Pairing) error {
 	if p.PartnerIdentity != nil && p.ReplaceCandidate != nil && p.ReplaceCandidate.Proof != state.ProofVerified {
 		return conflict(fmt.Sprintf("%s registered its recovery identity after this replacement arrived, and the new server did not prove "+
-			"that it holds %s's recovery sheet: decline it, and make a new replace invite", p.PartnerDisplayName, p.PartnerDisplayName))
+			"that it holds %s's recovery sheet: decline it, and make a new replace invite", p.Name(), p.Name()))
 	}
 	return nil
 }
 
 // canReplace reports why pairing p cannot be replaced now, or nil.
 func canReplace(p *state.Pairing) error {
-	name := p.PartnerDisplayName
+	name := p.Name()
 	if u := p.Unpair; u != nil {
 		switch {
 		case u.By == state.UnpairByMe:
@@ -181,7 +181,7 @@ func (d *Daemon) replaceInvite(ctx context.Context, id string, withoutProof bool
 	if err := canReplace(p); err != nil {
 		return localapi.InviteInfo{}, err
 	}
-	name := p.PartnerDisplayName
+	name := p.Name()
 	hasIdentity := p.PartnerIdentity != nil
 	switch {
 	case hasIdentity && withoutProof:
@@ -227,7 +227,7 @@ func (d *Daemon) completeReplace(pi state.PendingInvite, mailbox pairing.Mailbox
 	p, ok := st.Pairing(pi.ReplacesPairingID)
 	name := "the friend"
 	if ok {
-		name = p.PartnerDisplayName
+		name = p.Name()
 	}
 	fail := func(msg string) {
 		d.log.Warn("replace invite failed", "invite", pi.ID, "partner", name, "reason", msg)
@@ -338,7 +338,7 @@ func (d *Daemon) completeReplace(pi state.PendingInvite, mailbox pairing.Mailbox
 func (d *Daemon) replaceWaitingMessage(p state.Pairing) string {
 	c := p.ReplaceCandidate
 	phrase, _ := pairing.VerificationPhrase(d.ownPub, c.PublicKey)
-	name := p.PartnerDisplayName
+	name := p.Name()
 	return fmt.Sprintf("%s's new server (%q) is waiting for you to confirm the replacement. Compare the six words with %s: %s. Confirm or decline before %s.",
 		name, c.DisplayName, name, phrase, fmtDate(c.ReceivedAt.Add(d.timing.ReplaceConfirm)))
 }
@@ -373,7 +373,7 @@ func (d *Daemon) expireCandidate(id string, key tunnel.PublicKey) {
 	if ok, err := d.dropCandidate(id, key, "Resolved: the replacement was not confirmed in time."); err != nil {
 		d.log.Warn("could not drop an expired replacement", "err", err)
 	} else if ok && p != nil {
-		d.event(evReplace, id, p.PartnerDisplayName, "The replacement of %s was not confirmed in time and was dropped.", p.PartnerDisplayName)
+		d.event(evReplace, id, p.Name(), "The replacement of %s was not confirmed in time and was dropped.", p.Name())
 	}
 }
 
@@ -384,12 +384,12 @@ func (d *Daemon) declineReplace(id string) error {
 		return notFound("no such friend")
 	}
 	if p.ReplaceCandidate == nil {
-		return conflict("no replacement is waiting for " + p.PartnerDisplayName)
+		return conflict("no replacement is waiting for " + p.Name())
 	}
 	if _, err := d.dropCandidate(id, p.ReplaceCandidate.PublicKey, "Resolved: you declined the replacement."); err != nil {
 		return err
 	}
-	d.event(evReplace, id, p.PartnerDisplayName, "You declined the replacement of %s.", p.PartnerDisplayName)
+	d.event(evReplace, id, p.Name(), "You declined the replacement of %s.", p.Name())
 	return nil
 }
 
@@ -409,7 +409,7 @@ func (d *Daemon) confirmReplace(id, publicKey string, wordsMatch bool) error {
 	c := p.ReplaceCandidate
 	switch {
 	case c == nil:
-		return conflict("no replacement is waiting for " + p.PartnerDisplayName)
+		return conflict("no replacement is waiting for " + p.Name())
 	case !d.now().Before(c.ReceivedAt.Add(d.timing.ReplaceConfirm)):
 		return conflict("the replacement waited too long and has expired; make a new replace invite")
 	case c.PublicKey.String() != strings.TrimSpace(publicKey):
@@ -419,7 +419,7 @@ func (d *Daemon) confirmReplace(id, publicKey string, wordsMatch bool) error {
 		return err
 	}
 	old := *p
-	name := old.PartnerDisplayName
+	name := old.Name()
 	// The old manager stops first: nothing may publish at the old pair_id
 	// after the retired blob.
 	d.stopSetupRetry(id)
@@ -541,7 +541,7 @@ func (d *Daemon) block(id string) error {
 	if !ok {
 		return notFound("no such friend")
 	}
-	name := p.PartnerDisplayName
+	name := p.Name()
 	switch {
 	case !p.BlockedAt.IsZero():
 		return conflict(name + " is already blocked")
@@ -590,7 +590,7 @@ func (d *Daemon) unblock(id string) error {
 		return notFound("no such friend")
 	}
 	if p.BlockedAt.IsZero() {
-		return conflict(p.PartnerDisplayName + " is not blocked")
+		return conflict(p.Name() + " is not blocked")
 	}
 	err := d.store.Update(func(s *state.State) error {
 		q, ok := s.Pairing(id)
@@ -609,10 +609,10 @@ func (d *Daemon) unblock(id string) error {
 	}
 	d.stopManager(id)
 	if err := d.addPeer(*q); err != nil {
-		d.log.Error("could not add the unblocked server to WireGuard", "partner", q.PartnerDisplayName, "err", err)
+		d.log.Error("could not add the unblocked server to WireGuard", "partner", q.Name(), "err", err)
 	}
 	d.startManager(*q)
-	d.event(evReplace, id, q.PartnerDisplayName, "You unblocked %s.", q.PartnerDisplayName)
+	d.event(evReplace, id, q.Name(), "You unblocked %s.", q.Name())
 	return nil
 }
 

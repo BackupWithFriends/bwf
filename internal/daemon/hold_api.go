@@ -130,7 +130,7 @@ func (m *manager) pushHold(ctx context.Context) (err error, tried bool) {
 	if err != nil {
 		m.holdPushErr = err.Error()
 		m.mu.Unlock()
-		m.d.log.Warn("could not send the delete hold settings to the friend", "partner", p.PartnerDisplayName, "err", err)
+		m.d.log.Warn("could not send the delete hold settings to the friend", "partner", p.Name(), "err", err)
 		return err, true
 	}
 	m.holdPushErr, m.holdForce = "", false
@@ -151,7 +151,7 @@ func (d *Daemon) handleHoldList(_ http.ResponseWriter, _ *http.Request) (any, er
 	st := d.store.Get()
 	out := localapi.HoldList{Partners: []localapi.HoldPartner{}}
 	for _, p := range st.Pairings {
-		out.Partners = append(out.Partners, localapi.HoldPartner{PartnerID: p.ID, Partner: p.PartnerDisplayName, Hold: d.holdViewOf(p)})
+		out.Partners = append(out.Partners, localapi.HoldPartner{PartnerID: p.ID, Partner: p.Name(), Hold: d.holdViewOf(p)})
 	}
 	return out, nil
 }
@@ -226,15 +226,15 @@ func (d *Daemon) handleSetHold(_ http.ResponseWriter, r *http.Request) (any, err
 		}
 		switch {
 		case h.Mine.Pending == nil && !d.cfg.M7Wire && h.ChangesAtOnce(empty):
-			msg = fmt.Sprintf("Your delete hold for %s is %s now (%s has stored nothing here yet, so it applies at once).", sp.PartnerDisplayName, describeHold(h.Mine.Value), sp.PartnerDisplayName)
+			msg = fmt.Sprintf("Your delete hold for %s is %s now (%s has stored nothing here yet, so it applies at once).", sp.Name(), describeHold(h.Mine.Value), sp.Name())
 		case h.Mine.Pending != nil:
 			when := "at your next approval"
 			if !h.Mine.Pending.EffectiveAt.IsZero() {
 				when = "on " + h.Mine.Pending.EffectiveAt.Local().Format("2006-01-02 15:04")
 			}
-			msg = fmt.Sprintf("Your delete hold for %s changes from %s to %s %s (here; %s applies its own delay).", sp.PartnerDisplayName, describeHold(before), describeHold(v), when, sp.PartnerDisplayName)
+			msg = fmt.Sprintf("Your delete hold for %s changes from %s to %s %s (here; %s applies its own delay).", sp.Name(), describeHold(before), describeHold(v), when, sp.Name())
 		default:
-			msg = fmt.Sprintf("Your delete hold for %s is %s now.", sp.PartnerDisplayName, describeHold(h.Mine.Value))
+			msg = fmt.Sprintf("Your delete hold for %s is %s now.", sp.Name(), describeHold(h.Mine.Value))
 		}
 		return nil
 	})
@@ -242,7 +242,7 @@ func (d *Daemon) handleSetHold(_ http.ResponseWriter, r *http.Request) (any, err
 		return nil, err
 	}
 	if msg != "" {
-		d.event(evHold, p.ID, p.PartnerDisplayName, "%s", msg)
+		d.event(evHold, p.ID, p.Name(), "%s", msg)
 		d.kickHold()
 		d.wakeAlertCheck()
 		if m := d.managerFor(p.ID); m != nil {
@@ -313,7 +313,7 @@ func (d *Daemon) handleApproveHold(_ http.ResponseWriter, r *http.Request) (any,
 		}
 		if burstActive(*sp) && !req.ConfirmBurst {
 			return conflict(fmt.Sprintf("%s deleted much of its data here recently (the burst alert is on). Look at it first; approve again confirming the alert, or freeze the data: bwf freeze %s --here.",
-				sp.PartnerDisplayName, sp.PartnerDisplayName))
+				sp.Name(), sp.Name()))
 		}
 		// "hold": in days mode the released files were not yet due under
 		// the effective hold; in until_approved mode the approval is
@@ -335,7 +335,7 @@ func (d *Daemon) handleApproveHold(_ http.ResponseWriter, r *http.Request) (any,
 	if err != nil {
 		return nil, err
 	}
-	name := p.PartnerDisplayName
+	name := p.Name()
 	if d.storage != nil {
 		if repo := d.storage.Repo(p.ID); repo != nil {
 			rule := d.holdRule(np, now)
@@ -427,7 +427,7 @@ func (d *Daemon) handleFreeze(freeze bool) func(http.ResponseWriter, *http.Reque
 				return notFound("the friend was removed")
 			}
 			h := &sp.Hold
-			name := sp.PartnerDisplayName
+			name := sp.Name()
 			changed := false
 			if here && freeze == h.FrozenHereAt.IsZero() {
 				if freeze {
@@ -458,7 +458,7 @@ func (d *Daemon) handleFreeze(freeze bool) func(http.ResponseWriter, *http.Reque
 			return nil, err
 		}
 		for _, m := range msgs {
-			d.event(evHold, p.ID, p.PartnerDisplayName, "%s", m)
+			d.event(evHold, p.ID, p.Name(), "%s", m)
 		}
 		if len(msgs) > 0 {
 			d.kickHold()
@@ -502,29 +502,29 @@ func (d *Daemon) handlePutBack(_ http.ResponseWriter, r *http.Request) (any, err
 	var out localapi.PutBackResult
 	if req.Where == localapi.WhereHere {
 		if d.storage == nil || d.storage.Repo(p.ID) == nil {
-			return nil, conflict(p.PartnerDisplayName + "'s data on this server is not being served now")
+			return nil, conflict(p.Name() + "'s data on this server is not being served now")
 		}
 		res, err := d.putBackHere(r.Context(), p.ID, req.Repositories)
 		if errors.Is(err, storage.ErrNotFrozen) {
-			return nil, conflict(fmt.Sprintf("Put back needs %s's data on this server to be frozen: bwf freeze %s --here.", p.PartnerDisplayName, p.PartnerDisplayName))
+			return nil, conflict(fmt.Sprintf("Put back needs %s's data on this server to be frozen: bwf freeze %s --here.", p.Name(), p.Name()))
 		}
 		if err != nil {
 			return nil, err
 		}
 		out = localapi.PutBackResult{PutBack: res.PutBack, PutBackBytes: res.PutBackBytes, AlreadyThere: res.AlreadyThere, Damaged: res.Damaged, Failed: res.Failed, Remaining: res.Remaining}
 		out.Message = fmt.Sprintf("Put back %d files (%s) of %s on this server; %d were there already, %d damaged, %d left.",
-			out.PutBack, localapi.FormatQuota(uint64(out.PutBackBytes)), p.PartnerDisplayName, out.AlreadyThere, out.Damaged, out.Remaining)
+			out.PutBack, localapi.FormatQuota(uint64(out.PutBackBytes)), p.Name(), out.AlreadyThere, out.Damaged, out.Remaining)
 		if out.Failed > 0 {
 			out.Message += fmt.Sprintf(" %d could not be moved back and stay held (see the bwfd log).", out.Failed)
 		}
 	} else {
 		m := d.managerFor(p.ID)
 		if m == nil || !m.connected() {
-			return nil, conflict(p.PartnerDisplayName + " is not connected now")
+			return nil, conflict(p.Name() + " is not connected now")
 		}
 		report, _, _ := m.reportSnapshot()
 		if report == nil || report.Hold == nil {
-			return nil, conflict(p.PartnerDisplayName + "'s bwf cannot put back held files (it runs an older version)")
+			return nil, conflict(p.Name() + "'s bwf cannot put back held files (it runs an older version)")
 		}
 		m.mu.Lock()
 		version := m.controlVersion
@@ -532,19 +532,19 @@ func (d *Daemon) handlePutBack(_ http.ResponseWriter, r *http.Request) (any, err
 		res, err := d.control.PutBack(r.Context(), m.addr, version, req.Repositories)
 		var re *control.ResponseError
 		if errors.As(err, &re) && re.Code == "not_frozen" {
-			return nil, conflict(fmt.Sprintf("Put back needs your data on %s to be frozen: bwf freeze %s --there.", p.PartnerDisplayName, p.PartnerDisplayName))
+			return nil, conflict(fmt.Sprintf("Put back needs your data on %s to be frozen: bwf freeze %s --there.", p.Name(), p.Name()))
 		}
 		if err != nil {
-			return nil, &apiError{http.StatusBadGateway, localapi.CodeInternal, "the put back on " + p.PartnerDisplayName + " failed: " + err.Error()}
+			return nil, &apiError{http.StatusBadGateway, localapi.CodeInternal, "the put back on " + p.Name() + " failed: " + err.Error()}
 		}
 		out = localapi.PutBackResult{PutBack: res.PutBack, PutBackBytes: res.PutBackBytes, AlreadyThere: res.AlreadyThere, Damaged: res.Damaged, Failed: res.Failed, Remaining: res.Remaining}
-		out.Message = fmt.Sprintf("%s put back %d files (%s); %d left.", p.PartnerDisplayName, out.PutBack, localapi.FormatQuota(uint64(out.PutBackBytes)), out.Remaining)
+		out.Message = fmt.Sprintf("%s put back %d files (%s); %d left.", p.Name(), out.PutBack, localapi.FormatQuota(uint64(out.PutBackBytes)), out.Remaining)
 		if out.Failed > 0 {
 			out.Message += fmt.Sprintf(" %d could not be moved back there and stay held.", out.Failed)
 		}
-		d.event(evHold, p.ID, p.PartnerDisplayName, "You asked %s to put back your held files: %d put back so far.", p.PartnerDisplayName, out.PutBack)
+		d.event(evHold, p.ID, p.Name(), "You asked %s to put back your held files: %d put back so far.", p.Name(), out.PutBack)
 		if res.Remaining > 0 {
-			d.spawn(func() { d.putBackThere(m, p.ID, p.PartnerDisplayName, req.Repositories) })
+			d.spawn(func() { d.putBackThere(m, p.ID, p.Name(), req.Repositories) })
 		}
 	}
 	np, err := d.pairingByID(p.ID)

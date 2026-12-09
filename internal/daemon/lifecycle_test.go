@@ -256,9 +256,13 @@ func TestSwapPairingFields(t *testing.T) {
 	s, newKey := swapState(t, now)
 	before := s.Clone()
 	p, _ := s.Pairing(strings.Repeat("a", 32))
+	p.Alias = "Mum's NAS" // the owner's name for the friend survives a replace (contracts §33)
 	old := *before.Pairings[0].ReplaceCandidate
 	if _, err := swapPairing(s, p, now, "Resolved."); err != nil {
 		t.Fatal(err)
+	}
+	if p.Alias != "Mum's NAS" || p.Name() != "Mum's NAS" {
+		t.Errorf("alias after a replace: %q", p.Alias)
 	}
 	b := before.Pairings[0]
 	// From the candidate (§12.4 fields).

@@ -188,12 +188,12 @@ func (d *Daemon) startManager(p state.Pairing) {
 	rv, err := d.clientFor(p.Rendezvous)
 	if err != nil {
 		// Validated when the pairing was stored; cannot happen.
-		d.log.Error("pairing has an invalid meeting point address", "partner", p.PartnerDisplayName, "err", err)
+		d.log.Error("pairing has an invalid meeting point address", "partner", p.Name(), "err", err)
 		return
 	}
 	slot, err := pairing.ParseSlot(p.Slot)
 	if err != nil {
-		d.log.Error("pairing has an invalid slot", "partner", p.PartnerDisplayName)
+		d.log.Error("pairing has an invalid slot", "partner", p.Name())
 		return
 	}
 	ctx, cancel := context.WithCancel(d.runCtx)
@@ -375,7 +375,7 @@ func (m *manager) run(ctx context.Context) {
 // partnerName returns the partner's current display name, for logs.
 func (m *manager) partnerName() string {
 	if p, ok := m.d.store.Get().Pairing(m.id); ok {
-		return p.PartnerDisplayName
+		return p.Name()
 	}
 	return "(removed friend)"
 }
@@ -723,7 +723,7 @@ func (m *manager) fetch(ctx context.Context) time.Duration {
 			m.d.kickHold()
 			return 0
 		}
-		m.notePartner(p.PartnerDisplayName, blob.Candidates)
+		m.notePartner(p.Name(), blob.Candidates)
 		m.apply(ctx, blob.Candidates)
 	case errors.Is(err, pairing.ErrUnchanged):
 		m.stopRejecting()
@@ -734,7 +734,7 @@ func (m *manager) fetch(ctx context.Context) time.Duration {
 		// off the same network since the last install (this box's own
 		// observed addresses changed, samenet.go). apply installs only a
 		// set that differs from the installed one.
-		m.notePartner(p.PartnerDisplayName, blob.Candidates)
+		m.notePartner(p.Name(), blob.Candidates)
 		m.mu.Lock()
 		sameNetBefore := m.installedSameNet
 		m.mu.Unlock()
@@ -792,7 +792,7 @@ func (m *manager) checkUnconfirmed() {
 		return
 	}
 	m.d.log.Warn("the friend's server never completed the pairing (its invite was cancelled or expired before it read this server's reply); removing the pairing",
-		"partner", p.PartnerDisplayName, "partner_id", p.ID)
+		"partner", p.Name(), "partner_id", p.ID)
 	// removePairing stops this manager and waits for it, so it cannot run
 	// on the manager's own goroutine.
 	m.d.spawn(func() {
@@ -1370,15 +1370,15 @@ func (m *manager) notConnectedMessage() string {
 			// (contracts §22.5.3).
 			phrase, _ := pairing.VerificationPhrase(m.d.ownPub, p.PartnerPublicKey)
 			return fmt.Sprintf("Waiting for %s to confirm the replacement. Read %s these six words: %s.",
-				p.PartnerDisplayName, p.PartnerDisplayName, phrase)
+				p.Name(), p.Name(), phrase)
 		}
-		return unconfirmedMessage(p.PartnerDisplayName)
+		return unconfirmedMessage(p.Name())
 	}
 	s := m.d.situation()
 	m.mu.Lock()
 	s.Partner = m.hints
 	m.mu.Unlock()
-	s.Partner.Name = p.PartnerDisplayName
+	s.Partner.Name = p.Name()
 	return discovery.NotConnected(s)
 }
 

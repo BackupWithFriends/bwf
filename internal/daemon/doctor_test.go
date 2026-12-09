@@ -333,7 +333,9 @@ func TestDoctorBox(t *testing.T) {
 	if c := wantStatus(t, by, "folders", "warn"); c.Message != "Missing: "+gone {
 		t.Errorf("folders: %+v", c)
 	}
-	if c := wantStatus(t, by, "last_backup", "todo"); !strings.Contains(c.Message, "Docs") {
+	if c := wantStatus(t, by, "last_backup", "todo"); !strings.Contains(c.Message, "Docs") ||
+		len(c.Fixes) != 1 || c.Fixes[0].Action != localapi.DoctorFixFirstBackup || c.Fixes[0].SetID != set.ID ||
+		!strings.Contains(c.Fixes[0].Question, "Docs") {
 		t.Errorf("last_backup: %+v", c)
 	}
 	// A backup that succeeds (only the existing source) is ok.
@@ -346,8 +348,64 @@ func TestDoctorBox(t *testing.T) {
 	waitRun(t, a, set.ID, time.Time{})
 	by, _, _ = doctorChecks(t, a)
 	wantStatus(t, by, "folders", "ok")
-	wantStatus(t, by, "last_backup", "ok")
+	if c := wantStatus(t, by, "last_backup", "ok"); len(c.Fixes) != 0 {
+		t.Errorf("a finished backup has fixes: %+v", c)
+	}
 }
+
+// TestDoctorCopies (contracts §28.12): a copy to a friend whose last round
+// failed is a "copies" warning that offers a retry; a copy that waits for
+// the owner (the friend's box is full) is not offered one.
+func TestDoctorCopies(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	logDir := t.TempDir()
+	bin := fakeRestic(t, logDir)
+	w := newEchoWorld(t)
+	a := w.newBox("Alice", func(c *Config) { fastConfig(c); c.ResticPath = bin })
+	b := w.newBox("Bob", func(c *Config) { fastConfig(c); c.ResticPath = bin })
+	plentyOfDisk(a)
+	pairBoxes(t, a, b)
+	bob := a.onlyPartner().ID
+	set, err := a.api.CreateSet(ctx, localapi.SetRequest{Label: ptr("Docs"), Sources: &[]string{t.TempDir()}, Destinations: &[]string{bob}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, ids, _ := doctorChecks(t, a)
+	if slices.Contains(ids, "copies") {
+		t.Errorf("a copies check without a stuck copy: %v", ids)
+	}
+	a.d.setMirrorState(set.ID, bob, localapi.MirrorQuotaFull, "full")
+	if _, ids, _ = doctorChecks(t, a); slices.Contains(ids, "copies") {
+		t.Errorf("a full friend is not a stuck copy: %v", ids)
+	}
+	a.d.setMirrorState(set.ID, bob, localapi.MirrorError, "no route to host")
+	by, _, _ := doctorChecks(t, a)
+	c := wantStatus(t, by, "copies", "warn")
+	if !strings.Contains(c.Message, "The copy of Docs to Bob is stuck: no route to host") ||
+		len(c.Fixes) != 1 || c.Fixes[0].Action != localapi.DoctorFixRetryCopy || c.Fixes[0].SetID != set.ID {
+		t.Errorf("copies: %+v", c)
+	}
+
+	// The fix asks for a round now: the copy is marked for one, and no
+	// backup is started.
+	got, err := a.api.RetryCopy(ctx, set.ID)
+	if err != nil || got.ID != set.ID {
+		t.Fatalf("RetryCopy: %+v, %v", got, err)
+	}
+	ml := a.d.mirrorOf(set.ID, bob)
+	a.d.runner.mu.Lock()
+	dirty, state := ml.dirty, ml.state
+	a.d.runner.mu.Unlock()
+	if !dirty && state == localapi.MirrorError {
+		t.Errorf("no round was asked for: dirty %v, state %s", dirty, state)
+	}
+	if st, _ := apiCode(errOf2(a.api.RetryCopy(ctx, "nothing"))); st != 404 {
+		t.Errorf("unknown set: %d", st)
+	}
+}
+
+func errOf2(_ localapi.Set, err error) error { return err }
 
 // TestDoctorBoxBackupFailed: the worst set decides, and a failed one is
 // a failure with its own label.

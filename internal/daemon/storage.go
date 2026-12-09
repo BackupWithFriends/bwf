@@ -119,7 +119,7 @@ func (m *manager) storageLoop(ctx context.Context) {
 			d.kickHold()
 			m.setStorageError("")
 			if warned != "" {
-				d.log.Info("serving the friend's repository now", "partner", p.PartnerDisplayName, "partner_id", p.ID)
+				d.log.Info("serving the friend's repository now", "partner", p.Name(), "partner_id", p.ID)
 			}
 			<-ctx.Done()
 			return
@@ -131,10 +131,10 @@ func (m *manager) storageLoop(ctx context.Context) {
 		m.setStorageError(msg)
 		if msg != warned {
 			warned = msg
-			d.log.Warn("cannot serve the friend's repository; will retry", "partner", p.PartnerDisplayName,
+			d.log.Warn("cannot serve the friend's repository; will retry", "partner", p.Name(),
 				"partner_id", p.ID, "retry_in", wait, "err", err)
-			d.event(evStorage, m.id, p.PartnerDisplayName,
-				"Cannot store data for %s on this server: %v.", p.PartnerDisplayName, err)
+			d.event(evStorage, m.id, p.Name(),
+				"Cannot store data for %s on this server: %v.", p.Name(), err)
 		}
 		if !sleep(ctx, wait) {
 			return
@@ -235,18 +235,18 @@ func (m *manager) forwardLoop(ctx context.Context) {
 				if msg != warned {
 					warned = msg
 					m.d.log.Warn("the restic forwarder for this friend cannot listen; retrying every 30 s",
-						"partner", p.PartnerDisplayName, "address", addr, "err", err)
-					m.d.event(evForwarder, m.id, p.PartnerDisplayName,
-						"The local restic forwarder for %s cannot listen on %s: %v.", p.PartnerDisplayName, addr, err)
+						"partner", p.Name(), "address", addr, "err", err)
+					m.d.event(evForwarder, m.id, p.Name(),
+						"The local restic forwarder for %s cannot listen on %s: %v.", p.Name(), addr, err)
 				}
 			} else {
 				if warned != "" {
 					m.d.log.Info("the restic forwarder for this friend is listening now",
-						"partner", p.PartnerDisplayName, "address", fwd.Addr())
+						"partner", p.Name(), "address", fwd.Addr())
 				}
 				warned = ""
 				m.setForwarder(fwd.Addr(), "")
-				m.d.log.Debug("forwarder listening", "partner", p.PartnerDisplayName, "address", fwd.Addr())
+				m.d.log.Debug("forwarder listening", "partner", p.Name(), "address", fwd.Addr())
 			}
 		}
 

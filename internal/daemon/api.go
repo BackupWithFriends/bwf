@@ -88,6 +88,7 @@ func (d *Daemon) apiHandler() http.Handler {
 	handle("POST /v1/accept", d.handleAccept)
 	handle("GET /v1/partners/{ref}", d.handleGetPartner)
 	handle("POST /v1/partners/{ref}/{action}", d.handlePartnerAction)
+	handle("PUT /v1/partners/{ref}/name", d.handleRenamePartner)
 	// The lifecycle (contracts §22.11).
 	d.lifecycleRoutes(handle)
 	// The delete hold (contracts §21.10.2).
@@ -113,6 +114,7 @@ func (d *Daemon) apiHandler() http.Handler {
 	handle("PUT /v1/sets/{ref}", d.handleUpdateSet)
 	handle("DELETE /v1/sets/{ref}", d.handleDeleteSet)
 	handle("POST /v1/sets/{ref}/run", d.handleRunSet)
+	handle("POST /v1/sets/{ref}/copy/retry", d.handleRetryCopy)
 	handle("GET /v1/sets/{ref}/snapshots", d.handleSnapshots)
 	handle("POST /v1/sets/{ref}/restore", d.handleRestore)
 	handle("GET /v1/restores", d.handleListRestores)
@@ -673,10 +675,7 @@ func familyDiagnosis(f discovery.FamilyReport) localapi.FamilyDiagnosis {
 
 // partnerInfo builds the local API view of a pairing.
 func (d *Daemon) partnerInfo(st *state.State, p state.Pairing) localapi.Partner {
-	name := p.PartnerDisplayName
-	if p.Alias != "" {
-		name = p.Alias
-	}
+	name := p.Name()
 	phrase, err := pairing.VerificationPhrase(st.PrivateKey.PublicKey(), p.PartnerPublicKey)
 	if err != nil {
 		phrase = "" // equal keys; Validate prevents this
@@ -776,7 +775,7 @@ func findPartner(st *state.State, ref string) (*state.Pairing, error) {
 	for i := range st.Pairings {
 		p := &st.Pairings[i]
 		if (isHexPrefix && strings.HasPrefix(p.ID, ref)) ||
-			(p.Alias != "" && p.Alias == ref) ||
+			(p.Alias != "" && strings.EqualFold(p.Alias, ref)) ||
 			strings.EqualFold(p.PartnerDisplayName, ref) {
 			matches = append(matches, p)
 		}
@@ -802,7 +801,7 @@ func findPartner(st *state.State, ref string) (*state.Pairing, error) {
 	}
 	var list []string
 	for _, p := range matches {
-		list = append(list, fmt.Sprintf("%s (%s)", p.PartnerDisplayName, p.ID))
+		list = append(list, fmt.Sprintf("%s (%s)", p.Name(), p.ID))
 	}
 	sort.Strings(list)
 	return nil, conflict(fmt.Sprintf("%q matches more than one friend: %s; use the ID", ref, strings.Join(list, ", ")))

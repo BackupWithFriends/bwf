@@ -154,6 +154,8 @@ section 31): the connection code on stdin, `invite --json` and `accept
 --json`, `--timeout` for every `--wait`, `set run --wait`, `restore status`,
 the refusal of `restore --from` on a client, the note about home-only
 backups, and the early exit of `backup now --wait` on a client that waits.
+`bwf friend rename` and `bwf doctor --fix` came later (contracts sections
+33 and 28.12).
 Still open:
 
 1. **`bwf CMD --help` prints the whole usage**, not the command's own: read
@@ -173,6 +175,19 @@ Still open:
    reason and goes on in the background). Check `partners[].connection`.
 7. **Exit status 3** (`bwfd` found a data directory of the other kind)
    is documented in the user guide; it comes from `bwfd`, not `bwf`.
+8. **bwf does not learn that a friend renamed itself.** A friend's own
+   name travels only when you pair. `bwf friend rename FRIEND NEW` (contracts
+   section 33) changes the name on this server; ask the human before
+   renaming, and never rename a friend only because a name looks old.
+9. **Every set's destinations are still chosen**, even when the server has
+   one friend (an owner decision): pass `--to FRIEND`, `--all-friends` or
+   `--home-only`. Without them and without a terminal, the set stays on this
+   server and bwf prints a note saying so.
+10. **`bwf doctor --fix` asks nothing without a terminal.** With no terminal
+    it only lists the fixes; `--yes` makes them. Its fixes are the first
+    backup of a set that never ran and a retry of a stuck copy; both start
+    work and do not wait. Use it only when the human agrees, like any other
+    backup. There is no fix for a mount or a check.
 8. **`--json` and `--wait` do not mix well**: `invite --json` cannot be
    combined with `--wait`, and `client add --json --wait` prints the code as
    text and one JSON object at the end. Make the code first (without

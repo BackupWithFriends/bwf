@@ -87,6 +87,7 @@ func (s *Server) boxRoutes(h func(string, access, handlerFunc)) {
 	h("GET /{$}", accessAdmin, s.dashboardPage)
 	h("GET /friends", accessAdmin, s.friendsPage)
 	h("GET /friends/{id}", accessAdmin, s.friendPage)
+	h("POST /friends/{id}/rename", accessAdmin, s.friendRenamePost)
 	// The delete hold (contracts §21.11).
 	h("POST /friends/{id}/hold", accessAdmin, s.holdPost)
 	h("GET /friends/{id}/hold/approve", accessAdmin, s.holdApprovePage)

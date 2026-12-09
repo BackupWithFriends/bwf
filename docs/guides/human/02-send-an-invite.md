@@ -76,6 +76,13 @@ Or in a terminal: `bwf status` lists the friend under "Friends", and
 `bwf friend "Server B"` shows the six words on the line
 "verification phrase".
 
+### Optional: call the friend something else
+
+The name on **Friends** is the one your friend's server gave itself when you
+paired. If they rename their server later, yours keeps the old name. To
+change it on your server only, open the friend's page and use **Call this
+friend**, or run `bwf friend rename "Box B" "Server B"`. Nothing else changes.
+
 ## What you should see
 
 Your friend's server is in the list on **Friends**, **Connected** (here

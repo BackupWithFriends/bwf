@@ -1431,7 +1431,7 @@ Field rules:
   `slot`: `"a"` or `"b"` in the current pair_secret.
   `rendezvous`: where this pairing's endpoint blobs live. It is the invite's
   host, in `Address` string form.
-- `alias`: an optional local nickname. Unique among pairings when non-empty.
+- `alias`: an optional local nickname. Unique among pairings when non-empty. Set by renaming the friend (§33).
 - `quota_offered_bytes` is what this box stores for the partner. Storage
   (M4) enforces it. `quota_received_bytes` is what the partner said it
   stores for us.
@@ -22069,6 +22069,56 @@ a slice corrects a note if the slice is built differently:
   the user edits the list.
 - The WireGuard netstack shutdown race stays (owner: not patched).
 
+### 28.12 `bwf doctor --fix` [doctorfix]
+
+Added after §28.7. `bwf doctor --fix [--yes] [--json]` makes the **safe
+fixes** of the checklist. A fix is one existing local API action; there
+are three kinds of finding that have one, and only these:
+
+| Finding (check id) | Fix (`DoctorFix.action`) | Local API action |
+|---|---|---|
+| `last_backup` "No backup of LABEL yet" (a server; every set that never ran, not paused) or "No backup yet" (a client) | `first_backup` | `POST /v1/sets/{id}/run`; on a client `POST /v1/device/run`. Only with the "never ran" case below |
+| `copies`, new: "The copy of LABEL to FRIEND is stuck: ERR", one for each copy whose mirror state is `error` (a server, a set not paused, a client's set too). The line exists only while a copy is stuck | `retry_copy` | new, additive: `POST /v1/sets/{ref}/copy/retry` (`Client.RetryCopy`), body `{}`, answers the `Set`. It marks the set's copy on each of its friends for a round now (`wakeMirrors`), ignoring the back-off, and starts no backup. `409` for a set whose copy must be brought home first |
+
+Two limits of what is offered. `last_backup` is one line, the worst
+case: while a set's last backup **failed**, the "never ran" fixes of other
+sets are not shown (run `bwf doctor --fix` again after the failure is
+dealt with). The first backup of a set that never ran makes no
+retention or prune (there is nothing to forget); `retry_copy` runs none.
+
+Mirror states that need the owner (`quota_full`, `set_limit`,
+`unsupported`, `damaged`) have no fix. **There is no fix for a mount or a
+check:** the routes of `bwfd` were all read (sets, `run`, `fetch`,
+`restore`, `restores` and `fetches` with `cancel`, `diagnose` and `doctor`
+(read only), `partners` actions, `recovery`, `devices`, `enrol`, `web`,
+`settings`, `shutdown`); none restarts a mount or a data check (scrub is
+internal to `bwfd`), so none was invented. **Never** restarted, changed or deleted by `--fix`: bwfd, a
+firewall, any data.
+
+- `DoctorCheck` gains `fixes` (`[]DoctorFix`, omitted when empty):
+  `{action, set_id (omitted on a client), question}`. `DoctorReport` gains
+  `fixed` (`[]DoctorFixResult{action, set_id, done, message}`), present
+  after `--fix --yes --json`. Both are additive; the check ids are
+  otherwise those of §28.7.1, and `copies` follows `last_backup` on a
+  server.
+- At a terminal, `--fix` prints the checklist as before, then asks each
+  fix's `question` `[y/N]` on standard error and makes the ones answered
+  `y`. `--yes` makes them without asking (also with no terminal).
+  With **no terminal and no `--yes`** it lists the questions and
+  `bwf doctor --fix --yes`, and makes nothing. `--yes` without `--fix` is
+  a usage error (2). Two stuck copies of one set are one fix.
+- With `--json`, nothing is asked: the fixes are made only with `--yes`
+  and are reported in `fixed`; otherwise only `fixes` on the checks tell.
+- The exit status is the checklist's (1 when a check failed, before the
+  fixes) and also 1 when a fix was refused (for example a backup already
+  running). A fix starts work and does not wait for it: the output says
+  to run `bwf doctor` again in a minute.
+- Tests: `internal/daemon` `TestDoctorBox` (the `first_backup` fix),
+  `TestDoctorCopies` (the finding, the retry route, an unknown set);
+  `cmd/bwf` `TestDoctorFix`, `TestDoctorFixJSON`
+  (the four ways of asking, one call for two stuck copies of a set, a
+  client's route, a refused fix, usage).
+
 ---
 
 ## 29. Device codes like invites
@@ -22735,6 +22785,9 @@ and the old behaviour stays when it is not given.
    and no terminal (or with `--json`) print one line on standard error that
    the backups stay on this server only and how to add friends. The request
    is unchanged.
+7. **Later additions.** `bwf friend rename FRIEND NEW [--json]` (§33) and
+   `bwf doctor --fix [--yes] [--json]` (§28.12); both answer in JSON, and
+   `doctor --fix` never asks when there is no terminal.
 
 ## 32. Easier configuration
 
@@ -22937,3 +22990,94 @@ numbers given with `--keep` win for their number.
 - A server running as the `bwf` account may not be able to read `/home/*`;
   the Home folder preset then backs up what it can, with restic's
   warnings.
+
+---
+
+## 33. Renaming a friend
+
+Owner request of 2026-12-09. A friend's name used to be fixed at pairing:
+it was the display name in the friend's pairing message. When the friend
+later changed its own display name (`bwf settings --display-name`, or the
+settings page), this server went on showing the old one.
+
+**What exists, found first.**
+
+- A friend's display name travels **once**, in the pairing message (§4.2)
+  and in a replace invite's candidate (§22.5). The control API's hello
+  carries only the software string; the meeting point carries blobs of
+  addresses only. After pairing nothing tells this server the friend's
+  new name. So the "Server B now calls itself X. Rename?" note the owner
+  asked for **is not built**: it needs a new field in the control API's
+  hello (or the status report), which is a protocol change, not a cheap
+  one. Recorded in `DECISIONS.md`; the note can be added with that field,
+  and a rename is never made automatically.
+- The stored name is not unique by itself and is a reference (REF) for
+  every command: `findPartner` takes an id, a unique id prefix of 4 or
+  more lowercase hex characters, an alias, or a display name
+  (case-insensitive). The pairing has had an **alias** since §3 ("an
+  optional local nickname, unique among pairings"), which
+  `Partner.Name` shows in place of the display name, but no route set it.
+  The rename is that alias.
+
+**The name.** `state.Pairing.Name()` is the alias when set, else
+`PartnerDisplayName`. Every message that names a friend uses it: alerts
+(and the notices they queue), delete protection, unpair, replace, set
+purges, set destinations, fetch and restore messages, events, log lines,
+the recovery sheet's list of friends. `Partner.display_name` stays the
+friend's own name for itself; `Partner.name` is the name this server uses.
+The pairing id, the forwarder port and the stored data do not change.
+The friend is not told: its name for this server is its own.
+
+**Local API (additive).** `PUT /v1/partners/{ref}/name`,
+`{"name": "Server B"}`, answers `200` with the `Partner`
+(`Client.RenamePartner`). Unknown keys: `400`.
+
+| Case | Answer |
+|---|---|
+| name not valid as a display name (trimmed, 1 to 64 code points, no control characters, no bidirectional controls or line separators; the rule of §4.2) | `400` |
+| name of 4 or more characters from `0-9a-f` (it would read as an id) | `400` |
+| name equal, ignoring case, to another friend's alias, or to the display name of another **active** friend | `409` "another friend is already called NAME" |
+| the pairing has ended (unpaired) | `409` |
+| the friend is unknown or ambiguous | `404` / `409` as for every `{ref}` |
+| the new name equals the current one | `200`, nothing changes |
+| the new name equals the friend's own display name | the alias is cleared |
+
+Names stay unique among friends and `findPartner`'s alias match is now
+case-insensitive like the display-name match. Renaming also rewrites the
+old name, as a whole word, in the text of the friend's **running** alerts
+and of the alert notices still waiting for delivery. **Past** events,
+delivered notices and the alert history keep the name they were written
+with. An event of kind `friend` ("OLD is now called NEW.") is recorded.
+A replace that completes sets the new server's own display name and keeps
+the alias, as before (§22.5).
+
+**CLI.** `bwf friend rename FRIEND NEW [--json]` (FRIEND is a name or an
+id); it prints "OLD is now called NEW here. ..." or, for the same name,
+"NAME already has that name." Exit 1 for a refusal. Parsing: `rename` is
+the command only when exactly two arguments that are not flags follow;
+`bwf friend rename` alone is still the friend called "rename". `bwf
+friend REF` shows "display name" (their own) when it differs from the
+name.
+
+**Web.** The friend page has a "Call this friend" form
+(`id="rename-form"`, `POST /friends/{id}/rename`, field `name`) while the
+pairing is active. It redirects back with "This friend is now called X."
+or shows the daemon's refusal at the top of the page with status `400` or
+`409`. The page's "Your name for them" and "Their name for their server"
+rows show both.
+
+**Tests.** `internal/daemon` `TestRenamePartner` (name and id, every kind
+of reference, set destinations, event, refusals, same name, back to the
+display name, unknown keys), `TestRenameEndedPairing`,
+`TestRenameInAlerts`, `TestSwapPairingFields` (a replace keeps the alias);
+`cmd/bwf` `TestFriendRename`,
+`TestFriendNamedRename`; `internal/web` `TestFriendRenameForm`; e2e
+`TestRenameFriend` (two real servers: the form, the sheet, a set, the
+friend renaming itself, a duplicate, a restart).
+
+**Not built.** The "now calls itself" note (above); renaming an ended
+pairing; renaming from the tray. **Known gap:** uniqueness is checked only
+when renaming. A new pairing, or a replace, can bring a display name equal
+to an alias already used for another friend; a reference to that name then
+finds the alias first only if it is an exact (case-insensitive) match of
+one, else it is `409` "matches more than one friend" and the id works.

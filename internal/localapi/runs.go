@@ -284,6 +284,14 @@ func (c *Client) RunSet(ctx context.Context, ref string) (Set, error) {
 	return out, err
 }
 
+// RetryCopy asks for a round of the set's copy to each friend now (POST
+// /v1/sets/{ref}/copy/retry, contracts §28.12). It starts no backup.
+func (c *Client) RetryCopy(ctx context.Context, ref string) (Set, error) {
+	var out Set
+	err := c.do(ctx, http.MethodPost, "/v1/sets/"+url.PathEscape(ref)+"/copy/retry", struct{}{}, &out)
+	return out, err
+}
+
 // Snapshots lists a set's snapshots; from is "local" or a partner ref.
 func (c *Client) Snapshots(ctx context.Context, ref, from string) (SnapshotList, error) {
 	var out SnapshotList

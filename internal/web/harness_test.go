@@ -426,6 +426,18 @@ func (f *fakeAPI) handler() http.Handler {
 		}
 		f.reply(w, l)
 	})
+	h("PUT /v1/partners/{ref}/name", func(w http.ResponseWriter, r *http.Request, body string) {
+		var req localapi.RenameRequest
+		_ = json.Unmarshal([]byte(body), &req)
+		for i, p := range f.status.Partners {
+			if p.ID == r.PathValue("ref") {
+				f.status.Partners[i].Name = req.Name
+				f.reply(w, f.status.Partners[i])
+				return
+			}
+		}
+		w.WriteHeader(404)
+	})
 	h("PUT /v1/partners/{ref}/hold", func(w http.ResponseWriter, r *http.Request, _ string) { f.reply(w, holdOf()) })
 	for _, a := range []string{"freeze", "unfreeze"} {
 		h("POST /v1/partners/{ref}/hold/"+a, func(w http.ResponseWriter, r *http.Request, _ string) { f.reply(w, holdOf()) })

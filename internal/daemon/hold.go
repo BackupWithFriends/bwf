@@ -152,7 +152,7 @@ func (d *Daemon) recordFirstData(pid string) {
 			return errNoChange
 		}
 		p.Hold.FirstDataAt = now
-		name = p.PartnerDisplayName
+		name = p.Name()
 		return nil
 	})
 	switch {
@@ -243,7 +243,7 @@ func (d *Daemon) holdPass(ctx context.Context) {
 		r.SetHoldRule(rule)
 		res, err := r.Purge(ctx, now)
 		if err != nil && ctx.Err() == nil {
-			d.log.Warn("purging held files failed", "partner", p.PartnerDisplayName, "err", err)
+			d.log.Warn("purging held files failed", "partner", p.Name(), "err", err)
 		}
 		d.reportPurge(p, rule, res)
 		if res.ByApproval > 0 {
@@ -264,7 +264,7 @@ func (d *Daemon) holdPass(ctx context.Context) {
 
 // reportPurge records the events of a purge pass.
 func (d *Daemon) reportPurge(p state.Pairing, rule storage.HoldRule, res storage.PurgeResult) {
-	name := p.PartnerDisplayName
+	name := p.Name()
 	if res.Purged > 0 {
 		why := fmt.Sprintf("more than %s ago", humanDuration(rule.Hold))
 		if rule.UntilApproved || (!rule.ApprovedThrough.IsZero() && rule.Hold == 0) {
@@ -299,10 +299,10 @@ func (d *Daemon) promoteHolds(now time.Time) {
 			}
 			changed = true
 			if mineP != nil && h.Mine.Pending == nil {
-				events = append(events, took{p.ID, p.PartnerDisplayName, "Your shorter delete hold for " + p.PartnerDisplayName + " (" + describeHold(h.Mine.Value) + ") is in force now."})
+				events = append(events, took{p.ID, p.Name(), "Your shorter delete hold for " + p.Name() + " (" + describeHold(h.Mine.Value) + ") is in force now."})
 			}
 			if theirsP != nil && h.Theirs.Pending == nil {
-				events = append(events, took{p.ID, p.PartnerDisplayName, p.PartnerDisplayName + "'s shorter delete hold (" + describeHold(h.Theirs.Value) + ") is in force here now."})
+				events = append(events, took{p.ID, p.Name(), p.Name() + "'s shorter delete hold (" + describeHold(h.Theirs.Value) + ") is in force here now."})
 			}
 		}
 		if !changed {
@@ -384,7 +384,7 @@ func (d *Daemon) controlHold(pid string, req control.HoldRequest) (control.HoldR
 		if !ok {
 			return errNoChange
 		}
-		name = p.PartnerDisplayName
+		name = p.Name()
 		h := &p.Hold
 		// Read under the store lock, so a first upload's flag cannot be
 		// set between this read and the change (areaData).
@@ -480,8 +480,8 @@ func (d *Daemon) putBackHere(ctx context.Context, pid string, repos []string) (s
 	r.SetHoldRule(d.holdRule(*p, d.now()))
 	res, err := r.PutBack(ctx, repos)
 	if err == nil && (res.PutBack > 0 || res.AlreadyThere > 0 || res.Failed > 0) {
-		d.event(evHold, pid, p.PartnerDisplayName, "Put back %d held files (%s) of %s on this server (%d were there already, %d damaged, %d failed, %d left).",
-			res.PutBack, localapi.FormatQuota(uint64(res.PutBackBytes)), p.PartnerDisplayName, res.AlreadyThere, res.Damaged, res.Failed, res.Remaining)
+		d.event(evHold, pid, p.Name(), "Put back %d held files (%s) of %s on this server (%d were there already, %d damaged, %d failed, %d left).",
+			res.PutBack, localapi.FormatQuota(uint64(res.PutBackBytes)), p.Name(), res.AlreadyThere, res.Damaged, res.Failed, res.Remaining)
 		d.wakeAlertCheck()
 	}
 	return res, err
@@ -759,7 +759,7 @@ func burstWhat(cfg state.AlertSettings, crit burstCriterion, c burstCounts, subj
 // the whole area.
 func (d *Daemon) theirBurstObservations(cfg state.AlertSettings, p state.Pairing, area *storage.AreaStatus, now time.Time) []alert.Observation {
 	var out []alert.Observation
-	name := p.PartnerDisplayName
+	name := p.Name()
 	window := humanDuration(d.timing.HoldBurstWindow)
 	week := humanDuration(d.timing.HoldBurstWeekWindow)
 	rule := d.holdRule(p, now)
@@ -802,7 +802,7 @@ func myBurstObservations(cfg state.AlertSettings, st *state.State, p state.Pairi
 		return nil // unknown: no reading changes anything
 	}
 	var out []alert.Observation
-	name := p.PartnerDisplayName
+	name := p.Name()
 	window := humanDuration(time.Duration(report.Hold.WindowS) * time.Second)
 	weekKnown := report.Hold.WeekWindowS > 0
 	week := humanDuration(time.Duration(report.Hold.WeekWindowS) * time.Second)
@@ -856,7 +856,7 @@ func holdShorteningObservation(p state.Pairing, now time.Time) alert.Observation
 		}
 		o.Reading = alert.On
 		o.Message = fmt.Sprintf("%s asks to shorten the delete hold for its data here from %s to %s; this takes effect %s.",
-			p.PartnerDisplayName, describeHold(h.Theirs.Value), describeHold(pend.Value), when)
+			p.Name(), describeHold(h.Theirs.Value), describeHold(pend.Value), when)
 	}
 	return o
 }

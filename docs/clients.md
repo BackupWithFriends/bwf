@@ -410,7 +410,9 @@ bwf doctor: this computer (data folder C:\Users\you\AppData\Local\bwf)
 
 `bwf doctor` exits with status 1 when a line says FAIL, and 0 otherwise
 (TODO and WARN are not failures; a new client gives 0). `bwf doctor --json`
-prints the same for a program to read. If `bwfd` does not run, `bwf
+prints the same for a program to read. `bwf doctor --fix` starts the first
+backup when "No backup yet" is the only thing missing (it asks first at a
+terminal; `--yes` does not ask; with no terminal it only lists the fix). If `bwfd` does not run, `bwf
 doctor` says why where it can (the last lines `bwfd` wrote when it
 stopped) and how to start it. The same list, without the two lines about
 `bwfd` and the web page, is at the top of the web page **Diagnostics**.

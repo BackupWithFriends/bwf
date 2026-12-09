@@ -157,7 +157,7 @@ func (d *Daemon) buildSheet(st *state.State, key household.Key, rv string) local
 		sh.Rows = append(sh.Rows, slices.Clone(row[:]))
 	}
 	for _, p := range st.Pairings {
-		sh.Partners = append(sh.Partners, p.PartnerDisplayName)
+		sh.Partners = append(sh.Partners, p.Name())
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "bwf household recovery sheet (format %d)\n\n", household.SheetFormat)

@@ -76,7 +76,7 @@ func (d *Daemon) handleUndoUnpair(_ http.ResponseWriter, r *http.Request) (any, 
 	if err := emptyBody(r); err != nil {
 		return nil, err
 	}
-	name := p.PartnerDisplayName
+	name := p.Name()
 	now := d.now().UTC()
 	err = d.store.Update(func(s *state.State) error {
 		q, ok := s.Pairing(p.ID)
@@ -127,7 +127,7 @@ func (d *Daemon) handleDeleteNow(w http.ResponseWriter, r *http.Request) (any, e
 	if req.Through == nil || req.Through.IsZero() {
 		return nil, badRequest("through is required: the as_of time of the hold view shown to the user")
 	}
-	name := p.PartnerDisplayName
+	name := p.Name()
 	active := p.Unpair == nil
 	if active && p.FirstConnectedAt.IsZero() && d.areaEmpty(p.ID) {
 		// A pairing that never connected and stores nothing is removed
@@ -232,7 +232,7 @@ func (d *Daemon) handleForget(_ http.ResponseWriter, r *http.Request) (any, erro
 		return nil, err
 	}
 	if p.Unpair == nil || p.Unpair.DeletedAt.IsZero() {
-		return nil, conflict(fmt.Sprintf("delete %s's data here first", p.PartnerDisplayName))
+		return nil, conflict(fmt.Sprintf("delete %s's data here first", p.Name()))
 	}
 	return nil, d.removeEnded(p.ID)
 }
@@ -312,7 +312,7 @@ func (d *Daemon) handleUnblock(_ http.ResponseWriter, r *http.Request) (any, err
 // view.
 func (d *Daemon) lifecycleInfo(st *state.State, p state.Pairing, info *localapi.Partner) {
 	now := d.now()
-	name := p.PartnerDisplayName
+	name := p.Name()
 	info.Status = p.Status
 	info.BlockedAt = p.BlockedAt
 	var report = func() *reportView {
@@ -512,7 +512,7 @@ func (d *Daemon) copiesDone(st *state.State, p state.Pairing) (done, total int) 
 
 // lifecycleObservations are the pairing-wide lifecycle conditions of p.
 func (d *Daemon) lifecycleObservations(st *state.State, p state.Pairing, now time.Time) []alert.Observation {
-	name := p.PartnerDisplayName
+	name := p.Name()
 	obs := []alert.Observation{
 		{Key: alert.Key{Condition: alert.Unpaired}, Reading: reading(p.Unpair != nil)},
 		{Key: alert.Key{Condition: alert.ReplaceWaiting}, Reading: reading(p.ReplaceCandidate != nil)},

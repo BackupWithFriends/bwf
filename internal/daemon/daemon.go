@@ -899,7 +899,7 @@ func (d *Daemon) addPeer(p state.Pairing) error {
 		PresharedKey:        keys.WireGuardPSK,
 		PersistentKeepalive: -1,
 	}); err != nil {
-		return fmt.Errorf("configure WireGuard peer for %s: %w", p.PartnerDisplayName, err)
+		return fmt.Errorf("configure WireGuard peer for %s: %w", p.Name(), err)
 	}
 	return nil
 }

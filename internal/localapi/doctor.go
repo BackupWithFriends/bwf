@@ -33,6 +33,7 @@ const (
 	DoctorRendezvous = "rendezvous"
 	DoctorFolders    = "folders"
 	DoctorLastBackup = "last_backup"
+	DoctorCopies     = "copies" // box: a copy to a friend is stuck (contracts §28.12)
 	DoctorWeb        = "web"
 	DoctorDisk       = "disk"
 )
@@ -53,6 +54,38 @@ type DoctorCheck struct {
 	Fix     string `json:"fix,omitempty"`
 	// At is a time the clients show after the message.
 	At time.Time `json:"at,omitzero"`
+	// Fixes are the safe fixes bwf doctor --fix can make for this finding
+	// (contracts §28.12); none for most.
+	Fixes []DoctorFix `json:"fixes,omitempty"`
+}
+
+// The fixes bwf doctor --fix can make (contracts §28.12). Each is one
+// existing local API action; none restarts bwfd, changes a firewall or
+// deletes anything.
+const (
+	// DoctorFixFirstBackup starts the first backup of a set (POST
+	// /v1/sets/{id}/run) or, on a client, POST /v1/device/run (SetID "").
+	DoctorFixFirstBackup = "first_backup"
+	// DoctorFixRetryCopy asks for a round of a copy to a friend that
+	// failed, now (POST /v1/sets/{id}/copy/retry; no backup is made).
+	DoctorFixRetryCopy = "retry_copy"
+)
+
+// DoctorFix is one automatic fix of a finding.
+type DoctorFix struct {
+	Action string `json:"action"`
+	// SetID is the backup set the action is for ("" on a client).
+	SetID string `json:"set_id,omitempty"`
+	// Question is what bwf asks before it makes the fix.
+	Question string `json:"question"`
+}
+
+// DoctorFixResult is what bwf doctor --fix --json says of one fix.
+type DoctorFixResult struct {
+	Action  string `json:"action"`
+	SetID   string `json:"set_id,omitempty"`
+	Done    bool   `json:"done"`
+	Message string `json:"message"`
 }
 
 // Doctor is the answer to GET /v1/doctor.
@@ -71,6 +104,9 @@ type DoctorReport struct {
 	Socket  string        `json:"socket"`
 	Checks  []DoctorCheck `json:"checks"`
 	Failed  int           `json:"failed"`
+	// Fixed is what bwf doctor --fix did, one entry for each fix it was
+	// allowed to make.
+	Fixed []DoctorFixResult `json:"fixed,omitempty"`
 }
 
 // Doctor calls GET /v1/doctor.

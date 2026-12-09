@@ -155,7 +155,7 @@ func scrubObservation(cond, repo string, sc *control.ScrubStatus, msg func(n int
 // theirScrubObservations: the scrub of the partner's repositories here.
 func (d *Daemon) theirScrubObservations(p state.Pairing, repos []string) []alert.Observation {
 	var out []alert.Observation
-	name := p.PartnerDisplayName
+	name := p.Name()
 	for _, id := range repos {
 		what := name + "'s repository"
 		if id != defaultRepo {
@@ -172,7 +172,7 @@ func (d *Daemon) theirScrubObservations(p state.Pairing, repos []string) []alert
 // myScrubObservation: the partner's scrub of one of our repositories, from
 // its report.
 func myScrubObservation(p state.Pairing, st *state.State, id string, r control.RepoStatus) alert.Observation {
-	name := p.PartnerDisplayName
+	name := p.Name()
 	what := "your repository"
 	if b, ok := st.BackupSet(id); ok {
 		what = fmt.Sprintf("the copy of your backup set %q", b.Label)
@@ -207,7 +207,7 @@ func (d *Daemon) quotaFullFromMirror(cfg state.AlertSettings, st *state.State, p
 		if obs[i].Key.Condition == alert.QuotaMyData && obs[i].Reading != alert.On {
 			obs[i].Reading = alert.On
 			obs[i].Message = fmt.Sprintf("Your data does not fit in the space %s offers you: the copy of %s stopped. Choose fewer folders for those sets, or stop sending them to %s. (Changing the space offered is not available yet.)",
-				p.PartnerDisplayName, strings.Join(full, ", "), p.PartnerDisplayName)
+				p.Name(), strings.Join(full, ", "), p.Name())
 		}
 	}
 }
@@ -239,7 +239,7 @@ func (d *Daemon) damageFromMirror(st *state.State, p state.Pairing, obs []alert.
 		}
 		o.Reading = alert.On
 		o.Message = fmt.Sprintf("%d files of the copy of your backup set %q on %s are damaged (another size than here, or content that does not match). The next copy rounds repair it unless your data there is frozen or %s's bwf cannot delete yet; %s should check its disk.",
-			n, label, p.PartnerDisplayName, p.PartnerDisplayName, p.PartnerDisplayName)
+			n, label, p.Name(), p.Name(), p.Name())
 	}
 }
 
@@ -337,7 +337,7 @@ func (d *Daemon) setWarnings(st *state.State, b state.BackupSet, v localapi.Set)
 		for _, p := range st.Pairings {
 			if p.Unpair != nil && slices.Contains(p.Unpair.DroppedSets, b.ID) {
 				out = append(out, localapi.Warning{Code: localapi.WarnNoOffsite, Repository: b.ID,
-					Message: fmt.Sprintf("%q no longer goes to any friend: the pairing with %s has ended.", b.Label, p.PartnerDisplayName)})
+					Message: fmt.Sprintf("%q no longer goes to any friend: the pairing with %s has ended.", b.Label, p.Name())})
 				break
 			}
 		}

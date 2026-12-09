@@ -51,6 +51,9 @@ Commands:
                                      at a terminal it shows the free space here
   friend REF [--json]                details, verification phrase, restic commands
   friend REF replace|unpair          the same as bwf replace|unpair REF
+  friend rename FRIEND NEW [--json]  call a friend NEW on this server (their own
+                                     name for themselves is not changed; FRIEND
+                                     is a name or an id; the id stays the same)
   friend REF dismiss-removal         hide the notice that the friend removed
                                      your data on their server
   unpair FRIEND [--yes] [--json]     end the pairing (the data on both servers is
@@ -222,10 +225,16 @@ On a client (bwfd --mode client):
                                      restore from the server (never from a friend)
   restore status [JOB] [--json]      restores started on this computer
 
-  doctor [--json]                    check that bwf works: bwfd, restic, the server
+  doctor [--fix [--yes]] [--json]    check that bwf works: bwfd, restic, the server
                                      or friends, folders, the last backup, the web
                                      pages and disk space; says what to do about
-                                     each problem; exit status 1 if one fails
+                                     each problem; exit status 1 if one fails.
+                                     --fix makes the safe fixes: the first backup
+                                     of a set that never ran, a retry of a copy
+                                     that is stuck. It asks first at a terminal;
+                                     --yes does not ask; with no terminal and no
+                                     --yes it only lists them. It never restarts
+                                     bwfd, changes a firewall or deletes anything
   diagnose [--json]                  check the meeting point and this computer's
                                      network, explain friends that are not connected,
                                      and list recent connection events
@@ -981,6 +990,11 @@ func (c *cli) printPairing(p localapi.Partner) {
 func (c *cli) partner(g globals, args []string) error {
 	// bwf partner REF unpair|replace [flags]: aliases of bwf unpair|replace
 	// REF [flags] (contracts §22.12).
+	if len(args) >= 1 && args[0] == "rename" {
+		if countPositional(args[1:]) == 2 {
+			return c.friendRename(g, args[1:])
+		}
+	}
 	if len(args) >= 2 && !strings.HasPrefix(args[0], "-") {
 		rest := append([]string{args[0]}, args[2:]...)
 		switch args[1] {
@@ -1088,7 +1102,7 @@ func (c *cli) partner(g globals, args []string) error {
 	if p.LastError != "" {
 		fmt.Fprintf(c.out, "  problem              %s\n", p.LastError)
 	}
-	c.printDataView(fmt.Sprintf("My data on %s", p.DisplayName), p.MyData, true)
+	c.printDataView(fmt.Sprintf("My data on %s", p.Name), p.MyData, true)
 	c.printDataView("Their data on this server", p.TheirData, false)
 	fmt.Fprintln(c.out, "\nDelete protection:")
 	c.printHold(p.Name, p.Hold, "  ")

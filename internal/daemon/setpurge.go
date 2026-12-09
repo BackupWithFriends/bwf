@@ -71,7 +71,7 @@ func (d *Daemon) setPurgeView(st *state.State, sp state.SetPurge) localapi.SetPu
 	v := localapi.SetPurge{SetID: sp.SetID, PartnerID: sp.PairingID, RequestedAt: sp.RequestedAt, ObjectsGoneAt: sp.ObjectsGoneAt,
 		State: localapi.PurgeWaiting}
 	if p, ok := st.Pairing(sp.PairingID); ok {
-		v.Partner = p.PartnerDisplayName
+		v.Partner = p.Name()
 	}
 	pl := d.purgeOf(sp.SetID, sp.PairingID)
 	d.runner.mu.Lock()
@@ -220,7 +220,7 @@ func (d *Daemon) handleCreateSetPurge(_ http.ResponseWriter, r *http.Request) (a
 			}
 			if !p.Active() {
 				return nil, conflict(fmt.Sprintf("the pairing with %s has ended; its data there is deleted with the rest of your data on %s",
-					p.PartnerDisplayName, p.PartnerDisplayName))
+					p.Name(), p.Name()))
 			}
 			pids = append(pids, p.ID)
 		}
@@ -229,7 +229,7 @@ func (d *Daemon) handleCreateSetPurge(_ http.ResponseWriter, r *http.Request) (a
 		for _, pid := range pids {
 			if st.GoesTo(b, pid) {
 				p, _ := st.Pairing(pid)
-				return nil, conflict(fmt.Sprintf("backup set %q still goes to %s: remove %s from the set's friends first", b.Label, p.PartnerDisplayName, p.PartnerDisplayName))
+				return nil, conflict(fmt.Sprintf("backup set %q still goes to %s: remove %s from the set's friends first", b.Label, p.Name(), p.Name()))
 			}
 		}
 	}

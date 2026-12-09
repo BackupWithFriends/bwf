@@ -124,7 +124,7 @@ func partnerName(p state.Pairing) string {
 	if p.Alias != "" {
 		return p.Alias
 	}
-	return p.PartnerDisplayName
+	return p.Name()
 }
 
 // findSet resolves a set reference: its id, a unique id prefix of at least

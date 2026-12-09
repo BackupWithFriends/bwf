@@ -269,7 +269,7 @@ func (d *Daemon) warnCut(p state.Pairing, listed, sent int) {
 	d.limits.mu.Unlock()
 	if !done {
 		d.log.Warn("the friend's bwf cannot see all its backup sets here; the status answer lists only the first ones",
-			"partner", p.PartnerDisplayName, "repositories", listed, "listed", sent)
+			"partner", p.Name(), "repositories", listed, "listed", sent)
 	}
 }
 
@@ -398,7 +398,7 @@ func checkPerFriendCap(s *state.State, old, b *state.BackupSet, caps friendCaps)
 // sets_limit_older_partner warnings (contracts §23.12) of info.
 func (d *Daemon) setsLimitWarnings(st *state.State, p state.Pairing, info *localapi.Partner) []localapi.Warning {
 	var out []localapi.Warning
-	name := p.PartnerDisplayName
+	name := p.Name()
 	// my_data: the partner holds more of our sets than it now accepts.
 	if n := info.MyData.MaxSets; n > 0 {
 		held := 0

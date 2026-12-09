@@ -30,6 +30,7 @@ var eventKindWords = map[string]string{
 	"scrub":            "Data check",
 	"restore":          "Restore",
 	"hold":             "Delete hold",
+	"friend":           "Friend renamed",
 	"unpair":           "Ending a pairing",
 	"replace":          "Replacement",
 	"fetch":            "Bringing a set home",

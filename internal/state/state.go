@@ -571,3 +571,12 @@ func (h Health) validate() error {
 	}
 	return validateScrub(h.Scrub)
 }
+
+// Name is the friend's name for the user: the alias the owner gave it
+// (contracts §33), else the display name it announced when pairing.
+func (p Pairing) Name() string {
+	if p.Alias != "" {
+		return p.Alias
+	}
+	return p.PartnerDisplayName
+}

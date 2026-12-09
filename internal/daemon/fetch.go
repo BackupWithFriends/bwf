@@ -135,7 +135,7 @@ func (d *Daemon) startFetch(id, pid, kind string) (localapi.FetchJob, error) {
 	if !ok {
 		return localapi.FetchJob{}, notFound("no such friend")
 	}
-	name, label := p.PartnerDisplayName, b.Label
+	name, label := p.Name(), b.Label
 	m := d.managerFor(pid)
 	if m == nil || !m.storageReady() {
 		return localapi.FetchJob{}, conflict(name + " is not connected; try again when it is")
@@ -261,7 +261,7 @@ func (d *Daemon) runFetch(ctx context.Context, m *manager, job *localapi.FetchJo
 	if !ok {
 		return errors.New("the friend was removed")
 	}
-	name, label := p.PartnerDisplayName, b.Label
+	name, label := p.Name(), b.Label
 	repoDir := d.setLocalRepo(id)
 	work := filepath.Join(filepath.Dir(repoDir), fetchWorkPrefix+job.From)
 	rr, err := d.resticFor(ctx)
@@ -389,7 +389,7 @@ func (d *Daemon) runMerge(ctx context.Context, m *manager, job *localapi.FetchJo
 	if !ok {
 		return errors.New("the friend was removed")
 	}
-	name, label := p.PartnerDisplayName, b.Label
+	name, label := p.Name(), b.Label
 	rr, err := d.resticFor(ctx)
 	if err != nil {
 		return fmt.Errorf("restic is not available: %w", err)
@@ -551,7 +551,7 @@ func (d *Daemon) fetchWarnings(st *state.State, b state.BackupSet) []localapi.Wa
 	var out []localapi.Warning
 	name := func(pid string) string {
 		if p, ok := st.Pairing(pid); ok {
-			return p.PartnerDisplayName
+			return p.Name()
 		}
 		return pid
 	}

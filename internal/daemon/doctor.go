@@ -144,6 +144,9 @@ func (d *Daemon) doctor() localapi.Doctor {
 		wg.Wait()
 		add(doctorFolders(sources, fres.missing, fok, "No backup sets", "bwf set create"))
 		add(d.doctorBoxBackup(st))
+		for _, c := range d.doctorCopies(st) {
+			add(c)
+		}
 	}
 	add(d.doctorWeb())
 	if !dok {
@@ -289,6 +292,7 @@ func (d *Daemon) doctorDeviceBackup(ds localapi.DeviceSelf) localapi.DoctorCheck
 		c.At = r.LastRunAt
 	case r.LastSuccessAt.IsZero():
 		c.Status, c.Message, c.Fix = localapi.DoctorTodo, "No backup yet", "bwf backup now"
+		c.Fixes = []localapi.DoctorFix{{Action: localapi.DoctorFixFirstBackup, Question: "Start the first backup now?"}}
 	case d.now().Sub(r.LastSuccessAt) > time.Duration(days)*24*time.Hour:
 		c.Status, c.Message = localapi.DoctorWarn, fmt.Sprintf("No backup for more than %d days", days)
 		c.Fix = fmt.Sprintf(boxUnreachableFix, ds.Box.Name)
@@ -379,6 +383,7 @@ func (d *Daemon) doctorBoxBackup(st *state.State) localapi.DoctorCheck {
 		maxAge = a.SnapshotMaxAge
 	}
 	var failed, never, old *localapi.Set
+	var neverAll []localapi.DoctorFix
 	var newest time.Time
 	for i := range sets {
 		s := &sets[i]
@@ -392,6 +397,8 @@ func (d *Daemon) doctorBoxBackup(st *state.State) localapi.DoctorCheck {
 			if never == nil {
 				never = s
 			}
+			neverAll = append(neverAll, localapi.DoctorFix{Action: localapi.DoctorFixFirstBackup, SetID: s.ID,
+				Question: "Start the first backup of " + s.Label + " now?"})
 		case d.now().Sub(s.Run.LastSuccessAt) > maxAge:
 			if old == nil || s.Run.LastSuccessAt.Before(old.Run.LastSuccessAt) {
 				old = s
@@ -409,6 +416,7 @@ func (d *Daemon) doctorBoxBackup(st *state.State) localapi.DoctorCheck {
 	case never != nil:
 		c.Status, c.Message = localapi.DoctorTodo, "No backup of "+never.Label+" yet"
 		c.Fix = "bwf set run \"" + never.Label + "\""
+		c.Fixes = neverAll
 	case old != nil:
 		c.Status = localapi.DoctorWarn
 		c.Message = fmt.Sprintf("No backup of %s for more than %d days", old.Label, int(maxAge/(24*time.Hour)))
@@ -418,6 +426,35 @@ func (d *Daemon) doctorBoxBackup(st *state.State) localapi.DoctorCheck {
 		c.Status, c.Message, c.At = localapi.DoctorOK, "Last backup", newest
 	}
 	return c
+}
+
+// doctorCopies is a box's "copies" checks: one warning for each copy of a
+// set to a friend whose last round failed (it is retried with back-off;
+// the fix retries now). None when no copy is stuck. States that need the
+// owner's decision (the friend's box is full, it refuses more sets, it
+// cannot store sets, a damaged copy) are not offered a fix.
+func (d *Daemon) doctorCopies(st *state.State) []localapi.DoctorCheck {
+	var out []localapi.DoctorCheck
+	for _, s := range d.setsOf(st) {
+		if s.Paused {
+			continue
+		}
+		for _, dest := range s.Destinations {
+			if dest.Mirror.State != localapi.MirrorError {
+				continue
+			}
+			msg := "The copy of " + s.Label + " to " + dest.Partner + " is stuck"
+			if e := dest.Mirror.LastError; e != "" {
+				msg += ": " + e
+			}
+			out = append(out, localapi.DoctorCheck{ID: localapi.DoctorCopies, Status: localapi.DoctorWarn, Message: msg,
+				Fix: "bwf doctor --fix asks for another try now; bwf set show \"" + s.Label + "\" has the details",
+				At:  dest.Mirror.LastRoundAt,
+				Fixes: []localapi.DoctorFix{{Action: localapi.DoctorFixRetryCopy, SetID: s.ID,
+					Question: "Retry the copy of " + s.Label + " to " + dest.Partner + " now?"}}})
+		}
+	}
+	return out
 }
 
 // doctorWeb is the daemon's half of the "web" check: whether it serves
@@ -445,7 +482,7 @@ func (d *Daemon) doctorWeb() localapi.DoctorCheck {
 func (d *Daemon) partnerNotConnected(p state.Pairing, info localapi.Partner) string {
 	switch info.Connection {
 	case localapi.Connecting:
-		return fmt.Sprintf("Connecting to %s; the connection check is still running.", p.PartnerDisplayName)
+		return fmt.Sprintf("Connecting to %s; the connection check is still running.", p.Name())
 	}
 	if m := d.managerFor(p.ID); m != nil {
 		if _, _, verr, _ := m.healthSnapshot(); verr != "" {
