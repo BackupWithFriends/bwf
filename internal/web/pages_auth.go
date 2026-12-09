@@ -236,6 +236,7 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 	}
 	c = s.ensureAnon(w, c)
 	p := s.newPage(c, "Sign in", "")
+	p.Script = true // app.js keeps an invite link's fragment through the sign-in (contracts §34)
 	s.render(w, http.StatusOK, "login.html", p)
 }
 
@@ -253,12 +254,21 @@ func (s *Server) loginPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 		s.noteFailure(src)
 		p := s.newPage(c, "Sign in", "")
 		p.Error = "That password is not right."
+		p.Script = true
 		s.render(w, http.StatusForbidden, "login.html", p)
 		return
 	}
 	s.limits.succeeded(src)
 	s.log.Info("web UI sign-in", "from", src)
 	s.signIn(w, c)
+	// An invite link brought the person here from /accept (contracts §34):
+	// app.js added next=/accept and the fragment to the form's address,
+	// and the browser carries the fragment through this redirect. No other
+	// value of next is followed.
+	if r.PostFormValue("next") == "/accept" {
+		s.redirect(w, r, "/accept")
+		return
+	}
 	s.redirect(w, r, s.afterSignIn())
 }
 

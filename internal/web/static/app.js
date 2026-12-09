@@ -7,10 +7,11 @@
   document.querySelectorAll("button[data-copy]").forEach(function (btn) {
     var el = document.getElementById(btn.getAttribute("data-copy"));
     if (!el) { return; }
+    var label = btn.textContent;
     btn.hidden = false;
     btn.addEventListener("click", function () {
       var text = el.value !== undefined && el.tagName === "TEXTAREA" ? el.value : el.textContent;
-      var done = function () { btn.textContent = "Copied"; setTimeout(function () { btn.textContent = "Copy"; }, 2000); };
+      var done = function () { btn.textContent = "Copied"; setTimeout(function () { btn.textContent = label; }, 2000); };
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(text).then(done, function () { select(el); });
       } else {
@@ -90,6 +91,42 @@
     nums.forEach(function (n) {
       if (n[1]) { n[1].addEventListener("input", function () { keep.value = "custom"; }); }
     });
+  }
+  // An invite in the address's fragment (contracts §34). The page at
+  // backupwithfriends.com/i opens /accept#INVITE on the person's own
+  // server. A browser never sends the fragment to the server, so it is in
+  // no request and no log; this script reads it here and nowhere else. It
+  // only fills the field: nothing is submitted until the person presses
+  // "Accept and pair".
+  var hashInvite = (function () {
+    var h = window.location.hash;
+    if (!h || h.length < 2) { return ""; }
+    var s;
+    try { s = decodeURIComponent(h.slice(1)); } catch (e) { return ""; }
+    s = s.replace(/[\s\u200b-\u200d\u2060\ufeff]/g, "");
+    return /^bwf1:[a-z2-7]{26}@[a-z0-9.:\[\]-]{1,270}$/i.test(s) ? s : "";
+  })();
+  if (hashInvite) {
+    var inviteField = document.getElementById("invite");
+    if (inviteField && inviteField.form && inviteField.form.id === "accept-form") {
+      if (!inviteField.value) { inviteField.value = hashInvite; }
+      // Drop the fragment from the address bar (and this history entry's
+      // address), so a reload or a copied address does not carry it.
+      if (window.history && window.history.replaceState) {
+        window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      }
+    }
+    // Not signed in yet: /accept sent the browser here. Keep the fragment
+    // on the form's address and ask to go back to /accept after signing in.
+    var loginForm = document.getElementById("login-form");
+    if (loginForm) {
+      var next = document.createElement("input");
+      next.type = "hidden";
+      next.name = "next";
+      next.value = "/accept";
+      loginForm.appendChild(next);
+      loginForm.setAttribute("action", "/login" + window.location.hash);
+    }
   }
   // Print button on the recovery sheet.
   document.querySelectorAll("button[data-print]").forEach(function (btn) {
