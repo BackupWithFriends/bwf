@@ -29,7 +29,7 @@ func TestEnrolWaitingCancelAndStartAgain(t *testing.T) {
 	e := pendingEnv(t, localapi.LinkWaitingBox)
 	b := e.browser()
 	e.login(b)
-	p := b.Get("/welcome/enrol")
+	p := b.Get("/welcome/connect")
 	if p.Status != 200 {
 		t.Fatalf("status %d", p.Status)
 	}
@@ -41,11 +41,11 @@ func TestEnrolWaitingCancelAndStartAgain(t *testing.T) {
 	if strings.Contains(p.Body, "0001") {
 		t.Errorf("a zero time shows:\n%s", p.Body)
 	}
-	if f, ok := p.Forms()["enrol-cancel-form"]; !ok || f.Action != "/welcome/enrol/cancel" {
+	if f, ok := p.Forms()["enrol-cancel-form"]; !ok || f.Action != "/welcome/connect/cancel" {
 		t.Fatalf("no cancel form: %+v", f)
 	}
 	p = b.Submit(p, "enrol-cancel-form", url.Values{})
-	if p.Status != 200 || !strings.Contains(p.Body, "Device code") {
+	if p.Status != 200 || !strings.Contains(p.Body, "Connection code") {
 		t.Errorf("after the cancel: %d\n%s", p.Status, p.Body)
 	}
 	var posted bool
@@ -72,7 +72,7 @@ func TestSettingsCancelPending(t *testing.T) {
 			t.Fatalf("%s: forget form %+v", st, f)
 		}
 		p = b.Submit(p, "forget-form", url.Values{"confirm": {"yes"}, "password": {testPassword}})
-		if p.Status != 200 || !strings.Contains(p.Body, "The enrolment was cancelled") {
+		if p.Status != 200 || !strings.Contains(p.Body, "The connection was cancelled") {
 			t.Errorf("%s: after the cancel: %d\n%s", st, p.Status, p.Body)
 		}
 		var forgot bool

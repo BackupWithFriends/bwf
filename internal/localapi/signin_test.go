@@ -85,7 +85,7 @@ func TestWebPlainAddress(t *testing.T) {
 // TestValidLinkNext: a link's destination is a page of the web UI only
 // (contracts §28.2.1).
 func TestValidLinkNext(t *testing.T) {
-	for _, p := range []string{"", "/", "/welcome", "/welcome/folders", "/snapshots", "/snapshots/0123abcd", "/a-b_c/9", "/" + strings.Repeat("a", 127)} {
+	for _, p := range []string{"", "/", "/welcome", "/welcome/folders", "/welcome/connect", "/welcome/enrol", "/clients", "/clients/new", "/clients/connections/0123abcd", "/devices", "/snapshots", "/snapshots/0123abcd", "/a-b_c/9", "/" + strings.Repeat("a", 127)} {
 		if !ValidLinkNext(p) {
 			t.Errorf("ValidLinkNext(%q) = false", p)
 		}

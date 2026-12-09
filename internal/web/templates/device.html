@@ -3,34 +3,34 @@
 <section aria-labelledby="h-confirm" id="confirm" class="warning-text">
 <h2 id="h-confirm">Waiting for your confirmation</h2>
 <p>{{.JoinNotice}}.</p>
-<p>{{.OS}}/{{.Arch}}, {{.Software}}. Its six words: <strong class="words" id="confirm-words">{{.Words}}</strong>. Confirm only if this is your laptop and it shows exactly these words: once confirmed it can read every backup in the set {{.ContinuesSet}}.</p>
-<form id="device-confirm-form" method="post" action="/devices/{{.ID}}/confirm">
+<p>{{.OS}}/{{.Arch}}, {{.Software}}. Its six words: <strong class="words" id="confirm-words">{{.Words}}</strong>. Confirm only if this is your client and it shows exactly these words: once confirmed it can read every backup in the set {{.ContinuesSet}}.</p>
+<form id="device-confirm-form" method="post" action="/clients/{{.ID}}/confirm">
 {{template "csrf" $}}
-<p><label><input type="checkbox" name="words_match" value="yes" required> This is my laptop and it shows these six words</label></p>
+<p><label><input type="checkbox" name="words_match" value="yes" required> This is my client and it shows these six words</label></p>
 <p><label for="confirm-password">Admin password</label><br>
 <input id="confirm-password" name="password" type="password" required autocomplete="current-password"></p>
-<p><button type="submit">Confirm</button> <a class="button secondary" href="/devices/{{.ID}}/revoke">Reject</a></p>
+<p><button type="submit">Confirm</button> <a class="button secondary" href="/clients/{{.ID}}/revoke">Reject</a></p>
 </form>
 </section>
 {{else if .JoinNotice}}
 <div class="warning-text" id="join-notice-{{.ID}}" data-join-notice="{{.ID}}">
-<p><strong>New device:</strong> {{.JoinNotice}}</p>
-<form id="join-dismiss-{{.ID}}" method="post" action="/devices/{{.ID}}/dismiss">
+<p><strong>New client:</strong> {{.JoinNotice}}</p>
+<form id="join-dismiss-{{.ID}}" method="post" action="/clients/{{.ID}}/dismiss">
 {{template "csrf" $}}<input type="hidden" name="back" value="device">
-<p><button type="submit" class="link">It is mine: hide this</button> · <a href="/devices/{{.ID}}/revoke">Remove it</a></p>
+<p><button type="submit" class="link">It is mine: hide this</button> · <a href="/clients/{{.ID}}/revoke">Remove it</a></p>
 </form>
 </div>
 {{end}}
 <section aria-labelledby="h-state">
 <h2 id="h-state">State</h2>
 <p id="device-connection" data-state="{{.Connection}}">{{devConnWord .Connection}}{{with .Endpoint}} from <code>{{.}}</code>{{end}} · last seen {{template "time" .LastSeenAt}}</p>
-<p>Last backup that reached this box: {{template "time" .LastSnapshotArrivedAt}}{{if .Running}} · ◐ backing up now{{end}}</p>
+<p>Last backup that reached this server: {{template "time" .LastSnapshotArrivedAt}}{{if .Running}} · ◐ backing up now{{end}}</p>
 <p id="device-limit">Storage limit: {{if .QuotaBytes}}{{bytes .QuotaBytes}} ({{bytes .SizeBytes}} used){{else}}no limit ({{bytes .SizeBytes}} used){{end}}.</p>
 {{with .LastError}}<p class="problem-text"><strong>Problem:</strong> {{plainError .}}</p>{{end}}
 {{template "warnings" .Warnings}}
 <p>Enrolled {{template "time" .EnrolledAt}} · {{.OS}} {{.Arch}} · {{.Software}}</p>
-{{with .Words}}<p>Six words of this link, for information (the laptop shows the same): <strong class="words" id="device-words">{{.}}</strong></p>{{end}}
-<p id="device-copies">Its backups are the set <a href="/sets/{{.SetID}}">{{if $set}}{{$set.Label}}{{else}}{{short .SetID}}{{end}}</a>, {{if .HomeOnly}}kept on this box only (home only): choose friends on the set's page{{else if .AllFriends}}copied to every friend{{else}}copied to {{copies .AllFriends .HomeOnly .Destinations}}{{end}}.</p>
+{{with .Words}}<p>Six words of this link, for information (the client shows the same): <strong class="words" id="device-words">{{.}}</strong></p>{{end}}
+<p id="device-copies">Its backups are the set <a href="/sets/{{.SetID}}">{{if $set}}{{$set.Label}}{{else}}{{short .SetID}}{{end}}</a>, {{if .HomeOnly}}kept on this server only (home only): choose friends on the set's page{{else if .AllFriends}}copied to every friend{{else}}copied to {{copies .AllFriends .HomeOnly .Destinations}}{{end}}.</p>
 </section>
 
 <section aria-labelledby="h-runs">
@@ -42,18 +42,18 @@
 {{range .Runs}}<tr><td data-label="Started">{{template "time" .StartedAt}}</td><td data-label="Kind">{{.Kind}}</td><td data-label="Result">{{resultWord .Result}}{{with .Error}}: {{plainError .}}{{end}}</td><td data-label="Snapshot">{{with .Snapshot}}<code>{{short .}}</code>{{end}}</td></tr>{{end}}
 </tbody>
 </table>
-{{else}}<p>No backups from this device yet.</p>{{end}}
+{{else}}<p>No backups from this client yet.</p>{{end}}
 </section>
 
 <section aria-labelledby="h-edit">
 <h2 id="h-edit">Change</h2>
-<form id="device-edit-form" method="post" action="/devices/{{.ID}}/edit"{{if $.Error}} aria-describedby="form-error"{{end}}>
+<form id="device-edit-form" method="post" action="/clients/{{.ID}}/edit"{{if $.Error}} aria-describedby="form-error"{{end}}>
 {{template "csrf" $}}
 <p><label for="name">Name (its backup set is renamed too)</label><br>
 <input id="name" name="name" type="text" required maxlength="64" value="{{$.Data.Name}}"></p>
-<p><label for="backup_old_days">Alert when it has not backed up for this many days (0: the box's setting, -1: never)</label><br>
+<p><label for="backup_old_days">Alert when it has not backed up for this many days (0: the server's setting, -1: never)</label><br>
 <input id="backup_old_days" name="backup_old_days" type="number" min="-1" max="365" value="{{$.Data.OldDays}}"></p>
-<p><label for="quota">Storage limit on this box (for example 200G; 0: no limit)</label><br>
+<p><label for="quota">Storage limit on this server (for example 200G; 0: no limit)</label><br>
 <input id="quota" name="quota" type="text" value="{{$.Data.QuotaTxt}}" autocapitalize="none" spellcheck="false"></p>
 <p><button type="submit">Save</button></p>
 </form>
@@ -61,7 +61,7 @@
 
 <section aria-labelledby="h-revoke">
 <h2 id="h-revoke">Remove</h2>
-<p>If the device is lost, stolen or replaced, remove it: it can no longer reach this box. Its backups stay here.</p>
-<p><a href="/devices/{{.ID}}/revoke">Remove {{.Name}}</a></p>
+<p>If the client is lost, stolen or replaced, remove it: it can no longer reach this server. Its backups stay here.</p>
+<p><a href="/clients/{{.ID}}/revoke">Remove {{.Name}}</a></p>
 </section>
 {{end}}{{end}}{{end}}

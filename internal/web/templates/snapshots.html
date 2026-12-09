@@ -1,6 +1,6 @@
 {{define "content"}}{{with .Data}}
 <p>Snapshots of <a href="/sets/{{.Set.ID}}">{{.Set.Label}}</a> on {{.FromName}}.</p>
-<p>Show: <a href="/sets/{{.Set.ID}}/snapshots?from=local">this box</a>{{range .Set.Destinations}} · <a href="/sets/{{$.Data.Set.ID}}/snapshots?from={{.PartnerID}}">{{.Partner}}</a>{{end}}</p>
+<p>Show: <a href="/sets/{{.Set.ID}}/snapshots?from=local">this server</a>{{range .Set.Destinations}} · <a href="/sets/{{$.Data.Set.ID}}/snapshots?from={{.PartnerID}}">{{.Partner}}</a>{{end}}</p>
 {{range .List.Warnings}}<p class="warning-text"><strong>Warning:</strong> {{.}}</p>{{end}}
 {{if .List.Snapshots}}
 <table>

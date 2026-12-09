@@ -33,7 +33,7 @@ func TestRemovalFormsFrozen(t *testing.T) {
 		t.Error("the friend page offers no deletion of held files while frozen")
 	}
 	p := b.Get(friend + "/hold/approve")
-	for _, want := range []string{`id="override-block"`, `name="override_freeze"`, `name="confirm_name"`, "froze their data on this box", "cannot be put back", "will be told"} {
+	for _, want := range []string{`id="override-block"`, `name="override_freeze"`, `name="confirm_name"`, "froze their data on this server", "cannot be put back", "will be told"} {
 		if !strings.Contains(p.Body, want) {
 			t.Errorf("approve page lacks %q", want)
 		}
@@ -41,10 +41,10 @@ func TestRemovalFormsFrozen(t *testing.T) {
 	e.api.Calls()
 	// No override box: 400, no changing call.
 	if r := b.Submit(p, "approve-form", url.Values{"password": {testPassword}, "confirm_name": {xssName}, "override_freeze": {""}}); r.Status != http.StatusBadRequest || !strings.Contains(r.Body, "frozen") {
-		t.Errorf("without the override box: %d", r.Status)
+		t.Errorf("without the override server: %d", r.Status)
 	}
 	if got := apiCalls(e); len(got) != 0 {
-		t.Errorf("calls without the override box: %v", got)
+		t.Errorf("calls without the override server: %v", got)
 	}
 	b.Submit(b.Get(friend+"/hold/approve"), "approve-form", url.Values{"password": {testPassword}, "confirm_name": {xssName}, "override_freeze": {"yes"}})
 	got := apiCalls(e)
@@ -54,13 +54,13 @@ func TestRemovalFormsFrozen(t *testing.T) {
 	// Delete now of the active pairing, frozen: the same override box.
 	d := b.Get(friend + "/unpair/delete")
 	if !strings.Contains(d.Body, `id="override-block"`) {
-		t.Error("the delete page has no override box while frozen")
+		t.Error("the delete page has no override server while frozen")
 	}
 	if r := b.Submit(d, "delete-now-form", url.Values{"password": {testPassword}, "confirm_name": {xssName}, "override_freeze": {""}}); r.Status != http.StatusBadRequest {
-		t.Errorf("delete without the override box: %d", r.Status)
+		t.Errorf("delete without the override server: %d", r.Status)
 	}
 	if n := lifecycleCalls(e, "/unpair/delete"); n != 0 {
-		t.Errorf("%d delete calls without the override box", n)
+		t.Errorf("%d delete calls without the override server", n)
 	}
 }
 
@@ -73,17 +73,17 @@ func TestRemoveActivePairing(t *testing.T) {
 	e.login(b)
 	friend := "/friends/" + partnerID
 	fp := b.Get(friend)
-	if !strings.Contains(fp.Body, `id="remove-data"`) || !strings.Contains(fp.Body, "data from this box") {
+	if !strings.Contains(fp.Body, `id="remove-data"`) || !strings.Contains(fp.Body, "data from this server") {
 		t.Fatal("no removal button on an active pairing")
 	}
 	d := b.Get(friend + "/unpair/delete")
-	for _, want := range []string{"from this box", "This also ends the pairing", "loses this off-site copy", "End the pairing and delete"} {
+	for _, want := range []string{"from this server", "This also ends the pairing", "loses this off-site copy", "End the pairing and delete"} {
 		if !strings.Contains(d.Body, want) {
 			t.Errorf("delete page lacks %q", want)
 		}
 	}
 	if strings.Contains(d.Body, `id="override-block"`) {
-		t.Error("an override box while nothing is frozen")
+		t.Error("an override server while nothing is frozen")
 	}
 	e.api.Calls()
 	if r := b.Submit(d, "delete-now-form", url.Values{"password": {testPassword}, "confirm_name": {"not them"}}); r.Status != http.StatusBadRequest {
@@ -132,7 +132,7 @@ func TestRemovalRecordsAndDismiss(t *testing.T) {
 		}
 	}
 	if strings.Contains(fp.Body, xssAlert) {
-		t.Error("the partner's notice is not escaped")
+		t.Error("the friend's notice is not escaped")
 	}
 	e.api.Calls()
 	r := b.Submit(fp, "removal-dismiss", nil)
@@ -155,10 +155,10 @@ func TestRemovalRecordsAndDismiss(t *testing.T) {
 		t.Fatal("the forget form does not ask about the untold removal")
 	}
 	if r := b.Submit(fp, "forget-form", url.Values{"confirm_untold": {""}}); r.Status != http.StatusBadRequest {
-		t.Errorf("forget without the box: %d", r.Status)
+		t.Errorf("forget without the server: %d", r.Status)
 	}
 	if n := lifecycleCalls(e, "/forget"); n != 0 {
-		t.Errorf("%d forget calls without the box", n)
+		t.Errorf("%d forget calls without the server", n)
 	}
 	b.Submit(b.Get(friend), "forget-form", url.Values{"confirm_untold": {"yes"}})
 	if n := lifecycleCalls(e, "/forget"); n != 1 {

@@ -2,11 +2,11 @@
 {{range devicesJoined .Status.Devices}}
 <div class="warning-text" id="join-notice-{{.ID}}" data-join-notice="{{.ID}}">
 {{if .ConfirmNeeded}}<p><strong>Waiting for your confirmation:</strong> {{.JoinNotice}}</p>
-<p><a class="button" id="join-confirm-{{.ID}}" href="/devices/{{.ID}}#confirm">Confirm</a> <a class="button secondary" id="join-reject-{{.ID}}" href="/devices/{{.ID}}/revoke">Reject</a></p>
-{{else}}<p><strong>New device:</strong> {{.JoinNotice}}</p>
-<form id="join-dismiss-{{.ID}}" method="post" action="/devices/{{.ID}}/dismiss">
+<p><a class="button" id="join-confirm-{{.ID}}" href="/clients/{{.ID}}#confirm">Confirm</a> <a class="button secondary" id="join-reject-{{.ID}}" href="/clients/{{.ID}}/revoke">Reject</a></p>
+{{else}}<p><strong>New client:</strong> {{.JoinNotice}}</p>
+<form id="join-dismiss-{{.ID}}" method="post" action="/clients/{{.ID}}/dismiss">
 {{template "csrf" $}}<input type="hidden" name="back" value="home">
-<p><a href="/devices/{{.ID}}">Open its page</a> · <button type="submit" class="link">It is mine: hide this</button></p>
+<p><a href="/clients/{{.ID}}">Open its page</a> · <button type="submit" class="link">It is mine: hide this</button></p>
 </form>{{end}}
 </div>
 {{end}}
@@ -18,14 +18,14 @@
 
 <section aria-labelledby="h-sets">
 <h2 id="h-sets">Backup sets</h2>
-{{with .HomeOnly}}<p id="home-only-sets">Kept on this box only: {{range $i, $s := .}}{{if $i}}, {{end}}<a href="/sets/{{$s.ID}}/edit">{{$s.Label}}</a>{{end}} (choose friends on each set's page).</p>{{end}}
+{{with .HomeOnly}}<p id="home-only-sets">Kept on this server only: {{range $i, $s := .}}{{if $i}}, {{end}}<a href="/sets/{{$s.ID}}/edit">{{$s.Label}}</a>{{end}} (choose friends on each set's page).</p>{{end}}
 {{range .Status.Sets}}
 <article class="card">
 <h3><a href="/sets/{{.ID}}">{{.Label}}</a></h3>
 {{if .Paused}}<p class="warning-text"><strong>Warning:</strong> this set is paused: no backups run. <a href="/sets/{{.ID}}">Check and resume it</a></p>{{end}}
 <p>{{runText .Run}}. Last successful backup: {{template "time" .Run.LastSuccessAt}}.{{if not (isZero .Run.NextRunAt)}} Next: {{template "time" .Run.NextRunAt}}.{{end}}</p>
-{{if .Destinations}}{{if not (offsite .)}}<p class="warning-text"><strong>Warning:</strong> no copy of this set is on a friend's box yet.</p>{{end}}
-<ul>{{range .Destinations}}<li>{{.Partner}}: {{template "mirror" .Mirror}}</li>{{end}}</ul>{{else}}<p class="muted">Kept on this box only.</p>{{end}}
+{{if .Destinations}}{{if not (offsite .)}}<p class="warning-text"><strong>Warning:</strong> no copy of this set is on a friend's server yet.</p>{{end}}
+<ul>{{range .Destinations}}<li>{{.Partner}}: {{template "mirror" .Mirror}}</li>{{end}}</ul>{{else}}<p class="muted">Kept on this server only.</p>{{end}}
 {{template "warnings" .Warnings}}
 </article>
 {{else}}
@@ -34,8 +34,8 @@
 </section>
 {{with devicesWarned .Status.Devices}}
 <section aria-labelledby="h-devices">
-<h2 id="h-devices">Devices that need a look</h2>
-{{range .}}<p><a href="/devices/{{.ID}}">{{.Name}}</a>: {{range $i, $w := .Warnings}}{{if $i}} {{end}}{{$w.Message}}{{end}}</p>{{end}}
+<h2 id="h-devices">Clients that need a look</h2>
+{{range .}}<p><a href="/clients/{{.ID}}">{{.Name}}</a>: {{range $i, $w := .Warnings}}{{if $i}} {{end}}{{$w.Message}}{{end}}</p>{{end}}
 </section>
 {{end}}
 

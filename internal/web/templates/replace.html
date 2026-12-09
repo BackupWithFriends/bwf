@@ -1,9 +1,9 @@
 {{define "content"}}{{with .Data}}{{with .P}}
-<p>If {{.Name}}'s box was lost, stolen or broken, {{.Name}} sets up a new box and brings the household key back from the recovery sheet. This page makes a one-time invite for that new box; when it answers, you compare six words with {{.Name}} on the phone and confirm. The new box then takes over the pairing and everything {{.Name}} stores here; the old box can no longer connect.</p>
-{{if .RecoveryIdentity.Here}}<p>{{.Name}}'s box registered its recovery identity here on {{template "time" .RecoveryIdentity.RegisteredAt}}: bwf checks that the new box holds {{.Name}}'s recovery sheet.</p>{{end}}
+<p>If {{.Name}}'s server was lost, stolen or broken, {{.Name}} sets up a new server and brings the household key back from the recovery sheet. This page makes a one-time invite for that new server; when it answers, you compare six words with {{.Name}} on the phone and confirm. The new server then takes over the pairing and everything {{.Name}} stores here; the old server can no longer connect.</p>
+{{if .RecoveryIdentity.Here}}<p>{{.Name}}'s server registered its recovery identity here on {{template "time" .RecoveryIdentity.RegisteredAt}}: bwf checks that the new server holds {{.Name}}'s recovery sheet.</p>{{end}}
 <form id="replace-form" method="post" action="/friends/{{.ID}}/replace"{{if $.Error}} aria-describedby="form-error"{{end}}>
 {{template "csrf" $}}
-{{if not .RecoveryIdentity.Here}}<p class="warning-text">{{.Name}}'s old box never registered a recovery identity with this box (it had no recovery sheet, ran an older bwf, or was lost before it could), so bwf cannot check that the new box holds {{.Name}}'s sheet. Continue only if {{.Name}} is on the phone with you, and compare the six words before you confirm.</p>
+{{if not .RecoveryIdentity.Here}}<p class="warning-text">{{.Name}}'s old server never registered a recovery identity with this server (it had no recovery sheet, ran an older bwf, or was lost before it could), so bwf cannot check that the new server holds {{.Name}}'s sheet. Continue only if {{.Name}} is on the phone with you, and compare the six words before you confirm.</p>
 <p><label><input type="checkbox" name="without_proof" value="yes" required> {{.Name}} is on the phone with me; go on without the sheet check</label></p>{{end}}
 <p><label for="password">Your admin password</label><br><input id="password" name="password" type="password" autocomplete="current-password" required></p>
 <p><button type="submit">Make the replace invite</button> <a href="/friends/{{.ID}}">Back</a></p>

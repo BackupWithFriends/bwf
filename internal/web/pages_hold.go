@@ -200,7 +200,7 @@ func (s *Server) holdFreezePost(on bool) handlerFunc {
 		}
 		where, ok := whereField(r)
 		if !ok {
-			s.renderFriend(w, r, c, id, http.StatusBadRequest, "Choose this box or the friend's box.")
+			s.renderFriend(w, r, c, id, http.StatusBadRequest, "Choose this server or the friend's server.")
 			return
 		}
 		ctx, cancel := apiCtx(r, apiDefault)
@@ -218,7 +218,7 @@ func (s *Server) holdFreezePost(on bool) handlerFunc {
 		msg := "Frozen: no held file is deleted until you unfreeze it."
 		switch {
 		case on && where == localapi.WhereThere:
-			msg = "Freeze asked: your friend's box keeps every held file of yours until you unfreeze it."
+			msg = "Freeze asked: your friend's server keeps every held file of yours until you unfreeze it."
 		case !on:
 			msg = "Unfrozen (your own freeze only; a freeze by the other side stays)."
 		}
@@ -234,7 +234,7 @@ func (s *Server) holdPutBackPost(w http.ResponseWriter, r *http.Request, c *reqC
 	}
 	where, ok := whereField(r)
 	if !ok {
-		s.renderFriend(w, r, c, id, http.StatusBadRequest, "Choose this box or the friend's box.")
+		s.renderFriend(w, r, c, id, http.StatusBadRequest, "Choose this server or the friend's server.")
 		return
 	}
 	fail := func(status int, msg string) { s.renderFriend(w, r, c, id, status, msg) }
@@ -282,7 +282,7 @@ func (s *Server) friendSetPurgePost(w http.ResponseWriter, r *http.Request, c *r
 		s.apiError(w, r, c, err, "/friends/"+id)
 		return
 	}
-	s.flash(c, "The copy is being deleted on your friend's box; it is held there for the delete protection period, then removed.")
+	s.flash(c, "The copy is being deleted on your friend's server; it is held there for the delete protection period, then removed.")
 	s.redirect(w, r, "/friends/"+id)
 }
 

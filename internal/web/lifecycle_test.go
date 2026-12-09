@@ -85,7 +85,7 @@ func TestLifecycleWeb(t *testing.T) {
 		t.Errorf("replace with a wrong password: %d", r.Status)
 	}
 	r = b.Submit(b.Get(friend+"/replace"), "replace-form", url.Values{"password": {testPassword}, "without_proof": {"yes"}})
-	if r.Status != 200 || !strings.Contains(r.Body, secretInvite) || !strings.Contains(r.Body, "new box") {
+	if r.Status != 200 || !strings.Contains(r.Body, secretInvite) || !strings.Contains(r.Body, "new server") {
 		t.Fatalf("replace: %d", r.Status)
 	}
 	if strings.Contains(b.Get(friend).Body, secretInvite) {
@@ -95,11 +95,11 @@ func TestLifecycleWeb(t *testing.T) {
 	// A candidate: the confirm page.
 	e.api.mu.Lock()
 	e.api.status.Partners[0].Replace = &localapi.ReplaceView{Candidate: &localapi.CandidateView{
-		PublicKey: "candidatekey", DisplayName: "Alice's new box", Software: "bwf/test",
+		PublicKey: "candidatekey", DisplayName: "Alice's new server", Software: "bwf/test",
 		VerificationPhrase: "one two three four five six", Proof: "none", ExpiresAt: time.Now().Add(time.Hour)}}
 	e.api.mu.Unlock()
 	cp := b.Get(friend + "/replace/confirm")
-	for _, want := range []string{"one two three four five six", "Alice&#39;s new box", "NOT checked"} {
+	for _, want := range []string{"one two three four five six", "Alice&#39;s new server", "NOT checked"} {
 		if !strings.Contains(cp.Body, want) {
 			t.Errorf("confirm page lacks %q", want)
 		}
@@ -168,14 +168,14 @@ func TestLifecycleFriendStates(t *testing.T) {
 			p.Status = localapi.StatusUnpaired
 			p.Unpair = &localapi.UnpairView{At: at, By: "me", Reason: "unpaired", TheirDataDeleteAt: &later, MyDataDeleteAt: &later, CanUndo: true, CanDeleteNow: true}
 		}, []string{"You ended the pairing", "will be deleted", "unpair-undo-form", "/unpair/delete"}, []string{"/replace\"", `id="unpair-form"`, `id="block-form"`}},
-		{"ended by the partner, frozen", func(p *localapi.Partner) {
+		{"ended by the friend, frozen", func(p *localapi.Partner) {
 			p.Status = localapi.StatusUnpaired
 			p.Unpair = &localapi.UnpairView{At: at, By: "partner", Reason: "unpaired", TheirDataFrozen: "partner", CanDeleteNow: false}
 		}, []string{"ended the pairing on", "kept while it is frozen", "/replace\""}, []string{"unpair-undo-form"}},
 		{"replaced elsewhere, deleted", func(p *localapi.Partner) {
 			p.Status = localapi.StatusUnpaired
 			p.Unpair = &localapi.UnpairView{At: at, By: "partner", Reason: "replaced", TheirDataDeleted: true, MyDataDeleted: true, CanForget: true}
-		}, []string{"replaced this box", "was deleted", "is gone", "forget-form"}, []string{"/replace\""}},
+		}, []string{"replaced this server", "was deleted", "is gone", "forget-form"}, []string{"/replace\""}},
 	}
 	for _, c := range cases {
 		e.api.mu.Lock()

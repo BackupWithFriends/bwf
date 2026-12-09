@@ -1,5 +1,5 @@
 {{define "content"}}{{with .Data}}
-<p>The snapshots of this device on {{with .BoxName}}{{.}}{{else}}its box{{end}}. Open one to see its files and restore some of them.</p>
+<p>The snapshots of this computer on {{with .BoxName}}{{.}}{{else}}its server{{end}}. Open one to see its files and restore some of them.</p>
 {{range .List.Warnings}}<p class="warning-text"><strong>Warning:</strong> {{.}}</p>{{end}}
 {{if .List.Snapshots}}
 <table>

@@ -327,7 +327,7 @@ func (s *Server) putSettingsTo(w http.ResponseWriter, r *http.Request, c *reqCtx
 
 func (s *Server) settingsBoxPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 	name := r.PostFormValue("display_name")
-	s.putSettings(w, r, c, localapi.Settings{DisplayName: &name}, "The box name was saved.",
+	s.putSettings(w, r, c, localapi.Settings{DisplayName: &name}, "The server name was saved.",
 		func(d *settingsData) { d.DisplayName = name })
 }
 
@@ -663,7 +663,7 @@ func (s *Server) settingsPasswordPost(w http.ResponseWriter, r *http.Request, c 
 	}
 	h, err := s.hash(r.Context(), pw)
 	if err != nil {
-		s.renderError(w, r, c.sess, http.StatusServiceUnavailable, "The box is busy; try again in a moment.")
+		s.renderError(w, r, c.sess, http.StatusServiceUnavailable, "The server is busy; try again in a moment.")
 		return
 	}
 	now := s.now()

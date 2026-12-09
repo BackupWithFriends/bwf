@@ -1,13 +1,13 @@
 {{define "content"}}{{with .Data}}{{with .P}}{{$p := .}}
 {{with .Replace}}{{with .Candidate}}
 <dl>
-<dt>Name of the new box</dt><dd id="candidate-name">{{.DisplayName}}</dd>
+<dt>Name of the new server</dt><dd id="candidate-name">{{.DisplayName}}</dd>
 <dt>Software</dt><dd>{{.Software}}</dd>
 <dt>Key</dt><dd><code>{{.PublicKey}}</code></dd>
-<dt>Recovery sheet</dt><dd id="candidate-proof">{{if eq .Proof "verified"}}proof checked: the new box holds {{$p.Name}}'s recovery sheet{{else}}<strong>proof NOT checked</strong>: {{$p.Name}}'s old box registered no recovery identity{{end}}</dd>
+<dt>Recovery sheet</dt><dd id="candidate-proof">{{if eq .Proof "verified"}}proof checked: the new server holds {{$p.Name}}'s recovery sheet{{else}}<strong>proof NOT checked</strong>: {{$p.Name}}'s old server registered no recovery identity{{end}}</dd>
 <dt>Waiting until</dt><dd>{{template "time" .ExpiresAt}}</dd>
 </dl>
-<p>Ask {{$p.Name}} to read you the six words shown on the new box. They must be these:</p>
+<p>Ask {{$p.Name}} to read you the six words shown on the new server. They must be these:</p>
 <p id="candidate-phrase" class="phrase">{{.VerificationPhrase}}</p>
 <form id="replace-confirm-form" method="post" action="/friends/{{$p.ID}}/replace/confirm"{{if $.Error}} aria-describedby="form-error"{{end}}>
 {{template "csrf" $}}

@@ -164,7 +164,7 @@ func (p *statusProbe) WriteHeader(code int) {
 func (s *Server) checkBody(w http.ResponseWriter, r *http.Request, sess *session) bool {
 	ct, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || ct != "application/x-www-form-urlencoded" {
-		s.renderError(w, r, sess, http.StatusUnsupportedMediaType, "This form was sent in a format the box does not accept.")
+		s.renderError(w, r, sess, http.StatusUnsupportedMediaType, "This form was sent in a format the server does not accept.")
 		return false
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxBody)

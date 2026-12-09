@@ -26,7 +26,12 @@ import (
 // deviceRoleRoutes registers a device's own pages.
 func (s *Server) deviceRoleRoutes(h func(string, access, handlerFunc)) {
 	h("GET /welcome", accessAdmin, s.deviceWelcomePage)
-	h("GET /welcome/enrol", accessAdmin, s.enrolPage)
+	h("GET /welcome/connect", accessAdmin, s.enrolPage)
+	h("POST /welcome/connect", accessAdmin, s.enrolPost)
+	h("POST /welcome/connect/cancel", accessAdmin, s.enrolCancelPost)
+	// The paths of earlier versions (/welcome/enrol...), for bookmarks and
+	// older builds of the tray.
+	h("GET /welcome/enrol", accessPublic, movedTo("/welcome/enrol", "/welcome/connect"))
 	h("POST /welcome/enrol", accessAdmin, s.enrolPost)
 	h("POST /welcome/enrol/cancel", accessAdmin, s.enrolCancelPost)
 	h("GET /welcome/folders", accessAdmin, s.deviceFoldersPage)
@@ -77,7 +82,7 @@ func (w deviceWizard) next() string {
 	case w.complete:
 		return "/"
 	case !w.enrolled:
-		return "/welcome/enrol"
+		return "/welcome/connect"
 	}
 	return "/welcome/folders"
 }
@@ -164,7 +169,7 @@ func (s *Server) renderEnrol(w http.ResponseWriter, r *http.Request, c *reqCtx, 
 		s.redirect(w, r, "/welcome")
 		return
 	}
-	p := s.newPage(c, "Connect this device to your box", "")
+	p := s.newPage(c, "Connect this client to your server", "")
 	if st, err := s.api.Status(ctx); err == nil {
 		s.withStatus(p, st)
 	}
@@ -193,7 +198,7 @@ func (s *Server) enrolStatus(ctx context.Context) (localapi.DeviceEnrolment, err
 func (s *Server) enrolPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 	code := strings.TrimSpace(r.PostFormValue("code"))
 	if code == "" {
-		s.renderEnrol(w, r, c, http.StatusBadRequest, "Type the device code your box shows.", &localapi.DeviceEnrolment{State: localapi.LinkNone})
+		s.renderEnrol(w, r, c, http.StatusBadRequest, "Type the connection code your server shows.", &localapi.DeviceEnrolment{State: localapi.LinkNone})
 		return
 	}
 	// Stretching the code and the rendezvous round trips take a while.
@@ -223,8 +228,8 @@ func (s *Server) enrolCancelPost(w http.ResponseWriter, r *http.Request, c *reqC
 		s.renderEnrol(w, r, c, status, msg, nil)
 		return
 	}
-	s.flash(c, "Nothing was connected. Ask for a new device code on your box and enter it here.")
-	s.redirect(w, r, "/welcome/enrol")
+	s.flash(c, "Nothing was connected. Ask for a new connection code on your server and enter it here.")
+	s.redirect(w, r, "/welcome/connect")
 }
 
 // ---- D2: folders
@@ -371,7 +376,7 @@ func (s *Server) deviceBackupNowPost(w http.ResponseWriter, r *http.Request, c *
 		_, msg := apiMessage(err)
 		s.flash(c, "No backup was started: "+msg)
 	case run.State == localapi.DeviceRunWaiting:
-		s.flash(c, "Your box is not connected now. The backup starts as soon as it is.")
+		s.flash(c, "Your server is not connected now. The backup starts as soon as it is.")
 	default:
 		s.flash(c, "A backup started.")
 	}
@@ -425,7 +430,7 @@ func (s *Server) deviceBackupPost(w http.ResponseWriter, r *http.Request, c *req
 	}
 	every, ok := parseEvery(d.Every)
 	if !ok {
-		fail(http.StatusBadRequest, "Choose how often this device backs up.")
+		fail(http.StatusBadRequest, "Choose how often this client backs up.")
 		return
 	}
 	at, jitter, err := localapi.ParseWindow(d.At, d.Until)
@@ -621,7 +626,7 @@ func (s *Server) deviceRestorePost(w http.ResponseWriter, r *http.Request, c *re
 func (s *Server) deviceForgetPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 	fail := func(status int, msg string) { s.renderSettings(w, r, c, status, msg, nil) }
 	if r.PostFormValue("confirm") == "" {
-		fail(http.StatusBadRequest, "Tick the box to confirm that this device should forget its box.")
+		fail(http.StatusBadRequest, "Tick the box to confirm that this client should forget its server.")
 		return
 	}
 	if !s.reauth(w, r, c, "password", fail) {
@@ -636,11 +641,11 @@ func (s *Server) deviceForgetPost(w http.ResponseWriter, r *http.Request, c *req
 		return
 	}
 	if pending {
-		s.flash(c, "The enrolment was cancelled. Ask your box for a new device code and enter it here; this device's folders and schedule are kept.")
+		s.flash(c, "The connection was cancelled. Ask your server for a new connection code and enter it here; this client's folders and schedule are kept.")
 		s.redirect(w, r, "/welcome")
 		return
 	}
-	s.flash(c, "This device forgot its box. Enter a new device code to connect it again; its folders and schedule are kept.")
+	s.flash(c, "This client forgot its server. Enter a new connection code to connect it again; its folders and schedule are kept.")
 	s.redirect(w, r, "/welcome")
 }
 
@@ -648,13 +653,13 @@ func (s *Server) deviceForgetPost(w http.ResponseWriter, r *http.Request, c *req
 func linkWord(st string) string {
 	switch st {
 	case localapi.LinkConfirmNeeded, localapi.LinkWaitingBox:
-		return "◐ Connecting to its box"
+		return "◐ Connecting to its server"
 	case localapi.LinkActive:
-		return "✓ Connected to its box"
+		return "✓ Connected to its server"
 	case localapi.LinkRevoked:
-		return "○ Removed by its box"
+		return "○ Removed by its server"
 	case localapi.LinkNone, "":
-		return "○ Not connected to a box"
+		return "○ Not connected to a server"
 	}
 	return st
 }
@@ -668,7 +673,7 @@ func devRunWord(run localapi.DeviceRunInfo) string {
 		}
 		return "✓ Idle, waiting for the next backup"
 	case localapi.DeviceRunWaiting:
-		return "◐ Waiting for the box to be reachable"
+		return "◐ Waiting for the server to be reachable"
 	case localapi.DeviceRunRunning:
 		return "◐ Backing up now"
 	case localapi.DeviceRunPaused:

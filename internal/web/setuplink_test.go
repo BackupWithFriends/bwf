@@ -128,7 +128,7 @@ func TestSetupGrantFlow(t *testing.T) {
 		t.Fatalf("the granted setup page has a token field or lacks its text:\n%s", p.Body)
 	}
 	if !strings.Contains(p.Body, "on this computer") {
-		t.Errorf("a device's text should say \"on this computer\"")
+		t.Errorf("a client's text should say \"on this computer\"")
 	}
 	resp := grantPost(t, e, b, csrf, testPassword, testPassword)
 	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/welcome/folders" {
@@ -388,5 +388,17 @@ func TestSignInLinkBadNext(t *testing.T) {
 	}
 	if linkCount(e) != before {
 		t.Errorf("a refused destination stored a link")
+	}
+}
+
+// TestSignInLinkNextRenamedPages: the destinations of the renamed pages
+// are accepted, and so are the old ones (an older tray still sends
+// /welcome/enrol).
+func TestSignInLinkNextRenamedPages(t *testing.T) {
+	e := plainEnv(t)
+	for _, next := range []string{"/welcome/connect", "/clients", "/clients/new", "/welcome/enrol", "/devices"} {
+		link, _ := mintTo(t, e, next)
+		resp, body := open(t, e.browser(), link, nil)
+		checkDone(t, resp, body, next)
 	}
 }

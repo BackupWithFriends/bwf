@@ -241,7 +241,7 @@ func (f *fakeAPI) handler() http.Handler {
 	h("GET /v1/enrol", func(w http.ResponseWriter, r *http.Request, _ string) {
 		if f.status.Device == nil || f.status.Device.Link.State == "" || f.status.Device.Link.State == localapi.LinkNone {
 			w.WriteHeader(404)
-			json.NewEncoder(w).Encode(localapi.ErrorBody{Error: "not_found", Message: "this device is not enrolled with a box"})
+			json.NewEncoder(w).Encode(localapi.ErrorBody{Error: "not_found", Message: "this client is not connected with a server"})
 			return
 		}
 		f.reply(w, f.status.Device.Link)
@@ -286,7 +286,7 @@ func (f *fakeAPI) handler() http.Handler {
 			}
 		}
 		w.WriteHeader(404)
-		json.NewEncoder(w).Encode(localapi.ErrorBody{Error: "not_found", Message: "no partner matches"})
+		json.NewEncoder(w).Encode(localapi.ErrorBody{Error: "not_found", Message: "no friend matches"})
 	})
 	h("POST /v1/invites", func(w http.ResponseWriter, r *http.Request, _ string) {
 		f.reply(w, localapi.InviteInfo{ID: inviteID, Invite: secretInvite, Kind: "pair", QuotaBytes: 500e9, ExpiresAt: time.Now().Add(24 * time.Hour), State: "waiting"})
@@ -479,7 +479,7 @@ func (f *fakeAPI) handler() http.Handler {
 			p := partnerOf(r.PathValue("ref"))
 			if p == nil {
 				w.WriteHeader(404)
-				json.NewEncoder(w).Encode(localapi.ErrorBody{Error: "not_found", Message: "no partner matches"})
+				json.NewEncoder(w).Encode(localapi.ErrorBody{Error: "not_found", Message: "no friend matches"})
 				return
 			}
 			f.reply(w, change(p, body))
@@ -496,7 +496,7 @@ func (f *fakeAPI) handler() http.Handler {
 		switch {
 		case p == nil:
 			w.WriteHeader(404)
-			json.NewEncoder(w).Encode(localapi.ErrorBody{Error: "not_found", Message: "no partner matches"})
+			json.NewEncoder(w).Encode(localapi.ErrorBody{Error: "not_found", Message: "no friend matches"})
 		case f.deleteNow204:
 			w.WriteHeader(http.StatusNoContent)
 		default:
@@ -538,7 +538,7 @@ func (f *fakeAPI) handler() http.Handler {
 	deviceOf := func(w http.ResponseWriter, id string) bool {
 		if f.device.ID == "" || id != f.device.ID {
 			w.WriteHeader(404)
-			json.NewEncoder(w).Encode(localapi.ErrorBody{Error: "not_found", Message: "no device matches"})
+			json.NewEncoder(w).Encode(localapi.ErrorBody{Error: "not_found", Message: "no client matches"})
 			return false
 		}
 		return true

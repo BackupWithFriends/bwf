@@ -1,10 +1,10 @@
 {{define "content"}}{{with .Data}}
-<p>{{if eq .Job.Kind "merge"}}Merging {{.From}}'s copy of {{.Label}} into the local repository{{else}}Bringing {{.Label}} home from {{.From}}'s box{{end}}.</p>
+<p>{{if eq .Job.Kind "merge"}}Merging {{.From}}'s copy of {{.Label}} into the local repository{{else}}Bringing {{.Label}} home from {{.From}}'s server{{end}}.</p>
 <p id="fetch-state" data-state="{{.Job.State}}">{{if eq .Job.State "running"}}Running: {{.Job.Files}} objects ({{ubytes .Job.Bytes}}) so far. This page reloads by itself.{{else if eq .Job.State "done"}}Done: {{.Job.Files}} objects ({{ubytes .Job.Bytes}}).{{else}}Failed: {{.Job.Error}}{{end}}</p>
 {{if eq .Job.State "running"}}<form id="fetch-cancel-form" method="post" action="/fetches/{{.Job.ID}}/cancel">
 {{template "csrf" $}}
 <p><button type="submit" class="secondary">Stop</button></p>
 </form>{{end}}
-{{if .Job.Damaged}}<p class="problem-text">{{.Job.Damaged}} damaged objects on the friend's box were not brought home.</p>{{end}}
+{{if .Job.Damaged}}<p class="problem-text">{{.Job.Damaged}} damaged objects on the friend's server were not brought home.</p>{{end}}
 <p><a href="/sets/{{.Job.SetID}}">Back to the set</a></p>
 {{end}}{{end}}

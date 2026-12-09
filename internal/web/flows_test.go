@@ -93,7 +93,7 @@ func TestSetupCompleteWithoutWizard(t *testing.T) {
 	b := e.browser()
 	p := e.login(b)
 	if strings.Contains(p.URL, "/welcome") {
-		t.Fatalf("a configured box went to the wizard: %s", p.URL)
+		t.Fatalf("a configured server went to the wizard: %s", p.URL)
 	}
 	if !SetupComplete(time.Time{}, true, true, 1) || SetupComplete(time.Time{}, true, false, 1) || !SetupComplete(time.Now(), false, false, 0) {
 		t.Error("SetupComplete")

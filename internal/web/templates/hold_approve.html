@@ -1,8 +1,8 @@
 {{define "content"}}{{with .Data.P}}{{with .Hold.Here}}
-<p>{{if .HeldFiles}}This deletes now the {{.HeldFiles}} files ({{ubytes .HeldBytes}}) that {{$.Data.P.Name}}'s box deleted on this box and that are held here.{{else}}Nothing is held for {{$.Data.P.Name}} here.{{end}} Files deleted after this page was shown stay held.</p>
+<p>{{if .HeldFiles}}This deletes now the {{.HeldFiles}} files ({{ubytes .HeldBytes}}) that {{$.Data.P.Name}}'s server deleted on this server and that are held here.{{else}}Nothing is held for {{$.Data.P.Name}} here.{{end}} Files deleted after this page was shown stay held.</p>
 {{end}}
 <ul id="removal-warnings" class="warning-text">{{range $.Data.Warnings}}<li>{{.}}</li>{{end}}</ul>
-{{if .Hold.BurstHere}}<p class="warning-text" id="burst-warning"><strong>Warning:</strong> {{.Name}}'s box deleted much of its data on this box recently (the mass deletion alert is on). If {{.Name}} did not mean this, do not approve: freeze the data on this friend's page instead.</p>{{end}}
+{{if .Hold.BurstHere}}<p class="warning-text" id="burst-warning"><strong>Warning:</strong> {{.Name}}'s server deleted much of its data on this server recently (the mass deletion alert is on). If {{.Name}} did not mean this, do not approve: freeze the data on this friend's page instead.</p>{{end}}
 {{with $.Data.Promotes}}<p>This approval also completes a pending change:</p>
 <ul>{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}
 <form id="approve-form" method="post" action="/friends/{{.ID}}/hold/approve"{{if $.Error}} aria-describedby="form-error"{{end}}>

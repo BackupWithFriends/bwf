@@ -1,28 +1,28 @@
 {{define "content"}}{{with .Data}}
-<p>This box makes a one-time code. On the laptop, install bwf and paste the code ("Connect to a box…" in the bwf tray menu, <code>bwf enrol CODE</code>, or the laptop's own web page). The laptop joins this box as soon as it uses the code; this box then tells you. Until then anyone who has the code can use it, so give it only to the laptop's owner.</p>
-<form id="device-new-form" method="post" action="/devices/new"{{if $.Error}} aria-describedby="form-error"{{end}}>
+<p>This server makes a one-time code. On the client, install bwf and paste the code ("Connect to a server…" in the bwf tray menu, <code>bwf connect CODE</code>, or the client's own web page). The client joins this server as soon as it uses the code; this server then tells you. Until then anyone who has the code can use it, so give it only to the client's owner.</p>
+<form id="device-new-form" method="post" action="/clients/new"{{if $.Error}} aria-describedby="form-error"{{end}}>
 {{template "csrf" $}}
-<p><label for="name">Name of the device (for example "Sam's laptop")</label><br>
+<p><label for="name">Name of the client (for example "Sam's laptop")</label><br>
 <input id="name" name="name" type="text" required maxlength="64" value="{{.Name}}"></p>
 <fieldset>
-<legend>Copy this device's backups to these friends</legend>
+<legend>Copy this client's backups to these friends</legend>
 {{range .Friends}}<p><input id="dest-{{.ID}}" name="dest" type="checkbox" value="{{.ID}}"{{if .Checked}} checked{{end}}>
 <label for="dest-{{.ID}}">{{.Name}}</label></p>{{end}}
 {{if .Friends}}<p><input id="copy-all" name="all_friends" type="checkbox" value="1"{{if .AllFriends}} checked{{end}}>
 <label for="copy-all">Every friend, present and future</label></p>{{end}}
-<p id="copy-help">{{if .Friends}}Nothing ticked: this laptop's backups stay on this box only until you choose friends (they are lost with the box). You can add friends later on the set's page.{{else}}You have no friends yet: this laptop's backups stay on this box only. You can add friends later on the set's page.{{end}}</p>
+<p id="copy-help">{{if .Friends}}Nothing ticked: this client's backups stay on this server only until you choose friends (they are lost with the server). You can add friends later on the set's page.{{else}}You have no friends yet: this client's backups stay on this server only. You can add friends later on the set's page.{{end}}</p>
 </fieldset>
-<p><label for="quota">Storage limit on this box (for example 200G; empty: no limit)</label><br>
+<p><label for="quota">Storage limit on this server (for example 200G; empty: no limit)</label><br>
 <input id="quota" name="quota" type="text" value="{{.Quota}}" autocapitalize="none" spellcheck="false"></p>
 <p><label for="expires">The code works for</label><br>
 <select id="expires" name="expires"><option value="86400"{{if ne .Expires "3600"}} selected{{end}}>24 hours</option><option value="3600"{{if eq .Expires "3600"}} selected{{end}}>1 hour</option></select></p>
 {{if .Reattach}}
-<p><label for="set">Continue an earlier device's backups (optional; its friends stay as they are)</label><br>
+<p><label for="set">Continue an earlier client's backups (optional; its friends stay as they are)</label><br>
 <select id="set" name="set">
 <option value="">No: start a new backup set</option>
 {{range .Reattach}}<option value="{{.ID}}"{{if .Selected}} selected{{end}}>{{.Label}} ({{bytes .SizeBytes}})</option>{{end}}
 </select></p>
 {{end}}
-<p><button type="submit">Make a device code</button> <a href="/devices">Cancel</a></p>
+<p><button type="submit">Make a connection code</button> <a href="/clients">Cancel</a></p>
 </form>
 {{end}}{{end}}

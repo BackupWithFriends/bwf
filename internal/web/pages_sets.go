@@ -423,7 +423,7 @@ func (s *Server) setEditPost(w http.ResponseWriter, r *http.Request, c *reqCtx) 
 		if cur.AllFriends || len(cur.Destinations) > 0 {
 			f.AskLocalOnly = true
 			s.renderSetForm(w, r, c, f, http.StatusConflict, fmt.Sprintf(
-				"With no friend ticked, %s will no longer be copied to any friend's box (the copies already there stay). Tick \"Keep this set on this box only\" below and save again to confirm.", strconv.Quote(cur.Label)))
+				"With no friend ticked, %s will no longer be copied to any friend's server (the copies already there stay). Tick \"Keep this set on this server only\" below and save again to confirm.", strconv.Quote(cur.Label)))
 			return
 		}
 	}
@@ -497,9 +497,9 @@ func (s *Server) setDeletePost(w http.ResponseWriter, r *http.Request, c *reqCtx
 			s.apiError(w, r, c, err, "/sets/"+id)
 			return
 		}
-		msg := "Set deleted; its data is kept on this box."
+		msg := "Set deleted; its data is kept on this server."
 		if len(res.Purges) > 0 {
-			msg += " Its copies on your friends' boxes are being deleted; they are held there for the delete protection period, then removed (see each friend's page)."
+			msg += " Its copies on your friends' servers are being deleted; they are held there for the delete protection period, then removed (see each friend's page)."
 		}
 		s.flash(c, msg)
 		s.redirect(w, r, "/sets")
@@ -509,7 +509,7 @@ func (s *Server) setDeletePost(w http.ResponseWriter, r *http.Request, c *reqCtx
 		s.apiError(w, r, c, err, "/sets/"+id)
 		return
 	}
-	s.flash(c, "Set deleted; its data is kept, here and on your friends' boxes.")
+	s.flash(c, "Set deleted; its data is kept, here and on your friends' servers.")
 	s.redirect(w, r, "/sets")
 }
 
@@ -583,7 +583,7 @@ func (s *Server) snapshotsPage(w http.ResponseWriter, r *http.Request, c *reqCtx
 // fromName is "this box" or the friend's name.
 func fromName(set localapi.Set, from string) string {
 	if from == "local" {
-		return "this box"
+		return "this server"
 	}
 	for _, d := range set.Destinations {
 		if d.PartnerID == from {
@@ -702,7 +702,7 @@ func (s *Server) restorePost(w http.ResponseWriter, r *http.Request, c *reqCtx) 
 // restoreJobData is a restore job with what the page says about it.
 type restoreJobData struct {
 	localapi.RestoreJob
-	FromName string   // "this box" or the friend's name
+	FromName string   // "this server" or the friend's name
 	Sources  []string // the set's folders: the files are under Target + each
 }
 
@@ -728,12 +728,12 @@ func (s *Server) restoreJobPage(w http.ResponseWriter, r *http.Request, c *reqCt
 		s.autoRefresh(p, r, refreshRestore)
 	}
 	// From is "local" or the friend's name (bwfd's partnerName).
-	d := restoreJobData{RestoreJob: job, FromName: "this box"}
+	d := restoreJobData{RestoreJob: job, FromName: "this server"}
 	switch {
 	case s.device:
 		// A device restores from its box (contracts §24.9.6).
 		p.Nav = "snapshots"
-		d.FromName = "your box"
+		d.FromName = "your server"
 		if self, err := s.api.DeviceSelf(ctx); err == nil {
 			d.Sources = self.Sources
 			if self.Box.Name != "" {
@@ -741,7 +741,7 @@ func (s *Server) restoreJobPage(w http.ResponseWriter, r *http.Request, c *reqCt
 			}
 		}
 	case job.From != "local":
-		d.FromName = job.From + "'s box"
+		d.FromName = job.From + "'s server"
 		fallthrough
 	default:
 		if set, err := s.api.Set(ctx, job.SetID); err == nil {

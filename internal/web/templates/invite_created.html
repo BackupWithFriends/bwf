@@ -1,9 +1,9 @@
 {{define "content"}}{{$replaces := .Data.Replaces}}{{with .Data.Invite}}
-{{with $replaces}}<p>This invite is for {{.}}'s new box. {{.}} imports the recovery sheet on the new box first (Recovery sheet, "Bring the household key back"), then accepts this invite there. When the new box answers, the friend page asks you to compare six words and confirm.</p>{{end}}
+{{with $replaces}}<p>This invite is for {{.}}'s new server. {{.}} imports the recovery sheet on the new server first (Recovery sheet, "Bring the household key back"), then accepts this invite there. When the new server answers, the friend page asks you to compare six words and confirm.</p>{{end}}
 <p><label for="invite-string">Your invite</label></p>
 <textarea id="invite-string" rows="4" readonly autocomplete="off" autocapitalize="none" spellcheck="false">{{.Invite}}</textarea>
 {{template "copy-button" "invite-string"}}
 <p>Valid until <time id="invite-expires" datetime="{{rfc3339 .ExpiresAt}}">{{when .ExpiresAt}}</time> (24 hours), for one friend only.</p>
-<p>Send it to your friend over any chat app; anyone who has it can pair with this box until it is used or expires. This page shows it only once.</p>
+<p>Send it to your friend over any chat app; anyone who has it can pair with this server until it is used or expires. This page shows it only once.</p>
 <p><a href="/invites/{{.ID}}">Watch whether your friend has accepted it</a></p>
 {{end}}{{end}}

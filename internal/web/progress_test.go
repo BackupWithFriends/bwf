@@ -107,10 +107,10 @@ func TestDeviceHomeAwaitingConfirm(t *testing.T) {
 	body := homeEnv(t, func(d *localapi.DeviceSelf) {
 		d.Run.State = localapi.DeviceRunWaiting
 		d.Link.AwaitingConfirm = true
-		d.Warnings = []localapi.Warning{{Code: "box_confirm", Message: "Waiting for Home to confirm this laptop. Its owner confirms it on the box."}}
+		d.Warnings = []localapi.Warning{{Code: "box_confirm", Message: "Waiting for Home to confirm this client. Its owner confirms it on the server."}}
 	})
-	if !strings.Contains(body, `<p id="run-awaiting">Waiting for Home to confirm this laptop.`) || strings.Contains(body, "run-waiting") ||
-		!strings.Contains(body, "<strong>Warning:</strong> Waiting for Home to confirm this laptop.") {
+	if !strings.Contains(body, `<p id="run-awaiting">Waiting for Home to confirm this computer.`) || strings.Contains(body, "run-waiting") ||
+		!strings.Contains(body, "<strong>Warning:</strong> Waiting for Home to confirm this client.") {
 		t.Errorf("home:\n%s", body)
 	}
 }

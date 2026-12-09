@@ -148,7 +148,7 @@ func TestEscaping(t *testing.T) {
 	p := b.Get("/friends/" + partnerID)
 	// The escaped forms are present: the name is shown as text.
 	if !strings.Contains(p.Body, "&lt;script&gt;alert(&#34;name&#34;)&lt;/script&gt;") {
-		t.Errorf("escaped partner name not found")
+		t.Errorf("escaped friend name not found")
 	}
 	p = b.Get("/sets/" + setID)
 	if !strings.Contains(p.Body, "Photos &#34;quoted&#34; &lt;b&gt;&amp;amp; &#39;x&#39;&lt;/b&gt;") {
@@ -212,7 +212,7 @@ func TestBYOCommands(t *testing.T) {
 	}
 	for _, s := range []string{b.Env, b.Init, b.Backup, b.Restore, b.Cron} {
 		if strings.Contains(s, "rm -rf") || strings.Contains(s, "pwned") {
-			t.Error("a partner's name is in a command")
+			t.Error("a friend's name is in a command")
 		}
 	}
 	// IPv6 and wildcard binds.
@@ -267,7 +267,7 @@ func TestEmptyAndStatePages(t *testing.T) {
 		"/welcome/name", "/welcome/folders", "/welcome/sheet", "/welcome/friend"} {
 		p := b.Get(path)
 		if p.Status != http.StatusOK {
-			t.Errorf("empty box, GET %s: status %d", path, p.Status)
+			t.Errorf("empty server, GET %s: status %d", path, p.Status)
 			continue
 		}
 		checkPage(t, p)

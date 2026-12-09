@@ -3,7 +3,7 @@
 {{template "csrf" $}}
 <p><label for="label">Name</label><br>
 <input id="label" name="label" type="text" required value="{{.Label}}"></p>
-<p><label for="sources">Folders to back up (one full path per line on this box)</label><br>
+<p><label for="sources">Folders to back up (one full path per line on this server)</label><br>
 <textarea id="sources" name="sources" rows="4" required autocapitalize="none" spellcheck="false">{{.Sources}}</textarea></p>
 <p><label for="excludes">Leave out (restic patterns, one per line; optional)</label><br>
 <textarea id="excludes" name="excludes" rows="3" autocapitalize="none" spellcheck="false">{{.Excludes}}</textarea></p>
@@ -13,15 +13,15 @@
 <label for="all_friends">Every friend, including friends you add later</label></p>
 {{range .Friends}}<p><input id="dest-{{.ID}}" name="dest" type="checkbox" value="{{.ID}}"{{if .Checked}} checked{{end}}>
 <label for="dest-{{.ID}}">{{.Name}}</label></p>{{end}}
-<p id="destinations-note" class="muted">Tick either "Every friend" or some friends. Nothing ticked: this set stays on this box only until you choose friends (it is lost with the box).{{if not .Edit}} You can add friends later on the set's page.{{end}}</p>
+<p id="destinations-note" class="muted">Tick either "Every friend" or some friends. Nothing ticked: this set stays on this server only until you choose friends (it is lost with the server).{{if not .Edit}} You can add friends later on the set's page.{{end}}</p>
 {{if .AskLocalOnly}}<p><input id="confirm_local_only" name="confirm_local_only" type="checkbox" value="1">
-<label for="confirm_local_only">Keep this set on this box only (no copy on any friend's box)</label></p>{{end}}
+<label for="confirm_local_only">Keep this set on this server only (no copy on any friend's server)</label></p>{{end}}
 </fieldset>
 <fieldset>
 <legend>Schedule</legend>
 <p><label for="every">Back up every</label><br>
 <select id="every" name="every">{{$e := .Every}}{{range .Choices}}<option value="{{.}}"{{if eq . $e}} selected{{end}}>{{.}}</option>{{end}}</select></p>
-<p><label for="at">Starting at (HH:MM, this box's time{{if not .Edit}}; empty: a time chosen for you{{end}})</label><br>
+<p><label for="at">Starting at (HH:MM, this server's time{{if not .Edit}}; empty: a time chosen for you{{end}})</label><br>
 <input id="at" name="at" type="text" inputmode="numeric" pattern="[0-2][0-9]:[0-5][0-9]" value="{{.At}}"></p>
 <p><label for="jitter_min">Random delay, in minutes (0 to 60{{if not .Edit}}; empty: the default{{end}})</label><br>
 <input id="jitter_min" name="jitter_min" type="number" min="0" max="60" value="{{.JitterMin}}"></p>

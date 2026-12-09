@@ -116,33 +116,33 @@ func TestDeviceWebFlows(t *testing.T) {
 
 	// --- The device starts in its own wizard, not the box's (§24.13.2).
 	pd := brD.get("/")
-	if !strings.HasSuffix(pd.URL, "/welcome/enrol") {
-		t.Fatalf("a new device's UI leads to %s, want /welcome/enrol", pd.URL)
+	if !strings.HasSuffix(pd.URL, "/welcome/connect") {
+		t.Fatalf("a new device's UI leads to %s, want /welcome/connect", pd.URL)
 	}
 	if addrs, _ := d.mustAPI("GET", "/v1/web", nil)["addresses"].([]any); len(addrs) == 0 || !strings.HasPrefix(addrs[0].(string), "127.0.0.1:") {
 		t.Errorf("the device's web UI listens on %v, want loopback", addrs)
 	}
-	for _, path := range []string{"/devices", "/sets", "/partners", "/welcome/name", "/devices/new"} {
+	for _, path := range []string{"/clients", "/clients/new", "/devices", "/sets", "/friends", "/welcome/name"} {
 		if p := brD.get(path); p.Status != http.StatusNotFound {
 			t.Errorf("a device serves the box page %s: %d", path, p.Status)
 		}
 	}
 
 	// --- Box: add a device.
-	pa := brA.get("/devices")
+	pa := brA.get("/clients")
 	if pa.Status != 200 || strings.Contains(pa.URL, "/welcome") {
 		// The wizard stands in the way: finish it and go on.
-		t.Logf("GET /devices on a fresh box ended at %s (%d); finishing the box wizard", pa.URL, pa.Status)
+		t.Logf("GET /clients on a fresh box ended at %s (%d); finishing the box wizard", pa.URL, pa.Status)
 		p := brA.get("/")
 		p = w.uiWizardName(brA, p, "Box A home")
 		p = w.uiWizardFolders(p, "Box files", uiSetFolder(t, 90))
 		_, _ = w.uiWizardSheet(p)
-		pa = brA.get("/devices")
+		pa = brA.get("/clients")
 	}
-	if pa.Status != 200 || !strings.Contains(pa.visibleText(), "Devices") {
-		t.Fatalf("GET /devices = %d at %s: %s", pa.Status, pa.URL, pa.visibleText())
+	if pa.Status != 200 || !strings.Contains(pa.visibleText(), "Clients") {
+		t.Fatalf("GET /clients = %d at %s: %s", pa.Status, pa.URL, pa.visibleText())
 	}
-	for _, path := range []string{"/welcome/enrol", "/backup", "/restore", "/history"} {
+	for _, path := range []string{"/welcome/connect", "/backup", "/restore", "/history"} {
 		if p := brA.get(path); p.Status != http.StatusNotFound {
 			t.Errorf("a box serves the device page %s: %d", path, p.Status)
 		}
@@ -150,8 +150,8 @@ func TestDeviceWebFlows(t *testing.T) {
 	if p := brA.send(http.MethodPost, "/backup/now", url.Values{}, reqOpt{}); p.Status != http.StatusNotFound {
 		t.Errorf("a box serves POST /backup/now: %d", p.Status)
 	}
-	pn := brA.get("/devices/new")
-	key, nf := devMustForm(t, pn, "/devices/new")
+	pn := brA.get("/clients/new")
+	key, nf := devMustForm(t, pn, "/clients/new")
 	ticked := false
 	for _, fl := range nf.fields {
 		if (fl.typ == "checkbox" || fl.typ == "radio") && fl.checked {
@@ -159,14 +159,14 @@ func TestDeviceWebFlows(t *testing.T) {
 		}
 	}
 	if ticked {
-		t.Errorf("a checkbox is ticked by default on /devices/new: a new device's set is home only until friends are picked (§25.3)")
+		t.Errorf("a checkbox is ticked by default on /clients/new: a new device's set is home only until friends are picked (§25.3)")
 	}
-	if !strings.Contains(pn.visibleText(), "on this box only") {
-		t.Errorf("/devices/new does not say that the backups stay on this box only: %s", pn.visibleText())
+	if !strings.Contains(pn.visibleText(), "on this server only") {
+		t.Errorf("/clients/new does not say that the backups stay on this box only: %s", pn.visibleText())
 	}
 	code := pn.submit(key, fill(nf, "Laptop A", webTestPassword, false))
 	if code.Status != 200 {
-		t.Fatalf("POST /devices/new = %d %s", code.Status, code.notice())
+		t.Fatalf("POST /clients/new = %d %s", code.Status, code.notice())
 	}
 	if !strings.Contains(code.Header.Get("Cache-Control"), "no-store") {
 		t.Errorf("the code page is not no-store: %q", code.Header.Get("Cache-Control"))
@@ -178,15 +178,15 @@ func TestDeviceWebFlows(t *testing.T) {
 	if m == "" {
 		t.Fatalf("the code page shows no code: %s", code.visibleText())
 	}
-	if !strings.Contains(strings.ToLower(code.visibleText()), "bwf enrol") {
-		t.Errorf("the code page does not tell what to run on the laptop (bwf enrol): %s", code.visibleText())
+	if !strings.Contains(strings.ToLower(code.visibleText()), "bwf connect") {
+		t.Errorf("the code page does not tell what to run on the laptop (bwf connect): %s", code.visibleText())
 	}
 	if !strings.Contains(strings.ToLower(code.visibleText()), "recovery") {
 		t.Errorf("the first device made the household key but the code page shows no recovery warning (§24.13.3)")
 	}
-	enrID := code.linkMatching(regexp.MustCompile(`/devices/enrolments/([0-9a-f]{32})`))[1]
+	enrID := code.linkMatching(regexp.MustCompile(`/clients/connections/([0-9a-f]{32})`))[1]
 	// The code is not shown again.
-	ep := brA.get("/devices/enrolments/" + enrID)
+	ep := brA.get("/clients/connections/" + enrID)
 	if ep.Status != 200 || strings.Contains(ep.Body, canonicalCode(m)) {
 		t.Errorf("the enrolment page (%d) shows the code again", ep.Status)
 	}
@@ -195,7 +195,7 @@ func TestDeviceWebFlows(t *testing.T) {
 	}
 
 	// --- Device: enter the code.
-	ek, ef := devMustForm(t, pd, "/welcome/enrol")
+	ek, ef := devMustForm(t, pd, "/welcome/connect")
 	if ef.textName() == "" {
 		t.Fatalf("the code form has no text field: %+v", ef.fields)
 	}
@@ -219,21 +219,21 @@ func TestDeviceWebFlows(t *testing.T) {
 			t.Errorf("the device page does not say %q: %s", want, dp.visibleText())
 		}
 	}
-	if _, f := devFindForm(dp, "/welcome/enrol/confirm"); f != nil {
+	if _, f := devFindForm(dp, "/welcome/connect/confirm"); f != nil {
 		t.Errorf("the device page still asks to confirm")
 	}
-	if _, f := devFindForm(dp, "/welcome/enrol/cancel"); f == nil {
+	if _, f := devFindForm(dp, "/welcome/connect/cancel"); f == nil {
 		t.Errorf("the device page has no Cancel and start again form")
 	}
 	// The box page shows the same words, what the device is and its page.
-	ep = brA.get("/devices/enrolments/" + enrID)
+	ep = brA.get("/clients/connections/" + enrID)
 	if !strings.Contains(strings.ToLower(ep.visibleText()), words) || !strings.Contains(ep.visibleText(), runtime.GOOS) {
 		t.Errorf("the box's enrolment page lacks the words %q or the device's OS: %s", words, ep.visibleText())
 	}
 	if _, f := devFindForm(ep, "/confirm"); f != nil {
 		t.Errorf("the box's enrolment page still asks to confirm")
 	}
-	devID := ep.linkMatching(regexp.MustCompile(`/devices/([0-9a-f]{32})$`))[1]
+	devID := ep.linkMatching(regexp.MustCompile(`/clients/([0-9a-f]{32})$`))[1]
 	d.waitLinkState("active", 60*time.Second)
 	dev := a.device("Laptop A")
 	setID := deviceSetID(t, dev)
@@ -343,11 +343,11 @@ func TestDeviceWebFlows(t *testing.T) {
 	}
 
 	// --- The box's pages for the device.
-	lp := brA.get("/devices")
+	lp := brA.get("/clients")
 	if !strings.Contains(lp.visibleText(), "Laptop A") {
 		t.Errorf("the Devices page does not list the device: %s", lp.visibleText())
 	}
-	dpg := brA.get("/devices/" + devID)
+	dpg := brA.get("/clients/" + devID)
 	if dpg.Status != 200 || !strings.Contains(dpg.visibleText(), "Laptop A") {
 		t.Fatalf("the device page (%d): %s", dpg.Status, dpg.visibleText())
 	}
@@ -385,7 +385,7 @@ func TestDeviceWebFlows(t *testing.T) {
 	}
 
 	// Revoke: the name must be typed, with the password.
-	rv := brA.get("/devices/" + devID + "/revoke")
+	rv := brA.get("/clients/" + devID + "/revoke")
 	if rv.Status != 200 {
 		t.Fatalf("GET revoke page = %d", rv.Status)
 	}
@@ -414,7 +414,7 @@ func TestDeviceWebFlows(t *testing.T) {
 	// The box's Settings page has the device settings (§24.13.3: the
 	// local endpoint, the cap on all device sets, the alert days).
 	sp2 := brA.get("/settings")
-	sk, _ := devMustForm(t, sp2, "/settings/devices")
+	sk, _ := devMustForm(t, sp2, "/settings/clients")
 	if r := sp2.submit(sk, url.Values{"local_endpoint": {"192.0.2.10:41820"}, "device_cap": {"2G"}, "device_alert_days": {"5"}}); r.Status != 200 {
 		t.Fatalf("saving the device settings: %d %s", r.Status, r.notice())
 	}

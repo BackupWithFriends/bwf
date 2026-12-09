@@ -2,8 +2,8 @@
 {{if $.Data.Revoked}}
 <section aria-labelledby="h-removed">
 <h2 id="h-removed">Removed from {{.Box.Name}}</h2>
-<p id="device-revoked">This device was removed from {{.Box.Name}}: it no longer backs up there. Its earlier backups stay on the box.</p>
-<p>To back up again, ask the box's owner for a new device code, then use "Forget this box" under <a href="/settings">Settings</a> and enter the code.</p>
+<p id="device-revoked">This computer was removed from {{.Box.Name}}: it no longer backs up there. Its earlier backups stay on the server.</p>
+<p>To back up again, ask the server's owner for a new connection code, then use "Forget this server" under <a href="/settings">Settings</a> and enter the code.</p>
 </section>
 {{else}}
 <section aria-labelledby="h-box">
@@ -16,7 +16,7 @@
 <p id="run-state" data-state="{{.Run.State}}">{{devRunWord .Run}}{{with .Run.Operation}} ({{.}}){{end}}</p>
 {{if eq .Run.State "running"}}{{with .Run.Progress}}<p id="run-progress">{{progressText .}}</p>
 {{if .BytesTotal}}<p><progress value="{{.BytesDone}}" max="{{.BytesTotal}}">{{progressPct .}}%</progress></p>{{end}}{{end}}{{end}}
-{{if .Link.AwaitingConfirm}}<p id="run-awaiting">Waiting for {{.Box.Name}} to confirm this laptop. Its owner confirms it on the box, in Devices; backups start once it does.</p>
+{{if .Link.AwaitingConfirm}}<p id="run-awaiting">Waiting for {{.Box.Name}} to confirm this computer. Its owner confirms it on the server, in Clients; backups start once it does.</p>
 {{else if eq .Run.State "waiting"}}<p id="run-waiting">Waiting for {{.Box.Name}}: {{if isZero .Box.LastSeenAt}}it has not been reachable yet{{else}}not reachable since {{template "time" .Box.LastSeenAt}}{{end}}. The backup starts as soon as it is.</p>{{end}}
 <p>Last successful backup: {{template "time" .Run.LastSuccessAt}}.{{if not (isZero .Run.NextRunAt)}} Next: {{template "time" .Run.NextRunAt}}.{{end}}</p>
 {{with .Run.LastError}}<p class="problem-text"><strong>Problem:</strong> {{plainError .}}</p>{{end}}
@@ -30,9 +30,9 @@
 </section>
 {{with .BoxView}}
 <section aria-labelledby="h-view">
-<h2 id="h-view">On the box</h2>
+<h2 id="h-view">On the server</h2>
 <p>{{.Snapshots}} snapshot{{if ne .Snapshots 1}}s{{end}}, {{bytes .SizeBytes}}; the newest arrived {{template "time" .LastSnapshotArrivedAt}} (as of {{ago .FetchedAt}}).</p>
-{{range .Copies}}<p>Copied to {{.Friend}} as of {{template "time" .NewestSnapshotMirroredAt}}.</p>{{else}}<p>The box keeps these backups on itself only.</p>{{end}}
+{{range .Copies}}<p>Copied to {{.Friend}} as of {{template "time" .NewestSnapshotMirroredAt}}.</p>{{else}}<p>The server keeps these backups on itself only.</p>{{end}}
 </section>
 {{end}}
 {{end}}

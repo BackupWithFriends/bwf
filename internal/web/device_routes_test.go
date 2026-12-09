@@ -19,11 +19,11 @@ func TestRoleRouteTables(t *testing.T) {
 	shared := []string{"GET /setup", "GET /login", "GET /settings", "POST /settings/network", "POST /settings/web",
 		"POST /settings/password", "GET /diagnostics", "GET /restores/0123456789abcdef0123456789abcdef", "GET /static/style.css"}
 	boxOnly := []string{"GET /devices", "GET /devices/new", "POST /devices/new", "GET /devices/0123456789abcdef0123456789abcdef",
-		"GET /devices/enrolments/0123456789abcdef0123456789abcdef", "GET /devices/0123456789abcdef0123456789abcdef/revoke",
+		"GET /clients/connections/0123456789abcdef0123456789abcdef", "GET /devices/0123456789abcdef0123456789abcdef/revoke",
 		"POST /devices/0123456789abcdef0123456789abcdef/edit", "POST /devices/0123456789abcdef0123456789abcdef/dismiss", "POST /devices/0123456789abcdef0123456789abcdef/confirm",
 		"GET /sets", "GET /friends", "GET /recovery", "GET /welcome/name", "GET /welcome/sheet", "POST /settings/devices",
 		"POST /settings/alerts", "POST /settings/web/acme"}
-	deviceOnly := []string{"GET /welcome/enrol", "POST /welcome/enrol", "POST /welcome/enrol/cancel",
+	deviceOnly := []string{"GET /welcome/connect", "POST /welcome/connect", "POST /welcome/connect/cancel",
 		"POST /backup/now", "GET /backup", "POST /backup", "GET /history", "GET /snapshots", "GET /snapshots/0123abcd",
 		"GET /restore", "POST /restore", "POST /settings/forget"}
 	both := []string{"GET /", "GET /welcome", "GET /welcome/folders", "POST /welcome/folders"}
@@ -44,17 +44,17 @@ func TestRoleRouteTables(t *testing.T) {
 		}
 		for _, r := range append(append([]string{}, shared...), both...) {
 			if !served(r) {
-				t.Errorf("device=%v: %s is not served", device, r)
+				t.Errorf("client=%v: %s is not served", device, r)
 			}
 		}
 		for _, r := range boxOnly {
 			if served(r) == device {
-				t.Errorf("device=%v: box page %s served=%v", device, r, served(r))
+				t.Errorf("client=%v: server page %s served=%v", device, r, served(r))
 			}
 		}
 		for _, r := range deviceOnly {
 			if served(r) != device {
-				t.Errorf("device=%v: device page %s served=%v", device, r, served(r))
+				t.Errorf("client=%v: client page %s served=%v", device, r, served(r))
 			}
 		}
 	}
@@ -186,5 +186,60 @@ func TestSkipCachesOldDevice(t *testing.T) {
 	}
 	if got := withCaches(append([]string{"*.tmp"}, withCaches(nil, true)...), false); !slices.Equal(got, []string{"*.tmp"}) {
 		t.Errorf("saved unticked: %v", got)
+	}
+}
+
+// TestOldPathsMoved: the paths of earlier versions (/devices...,
+// /welcome/enrol...) still work: a GET is sent on (308) to the new path,
+// whatever the session, and a POST is still served.
+func TestOldPathsMoved(t *testing.T) {
+	const id = "0123456789abcdef0123456789abcdef"
+	gets := []struct {
+		box      bool
+		from, to string
+	}{
+		{true, "/devices", "/clients"},
+		{true, "/devices/new", "/clients/new"},
+		{true, "/devices/" + id, "/clients/" + id},
+		{true, "/devices/" + id + "/revoke", "/clients/" + id + "/revoke"},
+		{true, "/devices/enrolments/" + id, "/clients/connections/" + id},
+		{true, "/devices?x=1", "/clients?x=1"},
+		{false, "/welcome/enrol", "/welcome/connect"},
+	}
+	for _, c := range gets {
+		s := &Server{device: !c.box}
+		mux := http.NewServeMux()
+		s.routes(mux)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest("GET", c.from, nil))
+		if rec.Code != http.StatusPermanentRedirect || rec.Header().Get("Location") != c.to {
+			t.Errorf("GET %s: %d to %q, want 308 to %q", c.from, rec.Code, rec.Header().Get("Location"), c.to)
+		}
+	}
+	posts := []struct {
+		box  bool
+		path string
+	}{
+		{true, "/devices/new"}, {true, "/devices/enrolments/" + id + "/cancel"}, {true, "/devices/" + id + "/edit"},
+		{true, "/devices/" + id + "/dismiss"}, {true, "/devices/" + id + "/confirm"}, {true, "/devices/" + id + "/revoke"},
+		{true, "/settings/devices"}, {true, "/settings/box"},
+		{false, "/welcome/enrol"}, {false, "/welcome/enrol/cancel"},
+	}
+	for _, c := range posts {
+		s := &Server{device: !c.box}
+		mux := http.NewServeMux()
+		s.routes(mux)
+		if _, pattern := mux.Handler(httptest.NewRequest("POST", c.path, nil)); pattern == "" {
+			t.Errorf("POST %s is not served", c.path)
+		}
+	}
+	// The new settings forms.
+	s := &Server{}
+	mux := http.NewServeMux()
+	s.routes(mux)
+	for _, p := range []string{"/settings/server", "/settings/clients"} {
+		if _, pattern := mux.Handler(httptest.NewRequest("POST", p, nil)); pattern == "" {
+			t.Errorf("POST %s is not served", p)
+		}
 	}
 }

@@ -246,7 +246,7 @@ func (s *Server) acceptPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 	if pt.Kind == "replace" {
 		// The friend confirms on its box after comparing the six words
 		// (contracts §22.5.4).
-		s.flash(c, "This invite replaces your box at "+pt.Name+"'s. Read these six words to "+pt.Name+": "+pt.VerificationPhrase)
+		s.flash(c, "This invite replaces your server at "+pt.Name+"'s. Read these six words to "+pt.Name+": "+pt.VerificationPhrase)
 		s.redirect(w, r, "/friends/"+pt.ID)
 		return
 	}

@@ -2,11 +2,11 @@
 <div id="sheet" class="sheet">
 <h2>bwf household recovery sheet (format {{.Sheet.Format}})</h2>
 <dl>
-<dt>Box</dt><dd>{{.Sheet.Box}}</dd>
+<dt>Server</dt><dd>{{.Sheet.Box}}</dd>
 <dt>Printed</dt><dd>{{when .Printed}}</dd>
 {{if not (isZero .Sheet.CreatedAt)}}<dt>Key made</dt><dd>{{when .Sheet.CreatedAt}}</dd>{{end}}
-<dt>Rendezvous</dt><dd>{{.Sheet.Rendezvous}}</dd>
-<dt>Partners</dt><dd>{{if .Sheet.Partners}}{{join .Sheet.Partners ", "}}{{else}}(none yet){{end}}</dd>
+<dt>Meeting point</dt><dd>{{.Sheet.Rendezvous}}</dd>
+<dt>Friends</dt><dd>{{if .Sheet.Partners}}{{join .Sheet.Partners ", "}}{{else}}(none yet){{end}}</dd>
 </dl>
 <table class="words">
 <thead><tr><th scope="col">Row</th><th scope="col" colspan="4">Key words</th><th scope="col">Check</th></tr></thead>
@@ -19,10 +19,10 @@
 <p>Each row is four words of your household key and a check word.
 Keep this sheet outside your home, and NOT with a friend who stores
 your data: whoever holds it and a copy of your data can read all
-your backups. To recover on a new box: bwf recovery import (or, on
+your backups. To recover on a new server: bwf recovery import (or, on
 its web page, Recovery sheet, then
 "Bring the household key back from a recovery sheet"), then ask each
-friend to replace your box (bwf accept their invite).</p>
+friend to replace your server (bwf accept their invite).</p>
 </div>
 <p class="noprint">{{template "print-button" ""}} This page is shown only now and is not stored by your browser.</p>
 <form id="challenge-form" class="noprint" method="post" action="/recovery/challenge">

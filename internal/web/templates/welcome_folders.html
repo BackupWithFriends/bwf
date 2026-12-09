@@ -1,7 +1,7 @@
 {{define "content"}}{{with .Data}}
 {{template "step" .Step}}
-<p>Choose the folders on this box to back up. They are kept here and copied, encrypted, to your friends' boxes.</p>
-{{if .ImportLink}}<p>If this box ran bwf before, bring its household key back first: <a href="/recovery/import">I have a recovery sheet</a>.</p>{{end}}
+<p>Choose the folders on this server to back up. They are kept here and copied, encrypted, to your friends' servers.</p>
+{{if .ImportLink}}<p>If this server ran bwf before, bring its household key back first: <a href="/recovery/import">I have a recovery sheet</a>.</p>{{end}}
 <form id="folders-form" method="post" action="/welcome/folders"{{if $.Error}} aria-describedby="form-error"{{end}}>
 {{template "csrf" $}}
 <p><label for="label">Name of this backup</label><br>
@@ -12,7 +12,7 @@
 <label for="all_friends">Copy to every friend, including friends you add later</label></p>
 {{range .Friends}}<p><input id="dest-{{.ID}}" name="dest" type="checkbox" value="{{.ID}}"{{if .Checked}} checked{{end}}>
 <label for="dest-{{.ID}}">{{.Name}}</label></p>{{end}}
-<p id="destinations-note" class="muted">Not ticked: this backup stays on this box only until you choose friends on its page (it is lost with the box). Ticked: every friend you add, starting with the first one in the next steps, gets an encrypted copy.</p>
+<p id="destinations-note" class="muted">Not ticked: this backup stays on this server only until you choose friends on its page (it is lost with the server). Ticked: every friend you add, starting with the first one in the next steps, gets an encrypted copy.</p>
 <p class="muted">The first backup starts as soon as you press Next; after that it runs once a day and keeps 7 daily, 4 weekly, 12 monthly and 3 yearly snapshots. You can change this later under Backup sets.</p>
 <p><button type="submit">Next</button></p>
 </form>
@@ -21,5 +21,5 @@
 {{template "csrf" $}}
 <p><button type="submit" class="secondary">I only want to store a friend's backups</button></p>
 </form>
-{{if .ImportOffered}}<p><a href="/recovery/import">I have a recovery sheet from an earlier box</a></p>{{end}}
+{{if .ImportOffered}}<p><a href="/recovery/import">I have a recovery sheet from an earlier server</a></p>{{end}}
 {{end}}{{end}}

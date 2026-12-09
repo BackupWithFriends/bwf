@@ -316,7 +316,7 @@ func (s *Server) recoveryConfirmPost(w http.ResponseWriter, r *http.Request, c *
 
 // afterImport says what a box with an imported key can and cannot do in
 // this version: the friends replace the old box (contracts §22.5).
-const afterImport = "Now ask each friend to replace your old box: they send you a replace invite from their friend page, you accept it here and read them six words. Do not pair again with the same friend to get your old data back; a new pairing starts empty."
+const afterImport = "Now ask each friend to replace your old server: they send you a replace invite from their friend page, you accept it here and read them six words. Do not pair again with the same friend to get your old data back; a new pairing starts empty."
 
 // expiredWords is the message when the confirmation words can no longer
 // be used.

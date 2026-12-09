@@ -41,18 +41,18 @@ func freezeWarnings(p localapi.Partner) []string {
 	var out []string
 	h := p.Hold.Here
 	if h.FrozenByOwner {
-		out = append(out, fmt.Sprintf("%s froze their data on this box on %s. People do this when they think their own box was attacked. Make sure %s agrees, or that %s is gone for good.",
+		out = append(out, fmt.Sprintf("%s froze their data on this server on %s. People do this when they think their own server was attacked. Make sure %s agrees, or that %s is gone for good.",
 			p.Name, h.FrozenByOwnerAt.Local().Format("2006-01-02 15:04"), p.Name, p.Name))
 	}
 	if h.FrozenByStorer {
-		out = append(out, fmt.Sprintf("You froze %s's data on this box on %s.", p.Name, h.FrozenByStorerAt.Local().Format("2006-01-02 15:04")))
+		out = append(out, fmt.Sprintf("You froze %s's data on this server on %s.", p.Name, h.FrozenByStorerAt.Local().Format("2006-01-02 15:04")))
 	}
 	return out
 }
 
 // heldWarnings are the warnings of a held purge, (a).
 func heldWarnings(p localapi.Partner) []string {
-	out := []string{fmt.Sprintf("This deletes %d held files (%s) of %s's data on this box now. %s's box deleted them earlier, perhaps deliberately, perhaps not. Once deleted they cannot be put back. %s's box will be told.",
+	out := []string{fmt.Sprintf("This deletes %d held files (%s) of %s's data on this server now. %s's server deleted them earlier, perhaps deliberately, perhaps not. Once deleted they cannot be put back. %s's server will be told.",
 		p.Hold.Here.HeldFiles, localapi.FormatQuota(uint64(max(p.Hold.Here.HeldBytes, 0))), p.Name, p.Name, p.Name)}
 	return append(out, freezeWarnings(p)...)
 }
@@ -61,7 +61,7 @@ func heldWarnings(p localapi.Partner) []string {
 // pairing, of an end and delete, (c); sets and alone are the labels of
 // the sets that lose the friend and of those left with no friend.
 func areaWarnings(p localapi.Partner, sets, alone []string) []string {
-	out := []string{fmt.Sprintf("This deletes all of %s's data on this box now (%s). %s loses this off-site copy of their backups. If their own box fails before they make another copy, their data may be lost. %s's box will be told.",
+	out := []string{fmt.Sprintf("This deletes all of %s's data on this server now (%s). %s loses this off-site copy of their backups. If their own server fails before they make another copy, their data may be lost. %s's server will be told.",
 		p.Name, localapi.FormatQuota(p.StorageUsedBytes), p.Name, p.Name)}
 	if p.Unpair == nil {
 		l := "This also ends the pairing. Your backup sets stop going to " + p.Name
@@ -72,7 +72,7 @@ func areaWarnings(p localapi.Partner, sets, alone []string) []string {
 		if len(alone) > 0 {
 			l += " Left with no friend: " + strings.Join(alone, ", ") + "."
 		}
-		l += fmt.Sprintf(" Your data on %s's box is kept or deleted by %s's box under its own grace period. This cannot be undone.", p.Name, p.Name)
+		l += fmt.Sprintf(" Your data on %s's server is kept or deleted by %s's server under its own grace period. This cannot be undone.", p.Name, p.Name)
 		out = append(out, l)
 	} else {
 		out = append(out, "This cannot be undone, and the pairing cannot be resumed afterwards.")

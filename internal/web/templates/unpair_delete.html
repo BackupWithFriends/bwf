@@ -1,6 +1,6 @@
 {{define "content"}}{{with .Data}}{{with .P}}
 <ul id="removal-warnings" class="warning-text">{{range $.Data.Warnings}}<li>{{.}}</li>{{end}}</ul>
-{{if .Hold.BurstHere}}<p class="warning-text" id="burst-warning"><strong>Warning:</strong> {{.Name}}'s box deleted much of its data on this box recently (the mass deletion alert is on). If {{.Name}} did not mean this, do not delete: freeze the data on the friend page instead.</p>{{end}}
+{{if .Hold.BurstHere}}<p class="warning-text" id="burst-warning"><strong>Warning:</strong> {{.Name}}'s server deleted much of its data on this server recently (the mass deletion alert is on). If {{.Name}} did not mean this, do not delete: freeze the data on the friend page instead.</p>{{end}}
 <form id="delete-now-form" method="post" action="/friends/{{.ID}}/unpair/delete"{{if $.Error}} aria-describedby="form-error"{{end}}>
 {{template "csrf" $}}
 <input type="hidden" name="through" value="{{$.Data.Through}}">

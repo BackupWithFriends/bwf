@@ -4,7 +4,7 @@
 <article class="card">
 <h3><a href="/sets/{{.ID}}">{{.Label}}</a></h3>
 <p>Folders: {{range $i, $s := .Sources}}{{if $i}}, {{end}}<code>{{$s}}</code>{{end}}</p>
-<p>Goes to: {{if .AllFriends}}all friends{{else if .Destinations}}{{range $i, $d := .Destinations}}{{if $i}}, {{end}}{{$d.Partner}}{{end}}{{else}}this box only{{end}}</p>
+<p>Goes to: {{if .AllFriends}}all friends{{else if .Destinations}}{{range $i, $d := .Destinations}}{{if $i}}, {{end}}{{$d.Partner}}{{end}}{{else}}this server only{{end}}</p>
 <p>Every {{every .Schedule.IntervalS}}, from {{.Schedule.At}}{{if .Paused}} (paused){{end}}. Last backup: {{template "time" .Run.LastSuccessAt}}.</p>
 <p>{{runText .Run}}</p>
 {{template "warnings" .Warnings}}

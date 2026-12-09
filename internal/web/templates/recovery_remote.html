@@ -1,5 +1,5 @@
 {{define "content"}}{{with .Data}}
-<p>Backup sets of this box that a friend holds and this box has no definition for (for example after recovering from the sheet).</p>
+<p>Backup sets of this server that a friend holds and this server has no definition for (for example after recovering from the sheet).</p>
 {{range $p := .Partners}}
 <section>
 <h2>{{.Partner}}</h2>
@@ -23,6 +23,6 @@
 {{else}}<p>Nothing to bring back.</p>{{end}}
 </section>
 {{else}}
-<p>No friends to ask. If this box replaces a lost one, ask each friend to replace your old box ("replace device" on their friend page) (they send you a replace invite; accept it on <a href="/accept">Accept an invite</a>). Do not pair again with the same friend to get old data back; a new pairing starts empty.</p>
+<p>No friends to ask. If this server replaces a lost one, ask each friend to replace your old server ("Replace their server" on their friend page) (they send you a replace invite; accept it on <a href="/accept">Accept an invite</a>). Do not pair again with the same friend to get old data back; a new pairing starts empty.</p>
 {{end}}
 {{end}}{{end}}

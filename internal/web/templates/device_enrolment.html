@@ -1,18 +1,18 @@
 {{define "content"}}{{with .Data}}{{with .E}}
 <p id="enrolment-state" data-state="{{.State}}">{{enrolWord .State}}</p>
 {{if eq .State "waiting"}}
-<p>Enter the code on the laptop. It joins this box as soon as it uses the code, and this page shows it then. The code stays valid until {{template "time" .ExpiresAt}}; until then anyone who has it can use it, so keep it private.</p>
-<form id="enrolment-cancel-form" method="post" action="/devices/enrolments/{{.ID}}/cancel">
+<p>Enter the code on the client. It joins this server as soon as it uses the code, and this page shows it then. The code stays valid until {{template "time" .ExpiresAt}}; until then anyone who has it can use it, so keep it private.</p>
+<form id="enrolment-cancel-form" method="post" action="/clients/connections/{{.ID}}/cancel">
 {{template "csrf" $}}
 <p><button type="submit" class="secondary">Cancel this code</button></p>
 </form>
 {{else if eq .State "done"}}
-<p id="enrolment-joined">{{.Name}} joined this box{{with .OS}} ({{.}} {{$.Data.E.Arch}}){{end}} {{template "time" .ReceivedAt}}.</p>
-{{with .Words}}<p>Its six words, for information (the laptop shows the same): <strong class="words" id="enrolment-words">{{.}}</strong></p>{{end}}
-<p><a href="/devices/{{.DeviceID}}">Open its page</a>. Not yours? Remove it there.</p>
+<p id="enrolment-joined">{{.Name}} joined this server{{with .OS}} ({{.}} {{$.Data.E.Arch}}){{end}} {{template "time" .ReceivedAt}}.</p>
+{{with .Words}}<p>Its six words, for information (the client shows the same): <strong class="words" id="enrolment-words">{{.}}</strong></p>{{end}}
+<p><a href="/clients/{{.DeviceID}}">Open its page</a>. Not yours? Remove it there.</p>
 {{else}}
 {{with .Error}}<p class="problem-text"><strong>Problem:</strong> {{plainError .}}</p>{{end}}
-<p>This code can no longer be used. <a href="/devices/new">Make a new code</a></p>
+<p>This code can no longer be used. <a href="/clients/new">Make a new code</a></p>
 {{end}}
-<p><a href="/devices">Back to the devices</a></p>
+<p><a href="/clients">Back to the clients</a></p>
 {{end}}{{end}}{{end}}

@@ -125,7 +125,7 @@ func importNotice(miscopied []int, daemonNotice string) string {
 		}
 		// The daemon tried the key on a friend's copy: one of the two
 		// final check words was copied wrong.
-		return "The key is right (it opens your backups on a friend's box), but one of the two check words at the end of your sheet was copied wrong. Show and print the sheet again."
+		return "The key is right (it opens your backups on a friend's server), but one of the two check words at the end of your sheet was copied wrong. Show and print the sheet again."
 	}
 	var places []string
 	for _, p := range miscopied {

@@ -124,13 +124,15 @@ func (s *Server) boxRoutes(h func(string, access, handlerFunc)) {
 	h("GET /recovery/remote-sets", accessAdmin, s.recoveryRemotePage)
 	h("POST /recovery/adopt", accessAdmin, s.recoveryAdoptPost)
 
-	h("POST /settings/box", accessAdmin, s.settingsBoxPost)
+	h("POST /settings/server", accessAdmin, s.settingsBoxPost)
+	h("POST /settings/box", accessAdmin, s.settingsBoxPost) // earlier path
 	h("POST /settings/forwarder", accessAdmin, s.settingsForwarderPost)
 	h("POST /settings/storing", accessAdmin, s.settingsStoringPost)
 	h("POST /settings/alerts", accessAdmin, s.settingsAlertsPost)
 	h("POST /settings/alerts/test", accessAdmin, s.settingsAlertTestPost)
 	h("POST /settings/web/acme", accessAdmin, s.settingsACMEPost)
-	h("POST /settings/devices", accessAdmin, s.settingsDevicesPost)
+	h("POST /settings/clients", accessAdmin, s.settingsDevicesPost)
+	h("POST /settings/devices", accessAdmin, s.settingsDevicesPost) // earlier path
 
 	// The lifecycle (contracts §22.13).
 	s.lifecycleRoutes(h)

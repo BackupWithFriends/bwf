@@ -7,10 +7,10 @@
 <textarea id="words" name="words" rows="10" required autocomplete="off" autocapitalize="none" spellcheck="false">{{.Words}}</textarea></p>
 <p><button type="submit">Bring the key back</button></p>
 </form>
-<p>Then ask each friend to replace your old box on their friend page: they send you a replace invite, which you accept on <a href="/accept">Accept an invite</a>; you read them six words, they confirm. Your sets are then listed under <a href="/recovery/remote-sets">Backup sets your friends hold</a>.</p>
+<p>Then ask each friend to replace your old server on their friend page: they send you a replace invite, which you accept on <a href="/accept">Accept an invite</a>; you read them six words, they confirm. Your sets are then listed under <a href="/recovery/remote-sets">Backup sets your friends hold</a>.</p>
 {{else if .Recovery.Initialized}}
-<p>This box already has a household key, so a key cannot be imported: it is never replaced.</p>
+<p>This server already has a household key, so a key cannot be imported: it is never replaced.</p>
 {{else if .HasSets}}
-<p>This box already has backup sets; a household key can only be imported before any set exists.</p>
+<p>This server already has backup sets; a household key can only be imported before any set exists.</p>
 {{end}}
 {{end}}{{end}}

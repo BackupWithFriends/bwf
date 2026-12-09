@@ -1,17 +1,17 @@
 {{define "content"}}{{with .Data}}{{with .Link}}
 {{if or (eq .State "confirm_needed") (eq .State "waiting_box")}}
-<p id="enrol-waiting">Connecting to <strong>{{.BoxName}}</strong>. This device joined it as <strong>{{.DeviceName}}</strong> and connects as soon as {{.BoxName}} is online, usually within a minute.</p>
-{{with .Words}}<p>Six words of this link, for information (the box shows the same on this device's page): <strong class="words" id="enrol-words">{{.}}</strong></p>{{end}}
-<p id="enrol-since">Connecting since {{when .CreatedAt}}. If it does not connect, ask the box for a new code, choose Cancel and start again, then enter the new code.</p>
-<form id="enrol-cancel-form" method="post" action="/welcome/enrol/cancel">
+<p id="enrol-waiting">Connecting to <strong>{{.BoxName}}</strong>. This computer joined it as <strong>{{.DeviceName}}</strong> and connects as soon as {{.BoxName}} is online, usually within a minute.</p>
+{{with .Words}}<p>Six words of this link, for information (the server shows the same on its page): <strong class="words" id="enrol-words">{{.}}</strong></p>{{end}}
+<p id="enrol-since">Connecting since {{when .CreatedAt}}. If it does not connect, ask the server for a new code, choose Cancel and start again, then enter the new code.</p>
+<form id="enrol-cancel-form" method="post" action="/welcome/connect/cancel">
 {{template "csrf" $}}
 <p><button type="submit" class="secondary">Cancel and start again</button></p>
 </form>
 {{else}}
-<p>This device backs up to a box: a home server running bwf. On the box's web page, open Devices and "Add a device": it shows a device code. Paste it here.</p>
-<form id="enrol-form" method="post" action="/welcome/enrol"{{if $.Error}} aria-describedby="form-error"{{end}}>
+<p>This computer backs up to a server: a home server running bwf. On the server's web page, open Clients and "Add a client": it shows a connection code. Paste it here.</p>
+<form id="enrol-form" method="post" action="/welcome/connect"{{if $.Error}} aria-describedby="form-error"{{end}}>
 {{template "csrf" $}}
-<p><label for="code">Device code</label><br>
+<p><label for="code">Connection code</label><br>
 <input id="code" name="code" type="text" required autocomplete="off" autocapitalize="none" spellcheck="false"></p>
 <p><button type="submit">Continue</button></p>
 </form>

@@ -12,7 +12,7 @@
 {{if eq .Connection "connecting"}}<p>The connection check is running; this can take a minute or two.</p>{{end}}
 {{with .LastError}}<p id="last-error" class="problem-text"><strong>Problem:</strong> {{plainError .}} <a href="/diagnostics">Diagnostics</a></p>{{end}}
 <dl>
-<dt>Their name for their box</dt><dd>{{.DisplayName}}</dd>
+<dt>Their name for their server</dt><dd>{{.DisplayName}}</dd>
 <dt>Last answered</dt><dd>{{template "time" .LastLivenessReplyAt}}</dd>
 {{with .Endpoint}}<dt>Address</dt><dd><code>{{.}}</code></dd>{{end}}
 {{with .PartnerSoftware}}<dt>Their software</dt><dd>{{.}}</dd>{{end}}
@@ -30,7 +30,7 @@
 <h2 id="h-mine">What they store for you</h2>
 {{with .MyData.Error}}<p class="problem-text"><strong>Problem:</strong> their report could not be fetched: {{.}}</p>{{end}}
 {{if .MyData.Stale}}<p class="warning-text"><strong>Warning:</strong> their report is from {{ago .MyData.FetchedAt}} and out of date.</p>
-{{else if not (isZero .MyData.FetchedAt)}}<p>Sizes and dates below are from their box's report from {{template "time" .MyData.FetchedAt}} (it comes every few minutes); this box's own copy state is shown with each set.</p>{{end}}
+{{else if not (isZero .MyData.FetchedAt)}}<p>Sizes and dates below are from their server's report from {{template "time" .MyData.FetchedAt}} (it comes every few minutes); this server's own copy state is shown with each set.</p>{{end}}
 {{range .MyData.Repositories}}
 <article class="card">
 <h3>{{if eq .ID "default"}}Your own restic repository{{else if .Label}}{{.Label}}{{else}}Backup set {{short .ID}}{{end}}</h3>
@@ -41,14 +41,14 @@
 {{else}}<p>○ No longer sent there; the copy stays until you delete it.</p>
 <details><summary>Delete from {{$friend}}</summary>
 <form id="purge-form-{{.ID}}" method="post" action="/friends/{{$fid}}/sets/{{.ID}}/purge">{{template "csrf" $page}}
-<p>The copy is deleted on {{$friend}}'s box and held there for the delete protection period, then removed.</p>
+<p>The copy is deleted on {{$friend}}'s server and held there for the delete protection period, then removed.</p>
 <p><label for="purge-pw-{{.ID}}">Your admin password</label><br><input id="purge-pw-{{.ID}}" name="password" type="password" autocomplete="current-password" required></p>
 <p><button type="submit" class="danger">Delete from {{$friend}}</button></p>
 </form></details>{{end}}{{end}}
 {{with .Mirror}}<p>{{template "mirror" .}}</p>{{end}}
-{{with .Scrub}}<p>Checked by their box {{template "time" .LastPassAt}}: {{.CheckedFiles}} files{{if .CorruptFiles}}, <strong>! {{.CorruptFiles}} damaged</strong>{{end}}.</p>{{end}}
+{{with .Scrub}}<p>Checked by their server {{template "time" .LastPassAt}}: {{.CheckedFiles}} files{{if .CorruptFiles}}, <strong>! {{.CorruptFiles}} damaged</strong>{{end}}.</p>{{end}}
 </article>
-{{else}}<p>Nothing yet{{if isZero .MyData.FetchedAt}} (no report from their box yet){{end}}.</p>{{end}}
+{{else}}<p>Nothing yet{{if isZero .MyData.FetchedAt}} (no report from their server yet){{end}}.</p>{{end}}
 </section>
 
 <section aria-labelledby="h-theirs">
@@ -80,15 +80,15 @@
 {{with .ForwarderError}}<p class="problem-text"><strong>Problem:</strong> {{.}}</p>{{end}}
 <p>Repository: <code id="repo-url">{{.RepoURL}}</code></p>
 <p>This repository uses <strong>your own password</strong>, made by the first block and kept in that file. bwf never sees it and it is <strong>not</strong> on your recovery sheet: keep a copy somewhere safe, or nobody can restore this data. (Backup sets use the household key instead; restore them under Backup sets.)</p>
-{{if .Loopback}}<p>Run these on this box. The forwarder listens on <code>{{.Forwarder}}</code>; to back up another computer through this box, change the forwarder address in <a href="/settings">Settings</a>.</p>
-{{else}}<p>From another computer on your network, use this box's address instead of 127.0.0.1/0.0.0.0.</p>{{end}}
+{{if .Loopback}}<p>Run these on this server. The forwarder listens on <code>{{.Forwarder}}</code>; to back up another computer through this server, change the forwarder address in <a href="/settings">Settings</a>.</p>
+{{else}}<p>From another computer on your network, use this server's address instead of 127.0.0.1/0.0.0.0.</p>{{end}}
 <p>Replace /path/to/data with the folder to back up and /path/to/restore with an empty folder. If cron cannot find restic, use its full path.</p>
 <h3>Settings for your shell</h3>
 <pre id="byo-env" data-run="">{{.Env}}</pre>{{template "copy-button" "byo-env"}}
 <h3>Once: make a password and the repository</h3>
 <pre id="byo-init" data-run="">{{.Init}}</pre>{{template "copy-button" "byo-init"}}
 {{if .RestoreFirst}}
-<p>This box replaced an earlier one: restore first.</p>
+<p>This server replaced an earlier one: restore first.</p>
 <h3>Restore</h3>
 <pre id="byo-restore" data-run="">{{.Restore}}</pre>{{template "copy-button" "byo-restore"}}
 <h3>Back up</h3>
@@ -101,7 +101,7 @@
 {{end}}
 <h3>Every night at 02:30 (a crontab line)</h3>
 <pre id="byo-cron">{{.Cron}}</pre>{{template "copy-button" "byo-cron"}}
-<p>Deleting old snapshots (restic forget --prune) works: your friend's box holds what you delete for the delete protection period above, then removes it.</p>
+<p>Deleting old snapshots (restic forget --prune) works: your friend's server holds what you delete for the delete protection period above, then removes it.</p>
 </section>
 {{end}}
 {{template "lifecycle" $page}}
@@ -111,32 +111,32 @@
 <section id="lifecycle" aria-labelledby="h-lifecycle">
 <h2 id="h-lifecycle">Lifecycle</h2>
 {{with .Unpair}}
-<p id="lifecycle-state" data-state="unpaired">{{if eq .Reason "replaced"}}{{$friend}} replaced this box with another one on {{template "time" .At}}; the pairing has ended.{{else if eq .By "me"}}You ended the pairing on {{template "time" .At}}.{{else}}{{$friend}} ended the pairing on {{template "time" .At}}.{{end}}</p>
-<p>{{if .TheirDataDeleted}}{{$friend}}'s data on this box was deleted.{{else if .TheirDataDeleteAt}}{{$friend}}'s data on this box is read-only and will be deleted {{template "time" (ptrTime .TheirDataDeleteAt)}}.{{else if .TheirDataFrozen}}{{$friend}}'s data on this box is read-only and kept while it is frozen.{{else}}{{$friend}}'s data on this box is read-only and kept until you delete it.{{end}}
-{{if .MyDataDeleted}}Your data on {{$friend}}'s box is gone.{{else if .MyDataDeleteAt}}Your data on {{$friend}}'s box is kept until {{template "time" (ptrTime .MyDataDeleteAt)}}, as {{$friend}}'s box reports: restore what you need before then.{{end}}</p>
+<p id="lifecycle-state" data-state="unpaired">{{if eq .Reason "replaced"}}{{$friend}} replaced this server with another one on {{template "time" .At}}; the pairing has ended.{{else if eq .By "me"}}You ended the pairing on {{template "time" .At}}.{{else}}{{$friend}} ended the pairing on {{template "time" .At}}.{{end}}</p>
+<p>{{if .TheirDataDeleted}}{{$friend}}'s data on this server was deleted.{{else if .TheirDataDeleteAt}}{{$friend}}'s data on this server is read-only and will be deleted {{template "time" (ptrTime .TheirDataDeleteAt)}}.{{else if .TheirDataFrozen}}{{$friend}}'s data on this server is read-only and kept while it is frozen.{{else}}{{$friend}}'s data on this server is read-only and kept until you delete it.{{end}}
+{{if .MyDataDeleted}}Your data on {{$friend}}'s server is gone.{{else if .MyDataDeleteAt}}Your data on {{$friend}}'s server is kept until {{template "time" (ptrTime .MyDataDeleteAt)}}, as {{$friend}}'s server reports: restore what you need before then.{{end}}</p>
 {{if .CanUndo}}<form id="unpair-undo-form" method="post" action="/friends/{{$fid}}/unpair/undo">{{template "csrf" $page}}<p><button type="submit">Undo: resume the pairing</button></p></form>{{end}}
 {{if .CanDeleteNow}}<p><a class="button danger" href="/friends/{{$fid}}/unpair/delete">Delete {{$friend}}'s data now</a></p>{{end}}
 {{if .CanForget}}<form id="forget-form" method="post" action="/friends/{{$fid}}/forget">{{template "csrf" $page}}{{if pendingRemoval $page.Data.P}}<p class="warning-text"><label><input type="checkbox" name="confirm_untold" value="yes" required> {{$friend}} has not been told yet that you removed their data; remove the pairing anyway</label></p>{{end}}<p><button type="submit" class="secondary">Remove this ended pairing</button></p></form>{{end}}
 {{else}}
-<p id="lifecycle-state" data-state="active">{{if not (isZero .BlockedAt)}}<strong>Blocked</strong> since {{template "time" .BlockedAt}}: {{$friend}}'s box cannot connect; its data here is kept.{{else}}The pairing is active.{{end}}</p>
+<p id="lifecycle-state" data-state="active">{{if not (isZero .BlockedAt)}}<strong>Blocked</strong> since {{template "time" .BlockedAt}}: {{$friend}}'s server cannot connect; its data here is kept.{{else}}The pairing is active.{{end}}</p>
 {{end}}
 {{with .Replace}}
-{{if .Candidate}}<p><strong>A replacement for {{$friend}}'s box is waiting for your confirmation.</strong> <a class="button" href="/friends/{{$fid}}/replace/confirm">Compare the six words and confirm</a></p>{{end}}
+{{if .Candidate}}<p><strong>A replacement for {{$friend}}'s server is waiting for your confirmation.</strong> <a class="button" href="/friends/{{$fid}}/replace/confirm">Compare the six words and confirm</a></p>{{end}}
 {{if .InviteID}}<p>A replace invite is pending. <a href="/invites/{{.InviteID}}">See it</a></p>{{end}}
-{{if .WaitingConfirmation}}<p>Waiting for {{$friend}} to confirm the replacement on {{$friend}}'s box.</p>{{end}}
-{{if not (isZero .ReplacedAt)}}<p>{{$friend}}'s box was replaced on {{template "time" .ReplacedAt}}.</p>{{end}}
+{{if .WaitingConfirmation}}<p>Waiting for {{$friend}} to confirm the replacement on {{$friend}}'s server.</p>{{end}}
+{{if not (isZero .ReplacedAt)}}<p>{{$friend}}'s server was replaced on {{template "time" .ReplacedAt}}.</p>{{end}}
 {{end}}
-<p id="identity-here">{{if .RecoveryIdentity.Here}}{{$friend}}'s box registered its recovery identity on {{template "time" .RecoveryIdentity.RegisteredAt}}.{{else}}{{$friend}}'s box has not registered a recovery identity.{{end}}</p>
+<p id="identity-here">{{if .RecoveryIdentity.Here}}{{$friend}}'s server registered its recovery identity on {{template "time" .RecoveryIdentity.RegisteredAt}}.{{else}}{{$friend}}'s server has not registered a recovery identity.{{end}}</p>
 <div class="buttons">
-{{if or (not .Unpair) (and (eq .Unpair.By "partner") (not .Unpair.TheirDataDeleted))}}<p><a class="button secondary" href="/friends/{{$fid}}/replace">Replace {{$friend}}'s box</a></p>{{end}}
+{{if or (not .Unpair) (and (eq .Unpair.By "partner") (not .Unpair.TheirDataDeleted))}}<p><a class="button secondary" href="/friends/{{$fid}}/replace">Replace {{$friend}}'s server</a></p>{{end}}
 {{if not .Unpair}}<p><a class="button danger" href="/friends/{{$fid}}/unpair">End the pairing</a></p>
-<p><a class="button danger" id="remove-data" href="/friends/{{$fid}}/unpair/delete">Remove {{$friend}}'s data from this box…</a></p>{{end}}
+<p><a class="button danger" id="remove-data" href="/friends/{{$fid}}/unpair/delete">Remove {{$friend}}'s data from this server…</a></p>{{end}}
 </div>
 {{range .Removals}}<p class="removal-record">You removed {{if eq .Kind "area"}}all of {{$friend}}'s data{{else}}{{.Files}} held files of {{$friend}}'s data{{end}} ({{ubytes .Bytes}}) on {{template "time" .At}}; {{if eq .Notified "yes"}}{{$friend}} was told.{{else if eq .Notified "unsupported"}}{{$friend}}'s bwf cannot be told (older version); tell {{$friend}} yourself.{{else}}{{$friend}} has not been told yet.{{end}}</p>{{end}}
 {{if not .Unpair}}{{if isZero .BlockedAt}}
-<details><summary>Block {{$friend}}'s box (lost or stolen)</summary>
+<details><summary>Block {{$friend}}'s server (lost or stolen)</summary>
 <form id="block-form" method="post" action="/friends/{{$fid}}/block">{{template "csrf" $page}}
-<p>The box can no longer connect; its data here is kept. Replace it afterwards, or unblock it.</p>
+<p>The server can no longer connect; its data here is kept. Replace it afterwards, or unblock it.</p>
 <p><label for="block-pw">Your admin password</label><br><input id="block-pw" name="password" type="password" autocomplete="current-password" required></p>
 <p><button type="submit" class="danger">Block</button></p></form></details>
 {{else}}
@@ -148,7 +148,7 @@
 {{define "hold"}}{{$page := .Page}}{{with .P}}{{$friend := .Name}}{{$fid := .ID}}{{$removed := .RemovedByPartner}}{{with .Hold}}
 <section id="hold" aria-labelledby="h-hold">
 <h2 id="h-hold">Delete protection</h2>
-<p>What one of you deletes on the other's box is held there for a while and can be put back.</p>
+<p>What one of you deletes on the other's server is held there for a while and can be put back.</p>
 <dl>
 <dt>Your setting</dt><dd id="hold-mine">{{holdSetting .Mine}}</dd>
 <dt>{{$friend}}'s setting</dt><dd id="hold-theirs">{{holdSetting .Theirs}}</dd>
@@ -200,7 +200,7 @@
 <p><label for="putback-there-pw">Your admin password</label><br><input id="putback-there-pw" name="password" type="password" autocomplete="current-password" required></p>
 <p><button type="submit">Ask to put back</button></p></form>{{end}}
 {{end}}{{end}}
-{{if .FreezeRequested}}{{if not .There.FrozenByOwner}}<p class="muted">Freeze asked; it is sent when {{$friend}}'s box answers.</p>{{end}}{{end}}
+{{if .FreezeRequested}}{{if not .There.FrozenByOwner}}<p class="muted">Freeze asked; it is sent when {{$friend}}'s server answers.</p>{{end}}{{end}}
 {{with .PushError}}<p class="problem-text"><strong>Problem:</strong> your setting could not be sent: {{.}}</p>{{end}}
 </section>
 {{end}}{{end}}{{end}}

@@ -1,10 +1,10 @@
 {{define "content"}}{{with .Data}}
 {{if .TestOK}}<p id="alert-test-ok" class="flash" role="status">✓ The test alert was sent; the results are under Alerts below.</p>{{end}}
 <section aria-labelledby="h-box">
-<h2 id="h-box">Box</h2>
-<form id="box-form" method="post" action="/settings/box">
+<h2 id="h-box">Server</h2>
+<form id="box-form" method="post" action="/settings/server">
 {{template "csrf" $}}
-<p><label for="display_name">Name of this box (your friends see it)</label><br>
+<p><label for="display_name">Name of this server (your friends see it)</label><br>
 <input id="display_name" name="display_name" type="text" required maxlength="64" value="{{.DisplayName}}"></p>
 <p><button type="submit">Save</button></p>
 </form>
@@ -18,9 +18,9 @@
 <form id="network-form" method="post" action="/settings/network">
 {{template "csrf" $}}
 {{if .RendezvousOverridden}}
-<p>Rendezvous: <code>{{.Rendezvous}}</code><br><span class="muted">Set by --rendezvous / BWF_RENDEZVOUS for this run.</span></p>
+<p>Meeting point: <code>{{.Rendezvous}}</code><br><span class="muted">Set by --rendezvous / BWF_RENDEZVOUS for this run.</span></p>
 {{else}}
-<p><label for="rendezvous">Rendezvous address</label><br>
+<p><label for="rendezvous">Meeting point address</label><br>
 <input id="rendezvous" name="rendezvous" type="text" required value="{{.Rendezvous}}" autocapitalize="none" spellcheck="false"></p>
 {{end}}
 <p><label for="udp_port">UDP port</label><br>
@@ -35,7 +35,7 @@
 <section aria-labelledby="h-fwd">
 <h2 id="h-fwd">Forwarder address</h2>
 <p>Where the restic forwarders for your own restic listen (see each friend's page).</p>
-{{if not .ForwarderLoopback}}<p class="warning-text"><strong>Warning:</strong> Anyone on your network who can reach this address can write encrypted data into your friends' space on their boxes.</p>{{end}}
+{{if not .ForwarderLoopback}}<p class="warning-text"><strong>Warning:</strong> Anyone on your network who can reach this address can write encrypted data into your friends' space on their servers.</p>{{end}}
 <form id="forwarder-form" method="post" action="/settings/forwarder">
 {{template "csrf" $}}
 <p><label for="forwarder_bind">IP address</label><br>
@@ -132,13 +132,13 @@
 <input id="listen" name="listen" type="text" value="{{.WebListen}}" autocapitalize="none" spellcheck="false" aria-describedby="listen-help"></p>
 <p id="listen-help" class="muted">Takes effect when bwfd restarts.</p>
 {{end}}
-<p><label for="allowed_hosts">Other names this box answers to (one per line)</label><br>
+<p><label for="allowed_hosts">Other names this server answers to (one per line)</label><br>
 <textarea id="allowed_hosts" name="allowed_hosts" rows="3" autocapitalize="none" spellcheck="false">{{.AllowedHosts}}</textarea></p>
 <p><button type="submit">Save</button></p>
 </form>
 
 <h3 id="acme">Let's Encrypt certificate (optional)</h3>
-<p>For a box with a public DNS name, such as <code>backup.example.org</code>, bwf can get a certificate from Let's Encrypt that browsers trust. The self-signed certificate above stays in use for every other name.</p>
+<p>For a server with a public DNS name, such as <code>backup.example.org</code>, bwf can get a certificate from Let's Encrypt that browsers trust. The self-signed certificate above stays in use for every other name.</p>
 {{with .Info.ACME}}
 <p id="acme-state">Now: {{if eq .State "ok"}}✓ certificate for <code>{{.Domain}}</code> from {{.CertIssuer}}, valid until {{template "time" .CertNotAfter}}; renewed by itself.
 {{else if eq .State "failed"}}! could not get a certificate for <code>{{.Domain}}</code>: {{.Error}}. The self-signed certificate is used meanwhile; next try {{template "time" .NextAttemptAt}}.
@@ -153,9 +153,9 @@
 {{if .ACMEDomainFixed}}
 <p>Public name: <code>{{.ACMEDomain}}</code> (set for this run)</p>
 {{else}}
-<p><label for="acme_domain">Public name of this box (empty: off)</label><br>
+<p><label for="acme_domain">Public name of this server (empty: off)</label><br>
 <input id="acme_domain" name="acme_domain" type="text" value="{{.ACMEDomain}}" autocapitalize="none" spellcheck="false" aria-describedby="acme-domain-help"></p>
-<p id="acme-domain-help" class="muted">The name must resolve, from the internet, to your home's public address (dynamic DNS is fine). Inside your home it must reach this box too (your router's hairpin NAT or a local DNS entry); otherwise keep using the box's address and the self-signed certificate.</p>
+<p id="acme-domain-help" class="muted">The name must resolve, from the internet, to your home's public address (dynamic DNS is fine). Inside your home it must reach this server too (your router's hairpin NAT or a local DNS entry); otherwise keep using the server's address and the self-signed certificate.</p>
 {{end}}
 {{if .ACMEEmailFixed}}
 <p>Contact address: {{if .ACMEEmail}}<code>{{.ACMEEmail}}</code>{{else}}none{{end}} (set for this run)</p>
@@ -169,9 +169,9 @@
 <p><code>{{.ACMEChallenge}}</code> (set for this run)</p>
 {{else}}
 <p><input id="acme_tls" name="acme_challenge" type="radio" value="{{.ACMEChallengeTLS}}"{{if eq .ACMEChallenge .ACMEChallengeTLS}} checked{{end}}>
-<label for="acme_tls">TLS on port 443 (recommended): forward your router's public TCP port 443 to this box's port {{.WebPort}}.</label></p>
+<label for="acme_tls">TLS on port 443 (recommended): forward your router's public TCP port 443 to this server's port {{.WebPort}}.</label></p>
 <p><input id="acme_http" name="acme_challenge" type="radio" value="{{.ACMEChallengeHTTP01}}"{{if eq .ACMEChallenge .ACMEChallengeHTTP01}} checked{{end}}>
-<label for="acme_http">Plain HTTP on port 80: forward your router's public TCP port 80 to this box's port {{.WebPort}}.</label></p>
+<label for="acme_http">Plain HTTP on port 80: forward your router's public TCP port 80 to this server's port {{.WebPort}}.</label></p>
 {{end}}
 <p class="muted">The forward must stay for renewals (about every 60 days). It makes this sign-in page reachable from the internet; the admin password, the sign-in limits and the name check protect it.</p>
 </fieldset>
@@ -197,18 +197,18 @@
 </form>
 </section>
 
-<section id="devices" aria-labelledby="h-devices">
-<h2 id="h-devices">Devices</h2>
-<form id="devices-settings-form" method="post" action="/settings/devices">
+<section id="clients" aria-labelledby="h-devices">
+<h2 id="h-devices">Clients</h2>
+<form id="devices-settings-form" method="post" action="/settings/clients">
 {{template "csrf" $}}
-<p><label for="local_endpoint">Address of this box on your home network, for laptops at home and for friends' boxes on the same network (IP:PORT; empty: found by itself)</label><br>
+<p><label for="local_endpoint">Address of this server on your home network, for clients at home and for friends' servers on the same network (IP:PORT; empty: found by itself)</label><br>
 <input id="local_endpoint" name="local_endpoint" type="text" value="{{.LocalEndpoint}}" autocapitalize="none" spellcheck="false" aria-describedby="local-help"></p>
-<p id="local-help" class="muted">Set it when bwfd runs in a container, whose own addresses the laptops and those boxes cannot reach.</p>
-<p><label for="device_cap">Space for all devices' backups together (for example 1T; 0: no limit)</label><br>
+<p id="local-help" class="muted">Set it when bwfd runs in a container, whose own addresses the clients and those servers cannot reach.</p>
+<p><label for="device_cap">Space for all clients' backups together (for example 1T; 0: no limit)</label><br>
 <input id="device_cap" name="device_cap" type="text" value="{{.DeviceCap}}" autocapitalize="none" spellcheck="false"></p>
-<p><label for="device_default_quota">Storage limit for each new device (for example 200G; empty: no limit). It is copied when you add a device; change one device's limit on its page.</label><br>
+<p><label for="device_default_quota">Storage limit for each new client (for example 200G; empty: no limit). It is copied when you add a client; change one client's limit on its page.</label><br>
 <input id="device_default_quota" name="device_default_quota" type="text" value="{{.DeviceDefaultQuota}}" autocapitalize="none" spellcheck="false"></p>
-<p><label for="device_alert_days">Alert when a device has not backed up for this many days (0: never)</label><br>
+<p><label for="device_alert_days">Alert when a client has not backed up for this many days (0: never)</label><br>
 <input id="device_alert_days" name="device_alert_days" type="number" min="0" max="365" value="{{.DeviceAlertDays}}"></p>
 <p><button type="submit">Save</button></p>
 </form>

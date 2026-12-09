@@ -210,7 +210,7 @@ func TestCopyStateAgrees(t *testing.T) {
 		}
 	}
 	p := b.Get("/friends/" + partnerID)
-	if !strings.Contains(p.Body, "from their box&#39;s report from") && !strings.Contains(p.Body, "from their box's report from") {
+	if !strings.Contains(p.Body, "from their server&#39;s report from") && !strings.Contains(p.Body, "from their server's report from") {
 		t.Error("the friend page does not date the friend's report")
 	}
 	if !strings.Contains(p.Body, "Copied after their last report") || strings.Contains(p.Body, "Not there yet.") {
@@ -221,7 +221,7 @@ func TestCopyStateAgrees(t *testing.T) {
 	}
 	p = b.Get("/sets/" + setID)
 	if !strings.Contains(p.Body, "is not on") || strings.Contains(p.Body, "Last complete copy") {
-		t.Error("the set page does not say the latest backup is not on the friend's box yet")
+		t.Error("the set page does not say the latest backup is not on the friend's server yet")
 	}
 	// A round that completed after the backup: the latest backup is
 	// there, although its snapshot was taken before the backup ended.
@@ -289,7 +289,7 @@ func TestRestorePagesExplain(t *testing.T) {
 	if !strings.Contains(p.Body, "No progress figures") || !strings.Contains(p.Body, "full original paths") {
 		t.Error("the running restore page does not explain progress or paths")
 	}
-	if strings.Contains(p.Body, "<dd>local</dd>") || !strings.Contains(p.Body, "<dd>this box</dd>") {
+	if strings.Contains(p.Body, "<dd>local</dd>") || !strings.Contains(p.Body, "<dd>this server</dd>") {
 		t.Error("the restore page shows the raw source value")
 	}
 	if s := b.Get("/sets/" + setID); !strings.Contains(s.Body, `href="/restores/`+jobID+`"`) {
@@ -416,7 +416,7 @@ func TestRestoreFromFriendNamed(t *testing.T) {
 	e.api.mu.Unlock()
 	b := e.browser()
 	e.login(b)
-	if p := b.Get("/restores/" + jobID); !strings.Contains(p.Body, "<dd>Bob&#39;s box</dd>") {
+	if p := b.Get("/restores/" + jobID); !strings.Contains(p.Body, "<dd>Bob&#39;s server</dd>") {
 		t.Error("the restore page does not name the friend")
 	}
 }

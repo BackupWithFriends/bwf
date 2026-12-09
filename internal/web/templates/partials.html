@@ -13,7 +13,7 @@
 {{- else}}
 <li><a href="/friends"{{if eq .Nav "friends"}} aria-current="page"{{end}}>Friends</a></li>
 <li><a href="/sets"{{if eq .Nav "sets"}} aria-current="page"{{end}}>Backup sets</a></li>
-<li><a href="/devices"{{if eq .Nav "devices"}} aria-current="page"{{end}}>Devices</a></li>
+<li><a href="/clients"{{if eq .Nav "devices"}} aria-current="page"{{end}}>Clients</a></li>
 <li><a href="/recovery"{{if eq .Nav "recovery"}} aria-current="page"{{end}}>Recovery sheet</a></li>
 {{- end}}
 <li><a href="/settings"{{if eq .Nav "settings"}} aria-current="page"{{end}}>Settings</a></li>
@@ -59,7 +59,7 @@
 {{define "mirror"}}<span class="mirror">{{mirrorWord .State}}</span>
 {{- if .NewestSnapshotMirrored}}; newest snapshot there: <code>{{short .NewestSnapshotMirrored}}</code>, taken {{template "time" .NewestSnapshotMirroredAt}}{{end}}
 {{- if .FilesBehind}}; {{.FilesBehind}} files ({{ubytes .BytesBehind}}) still to copy{{end}}
-{{- if .RemoteDamaged}}; {{.RemoteDamaged}} damaged files on their box{{end}}
+{{- if .RemoteDamaged}}; {{.RemoteDamaged}} damaged files on their server{{end}}
 {{- if .DeletedFiles}}; {{.DeletedFiles}} old objects deleted there after the last prune{{end}}
 {{- with .LastError}}<br><strong>Problem:</strong> {{plainError .}}{{end}}{{end}}
 
@@ -76,8 +76,8 @@
 {{- if and (ne .Connection "connected") .LastError}}
 <p class="problem-text"><strong>Problem:</strong> {{plainError .LastError}} <a href="/friends/{{.ID}}">Details</a></p>
 {{- end}}
-<p>Mine on their box: {{template "usage" (usage .MyData.UsedBytes .MyData.QuotaBytes)}}{{if .MyData.Stale}} (report from {{ago .MyData.FetchedAt}}, out of date){{else if not (isZero .MyData.FetchedAt)}} (their report from {{ago .MyData.FetchedAt}}){{end}}{{if noFit .Alerts}}. <strong>! Your data does not fit in this space</strong>{{end}}</p>
-<p>Theirs on this box: {{template "usage" (usage .TheirData.UsedBytes .TheirData.QuotaBytes)}}</p>
+<p>Mine on their server: {{template "usage" (usage .MyData.UsedBytes .MyData.QuotaBytes)}}{{if .MyData.Stale}} (report from {{ago .MyData.FetchedAt}}, out of date){{else if not (isZero .MyData.FetchedAt)}} (their report from {{ago .MyData.FetchedAt}}){{end}}{{if noFit .Alerts}}. <strong>! Your data does not fit in this space</strong>{{end}}</p>
+<p>Theirs on this server: {{template "usage" (usage .TheirData.UsedBytes .TheirData.QuotaBytes)}}</p>
 {{- if or .Hold.Here.FrozenByOwner .Hold.Here.FrozenByStorer .Hold.There.FrozenByOwner .Hold.There.FrozenByStorer}}
 <p class="hold-frozen"><strong>Deletes frozen</strong> <a href="/friends/{{.ID}}#hold">Delete protection</a></p>
 {{- end}}

@@ -13,11 +13,11 @@
 <input id="at" name="at" type="text" inputmode="numeric" pattern="[0-2][0-9]:[0-5][0-9]" size="5" required value="{{.At}}" aria-describedby="window-help">
 and <label for="until">until (HH:MM)</label>
 <input id="until" name="until" type="text" inputmode="numeric" pattern="[0-2][0-9]:[0-5][0-9]" size="5" required value="{{.Until}}" aria-describedby="window-help">
-(this computer's time; at most 12 hours, and it may run past midnight). Each backup starts at a time in this window; a laptop that was off catches up when it is back.</p>
+(this computer's time; at most 12 hours, and it may run past midnight). Each backup starts at a time in this window; a computer that was off catches up when it is back.</p>
 <p><input id="paused" name="paused" type="checkbox" value="1"{{if .Paused}} checked{{end}}>
 <label for="paused">Paused (no scheduled backups; "Back up now" still works)</label></p>
 </fieldset>
-<p class="muted">The box cannot see or change these settings: they stay on this computer.</p>
+<p class="muted">The server cannot see or change these settings: they stay on this computer.</p>
 <p><button type="submit">Save</button></p>
 </form>
 {{end}}{{end}}

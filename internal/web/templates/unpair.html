@@ -1,9 +1,9 @@
 {{define "content"}}{{with .Data}}{{with .P}}
 <p>Ending the pairing with {{.Name}}:</p>
 <ul>
-<li>Your backup sets stop copying to {{.Name}}'s box.{{with $.Data.Sets}} These sets lose {{$.Data.P.Name}}: {{range $i, $l := .}}{{if $i}}, {{end}}{{$l}}{{end}}.{{end}}{{with $.Data.NoOffsite}} <strong>These sets are then copied to no friend at all:</strong> {{range $i, $l := .}}{{if $i}}, {{end}}{{$l}}{{end}}.{{end}}</li>
-<li>{{.Name}}'s data on this box becomes read-only and is kept for the grace period of {{$.Data.GraceDays}} days, or longer if the delete protection is longer, frozen, or waiting for your approval. Then it is deleted.</li>
-<li>Your data on {{.Name}}'s box is kept as {{.Name}}'s box decides; restore what you need in time.</li>
+<li>Your backup sets stop copying to {{.Name}}'s server.{{with $.Data.Sets}} These sets lose {{$.Data.P.Name}}: {{range $i, $l := .}}{{if $i}}, {{end}}{{$l}}{{end}}.{{end}}{{with $.Data.NoOffsite}} <strong>These sets are then copied to no friend at all:</strong> {{range $i, $l := .}}{{if $i}}, {{end}}{{$l}}{{end}}.{{end}}</li>
+<li>{{.Name}}'s data on this server becomes read-only and is kept for the grace period of {{$.Data.GraceDays}} days, or longer if the delete protection is longer, frozen, or waiting for your approval. Then it is deleted.</li>
+<li>Your data on {{.Name}}'s server is kept as {{.Name}}'s server decides; restore what you need in time.</li>
 <li>You can undo it until the data is deleted.</li>
 </ul>
 <form id="unpair-form" method="post" action="/friends/{{.ID}}/unpair"{{if $.Error}} aria-describedby="form-error"{{end}}>

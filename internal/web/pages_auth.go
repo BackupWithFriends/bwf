@@ -55,7 +55,7 @@ func (s *Server) charge(w http.ResponseWriter, r *http.Request, c *reqCtx) (stri
 		sess = c.sess
 	}
 	s.renderError(w, r, sess, http.StatusTooManyRequests, fmt.Sprintf(
-		"Too many attempts. Try again in %s. If someone else is trying passwords on your network, set a new password on the box with: bwf web password",
+		"Too many attempts. Try again in %s. If someone else is trying passwords on your network, set a new password on the server with: bwf web password",
 		plural(max(mins, 1), "minute")))
 	return src, false
 }
@@ -95,7 +95,7 @@ const grantExpiredText = "The link from the tray has expired. Choose Open bwf in
 // renderSetup renders setup.html: with a grant, only the two password
 // fields; else the token form.
 func (s *Server) renderSetup(w http.ResponseWriter, status int, c *reqCtx, granted bool, note, errMsg string) {
-	title := "Set up this box"
+	title := "Set up this server"
 	if granted {
 		title = "Choose a password"
 	}
@@ -153,7 +153,7 @@ func (s *Server) setupPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 	}
 	h, err := s.hash(r.Context(), pw)
 	if err != nil {
-		s.renderError(w, r, c.sess, http.StatusServiceUnavailable, "The box is busy; try again in a moment.")
+		s.renderError(w, r, c.sess, http.StatusServiceUnavailable, "The server is busy; try again in a moment.")
 		return
 	}
 	now := s.now()
@@ -195,7 +195,7 @@ func (s *Server) setupWithGrant(w http.ResponseWriter, r *http.Request, c *reqCt
 	}
 	h, err := s.hash(r.Context(), pw)
 	if err != nil {
-		s.renderError(w, r, c.sess, http.StatusServiceUnavailable, "The box is busy; try again in a moment.")
+		s.renderError(w, r, c.sess, http.StatusServiceUnavailable, "The server is busy; try again in a moment.")
 		return
 	}
 	now := s.now()
@@ -246,7 +246,7 @@ func (s *Server) loginPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 	}
 	good, err := s.checkPassword(r.Context(), r.PostFormValue("password"))
 	if err != nil {
-		s.renderError(w, r, c.sess, http.StatusServiceUnavailable, "The box is busy; try again in a moment.")
+		s.renderError(w, r, c.sess, http.StatusServiceUnavailable, "The server is busy; try again in a moment.")
 		return
 	}
 	if !good {
@@ -289,7 +289,7 @@ func (s *Server) reauth(w http.ResponseWriter, r *http.Request, c *reqCtx, field
 	}
 	good, err := s.checkPassword(r.Context(), r.PostFormValue(field))
 	if err != nil {
-		s.renderError(w, r, c.sess, http.StatusServiceUnavailable, "The box is busy; try again in a moment.")
+		s.renderError(w, r, c.sess, http.StatusServiceUnavailable, "The server is busy; try again in a moment.")
 		return false
 	}
 	if !good {

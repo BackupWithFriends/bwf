@@ -108,10 +108,10 @@ func TestImportTypedLikeThePrintedSheet(t *testing.T) {
 		!strings.Contains(msg, "Do not pair again") {
 		t.Errorf("final-check notice or the after-import note %q", msg)
 	}
-	if p := b2.Get("/recovery"); !strings.Contains(p.Body, "on this box since") {
+	if p := b2.Get("/recovery"); !strings.Contains(p.Body, "on this server since") {
 		t.Error("the recovery page says the key was made at the import time")
 	}
-	if p := b2.Get("/recovery/remote-sets"); !strings.Contains(p.Body, "replace device") {
+	if p := b2.Get("/recovery/remote-sets"); !strings.Contains(p.Body, "Replace their server") {
 		t.Error("remote sets with no friends gives no hint")
 	}
 }

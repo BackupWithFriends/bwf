@@ -389,11 +389,11 @@ func mirrorWord(st string) string {
 	case localapi.MirrorQuotaFull:
 		return "! Does not fit in the space they offer you"
 	case localapi.MirrorSetLimit:
-		return "! Their box stores no more sets from you"
+		return "! Their server stores no more sets from you"
 	case localapi.MirrorUnsupported:
 		return "! Their bwf is too old to store backup sets"
 	case localapi.MirrorDamaged:
-		return "! Some copied files are damaged on their box"
+		return "! Some copied files are damaged on their server"
 	}
 	return st
 }
@@ -514,7 +514,7 @@ func (s *Server) withStatus(p *page, st localapi.Status) {
 }
 
 // sheetNotConfirmed is the banner while the sheet is not confirmed.
-const sheetNotConfirmed = "Your recovery sheet is not confirmed. Without it, nobody can read your backups if this box is lost."
+const sheetNotConfirmed = "Your recovery sheet is not confirmed. Without it, nobody can read your backups if this server is lost."
 
 // render executes a page template into a buffer, then writes it with the
 // HTML headers. A template error is a 500 without details.
@@ -574,7 +574,7 @@ func errorHeading(status int) string {
 	case http.StatusBadGateway:
 		return "bwfd did not answer"
 	case http.StatusServiceUnavailable:
-		return "The box is busy"
+		return "The server is busy"
 	case http.StatusNotImplemented:
 		return "Not available yet"
 	}

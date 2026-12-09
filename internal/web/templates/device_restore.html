@@ -1,5 +1,5 @@
 {{define "content"}}{{with .Data}}
-<p>Restore files from your box into a folder on this computer. The folder must be a full path that is empty or does not exist; nothing is overwritten. The files are put under it with their full original paths: restoring into /restore puts /home/me/notes.txt at /restore/home/me/notes.txt.</p>
+<p>Restore files from your server into a folder on this computer. The folder must be a full path that is empty or does not exist; nothing is overwritten. The files are put under it with their full original paths: restoring into /restore puts /home/me/notes.txt at /restore/home/me/notes.txt.</p>
 <form id="device-restore-form" method="post" action="/restore"{{if $.Error}} aria-describedby="form-error"{{end}}>
 {{template "csrf" $}}
 <p><label for="snapshot">Snapshot ("latest" or a snapshot ID)</label><br>

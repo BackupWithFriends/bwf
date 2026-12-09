@@ -19,19 +19,46 @@ import (
 
 // devicesRoutes registers the box's device pages.
 func (s *Server) devicesRoutes(h func(string, access, handlerFunc)) {
-	h("GET /devices", accessAdmin, s.devicesPage)
-	h("GET /devices/new", accessAdmin, s.deviceNewPage)
-	h("POST /devices/new", accessAdmin, s.deviceNewPost)
-	h("GET /devices/{id}", accessAdmin, s.devicePage)
-	// GET /devices/enrolments/{id} and GET /devices/{id}/revoke overlap
+	h("GET /clients", accessAdmin, s.devicesPage)
+	h("GET /clients/new", accessAdmin, s.deviceNewPage)
+	h("POST /clients/new", accessAdmin, s.deviceNewPost)
+	h("GET /clients/{id}", accessAdmin, s.devicePage)
+	// GET /clients/connections/{id} and GET /clients/{id}/revoke overlap
 	// as ServeMux patterns (neither is more specific), so one pattern
 	// takes both and devicesSubPage tells them apart.
-	h("GET /devices/{a}/{b}", accessAdmin, s.devicesSubPage)
+	h("GET /clients/{a}/{b}", accessAdmin, s.devicesSubPage)
+	h("POST /clients/connections/{id}/cancel", accessAdmin, s.enrolmentCancelPost)
+	h("POST /clients/{id}/edit", accessAdmin, s.deviceEditPost)
+	h("POST /clients/{id}/dismiss", accessAdmin, s.deviceDismissPost)
+	h("POST /clients/{id}/confirm", accessAdmin, s.deviceConfirmPost)
+	h("POST /clients/{id}/revoke", accessAdmin, s.deviceRevokePost)
+
+	// The paths of earlier versions (/devices...), for bookmarks and older
+	// builds of the tray: a GET is sent to the new path (308), a POST is
+	// still handled.
+	h("GET /devices", accessPublic, movedTo("/devices", "/clients"))
+	h("GET /devices/{rest...}", accessPublic, movedTo("/devices", "/clients"))
+	h("POST /devices/new", accessAdmin, s.deviceNewPost)
 	h("POST /devices/enrolments/{id}/cancel", accessAdmin, s.enrolmentCancelPost)
 	h("POST /devices/{id}/edit", accessAdmin, s.deviceEditPost)
 	h("POST /devices/{id}/dismiss", accessAdmin, s.deviceDismissPost)
 	h("POST /devices/{id}/confirm", accessAdmin, s.deviceConfirmPost)
 	h("POST /devices/{id}/revoke", accessAdmin, s.deviceRevokePost)
+}
+
+// movedTo answers a request for a path of an earlier version with a 308 to
+// the same path under its new name (old is the prefix to replace by new),
+// keeping the query. "enrolments" in the path became "connections".
+func movedTo(old, new string) handlerFunc {
+	return func(w http.ResponseWriter, r *http.Request, _ *reqCtx) {
+		rest := strings.TrimPrefix(r.URL.Path, old)
+		rest = strings.Replace(rest, "/enrolments/", "/connections/", 1)
+		target := new + rest
+		if r.URL.RawQuery != "" {
+			target += "?" + r.URL.RawQuery
+		}
+		http.Redirect(w, r, target, http.StatusPermanentRedirect)
+	}
 }
 
 // Reload interval of an enrolment waiting for the device (contracts
@@ -44,7 +71,7 @@ const refreshEnrolment = 3
 func (s *Server) devicesSubPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 	a, b := r.PathValue("a"), r.PathValue("b")
 	switch {
-	case a == "enrolments" && validID(b):
+	case (a == "connections" || a == "enrolments") && validID(b):
 		s.renderEnrolment(w, r, c, b, http.StatusOK, "")
 	case b == "revoke" && validID(a):
 		s.renderDeviceRevoke(w, r, c, a, http.StatusOK, "")
@@ -70,7 +97,7 @@ func (s *Server) devicesPage(w http.ResponseWriter, r *http.Request, c *reqCtx) 
 		s.apiError(w, r, c, err, "/")
 		return
 	}
-	p := s.newPage(c, "Devices", "devices")
+	p := s.newPage(c, "Clients", "devices")
 	s.withStatus(p, st)
 	// A pending enrolment changes by itself (a laptop answers, a code
 	// expires): the list follows it.
@@ -117,7 +144,7 @@ func (s *Server) deviceNewPage(w http.ResponseWriter, r *http.Request, c *reqCtx
 	defer cancel()
 	st, err := s.api.Status(ctx)
 	if err != nil {
-		s.apiError(w, r, c, err, "/devices")
+		s.apiError(w, r, c, err, "/clients")
 		return
 	}
 	// The storage limit starts as the box's default for new devices, in
@@ -126,7 +153,7 @@ func (s *Server) deviceNewPage(w http.ResponseWriter, r *http.Request, c *reqCtx
 	if set, err := s.api.Settings(ctx); err == nil && set.DeviceDefaultQuotaBytes != nil && *set.DeviceDefaultQuotaBytes > 0 {
 		quota = localapi.QuotaField(*set.DeviceDefaultQuotaBytes)
 	}
-	p := s.newPage(c, "Add a device", "devices")
+	p := s.newPage(c, "Add a client", "devices")
 	s.withStatus(p, st)
 	p.Data = deviceNewForm(st, "", false, quota, "", nil)
 	s.render(w, http.StatusOK, "device_new.html", p)
@@ -135,7 +162,7 @@ func (s *Server) deviceNewPage(w http.ResponseWriter, r *http.Request, c *reqCtx
 // deviceCodeData is the code page. Code is a secret shown once.
 type deviceCodeData struct {
 	Enrolment localapi.Enrolment
-	Command   string // "bwf enrol CODE"
+	Command   string // "bwf connect CODE"
 }
 
 func (s *Server) deviceNewPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
@@ -209,7 +236,7 @@ func (s *Server) deviceNewPost(w http.ResponseWriter, r *http.Request, c *reqCtx
 		if err != nil {
 			status, msg = apiMessage(err)
 		}
-		p := s.newPage(c, "Add a device", "devices")
+		p := s.newPage(c, "Add a client", "devices")
 		if stErr == nil {
 			s.withStatus(p, st)
 		}
@@ -220,14 +247,14 @@ func (s *Server) deviceNewPost(w http.ResponseWriter, r *http.Request, c *reqCtx
 		s.render(w, status, "device_new.html", p)
 		return
 	}
-	p := s.newPage(c, "Device code for "+enr.Name, "devices")
+	p := s.newPage(c, "Connection code for "+enr.Name, "devices")
 	if stErr == nil {
 		// The first device can create the household key: the recovery
 		// warning shows here (contracts §24.13.3).
 		s.withStatus(p, st)
 	}
 	p.Script = true // the copy button
-	p.Data = deviceCodeData{Enrolment: enr, Command: "bwf enrol " + enr.Code}
+	p.Data = deviceCodeData{Enrolment: enr, Command: "bwf connect " + enr.Code}
 	// render sets Cache-Control: no-store; the code is never stored.
 	s.render(w, http.StatusOK, "device_code.html", p)
 }
@@ -244,7 +271,7 @@ func (s *Server) renderEnrolment(w http.ResponseWriter, r *http.Request, c *reqC
 	defer cancel()
 	e, err := s.api.Enrolment(ctx, id)
 	if err != nil {
-		s.apiError(w, r, c, err, "/devices")
+		s.apiError(w, r, c, err, "/clients")
 		return
 	}
 	e.Code = "" // only the answer to POST /v1/devices carries it; never shown again
@@ -266,11 +293,11 @@ func (s *Server) enrolmentCancelPost(w http.ResponseWriter, r *http.Request, c *
 	ctx, cancel := apiCtx(r, apiDefault)
 	defer cancel()
 	if _, err := s.api.CancelEnrolment(ctx, id); err != nil {
-		s.apiError(w, r, c, err, "/devices/enrolments/"+id)
+		s.apiError(w, r, c, err, "/clients/connections/"+id)
 		return
 	}
-	s.flash(c, "The device code was cancelled. Make a new code to add the device.")
-	s.redirect(w, r, "/devices")
+	s.flash(c, "The connection code was cancelled. Make a new code to add the client.")
+	s.redirect(w, r, "/clients")
 }
 
 // deviceData is a device's page.
@@ -293,7 +320,7 @@ func (s *Server) loadDevice(w http.ResponseWriter, r *http.Request, c *reqCtx, i
 	defer cancel()
 	dev, err := s.api.Device(ctx, id)
 	if err != nil {
-		s.apiError(w, r, c, err, "/devices")
+		s.apiError(w, r, c, err, "/clients")
 		return localapi.Device{}, false
 	}
 	return dev, true
@@ -350,7 +377,7 @@ func (s *Server) deviceEditPost(w http.ResponseWriter, r *http.Request, c *reqCt
 	}
 	n, err := strconv.Atoi(days)
 	if err != nil || n < -1 || n > 365 {
-		fail(http.StatusBadRequest, "Alert after: use a number of days from 1 to 365, 0 for the box's setting, or -1 for no alert.")
+		fail(http.StatusBadRequest, "Alert after: use a number of days from 1 to 365, 0 for the server's setting, or -1 for no alert.")
 		return
 	}
 	if n != dev.BackupOldDays {
@@ -366,7 +393,7 @@ func (s *Server) deviceEditPost(w http.ResponseWriter, r *http.Request, c *reqCt
 	}
 	if req.Name == nil && req.BackupOldDays == nil && req.QuotaBytes == nil {
 		s.flash(c, "Nothing changed.")
-		s.redirect(w, r, "/devices/"+id)
+		s.redirect(w, r, "/clients/"+id)
 		return
 	}
 	ctx, cancel := apiCtx(r, apiDefault)
@@ -375,8 +402,8 @@ func (s *Server) deviceEditPost(w http.ResponseWriter, r *http.Request, c *reqCt
 		fail(apiMessage(err))
 		return
 	}
-	s.flash(c, "The device was saved.")
-	s.redirect(w, r, "/devices/"+id)
+	s.flash(c, "The client was saved.")
+	s.redirect(w, r, "/clients/"+id)
 }
 
 // renderDeviceRevoke shows the revoke page of device id.
@@ -402,7 +429,7 @@ func (s *Server) deviceRevokePost(w http.ResponseWriter, r *http.Request, c *req
 	fail := func(status int, msg string) { s.renderDeviceRevoke(w, r, c, id, status, msg) }
 	typed := strings.TrimSpace(r.PostFormValue("confirm_name"))
 	if typed == "" {
-		fail(http.StatusBadRequest, "Type the device's name to confirm.")
+		fail(http.StatusBadRequest, "Type the client's name to confirm.")
 		return
 	}
 	if !s.reauth(w, r, c, "password", fail) {
@@ -415,7 +442,7 @@ func (s *Server) deviceRevokePost(w http.ResponseWriter, r *http.Request, c *req
 		fail(apiMessage(err))
 		return
 	}
-	s.flash(c, res.Device.Name+" was removed: it can no longer reach this box. Its backups are kept here as the set "+res.Set.Label+".")
+	s.flash(c, res.Device.Name+" was removed: it can no longer reach this server. Its backups are kept here as the set "+res.Set.Label+".")
 	s.redirect(w, r, "/sets/"+res.Set.ID)
 }
 
@@ -433,7 +460,7 @@ func (s *Server) settingsDevicesPost(w http.ResponseWriter, r *http.Request, c *
 	}
 	capBytes, err := localapi.ParseQuota(capText)
 	if err != nil {
-		s.renderSettings(w, r, c, http.StatusBadRequest, "Space for all devices: "+err.Error()+".", overlay)
+		s.renderSettings(w, r, c, http.StatusBadRequest, "Space for all clients: "+err.Error()+".", overlay)
 		return
 	}
 	// The storage limit a new device gets (contracts §25.2): empty or 0
@@ -441,7 +468,7 @@ func (s *Server) settingsDevicesPost(w http.ResponseWriter, r *http.Request, c *
 	var defBytes uint64
 	if defText != "" {
 		if defBytes, err = localapi.ParseQuota(defText); err != nil {
-			s.renderSettings(w, r, c, http.StatusBadRequest, "Storage limit for new devices: "+err.Error()+".", overlay)
+			s.renderSettings(w, r, c, http.StatusBadRequest, "Storage limit for new clients: "+err.Error()+".", overlay)
 			return
 		}
 	}
@@ -455,14 +482,14 @@ func (s *Server) settingsDevicesPost(w http.ResponseWriter, r *http.Request, c *
 	if _, ok := f["device_default_quota"]; ok {
 		req.DeviceDefaultQuotaBytes = &defBytes
 	}
-	s.putSettingsTo(w, r, c, req, "The device settings were saved.", "/settings#devices", overlay)
+	s.putSettingsTo(w, r, c, req, "The client settings were saved.", "/settings#clients", overlay)
 }
 
 // enrolWord is an enrolment state in plain words.
 func enrolWord(st string) string {
 	switch st {
 	case localapi.EnrolWaiting:
-		return "◐ Waiting for the laptop to use the code"
+		return "◐ Waiting for the client to use the code"
 	case localapi.EnrolDone:
 		return "✓ Joined"
 	case localapi.EnrolExpired:
@@ -519,12 +546,12 @@ func devicesJoined(list []localapi.Device) []localapi.Device {
 // page the button was on: home, the devices list or the device's page.
 func (s *Server) deviceDismissPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 	id := r.PathValue("id")
-	back := "/devices/" + id
+	back := "/clients/" + id
 	switch r.PostFormValue("back") {
 	case "home":
 		back = "/"
 	case "devices":
-		back = "/devices"
+		back = "/clients"
 	}
 	ctx, cancel := apiCtx(r, apiDefault)
 	defer cancel()
@@ -547,7 +574,7 @@ func (s *Server) deviceConfirmPost(w http.ResponseWriter, r *http.Request, c *re
 	}
 	fail := func(status int, msg string) { s.renderDevice(w, r, c, status, msg, nil) }
 	if r.PostFormValue("words_match") == "" {
-		fail(http.StatusBadRequest, "Tick the box only if this is your laptop and it shows these six words.")
+		fail(http.StatusBadRequest, "Tick the box only if this is your client and it shows these six words.")
 		return
 	}
 	if !s.reauth(w, r, c, "password", fail) {
@@ -561,7 +588,7 @@ func (s *Server) deviceConfirmPost(w http.ResponseWriter, r *http.Request, c *re
 		return
 	}
 	s.flash(c, d.Name+" is confirmed: it continues its earlier set.")
-	s.redirect(w, r, "/devices/"+id)
+	s.redirect(w, r, "/clients/"+id)
 }
 
 func devicesWithWarnings(list []localapi.Device) []localapi.Device {

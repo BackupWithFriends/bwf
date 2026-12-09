@@ -220,7 +220,7 @@ func New(cfg Config) (*Server, error) {
 		// Plain HTTP only for a device's pages on this computer
 		// (contracts §25.1.1).
 		if cfg.Role != RoleDevice {
-			return nil, errors.New("web: plain HTTP is only for a device")
+			return nil, errors.New("web: plain HTTP is only for a client")
 		}
 		if cfg.Listener == nil && !isLoopbackAddr(cfg.Listen) {
 			return nil, fmt.Errorf("web: plain HTTP only on a loopback address, not %q", cfg.Listen)
@@ -609,4 +609,4 @@ func interfaceAddrs() []net.IP {
 }
 
 // errBusy is returned when the password hash slot stays taken too long.
-var errBusy = fmt.Errorf("the box is busy; try again in a moment")
+var errBusy = fmt.Errorf("the server is busy; try again in a moment")

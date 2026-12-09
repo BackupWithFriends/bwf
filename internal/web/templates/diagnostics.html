@@ -27,7 +27,7 @@
 <p>UDP port {{.UDPPort}}{{with .ManualEndpoint}}; manual public address <code>{{.}}</code>{{end}}.</p>
 </section>
 <section aria-labelledby="h-rv">
-<h2 id="h-rv">Rendezvous</h2>
+<h2 id="h-rv">Meeting point</h2>
 <p><code>{{.Rendezvous.Address}}</code>: {{if .Rendezvous.Reachable}}✓ reachable{{else}}! not reachable{{end}}{{with .Rendezvous.Error}}: {{.}}{{end}}</p>
 </section>
 {{if not $.Device}}<section aria-labelledby="h-fr">

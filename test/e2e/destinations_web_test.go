@@ -27,7 +27,7 @@ func TestDestinationsChosenWeb(t *testing.T) {
 	if fl := f.field("all_friends"); fl == nil || fl.checked {
 		t.Fatalf("W2: all_friends is ticked or missing: %+v", fl)
 	}
-	if n, ok := p.textOf("destinations-note"); !ok || !strings.Contains(n, "stays on this box only") {
+	if n, ok := p.textOf("destinations-note"); !ok || !strings.Contains(n, "stays on this server only") {
 		t.Errorf("W2 note %q", n)
 	}
 	p = p.submit("folders-form", url.Values{"label": {"Photos"}, "sources": {uiSetFolder(t, 71)}})
@@ -35,7 +35,7 @@ func TestDestinationsChosenWeb(t *testing.T) {
 	if !strings.HasSuffix(p.URL, "/welcome/friend") {
 		t.Fatalf("after the sheet: %s", p.URL)
 	}
-	if n, ok := p.textOf("home-only-note"); !ok || !strings.Contains(n, `Your backup "Photos" is kept on this box only`) {
+	if n, ok := p.textOf("home-only-note"); !ok || !strings.Contains(n, `Your backup "Photos" is kept on this server only`) {
 		t.Errorf("W4 note %q", n)
 	}
 	st := a.status()
@@ -51,7 +51,7 @@ func TestDestinationsChosenWeb(t *testing.T) {
 		t.Errorf("after pairing the set has destinations: %+v", s)
 	}
 	home := br.get("/")
-	if n, ok := home.textOf("home-only-sets"); home.Status != 200 || !ok || !strings.Contains(n, "Kept on this box only: Photos") {
+	if n, ok := home.textOf("home-only-sets"); home.Status != 200 || !ok || !strings.Contains(n, "Kept on this server only: Photos") {
 		t.Errorf("Home: %s (%d) %q", home.URL, home.Status, n)
 	}
 
@@ -76,6 +76,6 @@ func TestDestinationsChosenWeb(t *testing.T) {
 		return len(p.all("data-mirror-partner", bob)) == 1
 	})
 	if _, ok := br.get("/").textOf("home-only-sets"); ok {
-		t.Error("Home still lists the set as kept on this box only")
+		t.Error("Home still lists the set as kept on this server only")
 	}
 }

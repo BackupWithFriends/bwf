@@ -1,9 +1,9 @@
 {{define "content"}}{{with .Data}}{{$holds := .Holds}}{{with .Set}}
 <form id="delete-form" method="post" action="/sets/{{.ID}}/delete">
 {{template "csrf" $}}
-<p>This removes the definition of <strong>{{.Label}}</strong>: it is no longer backed up. Its snapshots on this box (<code>{{.LocalRepo}}</code>) are kept.</p>
-{{if .Destinations}}<p><label><input type="checkbox" id="purge_friends" name="purge_friends" value="1"> Also delete its copies on friends' boxes. They are held there for the delete protection period{{if $holds}} ({{join $holds "; "}}){{end}} and then removed.</label></p>
-<p>Unchecked, its copies on your friends' boxes are kept, and still count against those friends' space.</p>{{end}}
+<p>This removes the definition of <strong>{{.Label}}</strong>: it is no longer backed up. Its snapshots on this server (<code>{{.LocalRepo}}</code>) are kept.</p>
+{{if .Destinations}}<p><label><input type="checkbox" id="purge_friends" name="purge_friends" value="1"> Also delete its copies on friends' servers. They are held there for the delete protection period{{if $holds}} ({{join $holds "; "}}){{end}} and then removed.</label></p>
+<p>Unchecked, its copies on your friends' servers are kept, and still count against those friends' space.</p>{{end}}
 <p><button type="submit" class="danger">Delete the set</button> <a href="/sets/{{.ID}}">Keep it</a></p>
 </form>
 {{end}}{{end}}{{end}}

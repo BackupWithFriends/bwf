@@ -1,9 +1,9 @@
 {{define "content"}}{{with .Data}}
 {{template "step" .Step}}
-<p>Your friends see this name for your box, for example "Anna's Pi".</p>
+<p>Your friends see this name for your server, for example "Anna's Pi".</p>
 <form id="name-form" method="post" action="/welcome/name"{{if $.Error}} aria-describedby="form-error"{{end}}>
 {{template "csrf" $}}
-<p><label for="display_name">Name of this box</label><br>
+<p><label for="display_name">Name of this server</label><br>
 <input id="display_name" name="display_name" type="text" required maxlength="64" value="{{.Name}}"></p>
 <p><button type="submit">Next</button></p>
 </form>

@@ -43,7 +43,7 @@ func TestSetNewNothingTicked(t *testing.T) {
 		t.Fatalf("/sets/new: %d, the friend is not offered", p.Status)
 	}
 	nothingTicked(t, f.Fields, "/sets/new")
-	if n, _ := p.ByID("destinations-note"); !strings.Contains(n, "stays on this box only until you choose friends") {
+	if n, _ := p.ByID("destinations-note"); !strings.Contains(n, "stays on this server only until you choose friends") {
 		t.Errorf("note %q", n)
 	}
 	// Posting it unchanged makes a home-only set.
@@ -122,9 +122,9 @@ func TestWizardFoldersNothingTicked(t *testing.T) {
 	f := p.Forms()["folders-form"]
 	nothingTicked(t, f.Fields, "W2")
 	if strings.Contains(p.Body, `name="dest"`) {
-		t.Error("W2 lists friends on a box without friends")
+		t.Error("W2 lists friends on a server without friends")
 	}
-	if n, _ := p.ByID("destinations-note"); !strings.Contains(n, "stays on this box only") || !strings.Contains(n, "every friend you add") {
+	if n, _ := p.ByID("destinations-note"); !strings.Contains(n, "stays on this server only") || !strings.Contains(n, "every friend you add") {
 		t.Errorf("note %q", n)
 	}
 	e.api.Calls()
@@ -184,19 +184,19 @@ func TestWizardFriendHomeOnlyNote(t *testing.T) {
 	}
 	e.api.editSet(func(s *localapi.Set) { s.AllFriends = false; s.Destinations = []localapi.SetDestination{} })
 	n, _ := b.Get("/welcome/friend").ByID("home-only-note")
-	if !strings.Contains(n, `Your backup "`+xssLabel+`" is kept on this box only`) || !strings.Contains(n, "Backup sets, "+xssLabel+", Edit") {
+	if !strings.Contains(n, `Your backup "`+xssLabel+`" is kept on this server only`) || !strings.Contains(n, "Backup sets, "+xssLabel+", Edit") {
 		t.Errorf("W4: %q", n)
 	}
 	e.api.mu.Lock()
 	two := e.api.status.Sets[0]
 	two.ID, two.Label = oldSetID, "Second"
 	dev := two
-	dev.ID, dev.Label, dev.Source = oldSetID2, "Laptop", "device"
+	dev.ID, dev.Label, dev.Source = oldSetID2, "Client", "device"
 	e.api.status.Sets = append(e.api.status.Sets, two, dev)
 	e.api.mu.Unlock()
 	n, _ = b.Get("/welcome/friend").ByID("home-only-note")
-	if !strings.Contains(n, `"`+xssLabel+`" and 1 more are kept on this box only`) {
-		t.Errorf("W4 with two box sets and a device set: %q", n)
+	if !strings.Contains(n, `"`+xssLabel+`" and 1 more are kept on this server only`) {
+		t.Errorf("W4 with two server sets and a client set: %q", n)
 	}
 }
 
@@ -209,14 +209,14 @@ func TestHomeOnlySets(t *testing.T) {
 	home := e.api.status.Sets[0]
 	home.ID, home.Label, home.AllFriends, home.Destinations = oldSetID, "Docs", false, []localapi.SetDestination{}
 	dev := home
-	dev.ID, dev.Label, dev.Source = oldSetID2, "Laptop", "device"
+	dev.ID, dev.Label, dev.Source = oldSetID2, "Client", "device"
 	e.api.status.Sets = append(e.api.status.Sets, home, dev)
 	e.api.mu.Unlock()
 	b := e.browser()
 	e.login(b)
 	p := b.Get("/")
 	n, ok := p.ByID("home-only-sets")
-	if !ok || !strings.Contains(n, "Kept on this box only: Docs, Laptop") || strings.Contains(n, xssLabel) {
+	if !ok || !strings.Contains(n, "Kept on this server only: Docs, Client") || strings.Contains(n, xssLabel) {
 		t.Fatalf("Home: %q", n)
 	}
 	if !strings.Contains(p.Body, `href="/sets/`+oldSetID+`/edit"`) || !strings.Contains(p.Body, `href="/sets/`+oldSetID2+`/edit"`) {

@@ -96,22 +96,22 @@ func TestAppFollowupsAddDeviceForm(t *testing.T) {
 	b := w.startHome("box-b", 3, nil)
 	w.pair(a, b, 500_000_000, 500_000_000)
 	brA, _ := w.uiSetup(a)
-	pa := brA.get("/devices")
+	pa := brA.get("/clients")
 	if pa.Status != 200 || strings.Contains(pa.URL, "/welcome") {
 		p := brA.get("/")
 		p = w.uiWizardName(brA, p, "Box A home")
 		p = w.uiWizardFolders(p, "Box files", uiSetFolder(t, 91))
 		_, _ = w.uiWizardSheet(p)
 	}
-	pn := brA.get("/devices/new")
-	key, nf := devMustForm(t, pn, "/devices/new")
+	pn := brA.get("/clients/new")
+	key, nf := devMustForm(t, pn, "/clients/new")
 	for _, fl := range nf.fields {
 		if fl.typ == "checkbox" && fl.checked {
-			t.Errorf("/devices/new ticks %s by default", fl.name)
+			t.Errorf("/clients/new ticks %s by default", fl.name)
 		}
 	}
-	if !strings.Contains(pn.visibleText(), "stay on this box only") || !strings.Contains(pn.visibleText(), "Every friend, present and future") {
-		t.Errorf("/devices/new does not explain the choice: %s", pn.visibleText())
+	if !strings.Contains(pn.visibleText(), "stay on this server only") || !strings.Contains(pn.visibleText(), "Every friend, present and future") {
+		t.Errorf("/clients/new does not explain the choice: %s", pn.visibleText())
 	}
 	var friendID string
 	for _, fl := range nf.fields {
@@ -120,7 +120,7 @@ func TestAppFollowupsAddDeviceForm(t *testing.T) {
 		}
 	}
 	if friendID == "" {
-		t.Fatalf("/devices/new has no checkbox for the friend: %+v", nf.fields)
+		t.Fatalf("/clients/new has no checkbox for the friend: %+v", nf.fields)
 	}
 	both := pn.submit(key, url.Values{"name": {"Laptop A"}, "dest": {friendID}, "all_friends": {"1"}})
 	if both.Status != http.StatusBadRequest || len(a.pendingEnrolments()) != 0 {
@@ -142,7 +142,7 @@ func TestAppFollowupsAddDeviceForm(t *testing.T) {
 	if dests, _ := e["destinations"].([]any); len(dests) != 1 || dests[0] != b.name || asInt(e["quota_bytes"]) != 2e9 || asBool(e["home_only"]) {
 		t.Errorf("the enrolment from the form: %s", dump(e))
 	}
-	if l := brA.get("/devices"); !strings.Contains(l.visibleText(), "copies: "+b.name) {
+	if l := brA.get("/clients"); !strings.Contains(l.visibleText(), "copies: "+b.name) {
 		t.Errorf("the device list does not show where the enrolment's set goes: %s", l.visibleText())
 	}
 
@@ -160,7 +160,7 @@ func TestAppFollowupsAddDeviceForm(t *testing.T) {
 	if asInt(dev["quota_bytes"]) != 2e9 || asBool(dev["home_only"]) {
 		t.Errorf("the device: %s", dump(dev))
 	}
-	dp := brA.get("/devices/" + jstr(dev, "id"))
+	dp := brA.get("/clients/" + jstr(dev, "id"))
 	if !strings.Contains(dp.visibleText(), "Storage limit: 2 GB") || !strings.Contains(dp.visibleText(), "copied to "+b.name) {
 		t.Errorf("the device page: %s", dp.visibleText())
 	}

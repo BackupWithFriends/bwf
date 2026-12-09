@@ -38,7 +38,7 @@ func (s *Server) welcomeNamePage(w http.ResponseWriter, r *http.Request, c *reqC
 	}
 	name := deref(set.DisplayName)
 	s.box.set(name)
-	p := s.newPage(c, "Name this box", "")
+	p := s.newPage(c, "Name this server", "")
 	p.SetupUnfinished = false
 	p.Data = welcomeNameData{Step: 1, Name: name}
 	s.render(w, http.StatusOK, "welcome_name.html", p)
@@ -50,7 +50,7 @@ func (s *Server) welcomeNamePost(w http.ResponseWriter, r *http.Request, c *reqC
 	defer cancel()
 	if _, err := s.api.UpdateSettings(ctx, localapi.Settings{DisplayName: &name}); err != nil {
 		status, msg := apiMessage(err)
-		p := s.newPage(c, "Name this box", "")
+		p := s.newPage(c, "Name this server", "")
 		p.Error = msg
 		p.Data = welcomeNameData{Step: 1, Name: name}
 		s.render(w, status, "welcome_name.html", p)
@@ -248,7 +248,7 @@ func (s *Server) welcomeFinishPost(w http.ResponseWriter, r *http.Request, c *re
 	ws := s.wizard(st)
 	if !ws.ready() {
 		s.renderErrorBack(w, c.sess, http.StatusConflict,
-			"Finish the earlier setup steps first: name the box, choose folders, and save and confirm the recovery sheet.", ws.next())
+			"Finish the earlier setup steps first: name the server, choose folders, and save and confirm the recovery sheet.", ws.next())
 		return
 	}
 	if err := s.markWizard(true); err != nil {

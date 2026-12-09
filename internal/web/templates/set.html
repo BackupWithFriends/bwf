@@ -22,10 +22,10 @@
 <p><button type="submit">Resume backups</button></p>
 </form>{{end}}
 {{if and (not .FetchNeeded) .MergePending}}{{with .FetchJob}}<p><a href="/fetches/{{.}}">A merge is running</a></p>{{end}}{{end}}
-<p>{{if isZero .Run.LastSuccessAt}}Snapshots on this box are counted at the next backup ({{else}}At the last backup: {{.Run.Snapshots}} snapshot{{if ne .Run.Snapshots 1}}s{{end}}, {{bytes .Run.SizeBytes}} on this box ({{end}}<code>{{.LocalRepo}}</code>).</p>
+<p>{{if isZero .Run.LastSuccessAt}}Snapshots on this server are counted at the next backup ({{else}}At the last backup: {{.Run.Snapshots}} snapshot{{if ne .Run.Snapshots 1}}s{{end}}, {{bytes .Run.SizeBytes}} on this server ({{end}}<code>{{.LocalRepo}}</code>).</p>
 {{if eq .Source "device"}}
-<p id="device-set">{{with .Device}}Backed up by {{.}}, a device of this box: <a href="/devices/{{$.Data.Set.DeviceID}}">its page</a>. The device chooses its folders and its schedule.{{else}}Backed up by a device that was removed{{if not (isZero .DeviceRevokedAt)}} {{template "time" .DeviceRevokedAt}}{{end}}; its backups are kept here as a normal set.{{end}}</p>
-{{if not (isZero .LastSnapshotArrivedAt)}}<p>The newest snapshot from the device arrived {{template "time" .LastSnapshotArrivedAt}}.</p>{{end}}
+<p id="device-set">{{with .Device}}Backed up by {{.}}, a client of this server: <a href="/clients/{{$.Data.Set.DeviceID}}">its page</a>. The client chooses its folders and its schedule.{{else}}Backed up by a client that was removed{{if not (isZero .DeviceRevokedAt)}} {{template "time" .DeviceRevokedAt}}{{end}}; its backups are kept here as a normal set.{{end}}</p>
+{{if not (isZero .LastSnapshotArrivedAt)}}<p>The newest snapshot from the client arrived {{template "time" .LastSnapshotArrivedAt}}.</p>{{end}}
 {{if .TimeMismatch}}<p class="warning-text"><strong>Warning:</strong> {{.TimeMismatch}} snapshot{{if ne .TimeMismatch 1}}s{{end}} claim a time far from when they arrived here; they are kept, and left out of the retention rules.</p>{{end}}
 {{else if or (eq .Run.State "running") (eq .Run.State "waiting")}}<p>A backup of this set is running or about to start; this page shows when it ends.</p>
 {{else}}<form id="run-form" method="post" action="/sets/{{.ID}}/run">
@@ -36,24 +36,24 @@
 </section>
 
 <section aria-labelledby="h-dest">
-<h2 id="h-dest">Copies on friends' boxes</h2>
-{{with $growOn}}<p id="grow-note" class="muted">Note: the copies on {{join . ", "}}'s boxes only grow: their bwf cannot delete yet, so snapshots that this box's retention removes stay there, and need room for that.</p>{{end}}
+<h2 id="h-dest">Copies on friends' servers</h2>
+{{with $growOn}}<p id="grow-note" class="muted">Note: the copies on {{join . ", "}}'s servers only grow: their bwf cannot delete yet, so snapshots that this server's retention removes stay there, and need room for that.</p>{{end}}
 {{range .Destinations}}
 <article class="card" data-mirror-partner="{{.PartnerID}}" data-state="{{.Mirror.State}}" data-newest-snapshot="{{.Mirror.NewestSnapshotMirrored}}">
 <h3>{{.Partner}}</h3>
 <p>{{template "mirror" .Mirror}}{{if eq .Mirror.State "quota_full"}} <a href="/sets/{{$.Data.Set.ID}}/edit">Edit the set</a>{{end}}</p>
 {{- $last := $.Data.Set.Run.LastSuccessAt}}
 {{- if not (latestThere $.Data.Set.Run .Mirror)}}
-<p class="warning-text"><strong>Not there yet:</strong> your latest backup ({{template "time" $last}}) is not on {{.Partner}}'s box yet.</p>
+<p class="warning-text"><strong>Not there yet:</strong> your latest backup ({{template "time" $last}}) is not on {{.Partner}}'s server yet.</p>
 {{- end}}
-<p>Last checked: {{template "time" .Mirror.LastCompleteAt}}. Uses {{bytes .Mirror.RemoteUsedBytes}} on their box.</p>
+<p>Last checked: {{template "time" .Mirror.LastCompleteAt}}. Uses {{bytes .Mirror.RemoteUsedBytes}} on their server.</p>
 <p><a href="/sets/{{$.Data.Set.ID}}/snapshots?from={{.PartnerID}}">Snapshots there</a> · <a href="/sets/{{$.Data.Set.ID}}/restore?from={{.PartnerID}}">Restore from there</a></p>
 </article>
 {{else}}
-<p>This set is kept on this box only.{{if .AllFriends}} It goes to every friend you add.{{end}}</p>
+<p>This set is kept on this server only.{{if .AllFriends}} It goes to every friend you add.{{end}}</p>
 {{end}}
 {{range $.Data.Former}}
-<p>An older copy is still on {{.Name}}'s box (this set no longer goes there): <a href="/sets/{{$.Data.Set.ID}}/snapshots?from={{.ID}}">Snapshots there</a> · <a href="/sets/{{$.Data.Set.ID}}/restore?from={{.ID}}">Restore from there</a></p>
+<p>An older copy is still on {{.Name}}'s server (this set no longer goes there): <a href="/sets/{{$.Data.Set.ID}}/snapshots?from={{.ID}}">Snapshots there</a> · <a href="/sets/{{$.Data.Set.ID}}/restore?from={{.ID}}">Restore from there</a></p>
 {{end}}
 </section>
 
@@ -69,12 +69,12 @@
 <dl>
 {{if ne .Source "device"}}<dt>Folders</dt><dd>{{range .Sources}}<code>{{.}}</code><br>{{end}}</dd>
 {{if .Excludes}}<dt>Left out</dt><dd>{{range .Excludes}}<code>{{.}}</code><br>{{end}}</dd>{{end}}{{end}}
-<dt>Goes to</dt><dd>{{if .AllFriends}}all friends, including friends added later{{else if .Destinations}}the friends listed above{{else}}this box only{{end}}</dd>
+<dt>Goes to</dt><dd>{{if .AllFriends}}all friends, including friends added later{{else if .Destinations}}the friends listed above{{else}}this server only{{end}}</dd>
 {{if ne .Source "device"}}<dt>Schedule</dt><dd>every {{every .Schedule.IntervalS}}, from {{.Schedule.At}}, with up to {{days .Schedule.JitterS}} random delay{{if .Paused}}; paused{{end}}</dd>{{end}}
 <dt>Keeps</dt><dd>{{.Retention.KeepDaily}} daily, {{.Retention.KeepWeekly}} weekly, {{.Retention.KeepMonthly}} monthly, {{.Retention.KeepYearly}} yearly snapshots</dd>
 <dt>Created</dt><dd>{{template "time" .CreatedAt}}</dd>
 <dt>ID</dt><dd><code>{{.ID}}</code></dd>
 </dl>
-<p><a href="/sets/{{.ID}}/snapshots?from=local">Snapshots on this box</a> · <a href="/sets/{{.ID}}/restore">Restore</a> · <a href="/sets/{{.ID}}/edit">Edit</a> · <a href="/sets/{{.ID}}/delete">Delete</a></p>
+<p><a href="/sets/{{.ID}}/snapshots?from=local">Snapshots on this server</a> · <a href="/sets/{{.ID}}/restore">Restore</a> · <a href="/sets/{{.ID}}/edit">Edit</a> · <a href="/sets/{{.ID}}/delete">Delete</a></p>
 </section>
 {{end}}{{end}}
