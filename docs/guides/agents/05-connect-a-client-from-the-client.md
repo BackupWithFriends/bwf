@@ -116,7 +116,7 @@ Messages as the daemon gives them (contracts 29.2). Secrets are never in them.
 |---|---|---|
 | `usage: bwf connect CODE ...` (exit 2) | no code, or two | give exactly one |
 | `this is an invite for pairing two servers, not a connection code. Enter it on a server (bwf accept), or ask your server for a connection code (Clients, Add a client)` (1) | a `bwf1:` string | the right code is `bwfdev1:...`, from task 04 |
-| `this is not a device code; it should start with bwfdev1:` (1) | wrong string | ask again |
+| `this is not a connection code; it should start with bwfdev1:` (1) | wrong string | ask again |
 | `this connection code is not valid; check that it was copied completely` (1) | cut or damaged | ask for the code again |
 | `this is a connection code from an older version of bwf; update bwf on the server, then make a new code there` (1) | old server | report |
 | `this connection code uses format N, but this version of bwf understands format 1; update bwf on this computer` (1) | old client | report |

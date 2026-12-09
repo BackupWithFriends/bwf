@@ -465,3 +465,16 @@ func TestDeviceLinkBlobs(t *testing.T) {
 		t.Fatalf("revoked with candidates: %v", err)
 	}
 }
+
+// TestCodeErrorWords: the errors a person reads when a code is wrong say
+// server and connection code (contracts §30).
+func TestCodeErrorWords(t *testing.T) {
+	for _, err := range []error{ErrNotDeviceCode, ErrInvalidDeviceCode, ErrOldDeviceCode, ErrIsInvite} {
+		m := strings.ToLower(err.Error())
+		for _, old := range []string{"device", "box", "enrol", "partner"} {
+			if strings.Contains(m, old) {
+				t.Errorf("%q says %q", err, old)
+			}
+		}
+	}
+}

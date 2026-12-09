@@ -61,8 +61,8 @@ var EnrolProtoVersions = []int{1}
 // Errors of ParseDeviceCode. None ever contains the secret part of the
 // input.
 var (
-	// ErrNotDeviceCode: the text is not a device code.
-	ErrNotDeviceCode = errors.New("this is not a device code; it should start with bwfdev1:")
+	// ErrNotDeviceCode: the text is not a connection code.
+	ErrNotDeviceCode = errors.New("this is not a connection code; it should start with bwfdev1:")
 	// ErrInvalidDeviceCode: the text starts like a device code but is
 	// damaged. Errors that wrap it add a fixed reason.
 	ErrInvalidDeviceCode = errors.New("this connection code is not valid; check that it was copied completely")
