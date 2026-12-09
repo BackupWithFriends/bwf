@@ -52,13 +52,13 @@ only check the result.
 If the human gave you the code to connect with:
 
 ```
-bwf connect "$BWF_CODE"
+printf '%s' "$BWF_CODE" | bwf connect -
 ```
 
-`bwf connect` takes the code only as an argument (no stdin form): it is
-visible in this client's process list for a moment. Get the code from the
-environment, not from a file, do not echo it, and do not repeat it in a
-log. The code is a secret and single-use.
+`bwf connect -` reads the code from standard input (as does `bwf connect`
+with no argument when stdin is not a terminal), so it is not in the process
+list. Get the code from the environment, not from a file, do not echo it,
+and do not repeat it in a log. The code is a secret and single-use.
 
 Expected output:
 
@@ -114,7 +114,7 @@ Messages as the daemon gives them (contracts 29.2). Secrets are never in them.
 
 | Message | Meaning | Do |
 |---|---|---|
-| `usage: bwf connect CODE ...` (exit 2) | no code, or two | give exactly one |
+| `usage: bwf connect CODE\|- ...` (exit 2) | no code at a terminal, or two | give exactly one, or `-` and the code on stdin |
 | `this is an invite for pairing two servers, not a connection code. Enter it on a server (bwf accept), or ask your server for a connection code (Clients, Add a client)` (1) | a `bwf1:` string | the right code is `bwfdev1:...`, from task 04 |
 | `this is not a connection code; it should start with bwfdev1:` (1) | wrong string | ask again |
 | `this connection code is not valid; check that it was copied completely` (1) | cut or damaged | ask for the code again |

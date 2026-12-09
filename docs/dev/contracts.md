@@ -5764,6 +5764,7 @@ while `tunnelUp`). No password is involved.
 |---|---|---|
 | `GET /v1/sets/{ref}/snapshots?from=local\|<partner ref>` | none | `{"snapshots": [{"id","time","paths","tags_label"}]}` (from `restic snapshots --json`) |
 | `POST /v1/sets/{ref}/restore` | `{"from": "local"\|<partner ref>, "snapshot": "latest"\|<id>, "target": "/abs/dir", "include": ["/path"]}` | `RestoreJob` (async; as built, one at a time per source: `local` or each friend) |
+| `GET /v1/restores` | none | `{"restores": [RestoreJob]}`: the jobs bwfd keeps in memory (the last 20, a client's too), newest first (§31) |
 | `GET /v1/restores/{id}` | none | `RestoreJob{id, set_id, from, snapshot, target, state ("running"\|"done"\|"failed"), started_at, ended_at, error, files, bytes}` |
 | `POST /v1/recovery/import` | `{"words": [42 words]}` | `RecoveryStatus`; `409` if a key or a set exists; `400` with the `SheetError` positions and rows |
 | `GET /v1/recovery/remote-sets` | none | per pairing: the set ids the partner reports that this box has no definition for, each with the label and time of its newest snapshot (from the `bwf-label:` tag, read with the derived password) or an error ("cannot be opened with this household key") |
@@ -22695,3 +22696,42 @@ alerts`, `bwf status`, `bwf friend` and the email subject and body (ids,
 key" among them); "device" for the WireGuard device in the
 tunnel's errors; "Tick the box" (a checkbox); the 409 for a server setting
 on a client, which names the setting's key (`rendezvous`, as the flag).
+
+## 31. CLI for scripts and agents
+
+Added 2026-12-09 for the agent guides (`docs/guides/agents/`). Nothing in
+the local API changes except one additive route; every flag below is new
+and the old behaviour stays when it is not given.
+
+1. **Secrets on stdin.** `bwf connect -`, or `bwf connect` with no code and
+   a standard input that is not a terminal, reads the connection code from
+   standard input (as `bwf accept -` reads an invite), so it is not in the
+   process list.
+2. **`--json` for `invite` and `accept`**: one JSON object and nothing else
+   on standard output: `InviteInfo` (`invite`, `id`, `expires_at`,
+   `quota_bytes`, `state`) and `Partner` (`name`, `id`,
+   `verification_phrase`, `connection`, ...). `accept --json` waits for the
+   connection check as before and prints the object at the end. `invite
+   --json --wait` is a usage error.
+3. **`--timeout DURATION` with every `--wait`** (`invite`, `client add`,
+   `backup now`, `set run`, `restore`, `set fetch`): no limit without it
+   (also at a terminal). When it ends, the exit status is **124** (that of
+   timeout(1); 1 is a failure, 2 a usage error, 3 is `bwfd`'s) and stderr
+   says `timed out after D waiting for ...`. The work goes on; a code or an
+   invite stays valid. `--timeout` without `--wait`, or a bad value, is a
+   usage error. `invite --wait` and `client add --wait` print what they made
+   and flush it before the first poll (standard output is not buffered).
+4. **`set run --wait`** follows the set until its run state is idle again;
+   exit 1 when the run recorded a `last_error` (or did not run). `restore
+   status [JOB] [--json]` lists restore jobs (`GET /v1/restores`,
+   `{"restores": [RestoreJob]}`, newest first, the 20 kept in memory, a
+   client's included) or shows one (`GET /v1/restores/{id}`).
+5. **A client that cannot back up says so.** `bwf backup now --wait` reads
+   `GET /v1/device` first: `link.awaiting_confirm`, or a link that is
+   `none`, `confirm_needed` or `waiting_box`, ends at once with exit 1 and
+   no run started. `bwf restore --from FRIEND` on a client (no SET) is
+   refused: a client restores only from its server.
+6. **Home-only notice.** `set create` and `client add` with no friend flag
+   and no terminal (or with `--json`) print one line on standard error that
+   the backups stay on this server only and how to add friends. The request
+   is unchanged.

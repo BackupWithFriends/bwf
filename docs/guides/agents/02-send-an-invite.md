@@ -36,10 +36,14 @@ Ask the human (do not guess):
 ## Steps
 
 ```
-bwf invite --quota 10G
+bwf invite --quota 10G --json
 ```
 
-Output (the invite is the single line that starts with `bwf1:`):
+`--json` prints one JSON object and nothing else on standard output:
+`invite` (**secret**, `bwf1:...`), `id`, `expires_at` (RFC 3339),
+`quota_bytes`, `kind`, `state` (`waiting`). It cannot be combined with
+`--wait`. Without `--json` the text is (the invite is the single line that
+starts with `bwf1:`):
 
 ```
 Send this invite to your friend (it works once, until TIME):
@@ -49,9 +53,13 @@ bwf1:...
 You offer 10 GB. Invite ID: ID (cancel with: bwf invite --cancel ID)
 ```
 
-- **Do not use `--wait`.** It prints the invite and then blocks with no
-  deadline (it polls every 2 s), so a tool that returns only when the
-  command ends never shows you the invite while it is valid.
+- **Prefer `--json` without `--wait`**, then poll. `--wait` prints the
+  invite first and flushes it, then polls every 2 s until the friend accepts;
+  it has no deadline unless you give `--timeout DURATION` (for example
+  `--timeout 10m`): then it ends with exit status **124** and `timed out
+  after ... waiting for your friend`; the invite stays valid. A tool that
+  returns only when the command ends still never shows you the invite while
+  it is valid, so do not use `--wait` unless you read the output as it comes.
 - The invite string is a **secret**. It lasts **24 hours** and works
   **once**. Show it to the human, once, in your reply, and say where to
   send it. Do not write it to a file, a log or a commit. Do not repeat it

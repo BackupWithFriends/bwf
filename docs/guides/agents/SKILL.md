@@ -20,7 +20,8 @@ you need, in full.
 2. Read-only first: `bwf status --json`, `bwf doctor --json`. Stop on a
    `fail` and report its `fix`.
 3. Use `--json`, pass every choice as a flag, never wait without a deadline
-   (poll every 10 s; wrap `--wait` in `timeout`).
+   (poll every 10 s, or give `--wait` a `--timeout DURATION`: status 124 means
+   it timed out).
 
 ## Tasks
 
@@ -58,7 +59,7 @@ backup), then 04 and 05 and 07 for each client, and 09 to test a restore.
   no `--confirm-name`, no `--without-proof`, no `--override-freeze`.
 - **Always give the friends flag** to `set create` and `client add`:
   `--to FRIEND`, `--all-friends` or `--home-only`. With none and no
-  terminal, data stays on this server only.
+  terminal, data stays on this server only (bwf says so on standard error).
 - **Single use**: an invite and a connection code work once and expire (24 h).
   Do not retry them; make a new one.
 - **Verify, do not assume**: `accept` can exit 0 before the tunnel is up;

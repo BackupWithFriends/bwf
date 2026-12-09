@@ -72,23 +72,28 @@ Notes:
    Commands with `--json`: `status`, `friend`, `set create|list|show|edit|
    delete|run`, `snapshots`, `restore`, `recovery ...`, `web`, `client
    add|list|show|edit|revoke`, `connect status`, `backup`, `backup now|edit|
-   history`, `ls`, `doctor`, `diagnose`, `alerts`, `hold`. Without it:
-   `invite`, `accept`, `settings`, `client cancel|confirm|dismiss|rename`.
+   history`, `ls`, `doctor`, `diagnose`, `alerts`, `hold`, `invite`, `accept`
+   (one JSON object and nothing else), `restore status`. Without it:
+   `settings`, `client cancel|confirm|dismiss|rename`.
 3. **Exit codes.** 0 success. 1 error (message on stderr, after `bwf: `),
    also `bwf doctor` when a check is `fail`, and a question answered "no".
-   2 usage error (bad flag, missing argument): bwf prints the whole usage
+   124 a `--wait` ended by its `--timeout`. 2 usage error (bad flag, missing argument): bwf prints the whole usage
    text on stderr, so read only its first line. A command can exit 0 and
    still not be finished (`accept` exits 0 when the tunnel is not up yet):
    always check the result with `status --json`.
 4. **Pass every choice as a flag.** At a terminal some commands ask
    questions. You have no terminal: `set create` and `client add` with no
-   friend flag silently keep the backups **on this server only**. Always give
-   `--to FRIEND`, `--all-friends` or `--home-only`.
+   friend flag keep the backups **on this server only** (one line on
+   standard error says so). Always give `--to FRIEND`, `--all-friends` or
+   `--home-only`.
 5. **Waiting.** Never loop tightly. Poll a status command every 10 seconds
    (5 at the least), and stop at a deadline you set, then report. The
-   `--wait` flags (`invite --wait`, `client add --wait`, `backup now --wait`,
-   `restore --wait`, `set fetch --wait`) have **no deadline**: wrap them in
-   `timeout SECONDS` or poll instead. A background `bwfd` keeps working
+   `--wait` flags (`invite`, `client add`, `backup now`, `set run`,
+   `restore`, `set fetch`) have **no deadline** unless you give `--timeout
+   DURATION` (like `30m`): when it ends they exit with status **124** and
+   the message `timed out after ...`; the work goes on in the background
+   (1 is a failure, 2 a usage error). `restore status [JOB] [--json]` shows
+   restore jobs started without `--wait`. A background `bwfd` keeps working
    when you stop waiting.
 6. **Idempotent or not.** Each task file says which commands are safe to
    repeat. As a rule: reads are safe; `set edit` with the same values is
@@ -112,7 +117,7 @@ webhook URL).
   when the CLI allows it: `bwf accept -` reads the invite from stdin;
   `bwf web password` and `bwf recovery import|confirm` read stdin;
   `--alert-webhook -` and `--alert-smtp-password -` read stdin.
-  (`bwf connect CODE` takes the code as an argument only: see "Gaps found".)
+  `bwf connect -` reads the connection code from stdin.
 - Your own tool output is a record too. Commands that print a secret:
   `bwf invite`, `bwf client add` (twice, and in `code` with `--json`),
   `bwf web token`, `bwf recovery show|init`, `bwf recovery password`,
@@ -144,47 +149,31 @@ Never answer a bwf question yourself (never pipe `y`, never add `--yes` or
 ## Gaps found
 
 Things an agent would want that bwf does not have, and what to do instead.
-No product code was changed.
+The first gaps of an earlier version of this list are fixed (contracts
+section 31): the connection code on stdin, `invite --json` and `accept
+--json`, `--timeout` for every `--wait`, `set run --wait`, `restore status`,
+the refusal of `restore --from` on a client, the note about home-only
+backups, and the early exit of `backup now --wait` on a client that waits.
+Still open:
 
-1. **`bwf connect CODE` takes the code only as an argument.** There is no
-   stdin form, so the code is in the process list on the client while the
-   command runs. Prefer the tray's "Connect to a server..." typed by the
-   human. If you run it, take the code from an environment variable, never
-   a file.
-2. **`invite` and `accept` have no `--json`.** `bwf invite` prints the
-   invite among other lines (the invite is the line that starts `bwf1:`),
-   and you cannot get it without reading it. Get the phrase from
-   `bwf friend NAME --json` (`verification_phrase`).
-3. **`invite --wait`, `client add --wait`, `backup now --wait`, `restore
-   --wait` and `set fetch --wait` never time out.** The first prints the
-   invite and then blocks, so a tool call that returns only at the end hides
-   the invite until it is useless. Do not use `--wait` for them; poll.
-4. **`set run` has no `--wait`**, and **there is no command that shows a
-   restore job** after it was started without `--wait`. Poll `set show REF
-   --json` for a backup. For a restore, always use `--wait` under `timeout`.
-5. **`backup now --wait` hangs** on a client that waits for its server or
-   for the owner's confirmation of a reattached set (no run ever ends).
-   Check `bwf backup --json` first (`link.awaiting_confirm`, `run.state`).
-6. **On a client, `bwf restore --from X ...` ignores `--from`.** A client
-   restores only from its server and cannot read a friend's copy. A restore
-   from a friend's copy of a client's backups is done on the server.
-7. **`bwf CMD --help` prints the whole usage**, not the command's own: read
+1. **`bwf CMD --help` prints the whole usage**, not the command's own: read
    the lines of the command you need.
-8. **`set create` and `client add` without a friend flag** keep the data on
-   this server only, with no warning when there is no terminal (a lost
-   server then loses those backups). Always pass the flag.
-9. **Nothing in bwf tells a human from a script.** `--yes` and
+2. **Nothing in bwf tells a human from a script.** `--yes` and
    `--confirm-name` exist "for scripts" and skip the question. The rule that
    an agent does not use them alone is in this guide, not in bwf.
-10. **The recovery sheet has no safe agent path.** `recovery show` and
-    `recovery init` print all 42 words. `recovery status --json` is safe and
-    says whether the human confirmed the sheet.
-11. **The setup token sits in the logs** (`docker logs bwf`, `journalctl -u
-    bwfd`) until a web password exists. Do not read those logs before then.
-12. **A server in Docker never offers a sign-in link** (`bwf web open`
-    falls back to the password page), so a first password in Docker is set
-    by the human in the browser with the setup token.
-13. **`bwf accept` exits 0 when the tunnel is not up yet** (it prints the
-    reason and goes on in the background). Check `partners[].connection`.
-14. **Exit status 3** (`bwfd` found a data directory of the other kind)
-    is documented in the user guide; it comes from `bwfd`, not `bwf`.
+3. **The recovery sheet has no safe agent path.** `recovery show` and
+   `recovery init` print all 42 words. `recovery status --json` is safe and
+   says whether the human confirmed the sheet.
+4. **The setup token sits in the logs** (`docker logs bwf`, `journalctl -u
+   bwfd`) until a web password exists. Do not read those logs before then.
+5. **A server in Docker never offers a sign-in link** (`bwf web open`
+   falls back to the password page), so a first password in Docker is set
+   by the human in the browser with the setup token.
+6. **`bwf accept` exits 0 when the tunnel is not up yet** (it prints the
+   reason and goes on in the background). Check `partners[].connection`.
+7. **Exit status 3** (`bwfd` found a data directory of the other kind)
+   is documented in the user guide; it comes from `bwfd`, not `bwf`.
+8. **`--json` and `--wait` do not mix well**: `invite --json` cannot be
+   combined with `--wait`, and `client add --json --wait` prints the code as
+   text and one JSON object at the end. Make the code first (without
+   `--wait`, with `--json`) and poll.

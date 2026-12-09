@@ -50,7 +50,9 @@ With no argument, or `-`, `accept` reads all of stdin (up to 64 KiB) and
 trims it. Do not put the invite on the command line, in a file or in a
 commit, and do not repeat it back.
 
-Options: `--no-wait` returns right after the pairing is stored (it does not
+Options: `--json` prints one JSON object and nothing else: the friend (`name`,
+`id`, `verification_phrase`, `connection` and the other `friend --json`
+fields), in the state the connection has when `accept` returns. `--no-wait` returns right after the pairing is stored (it does not
 wait for the tunnel). Without it, `accept` waits **up to 95 seconds** for the
 connection and then returns anyway.
 

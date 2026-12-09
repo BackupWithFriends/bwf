@@ -43,7 +43,8 @@ bwf doctor --json
 
 - `role` `"device"`; `link.state` `active`; `sources[]` is not empty
   (task 07); `link.awaiting_confirm` is not true (a reattached client runs
-  nothing until the server owner confirms: `backup now --wait` would never end).
+  nothing until the server owner confirms: `backup now --wait` then exits 1
+  at once with `waiting for SERVER to confirm this computer`).
 - `box.connection`: `connected`. If not, the run waits for the server
   (`run.state: "waiting"`) and starts by itself when the server is back.
 - Note `run.last_success_at` (may be absent).
@@ -55,7 +56,16 @@ bwf set run Photos --json
 ```
 
 Prints the `Set` at once with `run.state` `running` or `waiting` (it waits
-for another backup of this server to end). There is **no `--wait`**: poll.
+for another backup of this server to end).
+
+```
+timeout 7200 bwf set run Photos --wait --timeout 2h --json
+```
+
+`--wait` follows the run (polls every 0.5 s) and exits 1 with `the backup of
+"Photos" failed: ...` if it failed; exit 0 and, with `--json`, the final
+`Set` otherwise (read `run.warning`). `--timeout DURATION` ends the wait with
+exit status **124**; the backup goes on. Without `--wait`, poll:
 
 ```
 bwf set show Photos --json
@@ -89,12 +99,16 @@ complete TIME`.
 ## Steps: client
 
 ```
-timeout 7200 bwf backup now --wait --json
+bwf backup now --wait --timeout 2h --json
 ```
 
-`backup now` starts a run and, with `--wait`, follows it **with no
-deadline** (it polls the history every 2 s): always put a `timeout` around
-it. Without `--wait` it returns at once: `Backup started.`, or `The backup
+`backup now` starts a run and, with `--wait`, follows it (it polls the
+history every 2 s). With no `--timeout` there is **no deadline**: give
+`--timeout DURATION`; at the deadline it exits with status **124** and the
+backup goes on. On a client that is not connected to its server, or that waits
+for the server owner's confirmation, `--wait` says so at once (`not connected
+to a server yet`, `not connected to SERVER yet`, `waiting for SERVER to
+confirm this computer`) and exits 1 without starting a run. Without `--wait` it returns at once: `Backup started.`, or `The backup
 waits for the server; it starts as soon as the server is connected.`; with
 `--json` it prints `run` (`state`, ...). Then poll `bwf backup --json`
 every 10 s: `run.state` `running` then `idle`, `run.last_success_at` later

@@ -564,7 +564,8 @@ app covers the programs it starts has not been tried on a real Mac.
 On Server A: `bwf client add "Alex's laptop"` shows a connection code (`bwfdev1:…`)
 and returns. The code works once, for 24 hours (`--expires 1h` for
 less). On the client (Alex's laptop): choose "Connect to a server…" in
-the tray and paste the code, or run `bwf connect CODE`. The client joins
+the tray and paste the code, or run `bwf connect CODE` (`bwf connect -`
+reads the code from standard input, so it is not in the process list). The client joins
 at once; there is
 nothing to confirm. Keep the code private until it is used: whoever has
 it can use it. Server A tells you when a client joins (in `bwf status`,
@@ -610,7 +611,10 @@ docker exec bwf bwf invite --quota 10G
 On a package install, use `bwf invite --quota 10G`. The command prints
 the invite string (it works once, for 24 hours). Send it to your friend.
 Sizes are decimal: `500G` is 500 gigabytes, `1.5T` is allowed, `200GiB`
-is binary.
+is binary. In a script, `--json` prints one JSON object (the invite, its
+`id` and `expires_at`) and nothing else; `--wait` prints the invite and then
+waits for your friend, and `--timeout 10m` ends that wait with exit status
+124 (see `docs/guides/agents`).
 
 ### 5.2 Server B accepts
 
@@ -731,7 +735,9 @@ check that a friend's copy is good, restore from the friend:
 docker exec bwf bwf restore Photos --from FRIEND --target /restore/photos --wait
 ```
 
-`--wait` waits until the files are written. `--snapshot ID` restores an
+`--wait` waits until the files are written (`--timeout 2h` stops
+waiting after that long, exit status 124; the restore goes on, and `bwf
+restore status` shows it). `--snapshot ID` restores an
 older backup (see `bwf snapshots Photos --from FRIEND`), `--include PATH`
 only part of one. Without `--from`, or with `--from local`, it reads the
 copy on your own server. The files land under the target with their full
@@ -763,7 +769,8 @@ temporary folder (`--include`), and open it. A backup you have never
 restored is a guess.
 
 On a client, restore from the server: `bwf restore --target
-~/restored --wait` (see `clients.md`).
+~/restored --wait` (see `clients.md`). A client restores only from its
+server: `--from` is refused there.
 
 ## 8. The recovery sheet
 

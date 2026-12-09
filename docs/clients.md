@@ -142,12 +142,15 @@ client never becomes a server: use another `--data` directory instead.
    the client a storage limit on Server A; without it the client gets the
    server's default for new clients (`bwf settings --client-default-quota
    200G`; none unless you set one). `--wait` stays until the client has
-   joined and connected.
+   joined and connected (`--timeout 30m` gives up after that long with exit
+   status 124; the code stays valid). With no friend flag and no terminal
+   the backups stay on this server only, and `bwf` says so on standard error.
 2. **Send the code to Alex's laptop** in any way you like: copy and paste it
    in a message to yourself, for example. Keep it private: until it is
    used, whoever has it can use it.
 3. **On Alex's laptop**: choose **Connect to a server…** in the tray and paste
-   the code, or run `bwf connect CODE`. Alex's laptop joins Server A at
+   the code, or run `bwf connect CODE` (`bwf connect -` reads the code from
+   standard input). Alex's laptop joins Server A at
    once and connects as soon as Server A is online, usually within a
    minute. There
    is nothing to confirm on either side.
@@ -518,7 +521,7 @@ To choose other folders, on Alex's laptop:
 bwf backup edit --source ~/Documents --source ~/Pictures
 bwf backup edit --exclude '*.tmp' --every 24h --window 22:00-01:30
 bwf backup            # what is backed up, when, the last run, the server's view
-bwf backup now --wait # back up now
+bwf backup now --wait # back up now (add --timeout 2h to stop waiting; exit status 124)
 bwf backup history    # the last 50 runs
 ```
 
@@ -535,7 +538,10 @@ is on again. A backup that cannot reach the server waits for it.
 and while it waits for the server a `waiting` line: "for Home since
 2026-12-08 09:00 CET (Home not reachable since 2026-12-08 08:50 CET)".
 `bwf backup now --wait` prints the progress about every 10 seconds while
-it follows the backup in a terminal.
+it follows the backup in a terminal. On a client that is not connected to its
+server, or that waits for its owner to confirm it, `--wait` says so at once
+("not connected to a server yet", "waiting for SERVER to confirm this
+computer") and exits with status 1 instead of waiting.
 
 ## Backing up from away
 
@@ -559,7 +565,10 @@ bwf ls latest ~/Documents                       # one folder of a backup
 bwf restore --target ~/restored --include ~/Documents/report.odt --wait
 ```
 
-The target must be a new or empty folder. Server A's owner can also restore
+The target must be a new or empty folder. A restore started without
+`--wait` is listed by `bwf restore status [JOB]` (`--json` for scripts). A
+client reads only its server's copy: `bwf restore --from FRIEND` is refused
+on a client. Server A's owner can also restore
 the client's backups on the server (`bwf restore "Alex's laptop" --target ...`),
 from the server or from a friend's copy.
 

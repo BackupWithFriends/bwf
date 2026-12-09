@@ -14,7 +14,8 @@ a separate step, and the human's.
   Docker: `docker exec bwf bwf ...`; package: `bwf ...`;
   archive: `bwf --data DIR ...`.
 - **Client**: restores only from its home server, as the client's user.
-  A client cannot read a friend's copy (see README, Gaps found).
+  A client cannot read a friend's copy: `bwf restore --from FRIEND` on a
+  client is refused with `this client restores only from its server`.
 
 ## Preconditions: check first (read-only)
 
@@ -71,7 +72,7 @@ Ask the human: which set, which snapshot, from the server or from a friend,
 which files (all, or `--include`), and where to put them.
 
 ```
-timeout 7200 bwf restore Photos --from FRIEND --snapshot latest \
+bwf restore Photos --from FRIEND --snapshot latest --timeout 2h \
   --target /restore/photos-2026-12-09 --include /srv/photos/2024 --wait --json
 ```
 
@@ -79,11 +80,12 @@ timeout 7200 bwf restore Photos --from FRIEND --snapshot latest \
   friend's copy, use the friend.
 - `--include PATH` (repeatable) restores only that path. Use the path as
   it is in the snapshot (`paths[]`, the original absolute path).
-- `--wait` follows the job to its end and has **no deadline**: wrap it in
-  `timeout`. It is the only way to see the result: **no command shows a
-  restore job** that was started without `--wait`. Without it, `restore`
-  prints `Restore ID started from X into DIR (stop it with: bwf restore
-  --cancel ID)` and `--json` prints the job.
+- `--wait` follows the job to its end. With no `--timeout DURATION` it has
+  **no deadline**; at the deadline it exits with status **124** and the
+  restore goes on. Without `--wait`, `restore` prints `Restore ID started
+  from X into DIR (stop it with: bwf restore --cancel ID)` and `--json`
+  prints the job. See the job later with `bwf restore status [ID] [--json]`
+  (the last 20 jobs, newest first; bwfd forgets them when it restarts).
 - The job (`RestoreJob`): `id`, `set_id`, `from`, `snapshot`, `target`,
   `state` (`running`, `done`, `failed`), `started_at`, `ended_at`, `error`,
   `files`, `bytes`, `warnings[]`.
@@ -103,13 +105,13 @@ is owned by the account `bwf`.
 ## Steps: restore on a client
 
 ```
-timeout 7200 bwf restore --target ~/restored --include ~/Documents/report.odt --wait --json
+bwf restore --target ~/restored --include ~/Documents/report.odt --wait --timeout 2h --json
 ```
 
 `--snapshot ID` for an older one (default latest); `--include PATH`
 repeatable; the target is absolute, new or empty. Same job fields and
 exit codes. (Give no `SET` on a client: with one, `bwf` sends a server command, which a
-client refuses. `--from` is silently ignored.)
+client refuses. `--from FRIEND` is refused too.)
 
 ## Verify
 

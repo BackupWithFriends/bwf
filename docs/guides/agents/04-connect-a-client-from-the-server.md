@@ -51,7 +51,8 @@ bwf client add "Alex's laptop" --to FRIEND --quota 200G --expires 1h --json
 ```
 
 Always give one of `--to`, `--all-friends`, `--home-only` (with none, and
-no terminal, it is `--home-only`). `--set REF` takes the set's destinations
+no terminal, it is `--home-only`, and bwf says so in one line on standard
+error). `--set REF` takes the set's destinations
 and cannot be combined with those three. Use `--json`: without `--wait` it
 prints the pending connection and returns at once. Fields:
 
@@ -69,9 +70,12 @@ to the human once, to carry to the client (task 05). Do not write it to a
 file, a log or a chat that is not theirs. Do not repeat it. If the human
 loses it, cancel it and make a new one: it cannot be shown again.
 
-**Do not use `--wait`** with an agent: it never times out before the code
-expires and prints nothing until the client joins. Poll instead (every 10 to
-15 s, until `expires_at`, or a deadline you agree):
+**Prefer polling over `--wait`** with an agent: `--wait` prints the code
+first as text (also with `--json`, which then adds the final client at the
+end), then waits. It has
+no deadline unless you give `--timeout DURATION`; at the deadline it exits
+with status **124** (`timed out after ...`) and the code stays valid. Poll
+instead (every 10 to 15 s, until `expires_at`, or a deadline you agree):
 
 ```
 bwf client list --json
