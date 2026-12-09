@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -231,12 +232,24 @@ func TestItemOrder(t *testing.T) {
 	}
 }
 
+// fakeJournal is what journalctl prints for a failed unit whose bwfd
+// wrote lines: only those with "-t bwfd", else also the user manager's
+// own lines about the unit, which come after them.
+func fakeJournal(lines string, args []string) string {
+	if slices.Contains(args, "-t") && slices.Contains(args, "bwfd") {
+		return lines
+	}
+	return "Started bwfd.service - Backup With Friends on this computer.\n" + lines +
+		"bwfd.service: Main process exited, code=exited, status=3/NOTIMPLEMENTED\n" +
+		"bwfd.service: Failed with result 'exit-code'.\n"
+}
+
 // TestUnitFailure: the unit's failure from systemd and the journal, with
 // a fake command runner.
 func TestUnitFailure(t *testing.T) {
 	var ran [][]string
 	show := "ActiveState=failed\nExecMainStatus=3\n"
-	journal := "Started bwfd.\n" + roleText
+	journal := roleText
 	u := &SystemdUserUnit{Name: "bwfd.service",
 		run: func(_ context.Context, args ...string) ([]byte, error) {
 			ran = append(ran, append([]string{"systemctl"}, args...))
@@ -244,7 +257,7 @@ func TestUnitFailure(t *testing.T) {
 		},
 		journal: func(_ context.Context, args ...string) ([]byte, error) {
 			ran = append(ran, append([]string{"journalctl"}, args...))
-			return []byte(journal), nil
+			return []byte(fakeJournal(journal, args)), nil
 		}}
 	f, err := u.Failure(context.Background())
 	if err != nil || !f.Fatal || !strings.HasPrefix(f.Text, "this data directory belongs to a box, not a laptop") {
@@ -253,7 +266,7 @@ func TestUnitFailure(t *testing.T) {
 	if got := strings.Join(ran[0], " "); got != "systemctl show bwfd.service --property=ActiveState,ExecMainStatus" {
 		t.Errorf("show: %s", got)
 	}
-	if got := strings.Join(ran[1], " "); got != "journalctl -u bwfd.service -n 50 -o cat --no-pager" {
+	if got := strings.Join(ran[1], " "); got != "journalctl -u bwfd.service -t bwfd -n 50 -o cat --no-pager" {
 		t.Errorf("journal: %s", got)
 	}
 	// Not failed: no journal, nothing to say. Another status: not fatal.

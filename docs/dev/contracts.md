@@ -20155,8 +20155,12 @@ folder: renaming is reversible, and the message says how.
   // setup token is logged by slog with the key setup_token, so it is never
   // in a line that begins with "bwfd: ".
   func LastFatal(path string, offset int64) (first string, rest []string, err error)
-  // Parse is LastFatal on text already read (journalctl's output).
+  // Parse is LastFatal on text already read (journalctl's output, with
+  // JournalArgs).
   func Parse(text string) (first string, rest []string)
+  // JournalArgs are the arguments after "journalctl --user" that print
+  // the last 50 lines bwfd itself wrote to unit's journal.
+  func JournalArgs(unit string) []string
   ```
 
 - `Launcher.Unreachable` notes the log's size right after
@@ -20186,8 +20190,12 @@ folder: renaming is reversible, and the message says how.
 `systemctl --user`, §27.19.2): `tray.Unit` gains `Failure(ctx) (string,
 error)`. It runs `systemctl --user show bwfd.service
 --property=ActiveState,ExecMainStatus` (2 s). When `ActiveState` is
-`failed`, it also runs `journalctl --user -u bwfd.service -n 50 -o cat
---no-pager` (2 s) and returns `bwfdlog.Parse`'s first line. It runs only
+`failed`, it also runs `journalctl --user -u bwfd.service -t bwfd -n 50
+-o cat --no-pager` (2 s, the arguments are `bwfdlog.JournalArgs`) and
+returns `bwfdlog.Parse`'s first line. `-t bwfd` keeps only `bwfd`'s own
+lines: the user manager's lines about the unit ("bwfd.service: Main
+process exited, ...") come after `bwfd`'s fatal block, and `Parse` would
+take them to mean that `bwfd` ran again. It runs only
 while `bwfd` does not answer, at most once a minute. `ExecMainStatus=3`
 sets `Fatal` as above.
 
@@ -21527,7 +21535,8 @@ does (`localapi.ResolveSocket`, `DefaultDataDir`), and then:
        count (§28.1.2);
      - Linux, only when `systemctl --user show bwfd.service
        --property=ActiveState --value` says `failed`: `journalctl --user
-       -u bwfd.service -n 50 -o cat --no-pager`, then `bwfdlog.Parse`.
+       -u bwfd.service -t bwfd -n 50 -o cat --no-pager`
+       (`bwfdlog.JournalArgs`), then `bwfdlog.Parse`.
 
      The message then is "bwfd is not running: its last start failed:
      FIRST", and the fix is the indented lines;

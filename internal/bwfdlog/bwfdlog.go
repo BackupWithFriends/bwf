@@ -64,7 +64,18 @@ func LastFatal(path string, offset int64) (first string, rest []string, err erro
 	return first, rest, nil
 }
 
-// Parse is LastFatal on text already read (journalctl's output).
+// JournalArgs are the arguments, after "journalctl --user", that print
+// the last 50 lines bwfd itself wrote to the journal of unit. "-t bwfd"
+// keeps only bwfd's own lines: without it, -u also shows the user
+// manager's lines about the unit ("bwfd.service: Main process exited,
+// ...", "Failed with result ..."), which come after bwfd's fatal block,
+// so Parse would take them to mean that bwfd ran again.
+func JournalArgs(unit string) []string {
+	return []string{"-u", unit, "-t", "bwfd", "-n", "50", "-o", "cat", "--no-pager"}
+}
+
+// Parse is LastFatal on text already read (journalctl's output, with
+// JournalArgs).
 func Parse(text string) (first string, rest []string) {
 	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
 	at := -1

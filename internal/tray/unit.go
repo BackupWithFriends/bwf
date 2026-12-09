@@ -87,7 +87,7 @@ func (u *SystemdUserUnit) Failure(ctx context.Context) (UnitFailure, error) {
 	if u.journal == nil {
 		return f, nil
 	}
-	j, err := u.journal(cx, "-u", u.Name, "-n", "50", "-o", "cat", "--no-pager")
+	j, err := u.journal(cx, bwfdlog.JournalArgs(u.Name)...)
 	if err != nil {
 		return f, nil // the status is still known
 	}

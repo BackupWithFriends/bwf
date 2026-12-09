@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -283,7 +284,12 @@ exit 0
 				case name == "systemctl":
 					return active + "\n", nil
 				case name == "journalctl":
-					return journal, nil
+					// Without -t bwfd, the user manager's own lines
+					// about the unit come after bwfd's.
+					if slices.Contains(args, "-t") && slices.Contains(args, "bwfd") {
+						return journal, nil
+					}
+					return journal + "bwfd.service: Main process exited, code=exited, status=3/NOTIMPLEMENTED\nbwfd.service: Failed with result 'exit-code'.\n", nil
 				}
 				return "", errors.New("unexpected " + name)
 			}

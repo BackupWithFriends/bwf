@@ -354,7 +354,7 @@ func (c *cli) unitFailure(h doctorHooks) (string, []string) {
 	if err != nil || strings.TrimSpace(out) != "failed" {
 		return "", nil
 	}
-	out, err = h.run(cx, "journalctl", "--user", "-u", "bwfd.service", "-n", "50", "-o", "cat", "--no-pager")
+	out, err = h.run(cx, "journalctl", append([]string{"--user"}, bwfdlog.JournalArgs("bwfd.service")...)...)
 	if err != nil {
 		return "", nil
 	}
