@@ -356,13 +356,18 @@ func (c *cli) setFetch(g globals, args []string) error {
 	fs := c.newFlagSet("set fetch", &g)
 	from := fs.String("from", "", "the friend whose copy is brought home")
 	wait := fs.Bool("wait", false, "wait for the job and print its progress")
+	tmo := timeoutFlag(fs)
 	asJSON := fs.Bool("json", false, "print JSON")
 	pos, err := parseArgs(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(pos) != 1 || *from == "" {
-		return usagef("usage: bwf set fetch SET --from FRIEND [--wait] [--json]")
+		return usagef("usage: bwf set fetch SET --from FRIEND [--wait [--timeout DURATION]] [--json]")
+	}
+	limit, err := parseTimeout(*tmo, *wait)
+	if err != nil {
+		return err
 	}
 	if err := c.connect(g); err != nil {
 		return err
@@ -381,6 +386,9 @@ func (c *cli) setFetch(g globals, args []string) error {
 		return nil
 	}
 	for job.State == localapi.FetchRunning {
+		if limit.expired() {
+			return limit.err("the " + job.Kind + " to end (it keeps running; see bwf set show " + pos[0] + ")")
+		}
 		time.Sleep(pollInterval)
 		cx, cancel := ctx()
 		job, err = c.api.FetchJob(cx, job.ID)

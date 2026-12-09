@@ -34,9 +34,13 @@ const usage = `usage: bwf [--data DIR] [--socket PATH] COMMAND [ARGS]
 
 Commands:
   status [--json]                    this server, its friends and pending invites
-  invite --quota SIZE [--wait]       make an invite string offering SIZE (e.g. 500G)
+  invite --quota SIZE [--json] [--wait [--timeout DURATION]]
+                                     make an invite string offering SIZE (e.g. 500G);
+                                     --json prints one JSON object and nothing else;
+                                     --wait prints the invite, then waits (status 124
+                                     when --timeout ends the wait)
   invite --cancel ID                 cancel a pending invite
-  accept [INVITE|-] --quota SIZE [--no-wait] [--without-proof]
+  accept [INVITE|-] --quota SIZE [--no-wait] [--without-proof] [--json]
                                      pair using a friend's invite; with no INVITE
                                      or "-", the invite is read from standard input;
                                      a replace invite needs the recovery sheet
@@ -110,18 +114,22 @@ Commands:
   set purge SET_ID [--from FRIEND]... [--cancel] [--json]
                                      delete an old set's copies on friends
   set purges [--json]                the sets being deleted from friends
-  set run REF [--json]               back the set up now
-  set fetch SET --from FRIEND [--wait] [--json]
+  set run REF [--wait [--timeout DURATION]] [--json]
+                                     back the set up now; --wait follows it and
+                                     exits 1 if it failed
+  set fetch SET --from FRIEND [--wait [--timeout DURATION]] [--json]
                                      bring an adopted set's copy home from a
                                      friend (or merge it into the local one)
   snapshots SET [--from local|FRIEND] [--json]
                                      the set's snapshots, here or on a friend
   restore SET [--from local|FRIEND] [--snapshot ID] --target DIR
-          [--include PATH]... [--wait] [--json]
+          [--include PATH]... [--wait [--timeout DURATION]] [--json]
                                      restore a snapshot (default the latest)
                                      into a new or empty directory; from a
                                      friend it reads their copy, read-only
   restore --cancel JOB               stop a running restore
+  restore status [JOB] [--json]      the restores bwfd remembers (the last 20, until
+                                     it restarts), or one
   recovery [status] [--json]         the household key and its recovery sheet
   recovery init                      create the household key, print the sheet
   recovery show [--json]             print the recovery sheet
@@ -158,13 +166,15 @@ Commands:
 
 Clients (on a server):
   client add NAME [--to FRIEND]... [--all-friends] [--home-only] [--set REF]
-             [--quota SIZE|none] [--expires DURATION] [--wait|--no-wait] [--json]
+             [--quota SIZE|none] [--expires DURATION] [--wait|--no-wait]
+             [--timeout DURATION] [--json]
                                      make a connection code for a client and return
                                      (--no-wait, the default); the code lasts 24h
                                      (--expires 10m to 24h); the client joins as
                                      soon as it uses it; --wait waits for that;
                                      with no friend chosen its backups stay here
-                                     only
+                                     only (a line on stderr says so when nobody
+                                     could be asked)
   client cancel REF                  cancel a code nobody has used yet
   client dismiss REF                 hide the notice that a client joined
   client confirm REF                 confirm a client that continues an earlier set
@@ -176,14 +186,20 @@ Clients (on a server):
                                      remove a client; its backups stay as a set
 
 On a client (bwfd --mode client):
-  connect CODE                       connect this computer to a server, with the
-                                     connection code the server made for it
+  connect CODE|-                     connect this computer to a server, with the
+                                     connection code the server made for it; "-",
+                                     or no CODE and input that is not a terminal,
+                                     reads the code from standard input (it is then
+                                     not in the process list)
   connect status [--json]            how the connection is going
   connect --cancel                   cancel a connection in progress
   connect --forget                   forget the server (after the server removed
                                      this client, or to connect to another one)
   backup [show] [--json]             folders, schedule, last backup, the server's view
-  backup now [--wait] [--json]       back up now
+  backup now [--wait [--timeout DURATION]] [--json]
+                                     back up now; --wait says at once (exit 1) when
+                                     this computer is not connected or not yet
+                                     confirmed by its server
   backup edit [--source P]... [--exclude PAT]... [--no-excludes] [--every D]
               [--window HH:MM-HH:MM | --at HH:MM [--jitter D]]
               [--pause] [--resume] [--json]
@@ -192,8 +208,10 @@ On a client (bwfd --mode client):
   backup history [--json]            the last 50 runs
   snapshots [--json]                 the client's snapshots on the server
   ls SNAPSHOT [PATH] [--json]        one directory level of a snapshot
-  restore [--snapshot ID] --target DIR [--include PATH]... [--wait] [--json]
-                                     restore from the server
+  restore [--snapshot ID] --target DIR [--include PATH]...
+          [--wait [--timeout DURATION]] [--json]
+                                     restore from the server (never from a friend)
+  restore status [JOB] [--json]      restores started on this computer
 
   doctor [--json]                    check that bwf works: bwfd, restic, the server
                                      or friends, folders, the last backup, the web
@@ -290,6 +308,52 @@ func run(args []string, getenv func(string) string, stdin io.Reader, stdout, std
 	return (&cli{getenv: getenv, stdin: stdin, out: stdout, errw: stderr}).exec(args)
 }
 
+// exitTimeout is the exit status of a --wait that ran out of time
+// (--timeout), the same as timeout(1) uses; 1 stays for failures and 2 for
+// usage mistakes.
+const exitTimeout = 124
+
+// timeoutError is a --wait that reached its --timeout.
+type timeoutError struct{ msg string }
+
+func (e *timeoutError) Error() string { return e.msg }
+
+// timeoutFlag registers --timeout DURATION on a command with --wait.
+func timeoutFlag(fs *flag.FlagSet) *string {
+	return fs.String("timeout", "", "with --wait: stop waiting after DURATION (like 10m) and exit with status 124 (default: no limit)")
+}
+
+// waitLimit is the end of a --wait: the zero Time when there is no limit.
+type waitLimit struct {
+	end time.Time
+	d   time.Duration
+}
+
+// parseTimeout reads --timeout ("" or "0": no limit). It is only valid
+// together with --wait.
+func parseTimeout(v string, wait bool) (waitLimit, error) {
+	v = strings.TrimSpace(v)
+	if v == "" || v == "0" {
+		return waitLimit{}, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d <= 0 {
+		return waitLimit{}, usagef("--timeout: give a time like 90s, 10m or 2h")
+	}
+	if !wait {
+		return waitLimit{}, usagef("--timeout is for --wait")
+	}
+	return waitLimit{end: time.Now().Add(d), d: d}, nil
+}
+
+// expired reports whether the limit is reached.
+func (l waitLimit) expired() bool { return !l.end.IsZero() && !time.Now().Before(l.end) }
+
+// err is the error of a wait that timed out; what is what was waited for.
+func (l waitLimit) err(what string) error {
+	return &timeoutError{fmt.Sprintf("timed out after %s waiting for %s; it may still finish in the background", l.d, what)}
+}
+
 // errExit1 ends a command with exit status 1 after it printed its own
 // report (bwf doctor with a failing check).
 var errExit1 = errors.New("exit status 1")
@@ -304,6 +368,9 @@ func (c *cli) exec(args []string) int {
 		return 0
 	case errors.Is(err, errExit1):
 		return 1
+	case errors.As(err, new(*timeoutError)):
+		fmt.Fprintln(stderr, "bwf:", err)
+		return exitTimeout
 	case errors.Is(err, flag.ErrHelp):
 		fmt.Fprint(stdout, usage)
 		return 0
@@ -661,12 +728,24 @@ func (c *cli) invite(g globals, args []string) error {
 	quotaStr := fs.String("quota", "", "space offered to the friend, e.g. 500G")
 	wait := fs.Bool("wait", false, "wait for the friend to accept")
 	cancelID := fs.String("cancel", "", "cancel the pending invite with this ID")
+	asJSON := fs.Bool("json", false, "print one JSON object (the invite, its id and expiry) and nothing else")
+	tmo := timeoutFlag(fs)
 	pos, err := parseArgs(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(pos) > 0 {
 		return usagef("invite takes no arguments")
+	}
+	limit, err := parseTimeout(*tmo, *wait)
+	if err != nil {
+		return err
+	}
+	if *asJSON && *wait {
+		return usagef("--json prints the invite and returns; leave out --wait and watch bwf friend NAME --json (or bwf status --json)")
+	}
+	if *asJSON && *cancelID != "" {
+		return usagef("--cancel cannot be combined with --json")
 	}
 	if *cancelID != "" {
 		if *quotaStr != "" || *wait {
@@ -699,6 +778,9 @@ func (c *cli) invite(g globals, args []string) error {
 	if err != nil {
 		return err
 	}
+	if *asJSON {
+		return printJSON(c.out, ii)
+	}
 	fmt.Fprintf(c.out, "Send this invite to your friend (it works once, until %s):\n\n", formatTime(ii.ExpiresAt))
 	fmt.Fprintln(c.out, ii.Invite)
 	fmt.Fprintf(c.out, "\nYou offer %s. Invite ID: %s (cancel with: bwf invite --cancel %s)\n",
@@ -707,8 +789,14 @@ func (c *cli) invite(g globals, args []string) error {
 		return nil
 	}
 
+	// The invite is printed and flushed before the wait starts, so a caller
+	// that reads our output as it comes (or a person) has it at once.
 	fmt.Fprintln(c.out, "\nWaiting for your friend to accept...")
+	flushOut(c.out)
 	for {
+		if limit.expired() {
+			return limit.err("your friend to accept the invite " + ii.ID + " (it stays valid; cancel it with: bwf invite --cancel " + ii.ID + ")")
+		}
 		time.Sleep(pollInterval)
 		cx, cancel := ctx()
 		cur, err := c.api.Invite(cx, ii.ID)
@@ -720,12 +808,23 @@ func (c *cli) invite(g globals, args []string) error {
 		case localapi.InviteWaiting:
 			continue
 		case localapi.InvitePaired:
-			return c.showNewPartner(cur.PartnerID)
+			return c.showNewPartner(cur.PartnerID, false)
 		case localapi.InviteFailed:
 			return errors.New("pairing failed: " + cur.Error)
 		default:
 			return fmt.Errorf("the invite %s", cur.State)
 		}
+	}
+}
+
+// flushOut flushes w if it buffers (standard output of bwf does not: every
+// write reaches the pipe or the terminal at once).
+func flushOut(w io.Writer) {
+	switch f := w.(type) {
+	case interface{ Flush() error }:
+		f.Flush()
+	case interface{ Flush() }:
+		f.Flush()
 	}
 }
 
@@ -736,6 +835,7 @@ func (c *cli) accept(g globals, args []string) error {
 	quotaStr := fs.String("quota", "", "space offered to the friend, e.g. 500G")
 	noWait := fs.Bool("no-wait", false, "do not wait for the connection check")
 	withoutProof := fs.Bool("without-proof", false, "accept a replace invite without the recovery sheet check")
+	asJSON := fs.Bool("json", false, "print one JSON object (the friend, its verification phrase and connection state) and nothing else")
 	pos, err := parseArgs(fs, args)
 	if err != nil {
 		return err
@@ -777,32 +877,48 @@ func (c *cli) accept(g globals, args []string) error {
 	}
 	if p.Kind == "replace" {
 		// The friend confirms on its box (contracts §22.5.4).
+		if *asJSON {
+			if *noWait {
+				return printJSON(c.out, p)
+			}
+			return c.showNewPartner(p.ID, true)
+		}
 		fmt.Fprintf(c.out, "Waiting for %s to confirm the replacement; read %s these six words:\n  %s\n", p.Name, p.Name, p.VerificationPhrase)
 		if *noWait {
 			return nil
 		}
-		return c.showNewPartner(p.ID)
+		return c.showNewPartner(p.ID, false)
 	}
 	if *noWait {
+		if *asJSON {
+			return printJSON(c.out, p)
+		}
 		c.printPairing(p)
 		return nil
 	}
-	return c.showNewPartner(p.ID)
+	return c.showNewPartner(p.ID, *asJSON)
 }
 
 // showNewPartner prints a new partner and waits for the connection check.
-func (c *cli) showNewPartner(id string) error {
+// With asJSON it prints nothing until the end: the partner as one JSON
+// object, in whatever state the connection is by then.
+func (c *cli) showNewPartner(id string, asJSON bool) error {
 	cx, cancel := ctx()
 	p, err := c.api.Partner(cx, id)
 	cancel()
 	if err != nil {
 		return err
 	}
-	c.printPairing(p)
-	fmt.Fprintf(c.out, "\nConnecting to %s...\n", p.Name)
+	if !asJSON {
+		c.printPairing(p)
+		fmt.Fprintf(c.out, "\nConnecting to %s...\n", p.Name)
+	}
 	deadline := time.Now().Add(acceptWait)
 	for {
 		if p.Connection == localapi.Connected {
+			if asJSON {
+				return printJSON(c.out, p)
+			}
 			fmt.Fprintf(c.out, "Connected. Your restic repository on %s's server:\n  restic -r %s init\n", p.Name, p.RepoURL)
 			return nil
 		}
@@ -816,6 +932,9 @@ func (c *cli) showNewPartner(id string) error {
 		if err != nil {
 			return err
 		}
+	}
+	if asJSON {
+		return printJSON(c.out, p)
 	}
 	msg := p.LastError
 	if msg == "" {

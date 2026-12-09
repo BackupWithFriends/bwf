@@ -93,16 +93,21 @@ func (c *cli) deviceAdd(g globals, args []string) error {
 	expires := fs.String("expires", "", "how long the code lasts, from 10m to 24h (default 24h)")
 	wait := fs.Bool("wait", false, "wait here for the client's answer and ask for the six words")
 	noWait := fs.Bool("no-wait", false, "print the code and return (the default)")
+	tmo := timeoutFlag(fs)
 	asJSON := fs.Bool("json", false, "print JSON")
 	pos, err := parseArgs(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(pos) != 1 {
-		return usagef("usage: bwf client add NAME [--to FRIEND]... [--all-friends] [--home-only] [--set REF] [--quota SIZE|none] [--expires DURATION] [--wait] [--json]")
+		return usagef("usage: bwf client add NAME [--to FRIEND]... [--all-friends] [--home-only] [--set REF] [--quota SIZE|none] [--expires DURATION] [--wait [--timeout DURATION]] [--json]")
 	}
 	if *wait && *noWait {
 		return usagef("give --wait or --no-wait, not both")
+	}
+	wl, err := parseTimeout(*tmo, *wait)
+	if err != nil {
+		return err
 	}
 	req := localapi.DeviceAddRequest{Name: pos[0], Set: *set, HomeOnly: *home}
 	if v := strings.TrimSpace(*expires); v != "" {
@@ -150,6 +155,7 @@ func (c *cli) deviceAdd(g globals, args []string) error {
 		if err := c.askDestinations(in, &req, *asJSON); err != nil {
 			return err
 		}
+		c.homeOnlyNote(req.HomeOnly, *asJSON, "client's backups", "bwf set edit "+strconv.Quote(req.Name)+" --to FRIEND")
 	}
 	cx, cancel := ctx()
 	en, err := c.api.AddDevice(cx, req)
@@ -191,7 +197,19 @@ func (c *cli) deviceAdd(g globals, args []string) error {
 	if !*wait {
 		return nil
 	}
-	return c.waitJoined(en, *asJSON)
+	flushOut(c.out)
+	return c.waitJoined(en, *asJSON, wl)
+}
+
+// homeOnlyNote is the one line on standard error when nothing chose the
+// friends and nobody could be asked (no terminal, or --json): the backups
+// stay on this server only. The behaviour is unchanged; the line is there
+// so that a script's log says it.
+func (c *cli) homeOnlyNote(homeOnly, asJSON bool, what, how string) {
+	if !homeOnly || (!asJSON && stdinIsTerminal(c.stdin)) {
+		return
+	}
+	fmt.Fprintf(c.errw, "note: no friend was chosen, so this %s stay on this server only. To copy them to friends later: %s; or give --to FRIEND or --all-friends next time.\n", what, how)
 }
 
 // joinWait is how long bwf device add --wait waits for a device that
@@ -202,10 +220,13 @@ var joinWait = 10 * time.Minute
 // laptop uses the code, prints the six words, then waits until it
 // connects. It ends with an error when the code expires or the enrolment
 // fails.
-func (c *cli) waitJoined(en localapi.Enrolment, asJSON bool) error {
+func (c *cli) waitJoined(en localapi.Enrolment, asJSON bool, limit waitLimit) error {
 	fmt.Fprintln(c.out, "Waiting for the client to use the code... (Ctrl-C stops waiting; the code stays valid)")
 	devID := ""
 	for devID == "" {
+		if limit.expired() {
+			return limit.err("the client to use the connection code for " + en.Name + " (the code stays valid; cancel it with: bwf client cancel " + strconv.Quote(en.Name) + ")")
+		}
 		time.Sleep(enrolPoll)
 		cx, cancel := ctx()
 		cur, err := c.api.Enrolment(cx, en.ID)
@@ -266,6 +287,9 @@ func (c *cli) waitJoined(en localapi.Enrolment, asJSON bool) error {
 			}
 			fmt.Fprintf(c.out, "%s is connected. Its backups go to the set %s.\n", dv.Name, dv.Name)
 			return nil
+		}
+		if limit.expired() {
+			return limit.err(en.Name + " to connect (it joined; see bwf client show " + strconv.Quote(en.Name) + ")")
 		}
 		if time.Now().After(deadline) {
 			if asJSON {
@@ -812,11 +836,25 @@ func (c *cli) enrol(g globals, args []string) error {
 			fmt.Fprintf(c.out, "Connecting to %s: it connects as soon as %s is online. If it does not, ask the server for a new code and start again: bwf connect --cancel\n", boxWord(s), boxWord(s))
 		}
 		return nil
-	case len(pos) != 1:
-		return usagef("usage: bwf connect CODE | bwf connect status | bwf connect --cancel | bwf connect --forget")
+	case len(pos) > 1 || (len(pos) == 0 && stdinIsTerminal(c.stdin)):
+		return usagef("usage: bwf connect CODE|- | bwf connect status | bwf connect --cancel | bwf connect --forget")
 	}
-	req := localapi.EnrolRequest{Code: pos[0]}
-	if cur, ok := c.pendingLink(cx); ok && stdinIsTerminal(c.stdin) {
+	code := ""
+	if len(pos) == 1 {
+		code = pos[0]
+	}
+	if code == "" || code == "-" {
+		// Reading from stdin keeps the code out of the process list.
+		b, err := io.ReadAll(io.LimitReader(c.stdin, 64<<10))
+		if err != nil {
+			return fmt.Errorf("reading the connection code from standard input: %w", err)
+		}
+		if code = strings.TrimSpace(string(b)); code == "" {
+			return usagef("no connection code given on the command line or standard input")
+		}
+	}
+	req := localapi.EnrolRequest{Code: code}
+	if cur, ok := c.pendingLink(cx); ok && len(pos) == 1 && pos[0] != "-" && stdinIsTerminal(c.stdin) {
 		// A new code while an enrolment is in progress (contracts §28.1.3).
 		if !c.askYes(bufio.NewReader(c.stdin), "This computer is still connecting to "+boxWord(cur)+" (since "+formatTime(cur.CreatedAt)+"). Cancel that and use the new code?") {
 			return errNotConfirmed
@@ -1032,8 +1070,13 @@ func waitingText(s localapi.DeviceSelf) string {
 func (c *cli) backupNow(g globals, args []string) error {
 	fs := c.newFlagSet("backup now", &g)
 	wait := fs.Bool("wait", false, "follow the run; exit 1 if it fails")
+	tmo := timeoutFlag(fs)
 	asJSON := fs.Bool("json", false, "print JSON")
 	if _, err := parseArgs(fs, args); err != nil {
+		return err
+	}
+	limit, err := parseTimeout(*tmo, *wait)
+	if err != nil {
 		return err
 	}
 	if err := c.connect(g); err != nil {
@@ -1041,6 +1084,20 @@ func (c *cli) backupNow(g globals, args []string) error {
 	}
 	cx, cancel := ctx()
 	defer cancel()
+	if *wait {
+		// A client that is not (yet) a client of its server never gets a
+		// run to follow: say so now instead of waiting for ever.
+		if s, serr := c.api.DeviceSelf(cx); serr == nil {
+			switch {
+			case s.Link.AwaitingConfirm:
+				return fmt.Errorf("waiting for %s to confirm this computer; no backup can run until its owner confirms it on the server: bwf client confirm %q, or Clients in the server's web page", boxWord(s.Link), s.Link.DeviceName)
+			case s.Link.State == localapi.LinkConfirmNeeded || s.Link.State == localapi.LinkWaitingBox:
+				return fmt.Errorf("not connected to %s yet (%s); check with: bwf connect status", boxWord(s.Link), linkWords(s.Link.State))
+			case s.Link.State == localapi.LinkNone:
+				return errors.New("not connected to a server yet; connect this computer first: bwf connect -  (the code on standard input)")
+			}
+		}
+	}
 	before, err := c.api.DeviceHistory(cx)
 	if err != nil {
 		return err
@@ -1061,6 +1118,9 @@ func (c *cli) backupNow(g globals, args []string) error {
 	var printedAt time.Time
 	lastLine := ""
 	for {
+		if limit.expired() {
+			return limit.err("the backup to end (it keeps running; see bwf backup history)")
+		}
 		time.Sleep(enrolPoll)
 		wx, wcancel := context.WithTimeout(context.Background(), 30*time.Second)
 		h, err := c.api.DeviceHistory(wx)
@@ -1380,14 +1440,14 @@ func (c *cli) ls(g globals, args []string) error {
 }
 
 // deviceRestore is `bwf restore` without a set (a device).
-func (c *cli) deviceRestore(snapshot, target string, includes []string, wait, asJSON bool) error {
+func (c *cli) deviceRestore(snapshot, target string, includes []string, wait, asJSON bool, limit waitLimit) error {
 	cx, cancel := ctx()
 	job, err := c.api.DeviceRestore(cx, localapi.DeviceRestoreRequest{Snapshot: snapshot, Target: target, Include: includes})
 	cancel()
 	if err != nil {
 		return err
 	}
-	return c.followRestore(job, wait, asJSON)
+	return c.followRestore(job, wait, asJSON, limit)
 }
 
 // ---- helpers

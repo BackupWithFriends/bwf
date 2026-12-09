@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -21,26 +23,72 @@ import (
 func (c *cli) setRun(g globals, args []string) error {
 	fs := c.newFlagSet("set run", &g)
 	asJSON := fs.Bool("json", false, "print JSON")
+	wait := fs.Bool("wait", false, "wait until the backup has ended; exit 1 if it failed")
+	tmo := timeoutFlag(fs)
 	pos, err := parseArgs(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(pos) != 1 {
-		return usagef("usage: bwf set run REF [--json]")
+		return usagef("usage: bwf set run REF [--wait [--timeout DURATION]] [--json]")
+	}
+	limit, err := parseTimeout(*tmo, *wait)
+	if err != nil {
+		return err
 	}
 	if err := c.connect(g); err != nil {
 		return err
 	}
 	cx, cancel := ctx()
 	defer cancel()
+	var base localapi.Set
+	if *wait {
+		// The run the daemon records is told from an earlier one by its
+		// start time.
+		if base, err = c.api.Set(cx, pos[0]); err != nil {
+			return err
+		}
+	}
 	s, err := c.api.RunSet(cx, pos[0])
 	if err != nil {
 		return err
 	}
-	if *asJSON {
-		return printJSON(c.out, s)
+	if !*wait {
+		if *asJSON {
+			return printJSON(c.out, s)
+		}
+		fmt.Fprintf(c.out, "Backup of %q started. Follow it with: bwf set show %s\n", s.Label, shortRef(s))
+		return nil
 	}
-	fmt.Fprintf(c.out, "Backup of %q started. Follow it with: bwf set show %s\n", s.Label, shortRef(s))
+	for s.Run.State == localapi.RunWaiting || s.Run.State == localapi.RunRunning {
+		if limit.expired() {
+			return limit.err("the backup of " + strconv.Quote(s.Label) + " to end (it keeps running; see bwf set show " + shortRef(s) + ")")
+		}
+		time.Sleep(pollInterval / 4)
+		wx, wcancel := context.WithTimeout(context.Background(), 30*time.Second)
+		s, err = c.api.Set(wx, pos[0])
+		wcancel()
+		if err != nil {
+			return err
+		}
+	}
+	if *asJSON {
+		if err := printJSON(c.out, s); err != nil {
+			return err
+		}
+	}
+	switch {
+	case s.Run.LastError != "":
+		return errors.New("the backup of " + strconv.Quote(s.Label) + " failed: " + s.Run.LastError)
+	case !s.Run.LastRunAt.After(base.Run.LastRunAt):
+		return errors.New("the backup of " + strconv.Quote(s.Label) + " did not run (state: " + s.Run.State + ")")
+	}
+	if !*asJSON {
+		fmt.Fprintf(c.out, "Backup of %q done.\n", s.Label)
+		if s.Run.Warning != "" {
+			fmt.Fprintf(c.out, "warning: %s\n", s.Run.Warning)
+		}
+	}
 	return nil
 }
 
@@ -116,9 +164,22 @@ func (c *cli) restore(g globals, args []string) error {
 	snapshot := fs.String("snapshot", "latest", `"latest" or a snapshot ID`)
 	target := fs.String("target", "", "an absolute directory that does not exist or is empty")
 	wait := fs.Bool("wait", false, "wait until the restore has ended")
+	tmo := timeoutFlag(fs)
 	var includes listFlag
 	fs.Var(&includes, "include", "restore only this path (repeatable)")
 	pos, err := parseArgs(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) >= 1 && pos[0] == "status" && *target == "" && *cancelJob == "" {
+		// bwf restore status [JOB]; a set that is called "status" is
+		// restored with --target, as every restore is.
+		if len(pos) > 2 {
+			return usagef("usage: bwf restore status [JOB] [--json]")
+		}
+		return c.restoreStatus(g, pos[1:], *asJSON)
+	}
+	limit, err := parseTimeout(*tmo, *wait)
 	if err != nil {
 		return err
 	}
@@ -150,10 +211,15 @@ func (c *cli) restore(g globals, args []string) error {
 		if err := c.connect(g); err != nil {
 			return err
 		}
-		return c.deviceRestore(*snapshot, *target, includes, *wait, *asJSON)
+		fromGiven := false
+		fs.Visit(func(f *flag.Flag) { fromGiven = fromGiven || (f.Name == "from" && f.Value.String() != "local") })
+		if fromGiven {
+			return fmt.Errorf("this client restores only from its server, not from %s; --from is for a server. A friend's copy of this client's backups is restored on the server: bwf restore SET --from FRIEND --target DIR", *from)
+		}
+		return c.deviceRestore(*snapshot, *target, includes, *wait, *asJSON, limit)
 	}
 	if len(pos) != 1 || *target == "" {
-		return usagef("usage: bwf restore SET [--from local|FRIEND] [--snapshot ID] --target DIR [--include PATH]... [--wait] [--json]\n       bwf restore --cancel JOB")
+		return usagef("usage: bwf restore SET [--from local|FRIEND] [--snapshot ID] --target DIR [--include PATH]... [--wait [--timeout DURATION]] [--json]\n       bwf restore --cancel JOB\n       bwf restore status [JOB] [--json]")
 	}
 	if err := c.connect(g); err != nil {
 		return err
@@ -164,12 +230,68 @@ func (c *cli) restore(g globals, args []string) error {
 	if err != nil {
 		return err
 	}
-	return c.followRestore(job, *wait, *asJSON)
+	return c.followRestore(job, *wait, *asJSON, limit)
+}
+
+// restoreStatus is `bwf restore status [JOB] [--json]`: the restore jobs
+// bwfd keeps (the last 20, lost when it restarts), newest first, or one.
+func (c *cli) restoreStatus(g globals, pos []string, asJSON bool) error {
+	if err := c.connect(g); err != nil {
+		return err
+	}
+	cx, cancel := ctx()
+	defer cancel()
+	if len(pos) == 1 {
+		job, err := c.api.RestoreStatus(cx, pos[0])
+		if err != nil {
+			return err
+		}
+		if asJSON {
+			return printJSON(c.out, job)
+		}
+		c.printRestoreJob(job)
+		return nil
+	}
+	l, err := c.api.Restores(cx)
+	if err != nil {
+		return err
+	}
+	if asJSON {
+		return printJSON(c.out, l)
+	}
+	if len(l.Restores) == 0 {
+		fmt.Fprintln(c.out, "No restores since bwfd started.")
+		return nil
+	}
+	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "JOB\tSTATE\tFROM\tSTARTED\tTARGET")
+	for _, j := range l.Restores {
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", j.ID, j.State, fromWords(j.From), formatTime(j.StartedAt), j.Target)
+	}
+	return tw.Flush()
+}
+
+// printRestoreJob prints one restore job in words.
+func (c *cli) printRestoreJob(j localapi.RestoreJob) {
+	fmt.Fprintf(c.out, "Restore %s: %s\n", j.ID, j.State)
+	fmt.Fprintf(c.out, "  from     %s\n  target   %s\n  started  %s\n", fromWords(j.From), j.Target, formatTime(j.StartedAt))
+	if !j.EndedAt.IsZero() {
+		fmt.Fprintf(c.out, "  ended    %s\n", formatTime(j.EndedAt))
+	}
+	if j.State != localapi.RestoreRunning {
+		fmt.Fprintf(c.out, "  files    %d (%s)\n", j.Files, localapi.FormatQuota(uint64(max(j.Bytes, 0))))
+	}
+	if j.Error != "" {
+		fmt.Fprintf(c.out, "  error    %s\n", j.Error)
+	}
+	for _, w := range j.Warnings {
+		fmt.Fprintf(c.out, "  warning  %s\n", w)
+	}
 }
 
 // followRestore prints a started restore, or with wait follows it to its
 // end.
-func (c *cli) followRestore(job localapi.RestoreJob, wait, asJSON bool) error {
+func (c *cli) followRestore(job localapi.RestoreJob, wait, asJSON bool, limit waitLimit) error {
 	var err error
 	if !wait {
 		if asJSON {
@@ -179,6 +301,9 @@ func (c *cli) followRestore(job localapi.RestoreJob, wait, asJSON bool) error {
 		return nil
 	}
 	for job.State == localapi.RestoreRunning {
+		if limit.expired() {
+			return limit.err("the restore " + job.ID + " to end (it keeps running; see bwf restore status " + job.ID + ", stop it with bwf restore --cancel " + job.ID + ")")
+		}
 		time.Sleep(pollInterval / 4)
 		cx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		job, err = c.api.RestoreStatus(cx, job.ID)

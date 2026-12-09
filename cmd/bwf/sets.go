@@ -234,6 +234,8 @@ func (c *cli) setCreate(g globals, args []string) error {
 			req.AllFriends = ptrTo(true)
 		case len(ids) > 0:
 			req.Destinations, req.AllFriends = &ids, ptrTo(false)
+		default:
+			c.homeOnlyNote(true, *f.asJSON, "set's backups", "bwf set edit "+strconv.Quote(*req.Label)+" --to FRIEND")
 		}
 	}
 	cx, cancel := ctx()
