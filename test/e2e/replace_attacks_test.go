@@ -38,7 +38,7 @@ func (h *household) unchangedAtB(oldKey string, objects map[string]int, why stri
 		}
 	}
 	if p := h.a.partner(h.b.name); p.Connection != localapi.Connected {
-		t.Errorf("%s: the old box lost its connection to B (%s)", why, p.Connection)
+		t.Errorf("%s: the old server lost its connection to B (%s)", why, p.Connection)
 	}
 }
 
@@ -109,7 +109,7 @@ func TestReplaceNeedsApproval(t *testing.T) {
 	// data for it, and the old box still backs up and mirrors to B.
 	time.Sleep(8 * time.Second)
 	if p := a2.partner(b.name); p.Connection == localapi.Connected {
-		t.Fatalf("the new box is connected to B without B's confirmation")
+		t.Fatalf("the new server is connected to B without B's confirmation")
 	}
 	notReadable(t, a2, b.name, h.idP)
 	h.unchangedAtB(oldKey, counts, "while the candidate waits")
@@ -159,7 +159,7 @@ func TestReplaceNeedsApproval(t *testing.T) {
 		return ""
 	})
 	if p := a3.partner(b.name); p.Connection == localapi.Connected {
-		t.Errorf("the box whose candidate expired is connected")
+		t.Errorf("the server whose candidate expired is connected")
 	}
 	h.unchangedAtB(oldKey, counts, "after the expiry")
 }
@@ -186,21 +186,21 @@ func TestReplaceWrongSheet(t *testing.T) {
 	}
 	id, invite := b.mustStartReplace(h.bPID, false)
 	if code, m := x.acceptInvite(invite, 500_000_000, nil); code/100 != 2 {
-		t.Fatalf("the new box's accept = %d %v (the box cannot know the proof is wrong)", code, m)
+		t.Fatalf("the new server's accept = %d %v (the server cannot know the proof is wrong)", code, m)
 	}
 	ii := b.waitInviteState(id, "failed", 60*time.Second)
 	if !strings.Contains(strings.ToLower(jstr(ii, "error")), "prove") {
 		t.Errorf("B's failed invite says %q, want a message naming the proof (§22.5.4)", jstr(ii, "error"))
 	}
 	if candidateOf(b.mustPJ(h.bPID)) != nil {
-		t.Errorf("a candidate was stored for a box with the wrong sheet")
+		t.Errorf("a candidate was stored for a server with the wrong sheet")
 	}
 	if n := h.hook.count("replace_waiting", "started", ""); n != 0 {
 		t.Errorf("replace_waiting started %d times for a refused proof", n)
 	}
 	time.Sleep(5 * time.Second)
 	if p := x.partner(b.name); p.Connection == localapi.Connected {
-		t.Errorf("the box with the wrong sheet is connected")
+		t.Errorf("the server with the wrong sheet is connected")
 	}
 	h.unchangedAtB(oldKey, counts, "after the wrong proof")
 
@@ -247,7 +247,7 @@ func TestReplaceInviteOnly(t *testing.T) {
 		t.Errorf("without_proof on a proof-required invite = %d %v, want 409", code, m)
 	}
 	if n := len(x.status().Partners); n != 0 {
-		t.Errorf("a refused accept left %d pairings on the box", n)
+		t.Errorf("a refused accept left %d pairings on the server", n)
 	}
 	if ii := b.waitInviteState(id, "waiting", 5*time.Second); ii == nil {
 		t.Fatal("the refused accepts used up B's invite")
@@ -304,7 +304,7 @@ func TestReplaceOlderPartner(t *testing.T) {
 		t.Errorf("no recovery_identity_unsupported warning on A")
 	}
 	if jbool(b.mustPJ(bPID), "recovery_identity", "here") {
-		t.Errorf("an older box stored an identity")
+		t.Errorf("an older server stored an identity")
 	}
 
 	// Unpair: local, with the warning; B is never told.
@@ -317,7 +317,7 @@ func TestReplaceOlderPartner(t *testing.T) {
 	}
 	time.Sleep(5 * time.Second)
 	if s := b.pstatus(bPID); s != "active" {
-		t.Errorf("the older box is %s, want active (it cannot be told)", s)
+		t.Errorf("the older server is %s, want active (it cannot be told)", s)
 	}
 	// Undo resumes alone: nobody to ask.
 	if code, m := a.unpairUndo(aPID); code/100 != 2 {
@@ -384,7 +384,7 @@ func TestReplaceBlock(t *testing.T) {
 		t.Errorf("A reconnected although B blocked it")
 	}
 	if r, err := rawHTTP(netDial, fwdAddr(jstr(a.mustPJ(p.aPID), "repo_url")), "GET", "/sets/"+p.setID+"/config", nil, 15*time.Second); err == nil && r.Status == http.StatusOK {
-		t.Errorf("a blocked box reads B's copy: %+v", r)
+		t.Errorf("a blocked server reads B's copy: %+v", r)
 	}
 	if got := len(objectNames(p.remote())); got != before {
 		t.Errorf("B's copy of A's set changed while blocked: %d -> %d objects", before, got)

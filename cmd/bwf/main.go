@@ -33,36 +33,37 @@ import (
 const usage = `usage: bwf [--data DIR] [--socket PATH] COMMAND [ARGS]
 
 Commands:
-  status [--json]                    this box, its partners and pending invites
+  status [--json]                    this server, its friends and pending invites
   invite --quota SIZE [--wait]       make an invite string offering SIZE (e.g. 500G)
   invite --cancel ID                 cancel a pending invite
   accept [INVITE|-] --quota SIZE [--no-wait] [--without-proof]
-                                     pair using a partner's invite; with no INVITE
+                                     pair using a friend's invite; with no INVITE
                                      or "-", the invite is read from standard input;
                                      a replace invite needs the recovery sheet
                                      imported first (or --without-proof when the
-                                     friend's box cannot check it)
-  partner REF [--json]               details, verification phrase, restic commands
-  partner REF replace|unpair         the same as bwf replace|unpair REF
-  partner REF dismiss-removal        hide the notice that the friend removed
-                                     your data on their box
-  unpair FRIEND [--yes]              end the pairing (the data on both boxes is
+                                     friend's server cannot check it)
+  friend REF [--json]                details, verification phrase, restic commands
+  friend REF replace|unpair          the same as bwf replace|unpair REF
+  friend REF dismiss-removal         hide the notice that the friend removed
+                                     your data on their server
+  unpair FRIEND [--yes] [--json]     end the pairing (the data on both servers is
                                      kept read-only for a grace period)
   unpair FRIEND --undo               resume a pairing you ended
-  unpair FRIEND --delete-now [--override-freeze] [--confirm-name NAME]
+  unpair FRIEND --delete-now [--override-freeze] [--confirm-name NAME] [--json]
                                      delete the friend's data here now; an
                                      active pairing ends first; asks for the
-                                     friend's name; the friend's box is told
+                                     friend's name; the friend's server is told
   unpair FRIEND --forget             remove an ended pairing after the deletion
-  replace FRIEND [--without-proof]   make an invite for the friend's new box
+  replace FRIEND [--without-proof] [--json]
+                                     make an invite for the friend's new server
   replace FRIEND --confirm|--decline confirm (after the six words) or decline
                                      the waiting replacement
   replace FRIEND --cancel            cancel the pending replace invite
-  block FRIEND [--yes]               refuse the friend's box (lost or stolen);
+  block FRIEND [--yes] [--json]      refuse the friend's server (lost or stolen);
                                      its data here is kept
-  unblock FRIEND
+  unblock FRIEND [--json]
   hold [FRIEND] [--json]             delete protection: how long each friend's
-                                     box holds what you delete there (and you
+                                     server holds what you delete there (and you
                                      theirs), what is held, frozen, pending
   hold FRIEND set DAYS|until-approved
                                      your setting for FRIEND (7 to 365 days)
@@ -70,18 +71,20 @@ Commands:
                                      delete what is held for FRIEND here now
                                      (also over a freeze with --override-freeze);
                                      asks for the friend's name; the friend's
-                                     box is told
+                                     server is told
   hold FRIEND put-back [--there] [--set SET_ID]...
                                      put held files back (needs a freeze)
-  freeze FRIEND [--here|--there]     stop every deletion of held files (default
+  freeze FRIEND [--here|--there] [--json]
+                                     stop every deletion of held files (default
                                      both: their data here, your data there)
-  unfreeze FRIEND [--here|--there]   clear your own freeze
+  unfreeze FRIEND [--here|--there] [--json]
+                                     clear your own freeze
   settings [--display-name S] [--manual-endpoint HOST:PORT]
            [--forwarder-bind IP] [--rendezvous ADDR] [--udp-port N]
            [--web-listen ADDR|off] [--web-allowed-hosts a,b]
            [--unpair-grace DAYS] [--sets-per-friend N] [--forwarder-port N]
-           [--local-endpoint IP:PORT|none] [--device-cap SIZE|none]
-           [--device-default-quota SIZE|none]
+           [--local-endpoint IP:PORT|none] [--client-cap SIZE|none]
+           [--client-default-quota SIZE|none]
            [alert flags, see below] [--test-alert]
   alerts [--json]                    active alerts and alert delivery
   set create --label L --source P [--source P]... [--exclude PAT]...
@@ -102,13 +105,13 @@ Commands:
   set delete REF [--purge-friends] [--json]
                                      remove a set's definition (no data is
                                      deleted here; with --purge-friends the
-                                     copies on friends' boxes are deleted
+                                     copies on friends' servers are deleted
                                      through their delete hold)
   set purge SET_ID [--from FRIEND]... [--cancel] [--json]
                                      delete an old set's copies on friends
   set purges [--json]                the sets being deleted from friends
   set run REF [--json]               back the set up now
-  set fetch SET --from FRIEND [--wait]
+  set fetch SET --from FRIEND [--wait] [--json]
                                      bring an adopted set's copy home from a
                                      friend (or merge it into the local one)
   snapshots SET [--from local|FRIEND] [--json]
@@ -126,8 +129,8 @@ Commands:
                                      standard input) to confirm you saved it
   recovery import [--json]           bring the household key back from the
                                      sheet's 42 words (standard input)
-  recovery remote-sets [--json]      backup sets of this box that friends
-                                     hold and this box no longer knows
+  recovery remote-sets [--json]      backup sets of this server that friends
+                                     hold and this server no longer knows
   recovery adopt SET_ID [--from FRIEND] [--to FRIEND,...]
                                      bring such a set's definition back (going
                                      to --to, default every friend holding it);
@@ -148,49 +151,56 @@ Commands:
   web acme NAME [--email A] [--challenge tls-alpn-01|http-01]
            [--directory URL] --accept-terms
                                      get a browser-trusted certificate from
-                                     Let's Encrypt for this box's public DNS
+                                     Let's Encrypt for this server's public DNS
                                      name (forward public port 443, or 80 with
                                      http-01, to the web UI's port)
   web acme off                       stop using Let's Encrypt
 
-Devices (on a box):
-  device add NAME [--to FRIEND]... [--all-friends] [--home-only] [--set REF]
-             [--quota SIZE|none] [--expires DURATION] [--wait] [--json]
-                                     make a device code for a laptop and return;
-                                     the code lasts 24h (--expires 10m to 24h);
-                                     the laptop joins as soon as it uses it; --wait
-                                     waits for that; with no friend chosen its
-                                     backups stay here only
-  device cancel REF                  cancel a code nobody has used yet
-  device dismiss REF                 hide the notice that a device joined
-  device confirm REF                 confirm a laptop that continues an earlier set
-  device list [--json]               the devices (also: bwf devices)
-  device show REF [--json]           one device, its last runs
-  device rename REF NEW_NAME         rename a device (its set too)
-  device edit REF [--backup-old-days N|off|default] [--quota SIZE|none]
-  device revoke REF [--confirm-name NAME]
-                                     remove a device; its backups stay as a set
+Clients (on a server):
+  client add NAME [--to FRIEND]... [--all-friends] [--home-only] [--set REF]
+             [--quota SIZE|none] [--expires DURATION] [--wait|--no-wait] [--json]
+                                     make a connection code for a client and return
+                                     (--no-wait, the default); the code lasts 24h
+                                     (--expires 10m to 24h); the client joins as
+                                     soon as it uses it; --wait waits for that;
+                                     with no friend chosen its backups stay here
+                                     only
+  client cancel REF                  cancel a code nobody has used yet
+  client dismiss REF                 hide the notice that a client joined
+  client confirm REF                 confirm a client that continues an earlier set
+  client list [--json]               the clients
+  client show REF [--json]           one client, its last runs
+  client rename REF NEW_NAME         rename a client (its set too)
+  client edit REF [--backup-old-days N|off|default] [--quota SIZE|none] [--json]
+  client revoke REF [--confirm-name NAME] [--json]
+                                     remove a client; its backups stay as a set
 
-On a device (bwfd --mode device):
-  enrol CODE                         enrol with a box (compare the six words)
-  enrol status [--json] | enrol --cancel | enrol --forget
-  backup [show] [--json]             folders, schedule, last backup, the box's view
-  backup now [--wait]                back up now
+On a client (bwfd --mode client):
+  connect CODE                       connect this computer to a server, with the
+                                     connection code the server made for it
+  connect status [--json]            how the connection is going
+  connect --cancel                   cancel a connection in progress
+  connect --forget                   forget the server (after the server removed
+                                     this client, or to connect to another one)
+  backup [show] [--json]             folders, schedule, last backup, the server's view
+  backup now [--wait] [--json]       back up now
   backup edit [--source P]... [--exclude PAT]... [--no-excludes] [--every D]
               [--window HH:MM-HH:MM | --at HH:MM [--jitter D]]
-              [--pause] [--resume]
+              [--pause] [--resume] [--json]
+  backup edit --suggested            back up the folders suggested for this
+                                     computer (see them with: bwf backup)
   backup history [--json]            the last 50 runs
-  snapshots [--json]                 the device's snapshots on the box
+  snapshots [--json]                 the client's snapshots on the server
   ls SNAPSHOT [PATH] [--json]        one directory level of a snapshot
-  restore [--snapshot ID] --target DIR [--include PATH]... [--wait]
-                                     restore from the box
+  restore [--snapshot ID] --target DIR [--include PATH]... [--wait] [--json]
+                                     restore from the server
 
-  doctor [--json]                    check that bwf works: bwfd, restic, the box or
-                                     friends, folders, the last backup, the web
+  doctor [--json]                    check that bwf works: bwfd, restic, the server
+                                     or friends, folders, the last backup, the web
                                      pages and disk space; says what to do about
                                      each problem; exit status 1 if one fails
-  diagnose [--json]                  check the rendezvous and this box's network,
-                                     explain partners that are not connected,
+  diagnose [--json]                  check the meeting point and this computer's
+                                     network, explain friends that are not connected,
                                      and list recent connection events
   version                            print the version
 
@@ -204,9 +214,11 @@ Alert flags of settings (alerts go to a webhook, by email, or both):
   --alert-smtp-from ADDR
   --alert-smtp-to ADDR[,ADDR]
   --alert-smtp-insecure=true|false   no TLS; only for a server on this machine
-  --alert-unreachable D              partner unreachable for D (default 3d)
-  --alert-snapshot-age D             your last backup on a partner older than
+  --alert-unreachable D              friend unreachable for D (default 3d)
+  --alert-snapshot-age D             your last backup on a friend older than
                                      D (default 7d)
+  --alert-client-backup-old DAYS     a client not backed up for DAYS days (1 to 365,
+                                     or off; default: the server's setting)
   --alert-quota-percent N            a repository above N% of its quota
                                      (default 90)
   --alert-hold-burst N               more than N% of a backup deleted within a
@@ -391,7 +403,7 @@ func (c *cli) dispatch(args []string) error {
 		return c.invite(g, rest)
 	case "accept":
 		return c.accept(g, rest)
-	case "partner":
+	case "friend", "partner": // "partner" is the older name, still accepted
 		return c.partner(g, rest)
 	case "unpair":
 		return c.unpair(g, rest)
@@ -425,11 +437,11 @@ func (c *cli) dispatch(args []string) error {
 		return c.restore(g, rest)
 	case "web":
 		return c.web(g, rest)
-	case "device":
+	case "client", "device": // "device" is the older name, still accepted
 		return c.device(g, rest)
-	case "devices":
+	case "clients", "devices":
 		return c.device(g, append([]string{"list"}, rest...))
-	case "enrol", "enroll":
+	case "connect", "enrol", "enroll": // "enrol" is the older name, still accepted
 		return c.enrol(g, rest)
 	case "backup":
 		return c.backup(g, rest)
@@ -467,7 +479,7 @@ func homeOnlyLine(s localapi.Status) string {
 	if !active || len(labels) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("Kept on this box only (no friend): %s. Choose friends with: bwf set edit %q --to FRIEND",
+	return fmt.Sprintf("Kept on this server only (no friend): %s. Choose friends with: bwf set edit %q --to FRIEND",
 		strings.Join(labels, ", "), labels[0])
 }
 
@@ -496,7 +508,7 @@ func (c *cli) status(g globals, args []string) error {
 	b := s.Box
 	if s.Role == "device" && s.Device != nil {
 		// A device (contracts §24.12): its box, the run and warnings.
-		fmt.Fprintf(c.out, "This device: %s\n", b.DisplayName)
+		fmt.Fprintf(c.out, "This client: %s\n", b.DisplayName)
 		fmt.Fprintf(c.out, "  public key      %s\n", b.PublicKey)
 		fmt.Fprintf(c.out, "  UDP port        %d\n", b.UDPPort)
 		fmt.Fprintf(c.out, "  software        %s\n", b.Software)
@@ -505,11 +517,11 @@ func (c *cli) status(g globals, args []string) error {
 		c.printSuggestions(cx, *s.Device)
 		return nil
 	}
-	fmt.Fprintf(c.out, "This box: %s\n", b.DisplayName)
+	fmt.Fprintf(c.out, "This server: %s\n", b.DisplayName)
 	fmt.Fprintf(c.out, "  public key      %s\n", b.PublicKey)
 	fmt.Fprintf(c.out, "  tunnel address  %s\n", b.TunnelAddress)
 	fmt.Fprintf(c.out, "  UDP port        %d\n", b.UDPPort)
-	fmt.Fprintf(c.out, "  rendezvous      %s (%s)\n", b.Rendezvous, b.RendezvousSource)
+	fmt.Fprintf(c.out, "  meeting point   %s (%s)\n", b.Rendezvous, sourceWord(b.RendezvousSource))
 	fmt.Fprintf(c.out, "  software        %s\n", b.Software)
 	fmt.Fprintln(c.out)
 	fmt.Fprintln(c.out, setsLine(s.Sets))
@@ -554,7 +566,7 @@ func (c *cli) status(g globals, args []string) error {
 				ok++
 			}
 		}
-		fmt.Fprintf(c.out, "Devices: %d (%d backed up within their alert period)\n", len(s.Devices), ok)
+		fmt.Fprintf(c.out, "Clients: %d (%d backed up within their alert period)\n", len(s.Devices), ok)
 		for _, l := range late {
 			fmt.Fprintln(c.out, l)
 		}
@@ -563,7 +575,7 @@ func (c *cli) status(g globals, args []string) error {
 			case d.ConfirmNeeded:
 				fmt.Fprintf(c.out, "  waiting: %s.\n", d.JoinNotice)
 			case d.JoinNotice != "":
-				fmt.Fprintf(c.out, "  notice: %s. Yours? Hide this: bwf device dismiss %q\n", d.JoinNotice, d.Name)
+				fmt.Fprintf(c.out, "  notice: %s. Yours? Hide this: bwf client dismiss %q\n", d.JoinNotice, d.Name)
 			}
 		}
 		for _, e := range s.PendingEnrolments {
@@ -583,9 +595,9 @@ func (c *cli) status(g globals, args []string) error {
 
 	fmt.Fprintln(c.out)
 	if len(s.Partners) == 0 {
-		fmt.Fprintln(c.out, "No partners yet. Make an invite with: bwf invite --quota 500G")
+		fmt.Fprintln(c.out, "No friends yet. Make an invite with: bwf invite --quota 500G")
 	} else {
-		fmt.Fprintln(c.out, "Partners:")
+		fmt.Fprintln(c.out, "Friends:")
 		tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
 		fmt.Fprintln(tw, "  NAME\tCONNECTION\tLAST SEEN\tMY DATA THERE\tTHEIR DATA HERE\tREPOSITORY")
 		for _, p := range s.Partners {
@@ -646,8 +658,8 @@ func (c *cli) status(g globals, args []string) error {
 
 func (c *cli) invite(g globals, args []string) error {
 	fs := c.newFlagSet("invite", &g)
-	quotaStr := fs.String("quota", "", "space offered to the partner, e.g. 500G")
-	wait := fs.Bool("wait", false, "wait for the partner to accept")
+	quotaStr := fs.String("quota", "", "space offered to the friend, e.g. 500G")
+	wait := fs.Bool("wait", false, "wait for the friend to accept")
 	cancelID := fs.String("cancel", "", "cancel the pending invite with this ID")
 	pos, err := parseArgs(fs, args)
 	if err != nil {
@@ -672,7 +684,7 @@ func (c *cli) invite(g globals, args []string) error {
 		return nil
 	}
 	if *quotaStr == "" {
-		return usagef("invite needs --quota, the space you offer the partner (for example --quota 500G)")
+		return usagef("invite needs --quota, the space you offer the friend (for example --quota 500G)")
 	}
 	quota, err := localapi.ParseQuota(*quotaStr)
 	if err != nil {
@@ -687,7 +699,7 @@ func (c *cli) invite(g globals, args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(c.out, "Send this invite to your partner (it works once, until %s):\n\n", formatTime(ii.ExpiresAt))
+	fmt.Fprintf(c.out, "Send this invite to your friend (it works once, until %s):\n\n", formatTime(ii.ExpiresAt))
 	fmt.Fprintln(c.out, ii.Invite)
 	fmt.Fprintf(c.out, "\nYou offer %s. Invite ID: %s (cancel with: bwf invite --cancel %s)\n",
 		localapi.FormatQuota(ii.QuotaBytes), ii.ID, ii.ID)
@@ -695,7 +707,7 @@ func (c *cli) invite(g globals, args []string) error {
 		return nil
 	}
 
-	fmt.Fprintln(c.out, "\nWaiting for your partner to accept...")
+	fmt.Fprintln(c.out, "\nWaiting for your friend to accept...")
 	for {
 		time.Sleep(pollInterval)
 		cx, cancel := ctx()
@@ -721,7 +733,7 @@ func (c *cli) invite(g globals, args []string) error {
 
 func (c *cli) accept(g globals, args []string) error {
 	fs := c.newFlagSet("accept", &g)
-	quotaStr := fs.String("quota", "", "space offered to the partner, e.g. 500G")
+	quotaStr := fs.String("quota", "", "space offered to the friend, e.g. 500G")
 	noWait := fs.Bool("no-wait", false, "do not wait for the connection check")
 	withoutProof := fs.Bool("without-proof", false, "accept a replace invite without the recovery sheet check")
 	pos, err := parseArgs(fs, args)
@@ -732,7 +744,7 @@ func (c *cli) accept(g globals, args []string) error {
 		return usagef("accept takes one invite")
 	}
 	if *quotaStr == "" {
-		return usagef("accept needs --quota, the space you offer the partner (for example --quota 500G)")
+		return usagef("accept needs --quota, the space you offer the friend (for example --quota 500G)")
 	}
 	quota, err := localapi.ParseQuota(*quotaStr)
 	if err != nil {
@@ -791,7 +803,7 @@ func (c *cli) showNewPartner(id string) error {
 	deadline := time.Now().Add(acceptWait)
 	for {
 		if p.Connection == localapi.Connected {
-			fmt.Fprintf(c.out, "Connected. Your restic repository on %s's box:\n  restic -r %s init\n", p.Name, p.RepoURL)
+			fmt.Fprintf(c.out, "Connected. Your restic repository on %s's server:\n  restic -r %s init\n", p.Name, p.RepoURL)
 			return nil
 		}
 		if time.Now().After(deadline) {
@@ -817,7 +829,7 @@ func (c *cli) showNewPartner(id string) error {
 func (c *cli) printPairing(p localapi.Partner) {
 	fmt.Fprintf(c.out, "Paired with %s.\n", p.DisplayName)
 	fmt.Fprintf(c.out, "Verification phrase: %s\n", p.VerificationPhrase)
-	fmt.Fprintln(c.out, "  (compare it with your partner, for example on the phone; it should be the same on both boxes)")
+	fmt.Fprintln(c.out, "  (compare it with your friend, for example on the phone; it should be the same on both servers)")
 	fmt.Fprintf(c.out, "They store %s for you; you store %s for them.\n",
 		localapi.FormatQuota(p.QuotaReceivedBytes), localapi.FormatQuota(p.QuotaOfferedBytes))
 }
@@ -836,14 +848,14 @@ func (c *cli) partner(g globals, args []string) error {
 			return c.replace(g, rest)
 		}
 	}
-	fs := c.newFlagSet("partner", &g)
+	fs := c.newFlagSet("friend", &g)
 	asJSON := fs.Bool("json", false, "print JSON")
 	pos, err := parseArgs(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(pos) == 0 || len(pos) > 2 {
-		return usagef("usage: bwf partner REF [replace|unpair|dismiss-removal]")
+		return usagef("usage: bwf friend REF [replace|unpair|dismiss-removal] [--json]")
 	}
 	if err := c.connect(g); err != nil {
 		return err
@@ -861,7 +873,7 @@ func (c *cli) partner(g globals, args []string) error {
 			return c.dismissRemoval(cx, pos[0], *asJSON)
 		case "allow-prune":
 		default:
-			return usagef("unknown partner action %q; use replace, unpair or dismiss-removal", action)
+			return usagef("unknown friend action %q; use replace, unpair or dismiss-removal", action)
 		}
 		raw, err := c.api.PartnerAction(cx, pos[0], action, nil)
 		if err != nil {
@@ -901,17 +913,17 @@ func (c *cli) partner(g globals, args []string) error {
 	fmt.Fprintf(c.out, "  verification phrase  %s\n", p.VerificationPhrase)
 	switch ri := p.RecoveryIdentity; {
 	case ri.Here:
-		fmt.Fprintf(c.out, "  recovery identity    %s's box registered its recovery identity here on %s\n", p.Name, formatTime(ri.RegisteredAt))
+		fmt.Fprintf(c.out, "  recovery identity    %s's server registered its recovery identity here on %s\n", p.Name, formatTime(ri.RegisteredAt))
 	default:
-		fmt.Fprintf(c.out, "  recovery identity    %s's box has not registered a recovery identity here\n", p.Name)
+		fmt.Fprintf(c.out, "  recovery identity    %s's server has not registered a recovery identity here\n", p.Name)
 	}
 	switch p.RecoveryIdentity.There {
 	case localapi.IdentityRegistered:
-		fmt.Fprintf(c.out, "  your identity there  registered: %s can check your recovery sheet if this box is lost\n", p.Name)
+		fmt.Fprintf(c.out, "  your identity there  registered: %s can check your recovery sheet if this server is lost\n", p.Name)
 	case localapi.IdentityPending:
 		fmt.Fprintln(c.out, "  your identity there  not registered yet (bwf retries)")
 	case localapi.IdentityNoKey:
-		fmt.Fprintln(c.out, "  your identity there  none: this box has no household key yet")
+		fmt.Fprintln(c.out, "  your identity there  none: this server has no household key yet")
 	}
 	fmt.Fprintf(c.out, "  they store for us    %s\n", localapi.FormatQuota(p.QuotaReceivedBytes))
 	fmt.Fprintf(c.out, "  we store for them    %s\n", localapi.FormatQuota(p.QuotaOfferedBytes))
@@ -929,13 +941,13 @@ func (c *cli) partner(g globals, args []string) error {
 	fmt.Fprintf(c.out, "  public key           %s\n", p.PublicKey)
 	fmt.Fprintf(c.out, "  tunnel address       %s\n", p.TunnelAddress)
 	if p.PartnerSoftware != "" {
-		fmt.Fprintf(c.out, "  partner software     %s\n", p.PartnerSoftware)
+		fmt.Fprintf(c.out, "  friend software      %s\n", p.PartnerSoftware)
 	}
 	if p.LastError != "" {
 		fmt.Fprintf(c.out, "  problem              %s\n", p.LastError)
 	}
-	c.printDataView(fmt.Sprintf("My data on %s's box", p.DisplayName), p.MyData, true)
-	c.printDataView("Their data on this box", p.TheirData, false)
+	c.printDataView(fmt.Sprintf("My data on %s's server", p.DisplayName), p.MyData, true)
+	c.printDataView("Their data on this server", p.TheirData, false)
 	fmt.Fprintln(c.out, "\nDelete protection:")
 	c.printHold(p.Name, p.Hold, "  ")
 	if len(p.Warnings) > 0 {
@@ -950,7 +962,7 @@ func (c *cli) partner(g globals, args []string) error {
 			fmt.Fprintf(c.out, "  %s (since %s): %s\n", a.Condition, formatTime(a.Since), a.Message)
 		}
 	}
-	fmt.Fprintf(c.out, "\nYour restic repository on this partner's box: %s\n", p.RepoURL)
+	fmt.Fprintf(c.out, "\nYour restic repository on this friend's server: %s\n", p.RepoURL)
 	if p.Kind == "replace" {
 		fmt.Fprintf(c.out, "Restore your data with:\n  restic -r %s restore latest --target /path/to/restore\n", p.RepoURL)
 	} else {
@@ -967,10 +979,10 @@ func (c *cli) settings(g globals, args []string) error {
 	str := func(name, help string, dst **string) {
 		fs.Func(name, help, func(v string) error { *dst = &v; return nil })
 	}
-	str("display-name", "name partners see", &s.DisplayName)
-	str("manual-endpoint", "public HOST:PORT partners should use; \"\" to clear", &s.ManualEndpoint)
+	str("display-name", "name friends see", &s.DisplayName)
+	str("manual-endpoint", "public HOST:PORT friends should use; \"\" to clear", &s.ManualEndpoint)
 	str("forwarder-bind", "IP address the restic forwarders listen on", &s.ForwarderBind)
-	str("rendezvous", "rendezvous address", &s.Rendezvous)
+	str("rendezvous", "meeting point address", &s.Rendezvous)
 	fs.Func("unpair-grace", "days an ended pairing's data is kept (7 to 365)", func(v string) error {
 		n, err := strconv.Atoi(v)
 		if err != nil {
@@ -1016,15 +1028,20 @@ func (c *cli) settings(g globals, args []string) error {
 		s.Web.AllowedHosts = &hosts
 		return nil
 	})
-	// Devices (contracts §24.12).
-	fs.Func("local-endpoint", "this box's LAN address for its devices and for friends' boxes on the same network, IP:PORT, or none", func(v string) error {
+	// Clients (contracts §24.12). --device-cap and the like are the older
+	// names of the --client-... settings: accepted, not in the usage.
+	fn := func(name, oldName, help string, set func(string) error) {
+		fs.Func(name, help, set)
+		fs.Func(oldName, help, set)
+	}
+	fs.Func("local-endpoint", "this server's LAN address for its clients and for friends' servers on the same network, IP:PORT, or none", func(v string) error {
 		if v == "none" {
 			v = ""
 		}
 		s.LocalEndpoint = &v
 		return nil
 	})
-	fs.Func("device-cap", "the most all devices' sets together may hold here: SIZE or none", func(v string) error {
+	fn("client-cap", "device-cap", "the most all clients' sets together may hold here: SIZE or none", func(v string) error {
 		var n uint64
 		if v != "none" && v != "0" {
 			var err error
@@ -1035,7 +1052,7 @@ func (c *cli) settings(g globals, args []string) error {
 		s.DeviceStoreCapBytes = &n
 		return nil
 	})
-	fs.Func("device-default-quota", "the storage limit a new device gets here: SIZE or none (contracts §25.2)", func(v string) error {
+	fn("client-default-quota", "device-default-quota", "the storage limit a new client gets here: SIZE or none (contracts §25.2)", func(v string) error {
 		var n uint64
 		if v != "none" && v != "0" {
 			var err error
@@ -1046,7 +1063,7 @@ func (c *cli) settings(g globals, args []string) error {
 		s.DeviceDefaultQuotaBytes = &n
 		return nil
 	})
-	fs.Func("alert-device-backup-old", "alert when a device has not backed up for D days (1 to 365), or off", func(v string) error {
+	fn("alert-client-backup-old", "alert-device-backup-old", "alert when a client has not backed up for D days (1 to 365), or off", func(v string) error {
 		n := 0
 		if v != "off" && v != "0" {
 			var err error
@@ -1102,7 +1119,7 @@ func (c *cli) settings(g globals, args []string) error {
 		return *p
 	}
 	fmt.Fprintf(c.out, "display name     %s\n", deref(cur.DisplayName))
-	fmt.Fprintf(c.out, "rendezvous       %s\n", deref(cur.Rendezvous))
+	fmt.Fprintf(c.out, "meeting point    %s\n", deref(cur.Rendezvous))
 	if cur.UDPPort != nil {
 		fmt.Fprintf(c.out, "UDP port         %d\n", *cur.UDPPort)
 	}
@@ -1116,17 +1133,17 @@ func (c *cli) settings(g globals, args []string) error {
 		fmt.Fprintf(c.out, "unpair grace     %d days\n", *cur.UnpairGraceDays)
 	}
 	if le := deref(cur.LocalEndpoint); le != "" {
-		fmt.Fprintf(c.out, "local endpoint   %s (for devices and same-network friends)\n", le)
+		fmt.Fprintf(c.out, "local endpoint   %s (for clients and same-network friends)\n", le)
 	}
 	if cur.DeviceStoreCapBytes != nil && *cur.DeviceStoreCapBytes > 0 {
-		fmt.Fprintf(c.out, "device cap       %s\n", localapi.FormatQuota(*cur.DeviceStoreCapBytes))
+		fmt.Fprintf(c.out, "client cap       %s\n", localapi.FormatQuota(*cur.DeviceStoreCapBytes))
 	}
 	if q := cur.DeviceDefaultQuotaBytes; q != nil {
 		limit := "none"
 		if *q > 0 {
 			limit = localapi.FormatQuota(*q)
 		}
-		fmt.Fprintf(c.out, "new device limit %s\n", limit)
+		fmt.Fprintf(c.out, "new client limit %s\n", limit)
 	}
 	if cur.MaxSetsPerFriend != nil {
 		fmt.Fprintf(c.out, "sets per friend  %d\n", *cur.MaxSetsPerFriend)
@@ -1145,7 +1162,7 @@ func (c *cli) settings(g globals, args []string) error {
 		// Plan §8.3: the forwarders carry no password of their own.
 		fmt.Fprintln(c.out, "Warning: the restic forwarders now accept connections from other machines.")
 		fmt.Fprintln(c.out, "Anyone who can reach this address can write (encrypted) data into the space")
-		fmt.Fprintln(c.out, "your partners give you, and read what is there (it stays encrypted by restic).")
+		fmt.Fprintln(c.out, "your friends give you, and read what is there (it stays encrypted by restic).")
 	}
 	if s.UDPPort != nil {
 		fmt.Fprintln(c.out, "The new UDP port takes effect when bwfd restarts.")
@@ -1241,7 +1258,7 @@ func (c *cli) diagnose(g globals, args []string) error {
 		}
 	}
 	fmt.Fprintln(c.out)
-	fmt.Fprintf(c.out, "rendezvous       %s (reachable: %v)\n", d.Rendezvous.Address, d.Rendezvous.Reachable)
+	fmt.Fprintf(c.out, "meeting point    %s (reachable: %v)\n", d.Rendezvous.Address, d.Rendezvous.Reachable)
 	if d.Rendezvous.Error != "" {
 		fmt.Fprintf(c.out, "  error          %s\n", d.Rendezvous.Error)
 	}
@@ -1266,7 +1283,7 @@ func (c *cli) diagnose(g globals, args []string) error {
 	family("IPv6", d.IPv6)
 	if len(d.Partners) > 0 {
 		fmt.Fprintln(c.out)
-		fmt.Fprintln(c.out, "Partners:")
+		fmt.Fprintln(c.out, "Friends:")
 		for _, p := range d.Partners {
 			line := fmt.Sprintf("  %s: %s", p.Name, p.Connection)
 			if p.Endpoint != "" {
@@ -1326,3 +1343,12 @@ func formatLayout(t time.Time, layout string, zero ...string) string {
 // tests set it: changing time.Local races with other goroutines that
 // read the clock.
 var displayZone *time.Location
+
+// sourceWord is where the meeting point address came from, in words: the
+// API's value "enrolment" (a connection code named it) reads "connection code".
+func sourceWord(s string) string {
+	if s == "enrolment" {
+		return "connection code"
+	}
+	return s
+}

@@ -68,7 +68,7 @@ func TestNoZeroTimeInOutput(t *testing.T) {
 	f.Set("GET /v1/status", 200, localapi.Status{Role: "box", Sets: []localapi.Set{set}})
 	f.Set("GET /v1/devices/laptop", 200, localapi.Device{Name: "laptop", Connection: "never_connected",
 		Runs: []localapi.DeviceRun{}, Warnings: []localapi.Warning{}, Destinations: []string{}})
-	for _, args := range [][]string{{"set", "show", "docs"}, {"status"}, {"device", "show", "laptop"}} {
+	for _, args := range [][]string{{"set", "show", "docs"}, {"status"}, {"client", "show", "laptop"}} {
 		code, out, errs := runCLI(t, env, "", args...)
 		if code != 0 {
 			t.Fatalf("%v: %d %q %q", args, code, out, errs)

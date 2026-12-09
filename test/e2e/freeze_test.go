@@ -58,7 +58,7 @@ func TestFreezeRules(t *testing.T) {
 		t.Errorf("A shows B's flag set: %s", dump(ah))
 	}
 	if warningOf(b.rawPartner(a.name), "hold_frozen") == nil || warningOf(a.rawPartner(b.name), "hold_frozen") == nil {
-		t.Errorf("hold_frozen is not shown on both boxes")
+		t.Errorf("hold_frozen is not shown on both servers")
 	}
 
 	// --- A's box deletes everything; it goes to the hold, and stays.
@@ -85,7 +85,7 @@ func TestFreezeRules(t *testing.T) {
 	// --- B tries to clear A's flag (both of its own) and fails.
 	b.mustHoldAction(a.name, "unfreeze", map[string]any{"where": "both"})
 	if out, errOut, code := b.cli("", "unfreeze", a.name); code != 0 && !strings.Contains(out+errOut, a.name) {
-		t.Errorf("bwf unfreeze printed nothing about the partner: %q %q (exit %d)", out, errOut, code)
+		t.Errorf("bwf unfreeze printed nothing about the friend: %q %q (exit %d)", out, errOut, code)
 	}
 	time.Sleep(5 * time.Second)
 	if h := b.holdArea(a.name, "here"); !asBool(h["frozen_by_owner"]) {

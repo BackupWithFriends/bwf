@@ -37,7 +37,7 @@ func TestDeviceAppendOnly(t *testing.T) {
 	w := newWorld(t)
 	a := w.startHome("box-a", 2, nil)
 	d := w.startDevice("device-1", false, nil)
-	dev := enrolDevice(t, a, d, "Laptop A", map[string]any{"home_only": true})
+	dev := enrolDevice(t, a, d, "Client A", map[string]any{"home_only": true})
 	setID := deviceSetID(t, dev)
 	src := srcDir(t, 31)
 	d.setDeviceSources(src)
@@ -56,12 +56,12 @@ func TestDeviceAppendOnly(t *testing.T) {
 		}
 	}
 	if snapID == "" || packName == "" {
-		t.Fatalf("the box's repository has no snapshot or pack: %d files", len(before))
+		t.Fatalf("the server's repository has no snapshot or pack: %d files", len(before))
 	}
 
 	s := newStandIn(t, a, d)
 	if !s.waitHandshake(30 * time.Second) {
-		t.Fatal("the stand-in device cannot reach its box")
+		t.Fatal("the stand-in client cannot reach its server")
 	}
 
 	// 1. No session: everything is refused (§24.7.2, column DeviceNone).
@@ -89,8 +89,8 @@ func TestDeviceAppendOnly(t *testing.T) {
 	if want := setPassword(t, a.householdKey(), setID); pw != want {
 		t.Errorf("the session's password is not the set's derived password")
 	}
-	if jstr(m, "set_id") != setID || jstr(m, "label") != "Laptop A" {
-		t.Errorf("session answer = %v, want set %s and label Laptop A", m, setID)
+	if jstr(m, "set_id") != setID || jstr(m, "label") != "Client A" {
+		t.Errorf("session answer = %v, want set %s and label Client A", m, setID)
 	}
 	if c, mm := s.ctl(http.MethodPost, "/v1/device/session", map[string]any{"kind": "backup"}); c != http.StatusConflict {
 		t.Errorf("a second backup session = %d %v, want 409 busy", c, mm)
@@ -115,7 +115,7 @@ func TestDeviceAppendOnly(t *testing.T) {
 		t.Errorf("a lock file = %d, want 200", got)
 	}
 	if got := s.repo("DELETE", lockPath, nil); got != 200 {
-		t.Errorf("deleting the device's own lock file = %d, want 200", got)
+		t.Errorf("deleting the client's own lock file = %d, want 200", got)
 	}
 
 	// 4. Nothing else: delete, overwrite, keys, config, init.
@@ -164,13 +164,13 @@ func TestDeviceAppendOnly(t *testing.T) {
 		out, err := r.run(2*time.Minute, args...)
 		switch {
 		case errors.Is(err, context.DeadlineExceeded):
-			t.Errorf("restic %v from the device hung instead of failing:\n%s", args, out)
+			t.Errorf("restic %v from the client hung instead of failing:\n%s", args, out)
 		case err != nil:
 			// Refused, and restic said so with its exit code.
 		case len(args) == 2 && strings.Contains(out, "unable to remove snapshot/"+snapID) && strings.Contains(out, "(403)"):
 			// Plain forget: exit 0, but the box's refusal is in the output.
 		default:
-			t.Errorf("restic %v from the device succeeded without the box's refusal:\n%s", args, out)
+			t.Errorf("restic %v from the client succeeded without the server's refusal:\n%s", args, out)
 		}
 		if lst, lerr := r.run(time.Minute, "snapshots", "--json"); lerr != nil || !strings.Contains(lst, snapID) {
 			t.Errorf("after restic %v the snapshot %s is not listed any more: %v\n%s", args, snapID[:8], lerr, lst)
@@ -182,14 +182,14 @@ func TestDeviceAppendOnly(t *testing.T) {
 	extra := srcDir(t, 32)
 	r.must(3*time.Minute, "backup", "--host", "laptop-a", extra)
 	if out, err := r.run(time.Minute, "snapshots", "--json"); err != nil || strings.Count(out, `"id"`) < 2 {
-		t.Errorf("the device's own backup is not in the listing: %v\n%s", err, out)
+		t.Errorf("the client's own backup is not in the listing: %v\n%s", err, out)
 	}
 
 	// 6. Everything the box had is still there, byte for byte; the new
 	// snapshot is an addition.
-	keepsEverything(t, "after the device's attempts", before, treeDigest(repo))
+	keepsEverything(t, "after the client's attempts", before, treeDigest(repo))
 	if n := len(snapshotsJSON(t, a.localRestic(t, setID))); n != 2 {
-		t.Errorf("the box's set has %d snapshots, want the original and the added one", n)
+		t.Errorf("the server's set has %d snapshots, want the original and the added one", n)
 	}
 
 	// 7. Ending the session closes the door again; a renewal of an ended
@@ -208,8 +208,8 @@ func TestDeviceAppendOnly(t *testing.T) {
 	// The real device carries on (the stand-in did not harm its set).
 	s.close()
 	d.start()
-	waitFor(t, 60*time.Second, "the device to be connected again", func() string {
-		if c := jstr(a.device("Laptop A"), "connection"); c != "connected" {
+	waitFor(t, 60*time.Second, "the client to be connected again", func() string {
+		if c := jstr(a.device("Client A"), "connection"); c != "connected" {
 			return "connection " + c
 		}
 		return ""
@@ -217,7 +217,7 @@ func TestDeviceAppendOnly(t *testing.T) {
 	addFile(t, src, "after.bin", 30_000)
 	d.deviceBackup(2 * time.Minute)
 	if n := len(snapshotsJSON(t, a.localRestic(t, setID))); n != 3 {
-		t.Errorf("after the device's next backup the set has %d snapshots, want 3", n)
+		t.Errorf("after the client's next backup the set has %d snapshots, want 3", n)
 	}
 }
 
@@ -233,14 +233,14 @@ func TestDeviceIsolation(t *testing.T) {
 	a := w.startHome("box-a", 2, nil)
 	d1 := w.startDevice("device-1", false, nil)
 	d2 := w.startDevice("device-2", false, nil)
-	dev1 := enrolDevice(t, a, d1, "Laptop A", map[string]any{"home_only": true})
-	dev2 := enrolDevice(t, a, d2, "Laptop B", map[string]any{"home_only": true})
+	dev1 := enrolDevice(t, a, d1, "Client A", map[string]any{"home_only": true})
+	dev2 := enrolDevice(t, a, d2, "Client B", map[string]any{"home_only": true})
 	set1, set2 := deviceSetID(t, dev1), deviceSetID(t, dev2)
 	d1.setDeviceSources(srcDir(t, 41))
 	d2.setDeviceSources(srcDir(t, 42))
 	d1.deviceBackup(2 * time.Minute)
 	d2.deviceBackup(2 * time.Minute)
-	boxSet := setID(t, a.createSet("Box files", []string{srcDir(t, 43)}))
+	boxSet := setID(t, a.createSet("Server files", []string{srcDir(t, 43)}))
 	a.backupNow(boxSet)
 
 	repos := map[string]string{set1: a.localRepo(set1), set2: a.localRepo(set2), boxSet: a.localRepo(boxSet)}
@@ -252,7 +252,7 @@ func TestDeviceIsolation(t *testing.T) {
 	s1 := newStandIn(t, a, d1)
 	s2 := newStandIn(t, a, d2)
 	if !s1.waitHandshake(30*time.Second) || !s2.waitHandshake(30*time.Second) {
-		t.Fatal("a stand-in cannot reach the box")
+		t.Fatal("a stand-in cannot reach the server")
 	}
 	sid1, pw1, c1, m1 := s1.session("backup")
 	sid2, pw2, c2, m2 := s2.session("backup")
@@ -260,47 +260,47 @@ func TestDeviceIsolation(t *testing.T) {
 		t.Fatalf("sessions: %d %v / %d %v", c1, m1, c2, m2)
 	}
 	if jstr(m1, "set_id") != set1 || jstr(m2, "set_id") != set2 {
-		t.Errorf("a session names another device's set: %v / %v", m1, m2)
+		t.Errorf("a session names another client's set: %v / %v", m1, m2)
 	}
 	if pw1 == pw2 {
-		t.Errorf("two devices got the same set password")
+		t.Errorf("two clients got the same set password")
 	}
 	if pw1 != setPassword(t, a.householdKey(), set1) || pw2 != setPassword(t, a.householdKey(), set2) {
-		t.Errorf("a device got a password that is not its own set's")
+		t.Errorf("a client got a password that is not its own set's")
 	}
 
 	// Another device's set, the box's own set, and paths that try to get
 	// out of the device's root.
 	for _, foreign := range []string{set2, boxSet} {
-		probeForeign(t, "device 1 -> "+foreign[:8], s1.dial, s1.storage(), foreign)
+		probeForeign(t, "client 1 -> "+foreign[:8], s1.dial, s1.storage(), foreign)
 		for _, p := range []string{"/sets/" + foreign + "/config", "/sets/" + foreign + "/", "/repos/" + foreign + "/config",
 			"/../sets/" + foreign + "/config", "/%2e%2e/sets/" + foreign + "/config", "/sets/" + foreign + "/keys/"} {
 			if got := s1.repo("GET", p, nil); got == 200 {
-				t.Errorf("device 1 read %s: 200", p)
+				t.Errorf("client 1 read %s: 200", p)
 			}
 		}
 		for _, typ := range []string{"data", "keys", "snapshots", "locks"} {
 			op, ob := randObject(t, typ, 300)
 			if got := s1.repo("POST", "/sets/"+foreign+op, ob); got == 200 {
-				t.Errorf("device 1 wrote /sets/%s%s: 200", foreign, op)
+				t.Errorf("client 1 wrote /sets/%s%s: 200", foreign, op)
 			}
 		}
 	}
 	// The device's own session password opens nothing else: restic with
 	// device 2's password against device 1's repository fails.
 	if out, err := s1.resticFor(pw2).run(time.Minute, "snapshots"); err == nil {
-		t.Errorf("device 2's password opened device 1's repository:\n%s", out)
+		t.Errorf("client 2's password opened client 1's repository:\n%s", out)
 	}
 
 	// Sessions are per device.
 	if c, m := s1.ctl(http.MethodPost, "/v1/device/session/"+sid2+"/renew", map[string]any{}); c != http.StatusNotFound {
-		t.Errorf("device 1 renewed device 2's session: %d %v", c, m)
+		t.Errorf("client 1 renewed client 2's session: %d %v", c, m)
 	}
 	if c := s1.endSession(sid2); c != http.StatusNotFound {
-		t.Errorf("device 1 ended device 2's session: %d", c)
+		t.Errorf("client 1 ended client 2's session: %d", c)
 	}
 	if got := s2.repo("GET", "/config", nil); got != 200 {
-		t.Errorf("device 2's session no longer works after device 1's attempts: %d", got)
+		t.Errorf("client 2's session no longer works after client 1's attempts: %d", got)
 	}
 	// Read sessions: two at most, and they cannot write.
 	s1.endSession(sid1)
@@ -333,7 +333,7 @@ func TestDeviceIsolation(t *testing.T) {
 	// port: the partner routes are 403 unknown_peer.
 	for _, p := range []string{"/v1/status", "/v1/recovery-identity", "/v1/removal", "/v1/hold"} {
 		if c, m := s1.ctl(http.MethodGet, p, nil); c != http.StatusForbidden || jstr(m, "error") != "unknown_peer" {
-			t.Errorf("a device calling GET %s = %d %v, want 403 unknown_peer", p, c, m)
+			t.Errorf("a client calling GET %s = %d %v, want 403 unknown_peer", p, c, m)
 		}
 	}
 
@@ -341,9 +341,9 @@ func TestDeviceIsolation(t *testing.T) {
 	// device set, and the device routes are 403 for it.
 	tp := netstackPartner(t, w, a, 100_000_000)
 	for _, dset := range []string{set1, set2} {
-		probeForeign(t, "partner -> device set "+dset[:8], tp.dial, net.JoinHostPort(tp.boxAddr.String(), "8000"), dset)
+		probeForeign(t, "friend -> client set "+dset[:8], tp.dial, net.JoinHostPort(tp.boxAddr.String(), "8000"), dset)
 		if r, err := rawHTTP(tp.dial, net.JoinHostPort(tp.boxAddr.String(), "8000"), "GET", "/sets/"+dset+"/config", nil, 20*time.Second); err == nil && r.Status == 200 {
-			t.Errorf("a partner read a device set's config")
+			t.Errorf("a friend read a client set's config")
 		}
 	}
 	ctlAddr := net.JoinHostPort(tp.boxAddr.String(), "8001")
@@ -352,7 +352,7 @@ func TestDeviceIsolation(t *testing.T) {
 	} {
 		r, err := rawHTTP(tp.dial, ctlAddr, rq.method, rq.path, nil, 20*time.Second)
 		if err != nil || r.Status != http.StatusForbidden || !strings.Contains(r.Body, "unknown_peer") {
-			t.Errorf("a partner calling %s %s = %+v %v, want 403 unknown_peer", rq.method, rq.path, r, err)
+			t.Errorf("a friend calling %s %s = %+v %v, want 403 unknown_peer", rq.method, rq.path, r, err)
 		}
 	}
 
@@ -363,7 +363,7 @@ func TestDeviceIsolation(t *testing.T) {
 	// SHA-256 of a body probeForeign builds from its arguments. Anything
 	// else that appeared, in any repository, is a failure.
 	ownProbe := func(foreign string) string {
-		how := "device 1 -> " + foreign[:8]
+		how := "client 1 -> " + foreign[:8]
 		sum := sha256.Sum256([]byte("own write from " + how + ", probing " + foreign))
 		return hex.EncodeToString(sum[:])
 	}
@@ -406,14 +406,14 @@ func TestDeviceForgedTimes(t *testing.T) {
 		setTiming(t, tm, "HoldDay", 2*time.Second) // one "day" is 2 s: three days are 6 s
 	})
 	d := w.startDevice("device-1", false, nil)
-	dev := enrolDevice(t, a, d, "Laptop A", map[string]any{"home_only": true})
+	dev := enrolDevice(t, a, d, "Client A", map[string]any{"home_only": true})
 	setID := deviceSetID(t, dev)
 	src := srcDir(t, 51)
 	d.setDeviceSources(src)
 	d.deviceBackup(2 * time.Minute)
-	genuine := jtime(a.device("Laptop A"), "last_snapshot_arrived_at")
+	genuine := jtime(a.device("Client A"), "last_snapshot_arrived_at")
 	if genuine.IsZero() {
-		t.Fatal("the box has no arrival time for the genuine snapshot")
+		t.Fatal("the server has no arrival time for the genuine snapshot")
 	}
 	// Alerts are switched on only now, after the genuine backup, so that the
 	// "never backed up" alert of the first seconds cannot be mistaken for the
@@ -424,7 +424,7 @@ func TestDeviceForgedTimes(t *testing.T) {
 	// The thief.
 	s := newStandIn(t, a, d)
 	if !s.waitHandshake(30 * time.Second) {
-		t.Fatal("the stand-in cannot reach the box")
+		t.Fatal("the stand-in cannot reach the server")
 	}
 	sid, pw, code, m := s.session("backup")
 	if code != 200 {
@@ -463,8 +463,8 @@ func TestDeviceForgedTimes(t *testing.T) {
 	// item 4 promises only the list. So they are reported, not required.
 	set := a.getSet(setID)
 	t.Logf("NOTE device_snapshot_time warning: %v; time_mismatch: %v", warningOf(set, "device_snapshot_time") != nil, set["time_mismatch"])
-	if got := jtime(a.device("Laptop A"), "last_snapshot_arrived_at"); !got.Equal(genuine) {
-		t.Errorf("a forged snapshot moved the device's last backup: %v -> %v", genuine, got)
+	if got := jtime(a.device("Client A"), "last_snapshot_arrived_at"); !got.Equal(genuine) {
+		t.Errorf("a forged snapshot moved the client's last backup: %v -> %v", genuine, got)
 	}
 
 	// The alert fires for the genuine snapshot's age, in spite of the forged

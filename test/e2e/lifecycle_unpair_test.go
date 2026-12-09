@@ -123,7 +123,7 @@ func TestUnpairGraceReachable(t *testing.T) {
 		return q != nil && q["status"] == "unpaired"
 	})
 	if jstr(unpairOf(pB), "by") != "partner" || jn(unpairOf(pB), "grace_days") != float64(120) {
-		t.Errorf("B's unpair record = %v, want by partner, grace_days 120", unpairOf(pB))
+		t.Errorf("B's unpair record = %v, want by friend, grace_days 120", unpairOf(pB))
 	}
 	setB := b.getSet(idB)
 	if !destinationDropped(setB, p.bPID, a.name) || warningOf(setB, "no_offsite") == nil {
@@ -270,7 +270,7 @@ func TestUnpairGraceReachable(t *testing.T) {
 		return ""
 	})
 	if n := len(a.pairingIDs()) + len(b.pairingIDs()); n != 0 {
-		t.Errorf("%d partners left in the status lists", n)
+		t.Errorf("%d friends left in the status lists", n)
 	}
 	// Alerts: started and cleared once each; the grace_ending alerts too.
 	waitFor(t, 30*time.Second, "the alerts to clear", func() string {
@@ -295,7 +295,7 @@ func TestUnpairGraceReachable(t *testing.T) {
 	w := p.w
 	w.pair(a, b, 500_000_000, 500_000_000)
 	if len(a.status().Partners) != 1 || len(b.status().Partners) != 1 {
-		t.Errorf("after re-pairing: %d and %d partners", len(a.status().Partners), len(b.status().Partners))
+		t.Errorf("after re-pairing: %d and %d friends", len(a.status().Partners), len(b.status().Partners))
 	}
 	if n := len(objectNames(b.repoDir(b.partnerID(a.name)))); n != 0 {
 		t.Errorf("the new pairing's area holds %d objects, want none", n)
@@ -315,11 +315,11 @@ func TestUnpairPartnerDown(t *testing.T) {
 
 	resp := a.mustUnpair(p.aPID)
 	if resp["status"] != "unpaired" {
-		t.Fatalf("unpair with the partner down = %v", resp)
+		t.Fatalf("unpair with the friend down = %v", resp)
 	}
 	pA := a.mustPJ(p.aPID)
 	if got := jstr(unpairOf(pA), "notified"); got != "pending" {
-		t.Errorf("unpair.notified = %q with the partner down, want pending", got)
+		t.Errorf("unpair.notified = %q with the friend down, want pending", got)
 	}
 	if warningOf(pA, "unpair_notify_pending") == nil {
 		t.Errorf("no unpair_notify_pending warning: %v", pA["warnings"])
@@ -408,7 +408,7 @@ func TestUnpairHoldRules(t *testing.T) {
 			t.Errorf("a frozen area has delete_at %v, want null", deleteAt(pB))
 		}
 		if f := jstr(unpairOf(pB), "their_data_frozen"); f != "partner" {
-			t.Errorf("their_data_frozen = %q, want partner (A froze it)", f)
+			t.Errorf("their_data_frozen = %q, want friend (A froze it)", f)
 		}
 		// Well past grace (3.5 s) and hold (15 s): still there.
 		time.Sleep(time.Until(atB.Add(22 * time.Second)))

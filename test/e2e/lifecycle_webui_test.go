@@ -158,7 +158,7 @@ func TestLifecycleWebUnpair(t *testing.T) {
 		t.Fatalf("friend page: %d %s", page.Status, page.notice())
 	}
 	if strings.Contains(strings.ToLower(page.visibleText()), "not available in this version") {
-		t.Errorf("the friend page still says replace device and unpair are not available")
+		t.Errorf("the friend page still says replace client and unpair are not available")
 	}
 	var hasLink bool
 	for _, l := range page.links() {
@@ -430,7 +430,7 @@ func TestLifecycleWebReplace(t *testing.T) {
 	a3.waitPartner(b.name, 90*time.Second, at)
 	// The friend page says it was replaced.
 	if txt := strings.ToLower(br.get(friend).visibleText()); !strings.Contains(txt, "replaced") {
-		t.Errorf("the friend page does not say the box was replaced (§22.9 replaced_recently)")
+		t.Errorf("the friend page does not say the server was replaced (§22.9 replaced_recently)")
 	}
 }
 

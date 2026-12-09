@@ -113,13 +113,13 @@ func TestStatusHomeOnlyLine(t *testing.T) {
 		},
 	}
 	f.Set("GET /v1/status", 200, st)
-	const line = `Kept on this box only (no friend): Docs, Laptop. Choose friends with: bwf set edit "Docs" --to FRIEND`
+	const line = `Kept on this server only (no friend): Docs, Laptop. Choose friends with: bwf set edit "Docs" --to FRIEND`
 	if _, out, _ := runCLI(t, env, "", "status"); !strings.Contains(out, line) {
 		t.Errorf("status:\n%s", out)
 	}
 	st.Partners[0].Status = localapi.StatusUnpaired
 	f.Set("GET /v1/status", 200, st)
-	if _, out, _ := runCLI(t, env, "", "status"); strings.Contains(out, "Kept on this box only") {
+	if _, out, _ := runCLI(t, env, "", "status"); strings.Contains(out, "Kept on this server only") {
 		t.Errorf("status without an active friend:\n%s", out)
 	}
 }

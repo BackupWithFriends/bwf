@@ -75,7 +75,7 @@ func TestHouseholdRecoveryFlow(t *testing.T) {
 	// challenge is refused (409), not made up.
 	st := a.mustAPI(http.MethodGet, "/v1/recovery", nil)
 	if init, _ := st["initialized"].(bool); init {
-		t.Fatalf("a new box has a household key: %v", st)
+		t.Fatalf("a new server has a household key: %v", st)
 	}
 	for _, p := range []string{"/v1/recovery/sheet", "/v1/recovery/challenge"} {
 		if code, _ := a.call(http.MethodPost, p, struct{}{}); code != http.StatusConflict {

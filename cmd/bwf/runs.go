@@ -26,7 +26,7 @@ func (c *cli) setRun(g globals, args []string) error {
 		return err
 	}
 	if len(pos) != 1 {
-		return usagef("usage: bwf set run REF")
+		return usagef("usage: bwf set run REF [--json]")
 	}
 	if err := c.connect(g); err != nil {
 		return err
@@ -153,7 +153,7 @@ func (c *cli) restore(g globals, args []string) error {
 		return c.deviceRestore(*snapshot, *target, includes, *wait, *asJSON)
 	}
 	if len(pos) != 1 || *target == "" {
-		return usagef("usage: bwf restore SET [--from local|FRIEND] [--snapshot ID] --target DIR [--include PATH]... [--wait]\n       bwf restore --cancel JOB")
+		return usagef("usage: bwf restore SET [--from local|FRIEND] [--snapshot ID] --target DIR [--include PATH]... [--wait] [--json]\n       bwf restore --cancel JOB")
 	}
 	if err := c.connect(g); err != nil {
 		return err
@@ -253,7 +253,7 @@ func (c *cli) recoveryRemoteSets(cx context.Context, asJSON bool) error {
 		return printJSON(c.out, rs)
 	}
 	if len(rs.Partners) == 0 {
-		fmt.Fprintln(c.out, "No partners.")
+		fmt.Fprintln(c.out, "No friends.")
 		return nil
 	}
 	for _, p := range rs.Partners {
@@ -262,7 +262,7 @@ func (c *cli) recoveryRemoteSets(cx context.Context, asJSON bool) error {
 			fmt.Fprintf(c.out, "  %s\n", p.Error)
 		}
 		if len(p.Sets) == 0 && p.Error == "" {
-			fmt.Fprintln(c.out, "  no backup sets of this box that it does not know")
+			fmt.Fprintln(c.out, "  no backup sets of this server that it does not know")
 			continue
 		}
 		tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)

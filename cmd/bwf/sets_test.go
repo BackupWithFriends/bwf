@@ -345,7 +345,7 @@ func TestPartnerSetEntries(t *testing.T) {
 	s := out.String()
 	for _, want := range []string{
 		"repository default", `backup set "Photos" (` + id1 + ")", "rest:http://127.0.0.1:8431/sets/" + id1 + "/",
-		`backup set "Docs" (` + id2 + ")\n    not there yet", "backup set " + id3 + " (deleted on this box)\n    no longer sent there",
+		`backup set "Docs" (` + id2 + ")\n    not there yet", "backup set " + id3 + " (deleted on this server)\n    no longer sent there",
 		"Their data:\n  backup set " + id1 + "\n",
 	} {
 		if !strings.Contains(s, want) {

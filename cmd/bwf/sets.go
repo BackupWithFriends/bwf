@@ -258,7 +258,7 @@ func (c *cli) setCreate(g globals, args []string) error {
 		fmt.Fprintln(c.out, "\nA household key was created for your backup sets. Save the recovery sheet now:")
 		fmt.Fprintln(c.out, "  bwf recovery show      print it")
 		fmt.Fprintln(c.out, "  bwf recovery confirm   check that you saved it")
-		fmt.Fprintln(c.out, "Without it, nobody can read your backups if this box is lost.")
+		fmt.Fprintln(c.out, "Without it, nobody can read your backups if this server is lost.")
 	}
 	return nil
 }
@@ -310,7 +310,7 @@ func (c *cli) setShow(g globals, args []string) error {
 		return err
 	}
 	if len(pos) != 1 {
-		return usagef("usage: bwf set show REF")
+		return usagef("usage: bwf set show REF [--json]")
 	}
 	if err := c.connect(g); err != nil {
 		return err
@@ -377,13 +377,13 @@ func (c *cli) setEdit(g globals, args []string) error {
 func (c *cli) setDelete(g globals, args []string) error {
 	fs := c.newFlagSet("set delete", &g)
 	asJSON := fs.Bool("json", false, "print JSON")
-	purge := fs.Bool("purge-friends", false, "also delete the copies on friends' boxes, through their delete hold")
+	purge := fs.Bool("purge-friends", false, "also delete the copies on friends' servers, through their delete hold")
 	pos, err := parseArgs(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(pos) != 1 {
-		return usagef("usage: bwf set delete REF [--purge-friends]")
+		return usagef("usage: bwf set delete REF [--purge-friends] [--json]")
 	}
 	if err := c.connect(g); err != nil {
 		return err
@@ -430,7 +430,7 @@ func (c *cli) setDelete(g globals, args []string) error {
 		for i, d := range s.Destinations {
 			names[i] = d.Partner
 		}
-		fmt.Fprintf(c.out, "  the copies on %s's boxes stay, and still count against those friends' quotas\n", strings.Join(names, ", "))
+		fmt.Fprintf(c.out, "  the copies on %s's servers stay, and still count against those friends' quotas\n", strings.Join(names, ", "))
 	}
 	return nil
 }
@@ -442,9 +442,9 @@ func (c *cli) printSet(s localapi.Set) {
 	if s.Source == "device" {
 		// A device set (contracts §24.12): no sources or schedule here.
 		if s.Device != "" {
-			fmt.Fprintf(c.out, "  %-18s %s\n", "backed up by", "the device "+s.Device)
+			fmt.Fprintf(c.out, "  %-18s %s\n", "backed up by", "the client "+s.Device)
 		} else if !s.DeviceRevokedAt.IsZero() {
-			fmt.Fprintf(c.out, "  %-18s %s\n", "device", "its device was removed on "+formatTime(s.DeviceRevokedAt))
+			fmt.Fprintf(c.out, "  %-18s %s\n", "client", "its client was removed on "+formatTime(s.DeviceRevokedAt))
 		}
 		if !s.LastSnapshotArrivedAt.IsZero() {
 			fmt.Fprintf(c.out, "  %-18s %s\n", "last arrival", formatTime(s.LastSnapshotArrivedAt))

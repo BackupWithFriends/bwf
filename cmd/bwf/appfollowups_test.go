@@ -28,36 +28,36 @@ func TestDeviceAddCLIDefaults(t *testing.T) {
 		c.Rendezvous = rv
 	})
 	env := map[string]string{"BWF_SOCKET": socket}
-	code, out, errs := runCLI(t, env, "", "device", "add", "Laptop A", "--no-wait")
-	if code != 0 || !strings.Contains(out, "Copies: home only.") || !strings.Contains(out, `bwf set edit "Laptop A" --to FRIEND`) ||
+	code, out, errs := runCLI(t, env, "", "client", "add", "Client A", "--no-wait")
+	if code != 0 || !strings.Contains(out, "Copies: home only.") || !strings.Contains(out, `bwf set edit "Client A" --to FRIEND`) ||
 		!strings.Contains(out, "Storage limit: none.") {
-		t.Fatalf("device add: %d %q %q", code, out, errs)
+		t.Fatalf("client add: %d %q %q", code, out, errs)
 	}
-	code, out, errs = runCLI(t, env, "", "device", "add", "Laptop B", "--quota", "5G", "--no-wait")
+	code, out, errs = runCLI(t, env, "", "client", "add", "Client B", "--quota", "5G", "--no-wait")
 	if code != 0 || !strings.Contains(out, "Storage limit: 5 GB.") {
-		t.Fatalf("device add --quota: %d %q %q", code, out, errs)
+		t.Fatalf("client add --quota: %d %q %q", code, out, errs)
 	}
-	code, out, errs = runCLI(t, env, "", "settings", "--device-default-quota", "10G")
-	if code != 0 || !strings.Contains(out, "new device limit 10 GB") {
-		t.Fatalf("settings --device-default-quota: %d %q %q", code, out, errs)
+	code, out, errs = runCLI(t, env, "", "settings", "--client-default-quota", "10G")
+	if code != 0 || !strings.Contains(out, "new client limit 10 GB") {
+		t.Fatalf("settings --client-default-quota: %d %q %q", code, out, errs)
 	}
-	code, out, errs = runCLI(t, env, "", "device", "add", "Laptop C", "--no-wait")
+	code, out, errs = runCLI(t, env, "", "client", "add", "Client C", "--no-wait")
 	if code != 0 || !strings.Contains(out, "Storage limit: 10 GB.") {
-		t.Fatalf("device add with the default: %d %q %q", code, out, errs)
+		t.Fatalf("client add with the default: %d %q %q", code, out, errs)
 	}
-	code, out, _ = runCLI(t, env, "", "device", "list")
+	code, out, _ = runCLI(t, env, "", "client", "list")
 	if code != 0 || !strings.Contains(out, "copies: home only") || !strings.Contains(out, "limit: 10 GB") {
-		t.Fatalf("device list: %d %q", code, out)
+		t.Fatalf("client list: %d %q", code, out)
 	}
-	if code, _, errs := runCLI(t, env, "", "device", "add", "Laptop D", "--quota", "lots", "--no-wait"); code != 2 {
+	if code, _, errs := runCLI(t, env, "", "client", "add", "Client D", "--quota", "lots", "--no-wait"); code != 2 {
 		t.Fatalf("a bad --quota: %d %q", code, errs)
 	}
 	// --to sends only the friend list: the box judges the friend, and
 	// does not refuse the request for naming two choices (found in the
 	// first real test, where every --to was refused).
-	code, out, errs = runCLI(t, env, "", "device", "add", "Laptop E", "--to", "Nobody", "--no-wait")
+	code, out, errs = runCLI(t, env, "", "client", "add", "Client E", "--to", "Nobody", "--no-wait")
 	if code == 0 || strings.Contains(errs, "give one of") || !strings.Contains(errs, "Nobody") {
-		t.Fatalf("device add --to an unknown friend: %d %q %q", code, out, errs)
+		t.Fatalf("client add --to an unknown friend: %d %q %q", code, out, errs)
 	}
 }
 
@@ -108,7 +108,7 @@ func TestBackupWindowCLI(t *testing.T) {
 	}
 }
 
-// TestAskDestinations: at a terminal, `bwf device add` asks which friends
+// TestAskDestinations: at a terminal, `bwf client add` asks which friends
 // get the laptop's backups; nothing is preselected (Enter = this box
 // only), an unknown name asks again, "all" is every friend (contracts
 // §25.3).
@@ -165,7 +165,7 @@ func TestAskDestinations(t *testing.T) {
 		if req.HomeOnly != c.home || all != c.all || !slices.Equal(dests, c.dests) {
 			t.Errorf("%q: home %v all %v dests %v", c.input, req.HomeOnly, all, dests)
 		}
-		if n := strings.Count(out.String(), "Copy this laptop's backups to which friends?"); n != c.asked {
+		if n := strings.Count(out.String(), "Copy this client's backups to which friends?"); n != c.asked {
 			t.Errorf("%q: asked %d times\n%s", c.input, n, out.String())
 		}
 		if c.asked == 2 && !strings.Contains(out.String(), `No friend is called "dave".`) {

@@ -68,17 +68,17 @@ func check(id, status, msg, fix string) localapi.DoctorCheck {
 func TestDoctorOutput(t *testing.T) {
 	todo := localapi.Doctor{Role: "device", DataDir: "/data", Checks: []localapi.DoctorCheck{
 		check("restic", "ok", "restic 0.18.1 (bundled) at /bin/restic", ""),
-		check("link", "todo", "Not connected to a box yet", "Ask your box for a device code, then run: bwf enrol CODE"),
-		check("box", "skip", "Not checked: not connected to a box yet", ""),
+		check("link", "todo", "Not connected to a server yet", "Ask your server for a connection code, then run: bwf connect CODE"),
+		check("box", "skip", "Not checked: not connected to a server yet", ""),
 	}}
 	sock := doctorDaemon(t, todo, localapi.WebStatus{})
 	code, out, errs := doctorCLI(t, nil, nil, "--socket", sock, "doctor")
-	want := `bwf doctor: this laptop (data folder /data)
+	want := `bwf doctor: this computer (data folder /data)
   OK    bwfd is running (data folder /data)
   OK    restic 0.18.1 (bundled) at /bin/restic
-  TODO  Not connected to a box yet
-        Next: ask your box for a device code, then run: bwf enrol CODE
-  SKIP  Not checked: not connected to a box yet
+  TODO  Not connected to a server yet
+        Next: ask your server for a connection code, then run: bwf connect CODE
+  SKIP  Not checked: not connected to a server yet
 No problem found.
 `
 	if code != 0 || out != want || errs != "" {
@@ -108,7 +108,7 @@ No problem found.
 	}}
 	sock = doctorDaemon(t, two, localapi.WebStatus{})
 	code, out, _ = doctorCLI(t, nil, nil, "--socket", sock, "doctor")
-	if code != 0 || !strings.HasPrefix(out, "bwf doctor: this box ") || !strings.HasSuffix(out, "No problem found; 2 things to look at.\n") {
+	if code != 0 || !strings.HasPrefix(out, "bwf doctor: this server ") || !strings.HasSuffix(out, "No problem found; 2 things to look at.\n") {
 		t.Errorf("warn only: exit %d:\n%s", code, out)
 	}
 
@@ -311,7 +311,7 @@ exit 0
 	env := func(data string) map[string]string {
 		return map[string]string{"BWF_DATA": data, "BWF_RESTIC": resticBin, "PATH": os.Getenv("PATH")}
 	}
-	log := "bwfd: this data directory belongs to a box; use another --data directory\n  Use --data with another folder.\n  Or move this folder away.\n"
+	log := "bwfd: this data directory belongs to a server; use another --data directory\n  Use --data with another folder.\n  Or move this folder away.\n"
 
 	t.Run("windows log", func(t *testing.T) {
 		data := newData()
@@ -321,7 +321,7 @@ exit 0
 		code, out, _ := doctorCLI(t, env(data), &doctorHooks{goos: "windows", free: okDisk}, "doctor")
 		for _, w := range []string{
 			"bwf doctor: this computer (data folder " + data + ")\n",
-			"  FAIL  bwfd is not running: its last start failed: this data directory belongs to a box; use another --data directory\n",
+			"  FAIL  bwfd is not running: its last start failed: this data directory belongs to a server; use another --data directory\n",
 			"        Fix: use --data with another folder.\n        Or move this folder away.\n",
 			"  OK    restic 0.18.1 (BWF_RESTIC) at " + resticBin + "\n",
 			"  SKIP  Not checked: bwfd is not running\n",
@@ -376,11 +376,11 @@ exit 0
 			{"windows", doctorHooks{goos: "windows"}, newData(), "Fix: start bwf from the Start menu (it starts bwfd)"},
 			{"linux unit", doctorHooks{goos: "linux", run: unit("loaded", "inactive", "")}, newData(), "Fix: start it: systemctl --user start bwfd"},
 			{"linux unit failed", doctorHooks{goos: "linux", run: unit("loaded", "failed", "x\n"+log)}, newData(),
-				"its last start failed: this data directory belongs to a box; use another --data directory\n        Fix: use --data with another folder."},
+				"its last start failed: this data directory belongs to a server; use another --data directory\n        Fix: use --data with another folder."},
 			{"linux unit failed without a bwfd line", doctorHooks{goos: "linux", run: unit("loaded", "failed", "systemd: failed\n")}, newData(),
 				"Fix: start it: systemctl --user start bwfd"},
-			{"linux box", doctorHooks{goos: "linux", run: notFound}, boxData, "Fix: start it: sudo systemctl start bwfd"},
-			{"linux other", doctorHooks{goos: "linux", run: notFound}, newData(), "Fix: start it: bwfd --mode device (a laptop) or bwfd (a box)"},
+			{"linux server", doctorHooks{goos: "linux", run: notFound}, boxData, "Fix: start it: sudo systemctl start bwfd"},
+			{"linux other", doctorHooks{goos: "linux", run: notFound}, newData(), "Fix: start it: bwfd --mode client (a client) or bwfd (a server)"},
 		} {
 			tc.h.free = okDisk
 			code, out, _ := doctorCLI(t, env(tc.data), &tc.h, "doctor")
@@ -399,7 +399,7 @@ exit 0
 			ids = append(ids, c.ID)
 		}
 		if got := strings.Join(ids, ","); got != "bwfd,restic,friends,rendezvous,folders,last_backup,web,disk" {
-			t.Errorf("box ids: %s", got)
+			t.Errorf("server ids: %s", got)
 		}
 	})
 	t.Run("restic missing and a low disk", func(t *testing.T) {

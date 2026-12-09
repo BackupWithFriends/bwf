@@ -49,11 +49,11 @@ func newHealthDaemon(t *testing.T, testOK bool) *healthDaemon {
 			MyData:              localapi.DataView{QuotaBytes: 100e9, UsedBytes: 95e9, Repositories: []localapi.RepoStatus{mine}, FetchedAt: fetched, Stale: true},
 			TheirData:           localapi.DataView{QuotaBytes: 200e9, Repositories: []localapi.RepoStatus{theirs}, FetchedAt: time.Now()},
 			Warnings: []localapi.Warning{
-				{Code: localapi.WarnQuotaHigh, Side: localapi.SideMyData, Repository: "default", Message: "Your data on Alice's NAS's box uses 95% of its quota."},
-				{Code: localapi.WarnNotInitialized, Side: localapi.SideTheirData, Repository: "default", Message: "Alice's NAS has not initialised its repository on this box yet."},
+				{Code: localapi.WarnQuotaHigh, Side: localapi.SideMyData, Repository: "default", Message: "Your data on Alice's NAS's server uses 95% of its quota."},
+				{Code: localapi.WarnNotInitialized, Side: localapi.SideTheirData, Repository: "default", Message: "Alice's NAS has not initialised its repository on this server yet."},
 			},
 			Alerts: []localapi.Alert{{PartnerID: "p1", Partner: "Alice's NAS", Condition: "quota_my_data", Repository: "default",
-				Since: time.Now(), Message: "Your data on Alice's NAS's box uses 95% of its quota."}},
+				Since: time.Now(), Message: "Your data on Alice's NAS's server uses 95% of its quota."}},
 		},
 		{
 			ID: "p2", Name: "Carol", DisplayName: "Carol", Connection: localapi.Connecting, RepoURL: "rest:http://127.0.0.1:8432/",
@@ -137,30 +137,30 @@ func TestStatusShowsBothDirections(t *testing.T) {
 		"NAME", "CONNECTION", "LAST SEEN", "MY DATA THERE", "THEIR DATA HERE", "REPOSITORY",
 		"95 GB of 100 GB (stale)", "0 B of 200 GB", // Alice: stale report; Carol: no report yet
 		"? of 50 GB", "never",
-		"Alice's NAS: warning: Your data on Alice's NAS's box uses 95% of its quota.",
+		"Alice's NAS: warning: Your data on Alice's NAS's server uses 95% of its quota.",
 		"Alice's NAS: ALERT (quota_my_data, since ",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("status lacks %q:\n%s", want, out)
 		}
 	}
-	code, out, _ = runCLI(t, env, "", "partner", "p1")
+	code, out, _ = runCLI(t, env, "", "friend", "p1")
 	for _, want := range []string{
-		"My data on Alice's NAS's box:", "(stale: reported ", "used               95 GB of 100 GB",
-		"initialised        yes", "last snapshot      " + formatTime(snapTime), "Their data on this box:", "initialised        no",
+		"My data on Alice's NAS's server:", "(stale: reported ", "used               95 GB of 100 GB",
+		"initialised        yes", "last snapshot      " + formatTime(snapTime), "Their data on this server:", "initialised        no",
 		"Warnings:", "Active alerts:", "last reply",
 	} {
 		if !strings.Contains(out, want) {
-			t.Errorf("partner lacks %q:\n%s", want, out)
+			t.Errorf("friend lacks %q:\n%s", want, out)
 		}
 	}
 	if code != 0 {
-		t.Fatalf("partner: %d", code)
+		t.Fatalf("friend: %d", code)
 	}
-	code, out, _ = runCLI(t, env, "", "partner", "p1", "--json")
+	code, out, _ = runCLI(t, env, "", "friend", "p1", "--json")
 	var pj localapi.Partner
 	if code != 0 || json.Unmarshal([]byte(out), &pj) != nil || len(pj.MyData.Repositories) != 1 {
-		t.Fatalf("partner --json: %d %q", code, out)
+		t.Fatalf("friend --json: %d %q", code, out)
 	}
 	code, out, _ = runCLI(t, env, "", "alerts")
 	if code != 0 || !strings.Contains(out, "quota_my_data (default)") || !strings.Contains(out, "webhook https://*.example.org/…") ||

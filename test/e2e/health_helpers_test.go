@@ -130,7 +130,7 @@ func (b *box) rawPartner(name string) map[string]any {
 			return m
 		}
 	}
-	b.w.t.Fatalf("%s: no partner %q in %v", b.name, name, st)
+	b.w.t.Fatalf("%s: no friend %q in %v", b.name, name, st)
 	return nil
 }
 
@@ -142,7 +142,7 @@ type repoView struct {
 	AppendOnly   bool
 }
 
-// dataView is "my data on their box" or "their data on my box" of a partner.
+// dataView is "my data on their server" or "their data on my server" of a partner.
 type dataView struct {
 	Used, Quota uint64 // the view's totals, as bwf status prints them
 	Repos       []repoView

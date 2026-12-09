@@ -30,38 +30,38 @@ func TestDeviceCommandsOnABox(t *testing.T) {
 		c.Rendezvous = rv
 	})
 	env := map[string]string{"BWF_SOCKET": socket}
-	code, out, errs := runCLI(t, env, "", "device", "list")
-	if code != 0 || !strings.Contains(out, "No devices") {
-		t.Fatalf("device list: %d %q %q", code, out, errs)
+	code, out, errs := runCLI(t, env, "", "client", "list")
+	if code != 0 || !strings.Contains(out, "No clients") {
+		t.Fatalf("client list: %d %q %q", code, out, errs)
 	}
-	code, out, errs = runCLI(t, env, "", "device", "add", "laptop-a", "--no-wait")
-	if code != 0 || !strings.Contains(out, "Device code for laptop-a:") || !regexp.MustCompile(`bwf enrol bwfdev1:[a-z2-7]{52}@`).MatchString(out) {
-		t.Fatalf("device add: %d %q %q", code, out, errs)
+	code, out, errs = runCLI(t, env, "", "client", "add", "laptop-a", "--no-wait")
+	if code != 0 || !strings.Contains(out, "Connection code for laptop-a:") || !regexp.MustCompile(`bwf connect bwfdev1:[a-z2-7]{52}@`).MatchString(out) {
+		t.Fatalf("client add: %d %q %q", code, out, errs)
 	}
-	code, out, _ = runCLI(t, env, "", "devices")
+	code, out, _ = runCLI(t, env, "", "clients")
 	if code != 0 || !strings.Contains(out, "laptop-a  waiting") {
-		t.Fatalf("devices: %d %q", code, out)
+		t.Fatalf("clients: %d %q", code, out)
 	}
 	code, out, _ = runCLI(t, env, "", "status")
-	if code != 0 || !strings.Contains(out, "Devices: 0") || !strings.Contains(out, "pending: laptop-a (waiting)") {
+	if code != 0 || !strings.Contains(out, "Clients: 0") || !strings.Contains(out, "pending: laptop-a (waiting)") {
 		t.Fatalf("status: %d %q", code, out)
 	}
-	code, _, errs = runCLI(t, env, "", "device", "cancel", "laptop-a")
+	code, _, errs = runCLI(t, env, "", "client", "cancel", "laptop-a")
 	if code != 0 {
-		t.Fatalf("device cancel: %d %q", code, errs)
+		t.Fatalf("client cancel: %d %q", code, errs)
 	}
-	for _, args := range [][]string{{"enrol", "status"}, {"backup"}, {"ls", "latest"}} {
+	for _, args := range [][]string{{"connect", "status"}, {"backup"}, {"ls", "latest"}} {
 		code, _, errs = runCLI(t, env, "", args...)
-		if code != 1 || !strings.Contains(errs, "This is a box. Run this on the device.") {
-			t.Errorf("%v on a box: %d %q", args, code, errs)
+		if code != 1 || !strings.Contains(errs, "This is a server. Run this on the client.") {
+			t.Errorf("%v on a server: %d %q", args, code, errs)
 		}
 	}
 	code, _, errs = runCLI(t, env, "", "snapshots")
 	if code != 2 {
-		t.Errorf("snapshots without a set on a box: %d %q", code, errs)
+		t.Errorf("snapshots without a set on a server: %d %q", code, errs)
 	}
-	code, out, errs = runCLI(t, env, "", "settings", "--local-endpoint", "192.168.1.5:41820", "--device-cap", "100G", "--alert-device-backup-old", "14")
-	if code != 0 || !strings.Contains(out, "local endpoint   192.168.1.5:41820") || !strings.Contains(out, "device cap") {
+	code, out, errs = runCLI(t, env, "", "settings", "--local-endpoint", "192.168.1.5:41820", "--client-cap", "100G", "--alert-client-backup-old", "14")
+	if code != 0 || !strings.Contains(out, "local endpoint   192.168.1.5:41820") || !strings.Contains(out, "client cap") {
 		t.Fatalf("settings: %d %q %q", code, out, errs)
 	}
 }
@@ -72,7 +72,7 @@ func TestDeviceCommandsOnADevice(t *testing.T) {
 	socket, _ := startDaemonWith(t, func(c *daemon.Config) { c.Mode = "device" })
 	env := map[string]string{"BWF_SOCKET": socket}
 	code, out, errs := runCLI(t, env, "", "status")
-	if code != 0 || !strings.Contains(out, "This device:") || !strings.Contains(out, "not connected to a box yet") {
+	if code != 0 || !strings.Contains(out, "This client:") || !strings.Contains(out, "not connected to a server yet") {
 		t.Fatalf("status: %d %q %q", code, out, errs)
 	}
 	src := t.TempDir()
@@ -80,18 +80,18 @@ func TestDeviceCommandsOnADevice(t *testing.T) {
 	if code != 0 || !strings.Contains(out, src) {
 		t.Fatalf("backup edit: %d %q %q", code, out, errs)
 	}
-	code, out, _ = runCLI(t, env, "", "enrol", "status")
+	code, out, _ = runCLI(t, env, "", "connect", "status")
 	if code != 1 && !strings.Contains(out, "none") {
-		t.Fatalf("enrol status: %d %q", code, out)
+		t.Fatalf("connect status: %d %q", code, out)
 	}
-	code, _, errs = runCLI(t, env, "", "enrol", "not-a-code", "")
+	code, _, errs = runCLI(t, env, "", "connect", "not-a-code", "")
 	if code == 0 {
-		t.Fatalf("enrol with garbage: %q", errs)
+		t.Fatalf("connect with garbage: %q", errs)
 	}
-	for _, args := range [][]string{{"device", "list"}, {"invite", "--quota", "1G"}, {"set", "list"}} {
+	for _, args := range [][]string{{"client", "list"}, {"invite", "--quota", "1G"}, {"set", "list"}} {
 		code, _, errs = runCLI(t, env, "", args...)
-		if code != 1 || !strings.Contains(errs, "This is a device") {
-			t.Errorf("%v on a device: %d %q", args, code, errs)
+		if code != 1 || !strings.Contains(errs, "This is a client") {
+			t.Errorf("%v on a client: %d %q", args, code, errs)
 		}
 	}
 }

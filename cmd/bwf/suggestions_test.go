@@ -59,7 +59,7 @@ func TestBackupShowSuggests(t *testing.T) {
 	}
 	// Not connected.
 	_, env = suggestFake(t, "none", []string{}, []string{})
-	if _, out, _ = runCLI(t, env, "", "backup"); !strings.HasSuffix(out, "Connect this device to a box first: bwf enrol CODE (ask your box for a device code)\n") {
+	if _, out, _ = runCLI(t, env, "", "backup"); !strings.HasSuffix(out, "Connect this computer to a server first: bwf connect CODE (ask your server for a connection code)\n") {
 		t.Errorf("not connected: %q", out)
 	}
 	// With folders saved: no suggestion.

@@ -65,12 +65,12 @@ func TestHealthDashboard(t *testing.T) {
 		repo := to.repoDir(pTo.ID)
 		wantSnap := newestMtime(t, filepath.Join(repo, "snapshots"))
 		if wantSnap.IsZero() {
-			t.Fatalf("%s: no snapshot file on the storing box", label)
+			t.Fatalf("%s: no snapshot file on the storing server", label)
 		}
 
-		// The storing box's own view ("their data on my box").
+		// The storing box's own view ("their data on my server").
 		var theirs repoView
-		waitFor(t, 20*time.Second, label+": storing box's their_data", func() string {
+		waitFor(t, 20*time.Second, label+": storing server's their_data", func() string {
 			v := view(to.rawPartner(from.name), "their_data")
 			if len(v.Repos) != 1 {
 				return "no repositories list: " + dump(v.Raw)
@@ -85,20 +85,20 @@ func TestHealthDashboard(t *testing.T) {
 			return ""
 		})
 		if theirs.Quota != quota {
-			t.Errorf("%s: quota on the storing box = %d, want %d", label, theirs.Quota, quota)
+			t.Errorf("%s: quota on the storing server = %d, want %d", label, theirs.Quota, quota)
 		}
 		// The totals bwf status prints agree with the repository.
 		if tv := view(to.rawPartner(from.name), "their_data"); tv.Quota != quota || tv.Used != tv.Repos[0].Used {
-			t.Errorf("%s: storing box's their_data totals used %d quota %d; want %d and %d", label, tv.Used, tv.Quota, tv.Repos[0].Used, quota)
+			t.Errorf("%s: storing server's their_data totals used %d quota %d; want %d and %d", label, tv.Used, tv.Quota, tv.Repos[0].Used, quota)
 		}
 		if d := theirs.LastSnapshot.Sub(wantSnap); d < -time.Second || d > time.Second {
 			t.Errorf("%s: last snapshot %v, newest file on disk %v", label, theirs.LastSnapshot, wantSnap)
 		}
 
-		// The backing-up box's view ("my data on their box"), fetched over
+		// The backing-up box's view ("my data on their server"), fetched over
 		// the tunnel: wait for a poll that happened after the backup.
 		var mine dataView
-		waitFor(t, 90*time.Second, label+": backing-up box's my_data", func() string {
+		waitFor(t, 90*time.Second, label+": backing-up server's my_data", func() string {
 			mine = view(from.rawPartner(to.name), "my_data")
 			switch {
 			case len(mine.Repos) != 1:
@@ -106,7 +106,7 @@ func TestHealthDashboard(t *testing.T) {
 			case mine.FetchedAt.Before(before):
 				return "not fetched since the backup"
 			case mine.Repos[0].Used != theirs.Used:
-				return "used differs from the storing box's count"
+				return "used differs from the storing server's count"
 			}
 			return ""
 		})
@@ -115,7 +115,7 @@ func TestHealthDashboard(t *testing.T) {
 			t.Errorf("%s: fresh data shown as stale", label)
 		}
 		if mine.Quota != quota || mine.Used != m.Used {
-			t.Errorf("%s: backing-up box's my_data totals used %d quota %d; want %d and %d", label, mine.Used, mine.Quota, m.Used, quota)
+			t.Errorf("%s: backing-up server's my_data totals used %d quota %d; want %d and %d", label, mine.Used, mine.Quota, m.Used, quota)
 		}
 		if !m.Initialized || m.Quota != theirs.Quota || !m.LastSnapshot.Equal(theirs.LastSnapshot) || m.AppendOnly != theirs.AppendOnly {
 			t.Errorf("%s: my data %+v disagrees with their data %+v", label, m, theirs)
@@ -131,7 +131,7 @@ func TestHealthDashboard(t *testing.T) {
 			t.Errorf("%s: append_only true, want false (deletes go to the hold)", label)
 		}
 		if h, ok := from.rawPartner(to.name)["hold"].(map[string]any); !ok || h["here"] == nil || h["there"] == nil {
-			t.Errorf("%s: partner has no hold object with here and there: %v", label, from.rawPartner(to.name)["hold"])
+			t.Errorf("%s: friend has no hold object with here and there: %v", label, from.rawPartner(to.name)["hold"])
 		}
 	}
 

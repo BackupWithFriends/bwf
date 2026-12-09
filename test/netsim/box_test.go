@@ -93,7 +93,7 @@ func startRendezvous(t *testing.T, dir string) *proc {
 	// test makes many short requests.
 	p := startProc(t, "rendezvous", "", dir, nil,
 		filepath.Join(binDir, "bwf-rendezvous"), "--http", ":8080", "--rate=-1")
-	waitFor(t, 10*time.Second, "rendezvous to answer", func() error {
+	waitFor(t, 10*time.Second, "meeting point to answer", func() error {
 		out, err := runErr(nil, "curl", "-sf", "-m", "2", rvHTTP+"/v1/info")
 		if err != nil {
 			return fmt.Errorf("%v: %s", err, out)
@@ -198,7 +198,7 @@ func (b *box) partner() (localapi.Partner, error) {
 		return localapi.Partner{}, err
 	}
 	if len(s.Partners) != 1 {
-		return localapi.Partner{}, fmt.Errorf("%d partners", len(s.Partners))
+		return localapi.Partner{}, fmt.Errorf("%d friends", len(s.Partners))
 	}
 	return s.Partners[0], nil
 }
@@ -236,7 +236,7 @@ func pair(t *testing.T, a, b *box) {
 	if out, err := b.cliIn([]byte(invite), "accept", "-", "--quota", "10G", "--no-wait"); err != nil {
 		t.Fatalf("accept: %v\n%s", err, out)
 	}
-	waitFor(t, 30*time.Second, "pairing to complete on both boxes", func() error {
+	waitFor(t, 30*time.Second, "pairing to complete on both servers", func() error {
 		for _, x := range []*box{a, b} {
 			if _, err := x.partner(); err != nil {
 				return fmt.Errorf("%s: %v", x.name, err)

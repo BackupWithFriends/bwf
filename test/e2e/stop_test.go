@@ -39,7 +39,7 @@ func TestStopRealBwfd(t *testing.T) {
 	socket := filepath.Join(sockDir, "s.sock")
 	ip := testnet.Addr(t)
 	web := net.JoinHostPort(ip, testnet.Port(t, ip))
-	cmd := exec.Command(bin, "--mode", "device", "--data", filepath.Join(tmp, "data"), "--socket", socket,
+	cmd := exec.Command(bin, "--mode", "client", "--data", filepath.Join(tmp, "data"), "--socket", socket,
 		"--udp-port", "0", "--rendezvous", w.rvAddr, "--web", web)
 	cmd.Env = append(os.Environ(), "BWF_DATA=", "BWF_SOCKET=", "BWF_WEB=", "BWF_MODE=", "BWF_UDP_PORT=")
 	logs := &syncWriter{}
@@ -72,7 +72,7 @@ func TestStopRealBwfd(t *testing.T) {
 		t.Fatal(err)
 	}
 	if set.UDPPort == nil || *set.UDPPort < 49152 {
-		t.Errorf("a new device's stored UDP port: %v", set.UDPPort)
+		t.Errorf("a new client's stored UDP port: %v", set.UDPPort)
 	}
 
 	res, err := tray.StopBwfd(context.Background(), api, tray.StopGrace, nil)

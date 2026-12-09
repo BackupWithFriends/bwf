@@ -42,7 +42,7 @@ func (c *cli) printDataView(title string, v localapi.DataView, mine bool) {
 	if mine {
 		switch {
 		case v.FetchedAt.IsZero():
-			fmt.Fprintln(c.out, "  (no report from the partner yet)")
+			fmt.Fprintln(c.out, "  (no report from the friend yet)")
 		case v.Stale:
 			fmt.Fprintf(c.out, "  (stale: reported %s)\n", formatTime(v.FetchedAt))
 		default:
@@ -59,7 +59,7 @@ func (c *cli) printDataView(title string, v localapi.DataView, mine bool) {
 		case mine && r.Label != "":
 			fmt.Fprintf(c.out, "  backup set %q (%s)\n", r.Label, r.ID)
 		case mine:
-			fmt.Fprintf(c.out, "  backup set %s (deleted on this box)\n", r.ID)
+			fmt.Fprintf(c.out, "  backup set %s (deleted on this server)\n", r.ID)
 		default:
 			fmt.Fprintf(c.out, "  backup set %s\n", r.ID)
 		}
@@ -169,8 +169,8 @@ func (c *cli) registerAlertFlags(fs *flag.FlagSet) *alertFlagValues {
 			return nil
 		})
 	}
-	dur("alert-unreachable", "alert when a partner is unreachable this long (e.g. 3d; 0 = off)", &a.unreachable)
-	dur("alert-snapshot-age", "alert when your last backup on a partner is this old (e.g. 7d; 0 = off)", &a.snapshotAge)
+	dur("alert-unreachable", "alert when a friend is unreachable this long (e.g. 3d; 0 = off)", &a.unreachable)
+	dur("alert-snapshot-age", "alert when your last backup on a friend is this old (e.g. 7d; 0 = off)", &a.snapshotAge)
 	fs.Func("alert-hold-burst", "alert when more than this % of a backup is deleted within a day (0 = off)", func(v string) error {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 0 || n > 100 {
@@ -277,7 +277,7 @@ func (a *alertFlagValues) finish(stdin io.Reader, s *localapi.Settings) error {
 		al.SMTP = &sm
 	}
 	if s.Alerts != nil {
-		// --alert-device-backup-old was given too.
+		// --alert-client-backup-old was given too.
 		al.DeviceBackupOldDays = s.Alerts.DeviceBackupOldDays
 	}
 	s.Alerts = al
@@ -478,7 +478,7 @@ func (c *cli) alerts(g globals, args []string) error {
 	} else {
 		fmt.Fprintln(c.out, "Active alerts:")
 		tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(tw, "  PARTNER\tCONDITION\tSINCE\tMESSAGE")
+		fmt.Fprintln(tw, "  FRIEND\tCONDITION\tSINCE\tMESSAGE")
 		for _, a := range l.Active {
 			cond := a.Condition
 			if a.Repository != "" {
@@ -486,7 +486,7 @@ func (c *cli) alerts(g globals, args []string) error {
 			}
 			who := a.Partner
 			if a.PartnerID == "" {
-				who = "(this box)" // a backup set's own alert
+				who = "(this server)" // a backup set's own alert
 			}
 			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\n", who, cond, formatTime(a.Since), a.Message)
 		}

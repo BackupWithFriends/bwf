@@ -65,7 +65,7 @@ func (tp *topology) addDeviceRules(h home, mode string) {
 add rule ip bwf_nat postrouting oifname "eth0" ip saddr %s.0/24 %s
 `, deviceNet(h), masq)
 	if out, err := runErr([]byte(rules), "ip", "netns", "exec", h.routerNS, "nft", "-f", "-"); err != nil {
-		t.Fatalf("device rules on %s: %v\n%s", h.routerNS, err, out)
+		t.Fatalf("client rules on %s: %v\n%s", h.routerNS, err, out)
 	}
 }
 
@@ -77,7 +77,7 @@ func (tp *topology) attachDevice(h home) {
 	run(t, "ip", "-n", h.routerNS, "link", "add", "eth2", "type", "veth", "peer", "name", "eth0", "netns", nsDevice)
 	inNS(t, h.routerNS, fmt.Sprintf("ip addr add %s.1/24 dev eth2; ip link set eth2 up", net))
 	inNS(t, nsDevice, fmt.Sprintf("ip addr add %[1]s.10/24 dev eth0; ip link set eth0 up; ip route add default via %[1]s.1", net))
-	t.Logf("device attached to %s (%s.10)", h.routerNS, net)
+	t.Logf("client attached to %s (%s.10)", h.routerNS, net)
 }
 
 // detachDevice unplugs the device (it has no network until attachDevice).
@@ -85,7 +85,7 @@ func (tp *topology) detachDevice() {
 	t := tp.t
 	t.Helper()
 	if out, err := runErr(nil, "ip", "-n", nsDevice, "link", "del", "eth0"); err != nil && !strings.Contains(out, "Cannot find") {
-		t.Fatalf("detaching the device: %v\n%s", err, out)
+		t.Fatalf("detaching the client: %v\n%s", err, out)
 	}
 }
 

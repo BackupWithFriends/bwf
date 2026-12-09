@@ -161,7 +161,7 @@ func (c *cli) printHold(name string, h localapi.HoldView, indent string) {
 		}
 	}
 	if h.FreezeRequested && !h.There.FrozenByOwner {
-		w("  freeze there", "asked; sent when %s's box answers", name)
+		w("  freeze there", "asked; sent when %s's server answers", name)
 	}
 	if h.PushError != "" {
 		w("  problem", "could not send your settings: %s", h.PushError)
@@ -178,7 +178,7 @@ func (c *cli) hold(g globals, args []string) error {
 	overrideFreeze := fs.Bool("override-freeze", false, "approve: delete the held files although the data is frozen")
 	var confirmName *string
 	fs.Func("confirm-name", "approve: the friend's name, instead of typing it", func(v string) error { confirmName = &v; return nil })
-	there := fs.Bool("there", false, "put back on the friend's box")
+	there := fs.Bool("there", false, "put back on the friend's server")
 	var sets stringList
 	fs.Var(&sets, "set", "a backup set id to put back (repeatable)")
 	pos, err := parseArgs(fs, args)
@@ -200,7 +200,7 @@ func (c *cli) hold(g globals, args []string) error {
 			return printJSON(c.out, list)
 		}
 		if len(list.Partners) == 0 {
-			fmt.Fprintln(c.out, "No partners yet.")
+			fmt.Fprintln(c.out, "No friends yet.")
 		}
 		for i, p := range list.Partners {
 			if i > 0 {
@@ -248,7 +248,7 @@ func (c *cli) hold(g globals, args []string) error {
 		} else {
 			fmt.Fprintf(c.out, "Your delete hold is %s now here.\n", holdText(h.Mine.Value))
 		}
-		fmt.Fprintln(c.out, "Your friend's box applies its own delay to a shorter setting.")
+		fmt.Fprintln(c.out, "Your friend's server applies its own delay to a shorter setting.")
 		return nil
 	case "approve":
 		if len(pos) != 2 {
@@ -332,15 +332,15 @@ func (c *cli) freeze(g globals, args []string, on bool) error {
 		name = "unfreeze"
 	}
 	fs := c.newFlagSet(name, &g)
-	here := fs.Bool("here", false, "the friend's data on this box")
-	there := fs.Bool("there", false, "your data on the friend's box")
+	here := fs.Bool("here", false, "the friend's data on this server")
+	there := fs.Bool("there", false, "your data on the friend's server")
 	asJSON := fs.Bool("json", false, "print JSON")
 	pos, err := parseArgs(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(pos) != 1 || (*here && *there) {
-		return usagef("usage: bwf %s FRIEND [--here|--there]", name)
+		return usagef("usage: bwf %s FRIEND [--here|--there] [--json]", name)
 	}
 	where := localapi.WhereBoth
 	switch {
@@ -373,7 +373,7 @@ func (c *cli) freeze(g globals, args []string, on bool) error {
 		friend = p.Name
 	}
 	if where != localapi.WhereThere {
-		fmt.Fprintf(c.out, "%s's data on this box: frozen %s\n", friend, frozenText(h.Here, friend, "you"))
+		fmt.Fprintf(c.out, "%s's data on this server: frozen %s\n", friend, frozenText(h.Here, friend, "you"))
 		if !on && h.Here.FrozenByOwner {
 			fmt.Fprintf(c.out, "%s froze its data here; only %s can unfreeze it.\n", friend, friend)
 		}
@@ -383,7 +383,7 @@ func (c *cli) freeze(g globals, args []string, on bool) error {
 		if h.FreezeRequested {
 			state = "asked"
 		}
-		fmt.Fprintf(c.out, "Your data on %s's box: freeze %s; there it is frozen %s\n", friend, state, frozenText(h.There, "you", friend))
+		fmt.Fprintf(c.out, "Your data on %s's server: freeze %s; there it is frozen %s\n", friend, state, frozenText(h.There, "you", friend))
 		if !on && h.There.FrozenByStorer {
 			fmt.Fprintf(c.out, "%s froze your data there; only %s can unfreeze it.\n", friend, friend)
 		}
@@ -394,7 +394,7 @@ func (c *cli) freeze(g globals, args []string, on bool) error {
 // printPurges prints set purges.
 func (c *cli) printPurges(ps []localapi.SetPurge) {
 	if len(ps) == 0 {
-		fmt.Fprintln(c.out, "No backup set is being deleted from friends' boxes.")
+		fmt.Fprintln(c.out, "No backup set is being deleted from friends' servers.")
 		return
 	}
 	for _, p := range ps {
@@ -432,7 +432,7 @@ func (c *cli) setPurge(g globals, args []string) error {
 		return err
 	}
 	if len(pos) != 1 {
-		return usagef("usage: bwf set purge SET_ID [--from FRIEND]... [--cancel]")
+		return usagef("usage: bwf set purge SET_ID [--from FRIEND]... [--cancel] [--json]")
 	}
 	if err := c.connect(g); err != nil {
 		return err

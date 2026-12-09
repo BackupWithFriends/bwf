@@ -37,12 +37,12 @@ func TestDeviceBackupMirrorRestore(t *testing.T) {
 	d := w.startDevice("device-1", false, nil)
 	// Every friend, asked for: a new device's set is home only by default
 	// (contracts §25.3).
-	dev := enrolDevice(t, a, d, "Laptop A", map[string]any{"all_friends": true})
+	dev := enrolDevice(t, a, d, "Client A", map[string]any{"all_friends": true})
 	setID := deviceSetID(t, dev)
 
 	// No folders yet: the status says so, and no run starts.
 	if warn := dump(d.deviceSelf()["warnings"]); !strings.Contains(warn, "no_sources") {
-		t.Errorf("a device without folders shows no no_sources warning: %s", warn)
+		t.Errorf("a client without folders shows no no_sources warning: %s", warn)
 	}
 
 	src := srcDir(t, 21)
@@ -53,22 +53,22 @@ func TestDeviceBackupMirrorRestore(t *testing.T) {
 	set := a.getSet(setID)
 	r := runOf(set)
 	if r.Snapshots != 1 || r.LastSuccessAt.IsZero() || r.LastError != "" {
-		t.Fatalf("the box's set after one backup: run = %v", r.Raw)
+		t.Fatalf("the server's set after one backup: run = %v", r.Raw)
 	}
-	if jstr(set, "source") != "device" || jstr(set, "device") != "Laptop A" {
-		t.Errorf("the set does not say it is backed up by Laptop A: %v", set)
+	if jstr(set, "source") != "device" || jstr(set, "device") != "Client A" {
+		t.Errorf("the set does not say it is backed up by Client A: %v", set)
 	}
-	dv := a.device("Laptop A")
+	dv := a.device("Client A")
 	if jtime(dv, "last_backup_at").IsZero() || jtime(dv, "last_snapshot_arrived_at").IsZero() || asUint(dv["size_bytes"]) == 0 {
-		t.Errorf("the device list lacks last backup, arrival time or size: %v", dv)
+		t.Errorf("the client list lacks last backup, arrival time or size: %v", dv)
 	}
 	if rs, _ := dv["runs"].([]any); len(rs) != 1 {
-		t.Errorf("device runs = %v, want one", rs)
+		t.Errorf("client runs = %v, want one", rs)
 	} else if res := jstr(rs[0], "result"); res != "ok" && res != "warning" {
-		t.Errorf("the device's run result is %q", res)
+		t.Errorf("the client's run result is %q", res)
 	}
-	if out := a.mustCLI("", "device", "list"); !strings.Contains(out, "Laptop A") {
-		t.Errorf("bwf device list does not show the device:\n%s", out)
+	if out := a.mustCLI("", "client", "list"); !strings.Contains(out, "Client A") {
+		t.Errorf("bwf client list does not show the client:\n%s", out)
 	}
 	// What is in the repository: one snapshot, written by the device's
 	// restic with the tags of §24.9.2 and the fixed host name.
@@ -83,7 +83,7 @@ func TestDeviceBackupMirrorRestore(t *testing.T) {
 		}
 	}
 	if h, _ := snaps[0]["hostname"].(string); h != "bwf-device" {
-		t.Errorf("the snapshot's host is %q, want the fixed bwf-device (the laptop's host name never enters the repository)", h)
+		t.Errorf("the snapshot's host is %q, want the fixed bwf-device (the client's host name never enters the repository)", h)
 	}
 
 	// Mirrored to the friend, by id only.
@@ -92,11 +92,11 @@ func TestDeviceBackupMirrorRestore(t *testing.T) {
 	rb := a.setRestic(t, b.name, setID)
 	rb.must(3*time.Minute, "check")
 	rb.restoreAndCompare(src)
-	if hits := treeContains(t, b.dataDir, canaryForms("Laptop A")); len(hits) > 0 {
-		t.Errorf("the friend's disk knows the device's name: %v", hits)
+	if hits := treeContains(t, b.dataDir, canaryForms("Client A")); len(hits) > 0 {
+		t.Errorf("the friend's disk knows the client's name: %v", hits)
 	}
-	if hits := leaks(canaryForms("Laptop A"), "the friend's status", []byte(dump(b.mustAPI("GET", "/v1/status", nil)))); len(hits) > 0 {
-		t.Errorf("the friend's status knows the device's name: %v", hits)
+	if hits := leaks(canaryForms("Client A"), "the friend's status", []byte(dump(b.mustAPI("GET", "/v1/status", nil)))); len(hits) > 0 {
+		t.Errorf("the friend's status knows the client's name: %v", hits)
 	}
 
 	// Snapshots, browsing and restore on the device.
@@ -163,19 +163,19 @@ func TestDeviceBackupMirrorRestore(t *testing.T) {
 	pw := setPassword(t, a.householdKey(), setID)
 	forms := canaryForms(pw)
 	if hits := treeContains(t, d.dataDir, forms); len(hits) > 0 {
-		t.Errorf("the set password is on the laptop's disk: %v", hits)
+		t.Errorf("the set password is on the client's disk: %v", hits)
 	}
 	if hits := leaks(forms, "the logs", []byte(w.logs.String())); len(hits) > 0 {
 		t.Errorf("the set password is logged: %v", hits)
 	}
 	for _, p := range []string{"/v1/device", "/v1/status", "/v1/events", "/v1/device/history", "/v1/device/snapshots"} {
 		if _, text := d.apiText(http.MethodGet, p, nil); len(leaks(forms, p, []byte(text))) > 0 {
-			t.Errorf("the device's %s answer holds the set password", p)
+			t.Errorf("the client's %s answer holds the set password", p)
 		}
 	}
 	for _, p := range []string{"/v1/devices", "/v1/status", "/v1/events", "/v1/sets/" + setID} {
 		if _, text := a.apiText(http.MethodGet, p, nil); len(leaks(forms, p, []byte(text))) > 0 {
-			t.Errorf("the box's %s answer holds the set password", p)
+			t.Errorf("the server's %s answer holds the set password", p)
 		}
 	}
 	// The password must also not be in restic's argv or environment while
@@ -196,7 +196,7 @@ func TestDeviceBackupWaitsForBox(t *testing.T) {
 	w := newWorld(t)
 	a := w.startHome("box-a", 2, nil)
 	d := w.startDevice("device-1", false, nil)
-	dev := enrolDevice(t, a, d, "Laptop A", map[string]any{"home_only": true})
+	dev := enrolDevice(t, a, d, "Client A", map[string]any{"home_only": true})
 	setID := deviceSetID(t, dev)
 	src := srcDir(t, 22)
 	d.setDeviceSources(src)
@@ -204,23 +204,23 @@ func TestDeviceBackupWaitsForBox(t *testing.T) {
 
 	port := a.status().Box.UDPPort
 	a.stop()
-	waitFor(t, 60*time.Second, "the device to notice the box is gone", func() string {
+	waitFor(t, 60*time.Second, "the client to notice the server is gone", func() string {
 		if c := jstr(d.deviceSelf(), "box", "connection"); c == "connected" {
-			return "box connection " + c
+			return "server connection " + c
 		}
 		return ""
 	})
 	prev := jtime(d.deviceRun(), "last_success_at")
 	addFile(t, src, "while-away.bin", 20_000)
 	if code := d.startDeviceRun(); code != http.StatusAccepted {
-		t.Errorf("POST /v1/device/run with the box away = %d, want 202 waiting", code)
+		t.Errorf("POST /v1/device/run with the server away = %d, want 202 waiting", code)
 	}
 	if st := jstr(d.deviceRun(), "state"); st != "waiting" {
-		t.Errorf("run state with the box away = %q, want waiting", st)
+		t.Errorf("run state with the server away = %q, want waiting", st)
 	}
 	a.cfg.UDPPort = &port
 	a.start()
-	waitFor(t, 120*time.Second, "the waiting backup to run once the box is back", func() string {
+	waitFor(t, 120*time.Second, "the waiting backup to run once the server is back", func() string {
 		run := d.deviceRun()
 		if !jtime(run, "last_success_at").After(prev) {
 			return "run = " + dump(run)
@@ -228,7 +228,7 @@ func TestDeviceBackupWaitsForBox(t *testing.T) {
 		return ""
 	})
 	if n := runOf(a.getSet(setID)).Snapshots; n != 2 {
-		t.Errorf("the box's set has %d snapshots, want 2", n)
+		t.Errorf("the server's set has %d snapshots, want 2", n)
 	}
 }
 
@@ -243,7 +243,7 @@ func TestDeviceBackupSettings(t *testing.T) {
 	holder := t.TempDir()
 	d := w.startDevice("device-1", false, func(c *daemon.Config) { c.DataDir = filepath.Join(holder, "bwf-data") })
 	d.dataDir = d.cfg.DataDir
-	dev := enrolDevice(t, a, d, "Laptop A", map[string]any{"home_only": true})
+	dev := enrolDevice(t, a, d, "Client A", map[string]any{"home_only": true})
 	setID := deviceSetID(t, dev)
 
 	// Folder checks (§24.9.3): relative, missing and the data directory.
@@ -270,7 +270,7 @@ func TestDeviceBackupSettings(t *testing.T) {
 	// Pause, and back up now anyway.
 	d.mustAPI(http.MethodPut, "/v1/device", map[string]any{"paused": true})
 	if st := jstr(d.deviceRun(), "state"); st != "paused" {
-		t.Errorf("a paused device's run state is %q", st)
+		t.Errorf("a paused client's run state is %q", st)
 	}
 	run := d.deviceBackup(2 * time.Minute)
 	if jtime(run, "last_success_at").IsZero() {
@@ -282,7 +282,7 @@ func TestDeviceBackupSettings(t *testing.T) {
 	out := a.localRestic(t, setID).must(2*time.Minute, "ls", "latest")
 	for _, line := range strings.Split(out, "\n") {
 		if strings.HasPrefix(strings.TrimSpace(line), d.dataDir) {
-			t.Errorf("the snapshot holds %q, from the device's data directory", line)
+			t.Errorf("the snapshot holds %q, from the client's data directory", line)
 		}
 	}
 	if !strings.Contains(out, user) {

@@ -61,7 +61,7 @@ func TestReplaceDevice(t *testing.T) {
 
 	// --- 2. The box is lost.
 	saved := h.destroyA()
-	waitFor(t, 90*time.Second, "B's unreachable alert for the lost box", func() string {
+	waitFor(t, 90*time.Second, "B's unreachable alert for the lost server", func() string {
 		if h.hook.count("unreachable", "started", "") < 1 {
 			return h.hook.dump()
 		}
@@ -71,10 +71,10 @@ func TestReplaceDevice(t *testing.T) {
 	// --- 3. The new box has only the sheet.
 	a2 := h.newBox("alice-new", 5)
 	if code, text := a2.importSheet(h.words); code != 200 {
-		t.Fatalf("importing the sheet on the new box = %d %s", code, text)
+		t.Fatalf("importing the sheet on the new server = %d %s", code, text)
 	}
 	if got := a2.householdKey(); string(got) != string(key) {
-		t.Fatal("the imported household key differs from the lost box's")
+		t.Fatal("the imported household key differs from the lost server's")
 	}
 	cand, _ := h.replaceExchange(a2, false)
 	if jstr(cand, "proof") != "verified" {
@@ -96,7 +96,7 @@ func TestReplaceDevice(t *testing.T) {
 		t.Errorf("A2's six words %q differ from the candidate's %q", p2.VerificationPhrase, phrase)
 	}
 	if !jbool(a2.rawPartner(b.name), "replace", "waiting_confirmation") {
-		t.Errorf("A2's partner does not say replace.waiting_confirmation: %v", a2.rawPartner(b.name)["replace"])
+		t.Errorf("A2's friend does not say replace.waiting_confirmation: %v", a2.rawPartner(b.name)["replace"])
 	}
 	if p2.Kind != "replace" {
 		t.Errorf("A2's pairing kind = %q, want replace", p2.Kind)
@@ -109,7 +109,7 @@ func TestReplaceDevice(t *testing.T) {
 	})
 	// Nothing has changed at B: same key, same peer, no handshake from A2.
 	if got := publicKeyOf(b.mustPJ(h.bPID)); got != oldKey {
-		t.Fatalf("B's partner key changed before the confirmation")
+		t.Fatalf("B's friend key changed before the confirmation")
 	}
 	time.Sleep(6 * time.Second)
 	if p := a2.partner(b.name); p.Connection == localapi.Connected {
@@ -124,7 +124,7 @@ func TestReplaceDevice(t *testing.T) {
 	}
 	pB := b.mustPJ(h.bPID)
 	if publicKeyOf(pB) != candKey || candKey == oldKey {
-		t.Errorf("after the confirmation B's partner key is %q, want the candidate's %q (old %q)", publicKeyOf(pB), candKey, oldKey)
+		t.Errorf("after the confirmation B's friend key is %q, want the candidate's %q (old %q)", publicKeyOf(pB), candKey, oldKey)
 	}
 	if pB["id"] != h.bPID || pB["status"] != "active" {
 		t.Errorf("the pairing changed id or status: %v %v", pB["id"], pB["status"])
@@ -265,30 +265,30 @@ func TestReplaceDevice(t *testing.T) {
 	// --- 7. The old box comes back and is refused.
 	old := w.startLifeBox("alice-old", 6, func(c *daemon.Config) { c.DataDir = saved })
 	old.dataDir = saved
-	oldP := old.waitPJ(h.aPID, 120*time.Second, "the old box to learn it was replaced", func(p map[string]any) bool {
+	oldP := old.waitPJ(h.aPID, 120*time.Second, "the old server to learn it was replaced", func(p map[string]any) bool {
 		return p != nil && p["status"] == "unpaired"
 	})
 	if jstr(unpairOf(oldP), "reason") != "replaced" || jstr(unpairOf(oldP), "by") != "partner" {
-		t.Errorf("old box's unpair record = %v, want by partner, reason replaced", unpairOf(oldP))
+		t.Errorf("old server's unpair record = %v, want by friend, reason replaced", unpairOf(oldP))
 	}
 	if warningOf(oldP, "replaced_elsewhere") == nil {
-		t.Errorf("no replaced_elsewhere warning on the old box: %v", oldP["warnings"])
+		t.Errorf("no replaced_elsewhere warning on the old server: %v", oldP["warnings"])
 	}
 	if hs := asTime(oldP["last_handshake_at"]); hs.After(tSwap) {
-		t.Errorf("the old box completed a handshake with B at %v, after the swap at %v", hs, tSwap)
+		t.Errorf("the old server completed a handshake with B at %v, after the swap at %v", hs, tSwap)
 	}
 	if oldP["connection"] == "connected" {
-		t.Errorf("the old box is connected to B")
+		t.Errorf("the old server is connected to B")
 	}
 	// It reads nothing at B: its forwarder gets no answer or an error.
 	if url := jstr(oldP, "repo_url"); url != "" {
 		if r, err := rawHTTP(netDial, fwdAddr(url), "GET", "/sets/"+h.idP+"/config", nil, 15*time.Second); err == nil && r.Status == http.StatusOK {
-			t.Errorf("the old box reads B's copy: %+v", r)
+			t.Errorf("the old server reads B's copy: %+v", r)
 		}
 	}
 	// B still has exactly one partner, with the new key.
 	if ids := b.pairingIDs(); len(ids) != 1 || publicKeyOf(b.mustPJ(ids[0])) != candKey {
-		t.Errorf("B's partners after the old box returned: %v", ids)
+		t.Errorf("B's friends after the old server returned: %v", ids)
 	}
 	// The sheet and the household key stayed out of every log and out of
 	// B's disk (§22.4.1: nothing derived from them is logged).

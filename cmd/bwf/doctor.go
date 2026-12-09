@@ -409,7 +409,7 @@ func (c *cli) doctorNotRunning(h doctorHooks, dataDir, role string) localapi.Doc
 	case role == state.RoleBox:
 		ck.Fix = "Start it: sudo systemctl start bwfd"
 	default:
-		ck.Fix = "Start it: bwfd --mode device (a laptop) or bwfd (a box)"
+		ck.Fix = "Start it: bwfd --mode client (a client) or bwfd (a server)"
 	}
 	return ck
 }
@@ -435,9 +435,9 @@ func (c *cli) printDoctor(rep localapi.DoctorReport) {
 	who := "this computer"
 	switch rep.Role {
 	case state.RoleDevice:
-		who = "this laptop"
+		who = "this computer"
 	case state.RoleBox:
-		who = "this box"
+		who = "this server"
 	}
 	fmt.Fprintf(c.out, "bwf doctor: %s (data folder %s)\n", who, rep.DataDir)
 	warns := 0

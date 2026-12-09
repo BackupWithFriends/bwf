@@ -64,7 +64,7 @@ func resticForNetsim(t *testing.T) string {
 			return p
 		}
 	}
-	t.Skip("restic not found: set BWF_RESTIC (the device backs up with restic)")
+	t.Skip("restic not found: set BWF_RESTIC (the client backs up with restic)")
 	return ""
 }
 
@@ -84,9 +84,9 @@ func startDeviceDaemon(t *testing.T, dir string, h home) *box {
 	b := &box{t: t, name: "laptop", h: h, data: filepath.Join(data, "bwf")}
 	b.d = startProc(t, "bwfd-device", nsDevice, dir,
 		[]string{"BWF_TEST_FAST_TIMERS=1", "USER=bwf", "HOME=" + user},
-		filepath.Join(binDir, "bwfd"), "--mode", "device", "--data", b.data, "--rendezvous", rvHTTP,
+		filepath.Join(binDir, "bwfd"), "--mode", "client", "--data", b.data, "--rendezvous", rvHTTP,
 		"--log-level", "debug", "--web", "off")
-	waitFor(t, 15*time.Second, "the device daemon to answer", func() error {
+	waitFor(t, 15*time.Second, "the client daemon to answer", func() error {
 		_, err := b.cli("status")
 		return err
 	})
@@ -133,12 +133,12 @@ func (b *box) view() (deviceView, error) {
 // and the rendezvous, answering y on both sides.
 func enrolDeviceCLI(t *testing.T, boxA, dev *box) {
 	t.Helper()
-	out := boxA.mustCLI("device", "add", "Laptop A", "--no-wait")
-	m := regexp.MustCompile(`bwf enrol (\S+)`).FindStringSubmatch(out)
+	out := boxA.mustCLI("client", "add", "Client A", "--no-wait")
+	m := regexp.MustCompile(`bwf connect (\S+)`).FindStringSubmatch(out)
 	if m == nil {
-		t.Fatalf("bwf device add printed no code:\n%s", out)
+		t.Fatalf("bwf client add printed no code:\n%s", out)
 	}
-	cmd := exec.Command(filepath.Join(binDir, "bwf"), "--data", dev.data, "enrol", m[1])
+	cmd := exec.Command(filepath.Join(binDir, "bwf"), "--data", dev.data, "connect", m[1])
 	cmd.Stdin = strings.NewReader("y\n")
 	var enrolOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &enrolOut, &enrolOut
@@ -150,19 +150,19 @@ func enrolDeviceCLI(t *testing.T, boxA, dev *box) {
 	t.Cleanup(func() { cmd.Process.Kill() })
 	// The box confirms as soon as the device has answered (bwf device
 	// confirm fails until there is a candidate).
-	waitFor(t, 60*time.Second, "the box to confirm the device", func() error {
-		_, err := boxA.cliIn([]byte("y\n"), "device", "confirm", "Laptop A")
+	waitFor(t, 60*time.Second, "the server to confirm the client", func() error {
+		_, err := boxA.cliIn([]byte("y\n"), "client", "confirm", "Client A")
 		return err
 	})
 	select {
 	case err := <-done:
 		if err != nil {
-			t.Fatalf("bwf enrol: %v\n%s", err, enrolOut.String())
+			t.Fatalf("bwf connect: %v\n%s", err, enrolOut.String())
 		}
 	case <-time.After(2 * time.Minute):
-		t.Fatalf("bwf enrol did not finish:\n%s", enrolOut.String())
+		t.Fatalf("bwf connect did not finish:\n%s", enrolOut.String())
 	}
-	waitFor(t, 60*time.Second, "the device link to be active", func() error {
+	waitFor(t, 60*time.Second, "the client link to be active", func() error {
 		v, err := dev.view()
 		if err != nil {
 			return err
@@ -209,14 +209,14 @@ func (r *roamer) roam(name string, bound time.Duration, wantEndpoint string, mov
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("%s: the device did not show its box connected within %v of the move (bound %v): %+v", name, time.Since(start).Round(time.Second), bound, v)
+			t.Fatalf("%s: the client did not show its server connected within %v of the move (bound %v): %+v", name, time.Since(start).Round(time.Second), bound, v)
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
 	connected := time.Since(start)
 	out, err := r.dev.cli("backup", "now", "--wait")
 	backedUp := time.Since(start)
-	t.Logf("MEASURED %-28s connected after %6.1fs, backed up after %6.1fs (bound %v), box seen at %s",
+	t.Logf("MEASURED %-28s connected after %6.1fs, backed up after %6.1fs (bound %v), server seen at %s",
 		name, connected.Seconds(), backedUp.Seconds(), bound, v.Endpoint)
 	if err != nil {
 		t.Errorf("%s: backup now --wait failed: %v\n%s", name, err, out)
@@ -225,7 +225,7 @@ func (r *roamer) roam(name string, bound time.Duration, wantEndpoint string, mov
 		t.Errorf("%s: reconnect took %v, bound %v (contracts §24.5.5 worst case plus %v)", name, connected.Round(100*time.Millisecond), bound, slack)
 	}
 	if wantEndpoint != "" && v.Endpoint != wantEndpoint {
-		t.Errorf("%s: the device reaches its box at %q, want %q", name, v.Endpoint, wantEndpoint)
+		t.Errorf("%s: the client reaches its server at %q, want %q", name, v.Endpoint, wantEndpoint)
 	}
 }
 
@@ -262,7 +262,7 @@ func TestDeviceRoaming(t *testing.T) {
 			st, _ := x.cli("diagnose")
 			t.Logf("===== %s status =====\n%s\n===== %s diagnose =====\n%s\n===== %s log =====\n%s", x.name, out, x.name, st, x.name, x.d.tail(80))
 		}
-		t.Logf("%s\n===== rendezvous =====\n%s", tp.dumpNetwork(), rv.tail(20))
+		t.Logf("%s\n===== meeting point =====\n%s", tp.dumpNetwork(), rv.tail(20))
 	})
 
 	enrolDeviceCLI(t, alice, dev)
@@ -279,7 +279,7 @@ func TestDeviceRoaming(t *testing.T) {
 	// At home the box is found on the LAN, not through the router's WAN
 	// address (contracts §24.5.4: the box's local candidate comes first).
 	home := fmt.Sprintf("%s:%d", homeA.box4(), boxPort)
-	waitFor(t, 30*time.Second, "the device to reach the box on the LAN", func() error {
+	waitFor(t, 30*time.Second, "the client to reach the server on the LAN", func() error {
 		v, err := dev.view()
 		if err != nil {
 			return err
@@ -310,13 +310,13 @@ func TestDeviceRoaming(t *testing.T) {
 	tp.addDeviceRules(homeB, ModeSymmetricNo6)
 	manual := fmt.Sprintf("%s:%d", homeA.wan4, fwdPort)
 	alice.mustCLI("settings", "--manual-endpoint", manual)
-	waitFor(t, 90*time.Second, "the device to learn the box's manual endpoint", func() error {
+	waitFor(t, 90*time.Second, "the client to learn the server's manual endpoint", func() error {
 		raw, err := os.ReadFile(filepath.Join(dev.data, "state.json"))
 		if err != nil {
 			return err
 		}
 		if !strings.Contains(string(raw), manual) {
-			return fmt.Errorf("%s is not in the device's box_candidates yet", manual)
+			return fmt.Errorf("%s is not in the client's box_candidates yet", manual)
 		}
 		return nil
 	})

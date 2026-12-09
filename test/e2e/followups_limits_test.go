@@ -51,12 +51,12 @@ func TestFollowupsSetLimit(t *testing.T) {
 	aliceID, bobID := b.partnerID(a.name), a.partnerID(b.name)
 	// Bob's limit for Alice is 64 once her first status request said she
 	// can see more than 16 entries (15 until then).
-	b.waitPJ(aliceID, 60*time.Second, "Bob's limit for a current box", func(p map[string]any) bool {
+	b.waitPJ(aliceID, 60*time.Second, "Bob's limit for a current server", func(p map[string]any) bool {
 		n, r := theirMaxSets(p)
 		return n == 64 && r == ""
 	})
 	b.putSettings(map[string]any{"max_sets_per_friend": 3})
-	a.waitPJ(bobID, 150*time.Second, "Alice's box sees Bob's limit 3", func(p map[string]any) bool {
+	a.waitPJ(bobID, 150*time.Second, "Alice's server sees Bob's limit 3", func(p map[string]any) bool {
 		return asInt(jn(p, "my_data", "max_sets")) == 3
 	})
 	src := srcDir(t, 51)
@@ -74,11 +74,11 @@ func TestFollowupsSetLimit(t *testing.T) {
 	fwd := a.partner(b.name).Forwarder
 	for _, id := range ids {
 		if st := fwdCreate(t, fwd, id); st != http.StatusOK {
-			t.Fatalf("set %s on Bob's box: %d", id, st)
+			t.Fatalf("set %s on Bob's server: %d", id, st)
 		}
 	}
 	if st := fwdCreate(t, fwd, every); st != http.StatusForbidden {
-		t.Errorf("the fourth set on Bob's box: %d, want 403", st)
+		t.Errorf("the fourth set on Bob's server: %d, want 403", st)
 	}
 	// Raised to 5: accepted.
 	b.putSettings(map[string]any{"max_sets_per_friend": 5})
@@ -95,7 +95,7 @@ func TestFollowupsSetLimit(t *testing.T) {
 	if st := fwdCreate(t, fwd, newSetID(t)); st != http.StatusForbidden {
 		t.Errorf("a fifth set after lowering: %d, want 403", st)
 	}
-	a.waitPJ(bobID, 150*time.Second, "Alice's box sees the limit 2 and the 4 sets there", func(p map[string]any) bool {
+	a.waitPJ(bobID, 150*time.Second, "Alice's server sees the limit 2 and the 4 sets there", func(p map[string]any) bool {
 		return asInt(jn(p, "my_data", "max_sets")) == 2 && warned(p, "sets_over_limit")
 	})
 
@@ -104,7 +104,7 @@ func TestFollowupsSetLimit(t *testing.T) {
 	w.pair(c, b, 500_000_000, 500_000_000)
 	b.putSettings(map[string]any{"max_sets_per_friend": 64})
 	carolID := b.partnerID(c.name)
-	pc := b.waitPJ(carolID, 60*time.Second, "Bob's limit for an older box", func(p map[string]any) bool {
+	pc := b.waitPJ(carolID, 60*time.Second, "Bob's limit for an older server", func(p map[string]any) bool {
 		n, r := theirMaxSets(p)
 		return n == 15 && r == "older_partner"
 	})
@@ -214,7 +214,7 @@ func TestFollowupsFirstHoldValue(t *testing.T) {
 	b := w.startHoldBox("bob-pi", 3, nil)
 	w.pair(a, b, 500_000_000, 500_000_000)
 	a.mustSetHold(b.name, map[string]any{"days": 90})
-	h := b.waitHoldArea(a.name, "here", 60*time.Second, "Bob's box applies 90 days", func(h map[string]any) bool {
+	h := b.waitHoldArea(a.name, "here", 60*time.Second, "Bob's server applies 90 days", func(h map[string]any) bool {
 		return holdValue(h["effective"]) == "90d"
 	})
 	if v, pending, _, _ := settingOf(b.holdView(a.name)["theirs"]); v != "90d" || pending != "" {
@@ -222,11 +222,11 @@ func TestFollowupsFirstHoldValue(t *testing.T) {
 	}
 	// Alice's first data on Bob's box closes the first-data window.
 	byoChurn(t, a.byoRestic(t, b.name, "pw-first-value"), srcDir(t, 207), true, 1, 207)
-	b.waitHoldArea(a.name, "here", 30*time.Second, "Bob's box records Alice's first data", func(h map[string]any) bool {
+	b.waitHoldArea(a.name, "here", 30*time.Second, "Bob's server records Alice's first data", func(h map[string]any) bool {
 		return h["first_data_at"] != nil && !asBool(h["changes_at_once"])
 	})
 	a.mustSetHold(b.name, map[string]any{"days": 14})
-	waitFor(t, 30*time.Second, "the shortening pending on Bob's box", func() string {
+	waitFor(t, 30*time.Second, "the shortening pending on Bob's server", func() string {
 		v, pending, rec, e := settingOf(b.holdView(a.name)["theirs"])
 		if v != "90d" || pending != "14d" {
 			return v + " " + pending
@@ -240,7 +240,7 @@ func TestFollowupsFirstHoldValue(t *testing.T) {
 	d := w.startHoldBox("dave-box", 5, m7Wire)
 	w.pair(c, d, 500_000_000, 500_000_000)
 	c.mustSetHold(d.name, map[string]any{"days": 7})
-	waitFor(t, 60*time.Second, "Dave's box records Carol's 7 days as pending", func() string {
+	waitFor(t, 60*time.Second, "Dave's server records Carol's 7 days as pending", func() string {
 		v, pending, rec, e := settingOf(d.holdView(c.name)["theirs"])
 		if v != "30d" || pending != "7d" {
 			return v + " " + pending

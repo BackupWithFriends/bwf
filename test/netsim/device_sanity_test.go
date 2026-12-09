@@ -31,17 +31,17 @@ func TestDeviceTopologySanity(t *testing.T) {
 
 	tp.attachDevice(homeA)
 	if err := inDevice(lan); err != nil {
-		t.Errorf("at home the device cannot reach the box's LAN address: %v", err)
+		t.Errorf("at home the client cannot reach the server's LAN address: %v", err)
 	}
 	if err := inDevice(rendezvous); err != nil {
-		t.Errorf("at home the device cannot reach the rendezvous: %v", err)
+		t.Errorf("at home the client cannot reach the meeting point: %v", err)
 	}
 	tp.moveDevice(homeB)
 	if err := inDevice(rendezvous); err != nil {
-		t.Errorf("in the hotel the device cannot reach the rendezvous: %v", err)
+		t.Errorf("in the hotel the client cannot reach the meeting point: %v", err)
 	}
 	if err := inDevice(lan); err == nil {
-		t.Errorf("in the hotel the device reaches the box's private LAN address")
+		t.Errorf("in the hotel the client reaches the server's private LAN address")
 	}
 	// The firewall additions come back after a ruleset flush, in the modes
 	// TestDeviceRoaming uses.
@@ -50,13 +50,13 @@ func TestDeviceTopologySanity(t *testing.T) {
 	tp.setNAT(homeB, ModeSymmetricNo6, true)
 	tp.addDeviceRules(homeB, ModeSymmetricNo6)
 	if err := inDevice(rendezvous); err != nil {
-		t.Errorf("behind a symmetric NAT the device cannot reach the rendezvous: %v", err)
+		t.Errorf("behind a symmetric NAT the client cannot reach the meeting point: %v", err)
 	}
 	tp.moveDevice(homeA)
 	if err := inDevice(lan); err != nil {
-		t.Errorf("back home (router A in forward mode) the device cannot reach the box's LAN: %v", err)
+		t.Errorf("back home (router A in forward mode) the client cannot reach the server's LAN: %v", err)
 	}
 	if err := inDevice(rendezvous); err != nil {
-		t.Errorf("back home the device cannot reach the rendezvous: %v", err)
+		t.Errorf("back home the client cannot reach the meeting point: %v", err)
 	}
 }

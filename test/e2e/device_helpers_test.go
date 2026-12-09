@@ -58,7 +58,7 @@ func setMode(t *testing.T, c *daemon.Config, mode string) {
 	t.Helper()
 	f := reflect.ValueOf(c).Elem().FieldByName("Mode")
 	if !f.IsValid() || f.Kind() != reflect.String {
-		t.Fatalf("device mode is not implemented: daemon.Config has no Mode string field (contracts §24.18)")
+		t.Fatalf("client mode is not implemented: daemon.Config has no Mode string field (contracts §24.18)")
 	}
 	f.SetString(mode)
 }
@@ -174,7 +174,7 @@ func (b *box) mustAddDevice(name string, extra map[string]any) map[string]any {
 func (b *box) waitEnrolState(id, state string, budget time.Duration) map[string]any {
 	b.w.t.Helper()
 	var m map[string]any
-	waitFor(b.w.t, budget, b.name+" enrolment "+id[:8]+" to be "+state, func() string {
+	waitFor(b.w.t, budget, b.name+" connection "+id[:8]+" to be "+state, func() string {
 		code, mm := b.call(http.MethodGet, "/v1/devices/enrolments/"+id, nil)
 		m = mm
 		if code != 200 {
@@ -218,7 +218,7 @@ func (b *box) device(name string) map[string]any {
 			return d
 		}
 	}
-	b.w.t.Fatalf("%s has no device %q: %v", b.name, name, b.devices())
+	b.w.t.Fatalf("%s has no client %q: %v", b.name, name, b.devices())
 	return nil
 }
 
@@ -271,7 +271,7 @@ func enrolDevice(t *testing.T, home, dev *box, name string, extra map[string]any
 	}
 	done := home.waitEnrolState(id, "done", 30*time.Second)
 	if bw, dw := jstr(done, "words"), jstr(de, "words"); bw == "" || bw != dw {
-		t.Fatalf("the two screens show different words: box %q, device %q", bw, dw)
+		t.Fatalf("the two screens show different words: server %q, client %q", bw, dw)
 	}
 	dev.waitLinkState("active", 60*time.Second)
 	return home.device(name)
@@ -298,7 +298,7 @@ func (d *box) startDeviceRun() int {
 	switch {
 	case code == 200 || code == 202 || code == 409:
 	case code == 404 || code == 405:
-		d.w.t.Fatalf("device runs are not implemented: POST /v1/device/run = %d %s", code, text)
+		d.w.t.Fatalf("client runs are not implemented: POST /v1/device/run = %d %s", code, text)
 	default:
 		d.w.t.Fatalf("%s: POST /v1/device/run = %d %s", d.name, code, text)
 	}
@@ -382,9 +382,9 @@ func (c *asyncCLI) wait(t *testing.T, budget time.Duration) (string, int) {
 	return "", -1
 }
 
-// codeLine matches "bwf enrol CODE" in the output of `bwf device add`
-// (§24.12: "On the laptop, run: bwf enrol CODE").
-var codeLine = regexp.MustCompile(`bwf enrol (\S+)`)
+// codeLine matches "bwf connect CODE" in the output of `bwf client add`
+// (§24.12: "On the client, run: bwf connect CODE").
+var codeLine = regexp.MustCompile(`bwf connect (\S+)`)
 
 // ---------------------------------------------------------------------
 // A scripted stand-in for a device (§24.19.2 items 3 and 4).
@@ -712,7 +712,7 @@ func deviceSetID(t *testing.T, dev map[string]any) string {
 	t.Helper()
 	id := jstr(dev, "set_id")
 	if !hex32Re.MatchString(id) {
-		t.Fatalf("device %v has no valid set_id", dev)
+		t.Fatalf("client %v has no valid set_id", dev)
 	}
 	return id
 }

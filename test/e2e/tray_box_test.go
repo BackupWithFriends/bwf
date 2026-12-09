@@ -20,7 +20,7 @@ func TestTrayBox(t *testing.T) {
 	w.pair(a, b, 1<<30, 1<<30)
 
 	r := startTray(t, a)
-	m := r.wait(60*time.Second, "the box's model", func(m tray.Model) string {
+	m := r.wait(60*time.Second, "the server's model", func(m tray.Model) string {
 		if c := title(m, tray.ItemConn); c != "Friends: 1 of 1 connected" {
 			return "conn " + c
 		}
@@ -30,7 +30,7 @@ func TestTrayBox(t *testing.T) {
 	// initialised yet is a warning); no run or pause item.
 	if m.Items[tray.ItemBackupNow].Visible || m.Items[tray.ItemPause].Visible || !m.Items[tray.ItemOpen].Enabled ||
 		title(m, tray.ItemHeadline) == "" || title(m, tray.ItemWarnings) == "" {
-		t.Errorf("box model: %s", describe(m))
+		t.Errorf("server model: %s", describe(m))
 	}
 	if !strings.HasPrefix(m.Tooltip, "bwf: ") {
 		t.Errorf("tooltip %q", m.Tooltip)

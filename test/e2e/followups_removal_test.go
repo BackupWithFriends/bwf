@@ -112,7 +112,7 @@ func TestFollowupsHeldOverFreeze(t *testing.T) {
 	if len(held) == 0 {
 		t.Fatal("nothing held after the forget")
 	}
-	waitFor(t, 90*time.Second, "the burst alert on Bob's box", func() string {
+	waitFor(t, 90*time.Second, "the burst alert on Bob's server", func() string {
 		if hookB.count("hold_burst_their_data", "started", "") < 1 {
 			return hookB.dump()
 		}
@@ -121,7 +121,7 @@ func TestFollowupsHeldOverFreeze(t *testing.T) {
 
 	// Alice freezes her data there.
 	a.mustHoldAction(b.name, "freeze", map[string]any{"where": "there"})
-	b.waitHoldArea(a.name, "here", 60*time.Second, "Alice's freeze on Bob's box", func(h map[string]any) bool { return asBool(h["frozen_by_owner"]) })
+	b.waitHoldArea(a.name, "here", 60*time.Second, "Alice's freeze on Bob's server", func(h map[string]any) bool { return asBool(h["frozen_by_owner"]) })
 
 	// Without the override: refused, naming it.
 	if code, m := b.holdAction(a.name, "approve", b.approval(a.name, true)); code != http.StatusConflict || !strings.Contains(dump(m), "override") {
@@ -177,7 +177,7 @@ func TestFollowupsDeleteNowOverFreeze(t *testing.T) {
 	area := areaOf(b, a.name)
 
 	a.mustHoldAction(b.name, "freeze", map[string]any{"where": "there"})
-	b.waitHoldArea(a.name, "here", 60*time.Second, "Alice's freeze on Bob's box", func(h map[string]any) bool { return asBool(h["frozen_by_owner"]) })
+	b.waitHoldArea(a.name, "here", 60*time.Second, "Alice's freeze on Bob's server", func(h map[string]any) bool { return asBool(h["frozen_by_owner"]) })
 	a.mustUnpair(bobID)
 	b.waitStatus(aliceID, "unpaired", 60*time.Second)
 
@@ -271,7 +271,7 @@ func TestFollowupsOlderFriend(t *testing.T) {
 		t.Fatal("nothing held")
 	}
 	a.mustHoldAction(b.name, "freeze", map[string]any{"where": "there"})
-	b.waitHoldArea(a.name, "here", 60*time.Second, "Alice's freeze on Bob's box", func(h map[string]any) bool { return asBool(h["frozen_by_owner"]) })
+	b.waitHoldArea(a.name, "here", 60*time.Second, "Alice's freeze on Bob's server", func(h map[string]any) bool { return asBool(h["frozen_by_owner"]) })
 	confirm := asBool(b.holdView(a.name)["burst_here"])
 	b.mustHoldAction(a.name, "approve", b.approvalOver(a.name, confirm))
 	p := b.waitPJ(aliceID, 60*time.Second, "the record marked unsupported", func(p map[string]any) bool { return lastNotified(p) == "unsupported" })
@@ -283,17 +283,17 @@ func TestFollowupsOlderFriend(t *testing.T) {
 	if code, res := b.deleteNowOver(aliceID, asBool(b.holdView(a.name)["burst_here"])); code != http.StatusOK {
 		t.Fatalf("end and delete = %d %v", code, res)
 	}
-	pa := a.waitPJ(bobID, 60*time.Second, "Alice's box learns the unpair (M7)", func(p map[string]any) bool {
+	pa := a.waitPJ(bobID, 60*time.Second, "Alice's server learns the unpair (M7)", func(p map[string]any) bool {
 		return jstr(unpairOf(p), "by") == "partner"
 	})
 	if partnerRemoval(pa) != nil {
-		t.Errorf("an M7 box shows a partner removal: %s", dump(pa))
+		t.Errorf("an M7 server shows a friend removal: %s", dump(pa))
 	}
 	stable(t, 5*time.Second, "notices on Alice's webhook", func() string { return itoa(hookA.count("removed_my_data", "notice", "")) })
 	if n := hookA.count("removed_my_data", "notice", ""); n != 0 {
-		t.Errorf("%d notices on an M7 box", n)
+		t.Errorf("%d notices on an M7 server", n)
 	}
 	if n := len(removalsOf(b.mustPJ(aliceID))); n != 2 {
-		t.Errorf("Bob's box has %d records, want 2", n)
+		t.Errorf("Bob's server has %d records, want 2", n)
 	}
 }

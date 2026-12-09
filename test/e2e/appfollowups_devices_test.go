@@ -34,7 +34,7 @@ func TestAppFollowupsDeviceHomeOnlyAndLimit(t *testing.T) {
 	}
 	// A later change of the default does not reach the waiting enrolment.
 	a.call(http.MethodPut, "/v1/settings", map[string]any{"device_default_quota_bytes": 0})
-	if out, _, code := a.cli("", "device", "list"); code != 0 || !strings.Contains(out, "copies: home only  limit: 100 KB") {
+	if out, _, code := a.cli("", "client", "list"); code != 0 || !strings.Contains(out, "copies: home only  limit: 100 KB") {
 		t.Errorf("bwf device list: %d\n%s", code, out)
 	}
 	// Enrol (the helper adds the enrolment itself, so cancel this one).
@@ -67,7 +67,7 @@ func TestAppFollowupsDeviceHomeOnlyAndLimit(t *testing.T) {
 		return ""
 	})
 	msg := jstr(d.deviceRun(), "last_error")
-	if !strings.Contains(msg, "has no more space for this laptop: its storage limit there is 100 KB and ") {
+	if !strings.Contains(msg, "has no more space for this computer: its storage limit there is 100 KB and ") {
 		t.Errorf("the refused backup's error: %q", msg)
 	}
 	if !strings.Contains(msg, "Ask") || !strings.Contains(msg, "owner to raise it") {
@@ -104,7 +104,7 @@ func TestAppFollowupsDeviceHomeOnlyAndLimit(t *testing.T) {
 
 	// The real CLI without flags (not a terminal): home only, with the
 	// hint, and the box's default limit.
-	out, errOut, code := a.cli("", "device", "add", "Laptop C", "--no-wait")
+	out, errOut, code := a.cli("", "client", "add", "Laptop C", "--no-wait")
 	if code != 0 || !strings.Contains(out, "Copies: home only.") || !strings.Contains(out, `bwf set edit "Laptop C" --to FRIEND`) ||
 		!strings.Contains(out, "Storage limit: 100 KB.") {
 		t.Errorf("bwf device add without flags: %d\n%s\n%s", code, out, errOut)

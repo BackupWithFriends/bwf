@@ -79,7 +79,7 @@ func TestStorageResticRoundTrip(t *testing.T) {
 			compareTrees(t, src, filepath.Join(targets[i], src)) // reports with t.Errorf
 			// The data really is in the storing box's repos/<pairing_id>/.
 			if _, err := os.Stat(filepath.Join(j.store.repoDir(j.pid), "config")); err != nil {
-				t.Errorf("%s: no repository config on the storing box: %v", j.name, err)
+				t.Errorf("%s: no repository config on the storing server: %v", j.name, err)
 			}
 			if n := dirSize(t, j.store.repoDir(j.pid)); n < 5_000_000 {
 				t.Errorf("%s: repository holds only %d bytes", j.name, n)

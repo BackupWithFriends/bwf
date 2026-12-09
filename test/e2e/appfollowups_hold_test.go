@@ -25,7 +25,7 @@ func TestAppFollowupsHoldFirstData(t *testing.T) {
 	w.pair(a, b, 500_000_000, 500_000_000)
 	// Each box's own default reaches the other first (§21.3.2).
 	for _, x := range []struct{ box, peer *box }{{a, b}, {b, a}} {
-		x.box.waitHoldArea(x.peer.name, "here", 60*time.Second, "knows the partner's setting", func(h map[string]any) bool {
+		x.box.waitHoldArea(x.peer.name, "here", 60*time.Second, "knows the friend's setting", func(h map[string]any) bool {
 			v, _, _, _ := settingOf(x.box.holdView(x.peer.name)["theirs"])
 			return v == "30d"
 		})
@@ -68,7 +68,7 @@ func TestAppFollowupsHoldFirstData(t *testing.T) {
 		return holdValue(h["effective"]) == "30d"
 	})
 	a.mustSetHold(b.name, map[string]any{"days": 7})
-	waitFor(t, 60*time.Second, "Alice's shortening waits on Bob's box", func() string {
+	waitFor(t, 60*time.Second, "Alice's shortening waits on Bob's server", func() string {
 		v, pending, rec, e := settingOf(b.holdView(a.name)["theirs"])
 		if v != "30d" || pending != "7d" {
 			return v + " " + pending
@@ -77,11 +77,11 @@ func TestAppFollowupsHoldFirstData(t *testing.T) {
 		return ""
 	})
 	if h := b.holdArea(a.name, "here"); holdValue(h["effective"]) != "30d" {
-		t.Errorf("Bob's box applies %s to Alice's data, want 30d until the delay ends", holdValue(h["effective"]))
+		t.Errorf("Bob's server applies %s to Alice's data, want 30d until the delay ends", holdValue(h["effective"]))
 	}
 	// Bob has stored nothing on Alice's box: there, changes still apply
 	// at once.
 	if h := a.holdArea(b.name, "here"); !asBool(h["changes_at_once"]) || h["first_data_at"] != nil {
-		t.Errorf("Alice's box, holding nothing of Bob's: %s", dump(h))
+		t.Errorf("Alice's server, holding nothing of Bob's: %s", dump(h))
 	}
 }

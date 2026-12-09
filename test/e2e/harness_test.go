@@ -286,7 +286,7 @@ func (b *box) onlyPartner() localapi.Partner {
 	b.w.t.Helper()
 	s := b.status()
 	if len(s.Partners) != 1 {
-		b.w.t.Fatalf("%s: %d partners, want 1", b.name, len(s.Partners))
+		b.w.t.Fatalf("%s: %d friends, want 1", b.name, len(s.Partners))
 	}
 	return s.Partners[0]
 }
@@ -304,7 +304,7 @@ func (b *box) waitConnected(budget time.Duration, since time.Time) localapi.Part
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	b.w.t.Fatalf("%s: partner not connected within %v: %+v", b.name, budget, p)
+	b.w.t.Fatalf("%s: friend not connected within %v: %+v", b.name, budget, p)
 	return p
 }
 

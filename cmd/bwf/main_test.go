@@ -112,7 +112,7 @@ func TestCLICommands(t *testing.T) {
 
 	// Global flag before or after the command.
 	code, out, errs := runCLI(t, nil, "", "--socket", f.socket, "status")
-	if code != 0 || !strings.Contains(out, "This box: Bob's Pi") || !strings.Contains(out, "Alice's NAS") {
+	if code != 0 || !strings.Contains(out, "This server: Bob's Pi") || !strings.Contains(out, "Alice's NAS") {
 		t.Fatalf("status: %d %q %q", code, out, errs)
 	}
 	if code, _, errs := runCLI(t, nil, "", "status", "--socket", f.socket); code != 0 {
@@ -141,13 +141,13 @@ func TestCLICommands(t *testing.T) {
 	}
 
 	// partner REF unpair is bwf unpair REF; an older bwfd answers 501.
-	code, _, errs = runCLI(t, env, "", "partner", "p1", "unpair", "--yes")
+	code, _, errs = runCLI(t, env, "", "friend", "p1", "unpair", "--yes")
 	if code != 1 || !strings.Contains(errs, "milestone M7") || !strings.Contains(errs, "not available in this version yet") {
-		t.Fatalf("partner unpair: %d %q", code, errs)
+		t.Fatalf("friend unpair: %d %q", code, errs)
 	}
-	code, out, _ = runCLI(t, env, "", "partner", "p1")
+	code, out, _ = runCLI(t, env, "", "friend", "p1")
 	if code != 0 || !strings.Contains(out, "restic -r rest:http://127.0.0.1:8431/ init") {
-		t.Fatalf("partner: %d %q", code, out)
+		t.Fatalf("friend: %d %q", code, out)
 	}
 
 	// An unknown API path means a version mismatch between bwf and bwfd.
@@ -183,8 +183,8 @@ func TestCLIUsageAndErrors(t *testing.T) {
 		{[]string{"invite"}, 2, "needs --quota"},
 		{[]string{"invite", "--quota", "5X"}, 2, "unknown unit"},
 		{[]string{"accept", "--quota", "1G"}, 2, "no invite given"},
-		{[]string{"partner"}, 2, "usage: bwf partner"},
-		{[]string{"partner", "x", "explode"}, 2, "unknown partner action"},
+		{[]string{"friend"}, 2, "usage: bwf friend"},
+		{[]string{"friend", "x", "explode"}, 2, "unknown friend action"},
 		{[]string{"status", "--bogus"}, 2, "flag provided but not defined"},
 		{[]string{"--socket", "/nonexistent/bwfd.sock", "status"}, 1, "bwfd is not running (no socket at /nonexistent/bwfd.sock)"},
 	}

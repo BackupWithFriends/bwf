@@ -44,8 +44,8 @@ func TestHealthVersionMismatch(t *testing.T) {
 	// Each box names its own list first, as control.VersionError prints
 	// it: A speaks [1], B (the test hook) [99].
 	says := map[*box]string{
-		a: "this box supports [1], the partner's box supports [99]",
-		b: "this box supports [99], the partner's box supports [1]",
+		a: "this server supports [1], the friend's server supports [99]",
+		b: "this server supports [99], the friend's server supports [1]",
 	}
 	for _, bx := range []*box{a, b} {
 		other := b

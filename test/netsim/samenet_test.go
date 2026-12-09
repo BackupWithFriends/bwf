@@ -24,7 +24,7 @@ package netsim
 // TestSameNetwork/different_routers is the ordinary pair behind two cone
 // NATs: they connect over the routers' WAN addresses, and neither box
 // ever publishes (or installs) a LAN address, which is checked in the
-// daemons' debug logs ("published this box's addresses" lists the
+// daemons' debug logs ("published this server's addresses" lists the
 // candidates).
 
 import (
@@ -63,7 +63,7 @@ add rule inet bwf_fw forward iifname "eth1" oifname "eth2" accept
 add rule ip bwf_nat postrouting oifname "eth0" ip saddr %s.0/24 masquerade
 `, homeA2.lanNet4)
 	if out, err := runErr([]byte(rules), "ip", "netns", "exec", nsRouterA, "nft", "-f", "-"); err != nil {
-		t.Fatalf("second box rules on %s: %v\n%s", nsRouterA, err, out)
+		t.Fatalf("second server rules on %s: %v\n%s", nsRouterA, err, out)
 	}
 }
 
@@ -135,10 +135,10 @@ func runDifferentRouters(t *testing.T) {
 	time.Sleep(10 * time.Second)
 	for _, x := range []*box{w.alice, w.bob} {
 		if publishedWith(t, x, "") == 0 {
-			t.Fatalf("%s: no \"published this box's addresses\" line in the log (is it at debug level?)", x.name)
+			t.Fatalf("%s: no \"published this server's addresses\" line in the log (is it at debug level?)", x.name)
 		}
 		if n := publishedWith(t, x, "10.99."); n > 0 {
-			t.Errorf("%s published a LAN address %d times to a partner behind another router", x.name, n)
+			t.Errorf("%s published a LAN address %d times to a friend behind another router", x.name, n)
 		}
 		y := w.other(x)
 		b, err := os.ReadFile(x.d.log)
@@ -161,7 +161,7 @@ func publishedWith(t *testing.T, x *box, sub string) int {
 	}
 	n := 0
 	for _, l := range strings.Split(string(b), "\n") {
-		if strings.Contains(l, "published this box's addresses") && strings.Contains(l, sub) {
+		if strings.Contains(l, "published this server's addresses") && strings.Contains(l, sub) {
 			n++
 		}
 	}

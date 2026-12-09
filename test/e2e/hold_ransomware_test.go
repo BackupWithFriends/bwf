@@ -57,7 +57,7 @@ func TestHoldRansomware(t *testing.T) {
 	}
 
 	n := byoForgetAll(t, r)
-	t.Logf("A's box forgot %d snapshots", n)
+	t.Logf("A's server forgot %d snapshots", n)
 	if ids := byoSnapshotIDs(t, r); len(ids) != 0 {
 		t.Fatalf("restic still lists %d snapshots after forget --prune (the delete was not accepted)", len(ids))
 	}

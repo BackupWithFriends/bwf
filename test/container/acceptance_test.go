@@ -918,7 +918,7 @@ func TestImageArbitraryUser(t *testing.T) {
 	w := &world{t: t, rv: c}
 	w.waitFor("bwf status as uid 12345", 2*time.Minute, func() string {
 		r := run(time.Minute, "", "docker", "exec", "--user", "12345:12345", c, "bwf", "status")
-		if r.err != nil || !strings.Contains(r.stdout, "This box") {
+		if r.err != nil || !strings.Contains(r.stdout, "This server") {
 			return fmt.Sprintf("%v %s %s", r.err, r.stdout, r.stderr)
 		}
 		return ""

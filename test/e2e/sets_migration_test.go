@@ -131,7 +131,7 @@ func TestM5StateUpgrade(t *testing.T) {
 			t.Errorf("%s: state.json.v2.bak mode %v, want 0600", c.box.name, fi.Mode().Perm())
 		}
 		if rec, _ := c.box.recoveryOnDisk(); rec.HouseholdKey != "" {
-			t.Errorf("%s: a migrated box already has a household key", c.box.name)
+			t.Errorf("%s: a migrated server already has a household key", c.box.name)
 		}
 		if st := c.box.mustAPI(http.MethodGet, "/v1/recovery", nil); st["initialized"] != false {
 			t.Errorf("%s: recovery status %v, want not initialised", c.box.name, st)
@@ -150,7 +150,7 @@ func TestM5StateUpgrade(t *testing.T) {
 	}
 	json.Unmarshal(aOld, &fixA)
 	if pa.ID != fixA.Pairings[0].ID || pa.PublicKey != fixA.Pairings[0].PartnerPublicKey || pa.QuotaReceivedBytes != fixA.Pairings[0].Quota {
-		t.Errorf("A's partner after the upgrade: %+v, fixture %+v", pa, fixA.Pairings[0])
+		t.Errorf("A's friend after the upgrade: %+v, fixture %+v", pa, fixA.Pairings[0])
 	}
 
 	// The M4 repository (default) on B works through A's forwarder, as

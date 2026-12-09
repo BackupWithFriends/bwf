@@ -115,7 +115,7 @@ func TestSetsAPI(t *testing.T) {
 		{"source inside the data dir", map[string]any{"label": "X", "sources": []string{filepath.Join(a.dataDir, "repos")}}, 400},
 		{"duplicate source", map[string]any{"label": "X", "sources": []string{src, src}}, 400},
 		{"unknown key", map[string]any{"label": "X", "sources": []string{src}, "destinaitons": []string{b.name}}, 400},
-		{"unknown partner", map[string]any{"label": "X", "sources": []string{src}, "destinations": []string{"Nobody"}}, 400},
+		{"unknown friend", map[string]any{"label": "X", "sources": []string{src}, "destinations": []string{"Nobody"}}, 400},
 		{"destinations and all_friends", map[string]any{"label": "X", "sources": []string{src}, "destinations": []string{b.name}, "all_friends": true}, 400},
 		{"exclude with a newline", map[string]any{"label": "X", "sources": []string{src}, "excludes": []string{"a\nb"}}, 400},
 		{"empty exclude", map[string]any{"label": "X", "sources": []string{src}, "excludes": []string{""}}, 400},
@@ -336,7 +336,7 @@ func TestSetsPerFriendCap(t *testing.T) {
 	w.pair(c, a, 500_000_000, 500_000_000)
 	b.putSettings(map[string]any{"max_sets_per_friend": 3})
 	bob := a.partnerID(b.name)
-	a.waitPJ(bob, 150*time.Second, "Alice's box sees Bob's limit", func(p map[string]any) bool {
+	a.waitPJ(bob, 150*time.Second, "Alice's server sees Bob's limit", func(p map[string]any) bool {
 		return asInt(jn(p, "my_data", "max_sets")) == 3
 	})
 	src := t.TempDir()

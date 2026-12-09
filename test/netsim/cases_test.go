@@ -173,7 +173,7 @@ func (w *world) dumpOnFailure() {
 	for _, x := range []*box{w.alice, w.bob} {
 		fmt.Fprintf(&b, "===== %s: last 100 lines of bwfd log =====\n%s\n", x.name, x.d.tail(100))
 	}
-	fmt.Fprintf(&b, "===== rendezvous: last 20 lines =====\n%s\n", w.rv.tail(20))
+	fmt.Fprintf(&b, "===== meeting point: last 20 lines =====\n%s\n", w.rv.tail(20))
 	t.Log("\n" + b.String())
 }
 
@@ -219,7 +219,7 @@ func partnerEndpoint(t *testing.T, x *box) netip.AddrPort {
 	}
 	ap, err := netip.ParseAddrPort(p.Endpoint)
 	if err != nil {
-		t.Fatalf("%s: partner endpoint %q is not one address: %v", x.name, p.Endpoint, err)
+		t.Fatalf("%s: friend endpoint %q is not one address: %v", x.name, p.Endpoint, err)
 	}
 	return ap
 }
@@ -282,7 +282,7 @@ func runRow(t *testing.T, r scenario) {
 		if r.overV6 {
 			for _, x := range []*box{w.alice, w.bob} {
 				if ep := partnerEndpoint(t, x); !ep.Addr().Is6() {
-					t.Errorf("%s: partner endpoint %v, want an IPv6 address", x.name, ep)
+					t.Errorf("%s: friend endpoint %v, want an IPv6 address", x.name, ep)
 				}
 			}
 		}
@@ -346,7 +346,7 @@ func runRow(t *testing.T, r scenario) {
 			time.Sleep(time.Second)
 		}
 		if !ok {
-			t.Fatalf("never connected (good), but within %v not both boxes gave up with a diagnostic matching %v and %v",
+			t.Fatalf("never connected (good), but within %v not both servers gave up with a diagnostic matching %v and %v",
 				w.budget, unsupportedDiagnostic, forwardDiagnostic)
 		}
 		t.Logf("never connected; diagnostics:\n%s", adv)

@@ -238,7 +238,7 @@ func (b *box) partner(name string) localapi.Partner {
 			return p
 		}
 	}
-	b.w.t.Fatalf("%s has no partner %q", b.name, name)
+	b.w.t.Fatalf("%s has no friend %q", b.name, name)
 	return localapi.Partner{}
 }
 
@@ -258,7 +258,7 @@ func (b *box) waitPartner(name string, budget time.Duration, since time.Time) lo
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	b.w.t.Fatalf("%s: partner %q not connected within %v: %+v", b.name, name, budget, p)
+	b.w.t.Fatalf("%s: friend %q not connected within %v: %+v", b.name, name, budget, p)
 	return p
 }
 

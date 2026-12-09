@@ -71,7 +71,7 @@ func netstackPartner(t *testing.T, w *world, b *box, quota uint64) tunnelPartner
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("scripted partner: no handshake with the box")
+			t.Fatal("scripted friend: no handshake with the server")
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
@@ -82,7 +82,7 @@ func netstackPartner(t *testing.T, w *world, b *box, quota uint64) tunnelPartner
 		}
 	}
 	if pairingID == "" {
-		t.Fatal("box does not list the scripted partner")
+		t.Fatal("server does not list the scripted friend")
 	}
 	return tunnelPartner{peer: peer, dial: dial, boxAddr: bAddr, boxPub: msgB.PublicKey, boxUDP: boxUDP, pairingID: pairingID}
 }
@@ -231,8 +231,8 @@ func TestStorageIsolation(t *testing.T) {
 	dialS, bAddr, sID := S.dial, S.boxAddr, S.pairingID
 	b8000 := net.JoinHostPort(bAddr.String(), "8000")
 	aBefore := dirListing(t, aDir)
-	probeForeign(t, "tunnel partner", dialS, b8000, pBC.ID)
-	probeForeign(t, "tunnel partner", dialS, b8000, pBA.ID)
+	probeForeign(t, "tunnel friend", dialS, b8000, pBC.ID)
+	probeForeign(t, "tunnel friend", dialS, b8000, pBA.ID)
 	// S can use its own repository (the source address maps to S) ...
 	resp, err := rawHTTP(dialS, b8000, "POST", "/?create=true", nil, 20*time.Second)
 	if err != nil || resp.Status != http.StatusOK {
@@ -240,7 +240,7 @@ func TestStorageIsolation(t *testing.T) {
 	}
 	// (Creating a repository makes its directories; the config is a
 	// separate upload, as restic init does it.)
-	const sConfig = "config of the scripted partner"
+	const sConfig = "config of the scripted friend"
 	resp, err = rawHTTP(dialS, b8000, "POST", "/config", []byte(sConfig), 20*time.Second)
 	if err != nil || resp.Status != http.StatusOK {
 		t.Fatalf("S uploading its config: %+v, %v", resp, err)
@@ -276,7 +276,7 @@ func TestStorageIsolation(t *testing.T) {
 		conn, err := dialS(ctxTimeout(t, 10*time.Second), net.JoinHostPort(bAddr.String(), port))
 		if err == nil {
 			conn.Close()
-			t.Errorf("B's tunnel port %s accepted a connection from a partner", port)
+			t.Errorf("B's tunnel port %s accepted a connection from a friend", port)
 		} else if d := time.Since(start); d > 5*time.Second {
 			t.Logf("port %s refused only after %v (%v)", port, d, err)
 		}

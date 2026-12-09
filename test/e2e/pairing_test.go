@@ -64,7 +64,7 @@ func TestPairing(t *testing.T) {
 		t.Fatal(err)
 	}
 	if pb.DisplayName != "Alice's NAS" || pb.Name != "Alice's NAS" {
-		t.Fatalf("B's partner = %+v, want Alice's NAS", pb)
+		t.Fatalf("B's friend = %+v, want Alice's NAS", pb)
 	}
 
 	// A sees the reply and pairs.
@@ -96,14 +96,14 @@ func TestPairing(t *testing.T) {
 	sa, sb := a.status(), b.status()
 	if pA.PublicKey != sb.Box.PublicKey || pB.PublicKey != sa.Box.PublicKey ||
 		pA.TunnelAddress != sb.Box.TunnelAddress || pB.TunnelAddress != sa.Box.TunnelAddress {
-		t.Fatal("partner keys or tunnel addresses do not match the other box")
+		t.Fatal("friend keys or tunnel addresses do not match the other server")
 	}
 	// The first forwarder port (8431) on A's forwarder bind, which
 	// startBox sets to an address of A's own instead of the default
 	// 127.0.0.1 (the default and the URL's form are unit-tested in
 	// internal/state and internal/daemon's TestRepoURL).
 	if pA.PartnerSoftware == "" || pA.ProtoVersion != 1 || pA.RepoURL != "rest:http://"+a.bind+":8431/" {
-		t.Fatalf("A's partner = %+v", pA)
+		t.Fatalf("A's friend = %+v", pA)
 	}
 	if len(sa.PendingInvites) != 0 || sa.Box.RendezvousSource != "config" {
 		t.Fatalf("A's status = %+v", sa.Box)
@@ -120,7 +120,7 @@ func TestPairing(t *testing.T) {
 	}
 	pairID := a.pairID()
 	if pairID != b.pairID() {
-		t.Fatal("the two boxes derived different pair IDs")
+		t.Fatal("the two servers derived different pair IDs")
 	}
 	for _, slot := range []rendezvous.Slot{rendezvous.SlotA, rendezvous.SlotB} {
 		if _, err := w.rv.GetEndpoint(ctx(t), pairID, slot); err != nil {
@@ -129,7 +129,7 @@ func TestPairing(t *testing.T) {
 	}
 
 	// A third box cannot use the invite again (single use, plan §15.7).
-	c := w.startBox("Carol's box", nil)
+	c := w.startBox("Carol's server", nil)
 	_, err = c.api.Accept(ctx(t), inv.Invite, quotaB)
 	if ae := apiError(t, err); ae.Status != 422 || !strings.Contains(ae.Message, "already been used") {
 		t.Fatalf("reused invite: %+v", ae)
@@ -158,7 +158,7 @@ func TestPairing(t *testing.T) {
 	pA2 := a.waitConnected(60*time.Second, restart)
 	t.Logf("reconnected after restart in %v", time.Since(restart).Round(time.Millisecond))
 	if pA2.ID != pA.ID || pA2.DisplayName != pA.DisplayName || pA2.VerificationPhrase != pA.VerificationPhrase {
-		t.Fatalf("partner changed across the restart: %+v", pA2)
+		t.Fatalf("friend changed across the restart: %+v", pA2)
 	}
 	b.waitConnected(60*time.Second, restart)
 
@@ -274,13 +274,13 @@ func TestVersionMismatch(t *testing.T) {
 	}
 	_, err = b.api.Accept(ctx(t), inv.Invite, quotaB)
 	ae := apiError(t, err)
-	wantB := "no common pair protocol version: this box supports [2], the partner's box supports [1]; update the older box"
+	wantB := "no common pair protocol version: this server supports [2], the friend's server supports [1]; update the older server"
 	if ae.Status != 422 || ae.Message != wantB {
 		t.Fatalf("B's error = %d %q\nwant 422 %q", ae.Status, ae.Message, wantB)
 	}
 
 	ii := a.waitInvite(inv.ID, 10*time.Second)
-	wantA := "no common pair protocol version: this box supports [1], the partner's box supports [2]; update the older box"
+	wantA := "no common pair protocol version: this server supports [1], the friend's server supports [2]; update the older server"
 	if ii.State != localapi.InviteFailed || ii.Error != wantA {
 		t.Fatalf("A's invite = %+v\nwant failed with %q", ii, wantA)
 	}
@@ -350,7 +350,7 @@ func TestBadInvites(t *testing.T) {
 		{"hello", "not a bwf invite"},
 		{"bwf2:" + secret + "@example.org", "invite format 2"},
 		{"bwf1:" + secret + "@example.org", "not valid"},
-		{"bwf1:aaaqeayeaudaocajbifqydiob4@127.0.0.1:1", "rendezvous"}, // nothing listens there
+		{"bwf1:aaaqeayeaudaocajbifqydiob4@127.0.0.1:1", "meeting point"}, // nothing listens there
 	}
 	for _, tc := range cases {
 		_, err := b.api.Accept(ctx(t), tc.in, quotaB)
@@ -380,7 +380,7 @@ func TestSocket(t *testing.T) {
 	// Partner lookups and unimplemented actions.
 	_, err = a.api.Partner(ctx(t), "nobody")
 	if ae := apiError(t, err); ae.Status != 404 {
-		t.Fatalf("unknown partner: %+v", ae)
+		t.Fatalf("unknown friend: %+v", ae)
 	}
 }
 

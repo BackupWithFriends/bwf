@@ -97,7 +97,7 @@ func (b *box) holdView(partner string) map[string]any {
 	p := b.rawPartner(partner)
 	h, _ := p["hold"].(map[string]any)
 	if h == nil {
-		b.w.t.Fatalf("%s: partner %q has no hold object: %s", b.name, partner, dump(p))
+		b.w.t.Fatalf("%s: friend %q has no hold object: %s", b.name, partner, dump(p))
 	}
 	return h
 }
@@ -287,7 +287,7 @@ func (b *box) byoRestic(t *testing.T, partner, password string) *restic {
 	t.Helper()
 	u, _ := b.rawPartner(partner)["repo_url"].(string)
 	if u == "" {
-		t.Fatalf("%s: partner %q has no repo_url", b.name, partner)
+		t.Fatalf("%s: friend %q has no repo_url", b.name, partner)
 	}
 	return newRestic(t, u, password)
 }

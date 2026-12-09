@@ -32,7 +32,7 @@ func TestStorageForwarder(t *testing.T) {
 	c := w.startStorageBox("Carol's Server", 4)
 	pAC, _ := w.pair(a, c, 500_000_000, 500_000_000)
 	if pAC.RepoURL == url {
-		t.Fatalf("A's two partners share the repository URL %q", url)
+		t.Fatalf("A's two friends share the repository URL %q", url)
 	}
 
 	src := filepath.Join(t.TempDir(), "src")
@@ -56,7 +56,7 @@ func TestStorageForwarder(t *testing.T) {
 		t.Fatalf("repository URL changed across a restart: %q -> %q", url, pAB2.RepoURL)
 	}
 	if pAC2 := a.waitPartner(c.name, 60*time.Second, restart); pAC2.RepoURL != pAC.RepoURL {
-		t.Fatalf("second partner's repository URL changed across a restart: %q -> %q", pAC.RepoURL, pAC2.RepoURL)
+		t.Fatalf("second friend's repository URL changed across a restart: %q -> %q", pAC.RepoURL, pAC2.RepoURL)
 	}
 	// B has to see A again too, then restic works through the same URL.
 	b.waitPartner(a.name, 60*time.Second, restart)
@@ -71,9 +71,9 @@ func TestStorageForwarder(t *testing.T) {
 	start := time.Now()
 	resp, err := rawHTTP(netDial, addr, "GET", "/config", nil, forwarderFailBound+10*time.Second)
 	took := time.Since(start)
-	t.Logf("raw request with the partner down: %+v, err=%v, after %v", resp, err, took.Round(time.Millisecond))
+	t.Logf("raw request with the friend down: %+v, err=%v, after %v", resp, err, took.Round(time.Millisecond))
 	if err == nil && resp.Status == 200 {
-		t.Fatal("the forwarder returned a repository config with the partner stopped")
+		t.Fatal("the forwarder returned a repository config with the friend stopped")
 	}
 	if took > forwarderFailBound {
 		t.Errorf("the forwarder took %v to fail with the tunnel down; want under %v", took, forwarderFailBound)
@@ -83,9 +83,9 @@ func TestStorageForwarder(t *testing.T) {
 	// off at 45 s; what matters is that it prints a clear error line
 	// naming the failure, and has not hung without a word.
 	out, err := r.run(45*time.Second, "snapshots")
-	t.Logf("restic with the partner down -> %v\n%s", err, out)
+	t.Logf("restic with the friend down -> %v\n%s", err, out)
 	if err == nil {
-		t.Fatal("restic succeeded with the partner stopped")
+		t.Fatal("restic succeeded with the friend stopped")
 	}
 	if strings.TrimSpace(out) == "" {
 		t.Error("restic printed nothing in 45 s: a silent hang")

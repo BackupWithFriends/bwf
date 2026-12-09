@@ -130,7 +130,7 @@ func TestBackupScenarioA(t *testing.T) {
 				return ""
 			}
 		}
-		return "B's partner view has no repository " + id
+		return "B's friend view has no repository " + id
 	})
 	// A's view of B's copy (my_data) shows it too, with the label.
 	waitFor(t, 30*time.Second, "A's my_data entry of the set", func() string {

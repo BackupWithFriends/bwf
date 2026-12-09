@@ -93,9 +93,9 @@ func TestNATSanity(t *testing.T) {
 		c.Write([]byte("hello"))
 		r := <-ch
 		if r.err != nil {
-			t.Fatalf("box did not receive the forwarded datagram: %v %s", r.err, r.out)
+			t.Fatalf("server did not receive the forwarded datagram: %v %s", r.err, r.out)
 		}
-		t.Logf("box saw source %s", r.out)
+		t.Logf("server saw source %s", r.out)
 	})
 	t.Run("v6_routed_stateful", func(t *testing.T) {
 		tp := newTopology(t)
@@ -105,7 +105,7 @@ func TestNATSanity(t *testing.T) {
 		// box sent first (simultaneous open), a's reply path works.
 		out := inNS(t, nsBoxA, "ping -6 -c3 -W1 fdbf:5000:250::10 >/dev/null && echo rv-reachable")
 		if !strings.Contains(out, "rv-reachable") {
-			t.Fatalf("box a cannot reach the rendezvous over v6: %s", out)
+			t.Fatalf("server a cannot reach the meeting point over v6: %s", out)
 		}
 		if out, err := runErr(nil, "ip", "netns", "exec", nsBoxA, "ping", "-6", "-c2", "-W1", "fdbf:5000:b::10"); err == nil {
 			t.Errorf("unsolicited v6 ping into home b succeeded; firewall not stateful:\n%s", out)

@@ -21,7 +21,7 @@ func stable(t *testing.T, d time.Duration, what string, counts func() string) {
 	}
 }
 
-// TestAlertUnreachable: B stops; A's "partner unreachable" alert starts
+// TestAlertUnreachable: B stops; A's "friend unreachable" alert starts
 // exactly once, not before unreachable_after_s has passed (the liveness
 // ping notices B is gone within seconds: that alone must not alert), and
 // after the first delivery attempts failed (the receiver answers 500
@@ -135,8 +135,8 @@ func TestAlertQuota(t *testing.T) {
 		who, condition, says string
 		wh                   *webhook
 	}{
-		{"A (my usage on their box)", "quota_my_data", "Your data on Bob's Pi's box", whA},
-		{"B (their usage on my box)", "quota_their_data", "Alice's NAS's data on this box", whB},
+		{"A (my usage on their server)", "quota_my_data", "Your data on Bob's Pi's server", whA},
+		{"B (their usage on my server)", "quota_their_data", "Alice's NAS's data on this server", whB},
 	}
 
 	fillRepo(t, pAB.RepoURL, 3_800_000)

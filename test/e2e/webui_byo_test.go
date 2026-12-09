@@ -65,7 +65,7 @@ func TestWebUIBringYourOwnCommands(t *testing.T) {
 	// Nothing the partner chose may be in a command.
 	for _, blk := range append(blocks, cron) {
 		if strings.Contains(blk, "alice") {
-			t.Errorf("a command contains the partner's display name: %q", blk)
+			t.Errorf("a command contains the friend's display name: %q", blk)
 		}
 	}
 

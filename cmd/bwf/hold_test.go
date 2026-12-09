@@ -144,7 +144,7 @@ func TestCLIHold(t *testing.T) {
 	if code, _, _ := runCLI(t, env, "", "freeze", "Bob", "--here", "--there"); code != 2 {
 		t.Fatalf("freeze --here --there: %d", code)
 	}
-	code, _, errs = runCLI(t, env, "", "partner", "Bob", "allow-prune")
+	code, _, errs = runCLI(t, env, "", "friend", "Bob", "allow-prune")
 	if code != 1 || !strings.Contains(errs, "replaced by the delete hold") {
 		t.Fatalf("allow-prune: %d %q", code, errs)
 	}
@@ -215,7 +215,7 @@ func TestCLIApproveBound(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "Approved") {
 		t.Fatalf("approve: %d %q %q", code, out, errs)
 	}
-	for _, want := range []string{"Warning: Bob's box deleted much", "bwf freeze Bob --here",
+	for _, want := range []string{"Warning: Bob's server deleted much", "bwf freeze Bob --here",
 		"Bob's shorter delete hold (14 days) take effect", "your shorter delete hold for Bob (7 days) take effect", "This deletes 1 held files"} {
 		if !strings.Contains(errs, want) {
 			t.Errorf("the prompt lacks %q: %q", want, errs)
@@ -249,7 +249,7 @@ func TestCLIApproveFrozen(t *testing.T) {
 		t.Fatalf("approve while frozen: %d %q", code, errs)
 	}
 	code, _, errs = runCLI(t, env, "Bobby\n", "hold", "Bob", "approve", "--override-freeze")
-	if code != 1 || !strings.Contains(errs, "Bob froze their data on this box") || !strings.Contains(errs, "not confirmed") {
+	if code != 1 || !strings.Contains(errs, "Bob froze their data on this server") || !strings.Contains(errs, "not confirmed") {
 		t.Fatalf("override, wrong name: %d %q", code, errs)
 	}
 	code, out, errs := runCLI(t, env, "BOB\n", "hold", "Bob", "approve", "--override-freeze")

@@ -230,8 +230,8 @@ func natRuleset(h home, mode string, nov6 bool) string {
 # bwf netsim router %s, mode=%s nov6=%v
 table inet bwf_fw {
   # Drop unsolicited NEW UDP arriving on the WAN before conntrack confirms it. Otherwise an
-  # early peer punch (arriving before the box has a mapping) creates a local conntrack entry
-  # for the 5-tuple, and masquerade then cannot preserve the box's source port. Do not remove.
+  # early peer punch (arriving before the server has a mapping) creates a local conntrack entry
+  # for the 5-tuple, and masquerade then cannot preserve the server's source port. Do not remove.
   chain input {
     type filter hook input priority filter; policy accept;
     iifname "eth0" meta l4proto udp ct state new drop

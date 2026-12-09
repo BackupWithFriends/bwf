@@ -325,7 +325,7 @@ func TestInviterWrongKind(t *testing.T) {
 	putSlot(t, w, inv.Invite, rendezvous.SlotB, sealAs(t, inv.Invite, pairing.SlotB, pairing.KindReplace, newKey(t)))
 	ii := a.waitInvite(inv.ID, 10*time.Second)
 	if ii.State != localapi.InviteFailed || !strings.Contains(ii.Error, "replace") || len(a.status().Partners) != 0 {
-		t.Fatalf("wrong kind: invite %+v, partners %d", ii, len(a.status().Partners))
+		t.Fatalf("wrong kind: invite %+v, friends %d", ii, len(a.status().Partners))
 	}
 }
 
@@ -345,7 +345,7 @@ func TestLateReply(t *testing.T) {
 	putSlot(t, w, inv.Invite, rendezvous.SlotB, sealAs(t, inv.Invite, pairing.SlotB, pairing.KindPair, newKey(t)))
 	time.Sleep(time.Second)
 	if n := len(a.status().Partners); n != 0 {
-		t.Fatalf("a late reply paired: %d partners", n)
+		t.Fatalf("a late reply paired: %d friends", n)
 	}
 }
 
@@ -355,7 +355,7 @@ func TestLateReply(t *testing.T) {
 func TestAcceptorConflict(t *testing.T) {
 	t.Parallel()
 	for _, gone := range []bool{false, true} {
-		name := "409 another box answered"
+		name := "409 another server answered"
 		if gone {
 			name = "410 mailbox deleted"
 		}
@@ -384,11 +384,11 @@ func TestAcceptorConflict(t *testing.T) {
 			}
 			_, err = b.api.Accept(ctx(t), invite, quotaB)
 			ae := apiError(t, err)
-			if ae.Status != 422 || !strings.Contains(ae.Message, "used by another box") {
+			if ae.Status != 422 || !strings.Contains(ae.Message, "used by another server") {
 				t.Fatalf("accept: %+v", ae)
 			}
 			if n := len(b.status().Partners); n != 0 {
-				t.Fatalf("%d partners stored", n)
+				t.Fatalf("%d friends stored", n)
 			}
 		})
 	}
@@ -463,7 +463,7 @@ func TestCrossedInvites(t *testing.T) {
 	winner.waitConnected(60*time.Second, start)
 	loser.waitConnected(60*time.Second, start)
 	if a.pairSecret() != b.pairSecret() {
-		t.Fatal("the two boxes hold different pair secrets")
+		t.Fatal("the two servers hold different pair secrets")
 	}
 	if winner.onlyPartner().Slot != "a" || loser.onlyPartner().Slot != "b" {
 		t.Fatal("the winner should be slot a, the loser slot b")
@@ -537,7 +537,7 @@ func TestUnconfirmedAcceptorRemoved(t *testing.T) {
 	}
 	release()
 	if n := len(a.status().Partners); n != 0 {
-		t.Fatalf("A has %d partners", n)
+		t.Fatalf("A has %d friends", n)
 	}
 
 	// B explains what it is waiting for.
@@ -548,7 +548,7 @@ func TestUnconfirmedAcceptorRemoved(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("B's partner = %+v", p)
+			t.Fatalf("B's friend = %+v", p)
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
@@ -591,7 +591,7 @@ func TestExpiryDoesNotWaitForRendezvous(t *testing.T) {
 	start := time.Now()
 	s := a.status()
 	if d := time.Since(start); d > 3*time.Second {
-		t.Fatalf("status took %v while the rendezvous hung", d)
+		t.Fatalf("status took %v while the meeting point hung", d)
 	}
 	if len(s.PendingInvites) != 0 {
 		t.Fatalf("pending invites after expiry: %+v", s.PendingInvites)

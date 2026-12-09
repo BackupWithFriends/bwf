@@ -89,7 +89,7 @@ func TestHoldRules(t *testing.T) {
 	byoChurn(t, a.byoRestic(t, b.name, "pw-rules-a"), srcDir(t, 211), true, 1, 211)
 	byoChurn(t, b.byoRestic(t, a.name, "pw-rules-b"), srcDir(t, 212), true, 1, 212)
 	for _, c := range []struct{ box, peer *box }{{a, b}, {b, a}} {
-		c.box.waitHoldArea(c.peer.name, "here", 30*time.Second, "records the partner's first data", func(h map[string]any) bool {
+		c.box.waitHoldArea(c.peer.name, "here", 30*time.Second, "records the friend's first data", func(h map[string]any) bool {
 			return h["first_data_at"] != nil && !asBool(h["changes_at_once"])
 		})
 	}
@@ -261,7 +261,7 @@ func TestHoldUntilApproved(t *testing.T) {
 		return asBool(h["waiting_approval"])
 	})
 	if warningOf(b.rawPartner(a.name), "hold_waiting_approval") == nil || warningOf(a.rawPartner(b.name), "hold_waiting_approval") == nil {
-		t.Errorf("hold_waiting_approval is not shown on both boxes")
+		t.Errorf("hold_waiting_approval is not shown on both servers")
 	}
 	time.Sleep(25 * time.Second)
 	if n := len(heldNames(area, "default")); n != len(held) {

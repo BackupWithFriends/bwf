@@ -250,7 +250,7 @@ func testPackage(t *testing.T, k pkgKind) {
 	// 3. Members of bwf use it through the system socket; others are
 	// told why they cannot.
 	s.must("useradd -m alice && useradd -m bob && useradd -m mallory && usermod -aG bwf alice && usermod -aG bwf bob")
-	if r := s.as("alice", "", "bwf", "status"); r.err != nil || !strings.Contains(r.stdout, "This box") {
+	if r := s.as("alice", "", "bwf", "status"); r.err != nil || !strings.Contains(r.stdout, "This server") {
 		t.Errorf("alice: bwf status: %v %s %s", r.err, r.stdout, r.stderr)
 	}
 	r := s.as("mallory", "", "bwf", "status")

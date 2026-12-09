@@ -1,7 +1,7 @@
 package main
 
-// Devices (contracts §24.12): the box's `bwf device ...` and the device's
-// `bwf enrol`, `bwf backup`, `bwf ls`, and `bwf snapshots` / `bwf restore`
+// Devices (contracts §24.12): the box's `bwf client ...` and the device's
+// `bwf connect`, `bwf backup`, `bwf ls`, and `bwf snapshots` / `bwf restore`
 // without a set. The CLI decides nothing by role: the daemon answers
 // wrong_role for the other role's routes.
 
@@ -78,20 +78,20 @@ func (c *cli) device(g globals, args []string) error {
 	case "dismiss":
 		return c.deviceDismiss(g, args)
 	default:
-		return usagef("unknown device command %q (add, cancel, dismiss, list, show, rename, edit, revoke)", sub)
+		return usagef("unknown client command %q (add, cancel, dismiss, list, show, rename, edit, revoke)", sub)
 	}
 }
 
 func (c *cli) deviceAdd(g globals, args []string) error {
-	fs := c.newFlagSet("device add", &g)
+	fs := c.newFlagSet("client add", &g)
 	var to listFlag
-	fs.Var(&to, "to", "a friend the device's backups are copied to (repeatable)")
+	fs.Var(&to, "to", "a friend the client's backups are copied to (repeatable)")
 	all := fs.Bool("all-friends", false, "copy to every friend, present and future")
-	home := fs.Bool("home-only", false, "keep the device's backups on this box only (without --to and --all-friends: asked, or home only)")
-	set := fs.String("set", "", "reattach: the device set (of a removed device) to continue; it keeps its friends")
-	quota := fs.String("quota", "", "the most the device's set may hold here: SIZE or none (default: the box's setting for new devices)")
+	home := fs.Bool("home-only", false, "keep the client's backups on this server only (without --to and --all-friends: asked, or home only)")
+	set := fs.String("set", "", "reattach: the client set (of a removed client) to continue; it keeps its friends")
+	quota := fs.String("quota", "", "the most the client's set may hold here: SIZE or none (default: the server's setting for new clients)")
 	expires := fs.String("expires", "", "how long the code lasts, from 10m to 24h (default 24h)")
-	wait := fs.Bool("wait", false, "wait here for the device's answer and ask for the six words")
+	wait := fs.Bool("wait", false, "wait here for the client's answer and ask for the six words")
 	noWait := fs.Bool("no-wait", false, "print the code and return (the default)")
 	asJSON := fs.Bool("json", false, "print JSON")
 	pos, err := parseArgs(fs, args)
@@ -99,7 +99,7 @@ func (c *cli) deviceAdd(g globals, args []string) error {
 		return err
 	}
 	if len(pos) != 1 {
-		return usagef("usage: bwf device add NAME [--to FRIEND]... [--all-friends] [--home-only] [--set REF] [--quota SIZE|none] [--expires DURATION] [--wait] [--json]")
+		return usagef("usage: bwf client add NAME [--to FRIEND]... [--all-friends] [--home-only] [--set REF] [--quota SIZE|none] [--expires DURATION] [--wait] [--json]")
 	}
 	if *wait && *noWait {
 		return usagef("give --wait or --no-wait, not both")
@@ -160,12 +160,12 @@ func (c *cli) deviceAdd(g globals, args []string) error {
 	if *asJSON && !*wait {
 		return printJSON(c.out, en)
 	}
-	fmt.Fprintf(c.out, "Device code for %s: %s\n", en.Name, en.Code)
+	fmt.Fprintf(c.out, "Connection code for %s: %s\n", en.Name, en.Code)
 	fmt.Fprintf(c.out, "It expires at %s (in %s).\n", formatTime(en.ExpiresAt), lifeText(en.ExpiresAt.Sub(en.CreatedAt)))
 	if en.SetID == "" {
 		fmt.Fprintf(c.out, "Copies: %s.\n", localapi.Copies(en.AllFriends, en.HomeOnly, en.Destinations))
 		if en.HomeOnly {
-			fmt.Fprintf(c.out, "Its backups stay on this box only. To copy them to friends: bwf set edit %q --to FRIEND\n", en.Name)
+			fmt.Fprintf(c.out, "Its backups stay on this server only. To copy them to friends: bwf set edit %q --to FRIEND\n", en.Name)
 		}
 	}
 	limit := "none"
@@ -183,10 +183,10 @@ func (c *cli) deviceAdd(g globals, args []string) error {
 	}
 	// The next steps (contracts §29): the command with the code itself is
 	// ready to copy.
-	fmt.Fprintf(c.out, "On the laptop, choose \"Connect to a box…\" in the bwf tray menu and paste the code, or run: bwf enrol %s\n", en.Code)
-	fmt.Fprintf(c.out, "The laptop joins as soon as it uses the code; bwf status then shows it here. Until then anyone with the code can use it: keep it private, or cancel it with: bwf device cancel %q\n", en.Name)
+	fmt.Fprintf(c.out, "On the client, choose \"Connect to a server…\" in the bwf tray menu and paste the code, or run: bwf connect %s\n", en.Code)
+	fmt.Fprintf(c.out, "The client joins as soon as it uses the code; bwf status then shows it here. Until then anyone with the code can use it: keep it private, or cancel it with: bwf client cancel %q\n", en.Name)
 	if en.SetID != "" {
-		fmt.Fprintf(c.out, "Because it continues an earlier set, the laptop gets nothing from that set until you confirm it here: bwf device confirm %q\n", en.Name)
+		fmt.Fprintf(c.out, "Because it continues an earlier set, the client gets nothing from that set until you confirm it here: bwf client confirm %q\n", en.Name)
 	}
 	if !*wait {
 		return nil
@@ -203,7 +203,7 @@ var joinWait = 10 * time.Minute
 // connects. It ends with an error when the code expires or the enrolment
 // fails.
 func (c *cli) waitJoined(en localapi.Enrolment, asJSON bool) error {
-	fmt.Fprintln(c.out, "Waiting for the laptop to use the code... (Ctrl-C stops waiting; the code stays valid)")
+	fmt.Fprintln(c.out, "Waiting for the client to use the code... (Ctrl-C stops waiting; the code stays valid)")
 	devID := ""
 	for devID == "" {
 		time.Sleep(enrolPoll)
@@ -220,7 +220,7 @@ func (c *cli) waitJoined(en localapi.Enrolment, asJSON bool) error {
 			}
 			cancel()
 			if devID == "" {
-				return fmt.Errorf("the device code for %s is no longer waiting; see bwf device list", en.Name)
+				return fmt.Errorf("the connection code for %s is no longer waiting; see bwf client list", en.Name)
 			}
 			break
 		}
@@ -235,13 +235,13 @@ func (c *cli) waitJoined(en localapi.Enrolment, asJSON bool) error {
 			if !asJSON {
 				fmt.Fprintf(c.out, "%s joined: %s/%s, %s.\n", en.Name, cur.OS, cur.Arch, cur.Software)
 				if cur.Words != "" {
-					fmt.Fprintf(c.out, "Its words: %s (the laptop shows the same).\n", cur.Words)
+					fmt.Fprintf(c.out, "Its words: %s (the client shows the same).\n", cur.Words)
 				}
 			}
 		case localapi.EnrolExpired:
-			return fmt.Errorf("the device code for %s expired before a laptop used it; make a new one", en.Name)
+			return fmt.Errorf("the connection code for %s expired before a client used it; make a new one", en.Name)
 		default:
-			msg := "the enrolment of " + en.Name + " ended: " + cur.State
+			msg := "the connection of " + en.Name + " ended: " + cur.State
 			if cur.Error != "" {
 				msg += ": " + cur.Error
 			}
@@ -261,7 +261,7 @@ func (c *cli) waitJoined(en localapi.Enrolment, asJSON bool) error {
 				return printJSON(c.out, dv)
 			}
 			if dv.ConfirmNeeded {
-				fmt.Fprintf(c.out, "%s is connected. It continues the set %s once you confirm it: bwf device confirm %q\n", dv.Name, dv.ContinuesSet, dv.Name)
+				fmt.Fprintf(c.out, "%s is connected. It continues the set %s once you confirm it: bwf client confirm %q\n", dv.Name, dv.ContinuesSet, dv.Name)
 				return nil
 			}
 			fmt.Fprintf(c.out, "%s is connected. Its backups go to the set %s.\n", dv.Name, dv.Name)
@@ -271,7 +271,7 @@ func (c *cli) waitJoined(en localapi.Enrolment, asJSON bool) error {
 			if asJSON {
 				return printJSON(c.out, dv)
 			}
-			fmt.Fprintf(c.out, "%s joined but has not connected yet. See it with: bwf device show %q\n", dv.Name, dv.Name)
+			fmt.Fprintf(c.out, "%s joined but has not connected yet. See it with: bwf client show %q\n", dv.Name, dv.Name)
 			return nil
 		}
 		time.Sleep(enrolPoll)
@@ -304,7 +304,7 @@ func lifeText(d time.Duration) string {
 // again. Otherwise the request stays home only.
 func (c *cli) askDestinations(in *bufio.Reader, req *localapi.DeviceAddRequest, asJSON bool) error {
 	req.HomeOnly = true
-	all, ids := c.askFriends(in, "this laptop's backups", asJSON, false)
+	all, ids := c.askFriends(in, "this client's backups", asJSON, false)
 	switch {
 	case all:
 		req.HomeOnly, req.AllFriends = false, ptrTo(true)
@@ -346,7 +346,7 @@ func (c *cli) askFriends(in *bufio.Reader, noun string, asJSON, activeOnly bool)
 	}
 	fmt.Fprintf(c.out, "Your friends: %s.\n", strings.Join(names, ", "))
 	for {
-		fmt.Fprintf(c.out, "Copy %s to which friends? Names separated by commas, \"all\" for every friend, or Enter for this box only: ", noun)
+		fmt.Fprintf(c.out, "Copy %s to which friends? Names separated by commas, \"all\" for every friend, or Enter for this server only: ", noun)
 		line, err := in.ReadString('\n')
 		if err != nil && line == "" {
 			return false, nil // end of input: home only
@@ -396,7 +396,7 @@ func (c *cli) findEnrolment(cx context.Context, ref string) (localapi.Enrolment,
 			return e, nil
 		}
 	}
-	return localapi.Enrolment{}, fmt.Errorf("no pending enrolment %q (bwf device list)", ref)
+	return localapi.Enrolment{}, fmt.Errorf("no pending connection %q (bwf client list)", ref)
 }
 
 // deviceConfirm is a command of earlier builds (contracts §29): a device
@@ -404,13 +404,13 @@ func (c *cli) findEnrolment(cx context.Context, ref string) (localapi.Enrolment,
 // deviceConfirm confirms a device that continues an earlier set
 // (contracts §29.12). Any other device needs no confirmation.
 func (c *cli) deviceConfirm(g globals, args []string) error {
-	fs := c.newFlagSet("device confirm", &g)
+	fs := c.newFlagSet("client confirm", &g)
 	pos, err := parseArgs(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(pos) != 1 {
-		fmt.Fprintln(c.out, "Confirmation is no longer needed: a laptop joins this box as soon as it uses its code. See it with: bwf device list")
+		fmt.Fprintln(c.out, "Confirmation is no longer needed: a client joins this server as soon as it uses its code. See it with: bwf client list")
 		return nil
 	}
 	if err := c.connect(g); err != nil {
@@ -423,14 +423,14 @@ func (c *cli) deviceConfirm(g globals, args []string) error {
 		return err
 	}
 	if !d.ConfirmNeeded {
-		fmt.Fprintf(c.out, "%s needs no confirmation: a laptop joins this box as soon as it uses its code.\n", d.Name)
+		fmt.Fprintf(c.out, "%s needs no confirmation: a client joins this server as soon as it uses its code.\n", d.Name)
 		return nil
 	}
 	fmt.Fprintf(c.out, "%s (%s/%s, %s) joined on %s to continue the set %s.\n", d.Name, d.OS, d.Arch, d.Software, formatTime(d.EnrolledAt), d.ContinuesSet)
 	fmt.Fprintf(c.out, "Its words: %s\n", d.Words)
 	fmt.Fprintf(c.out, "Once confirmed it can read every backup in that set. Unconfirmed, it is removed on %s.\n", formatTime(d.ConfirmBy))
-	if !c.askYes(bufio.NewReader(c.stdin), "Is this your laptop, and does it show exactly these six words?") {
-		fmt.Fprintf(c.out, "Not confirmed. If it is not yours, remove it: bwf device revoke %q\n", d.Name)
+	if !c.askYes(bufio.NewReader(c.stdin), "Is this your client, and does it show exactly these six words?") {
+		fmt.Fprintf(c.out, "Not confirmed. If it is not yours, remove it: bwf client revoke %q\n", d.Name)
 		return errNotConfirmed
 	}
 	cx2, cancel2 := ctx()
@@ -443,13 +443,13 @@ func (c *cli) deviceConfirm(g globals, args []string) error {
 }
 
 func (c *cli) deviceCancel(g globals, args []string) error {
-	fs := c.newFlagSet("device cancel", &g)
+	fs := c.newFlagSet("client cancel", &g)
 	pos, err := parseArgs(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(pos) != 1 {
-		return usagef("usage: bwf device cancel REF")
+		return usagef("usage: bwf client cancel REF")
 	}
 	if err := c.connect(g); err != nil {
 		return err
@@ -463,19 +463,19 @@ func (c *cli) deviceCancel(g globals, args []string) error {
 	if _, err := c.api.CancelEnrolment(cx, e.ID); err != nil {
 		return err
 	}
-	fmt.Fprintf(c.out, "The enrolment of %s was cancelled.\n", e.Name)
+	fmt.Fprintf(c.out, "The connection of %s was cancelled.\n", e.Name)
 	return nil
 }
 
 // deviceDismiss hides a device's join notice (contracts §29).
 func (c *cli) deviceDismiss(g globals, args []string) error {
-	fs := c.newFlagSet("device dismiss", &g)
+	fs := c.newFlagSet("client dismiss", &g)
 	pos, err := parseArgs(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(pos) != 1 {
-		return usagef("usage: bwf device dismiss REF")
+		return usagef("usage: bwf client dismiss REF")
 	}
 	if err := c.connect(g); err != nil {
 		return err
@@ -486,19 +486,19 @@ func (c *cli) deviceDismiss(g globals, args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(c.out, "The notice that %s joined is hidden. bwf device list still shows it.\n", d.Name)
+	fmt.Fprintf(c.out, "The notice that %s joined is hidden. bwf client list still shows it.\n", d.Name)
 	return nil
 }
 
 func (c *cli) deviceList(g globals, args []string) error {
-	fs := c.newFlagSet("device list", &g)
+	fs := c.newFlagSet("client list", &g)
 	asJSON := fs.Bool("json", false, "print JSON")
 	pos, err := parseArgs(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(pos) != 0 {
-		return usagef("usage: bwf device list [--json]")
+		return usagef("usage: bwf client list [--json]")
 	}
 	if err := c.connect(g); err != nil {
 		return err
@@ -513,7 +513,7 @@ func (c *cli) deviceList(g globals, args []string) error {
 		return printJSON(c.out, l)
 	}
 	if len(l.Devices) == 0 && len(l.PendingEnrolments) == 0 {
-		fmt.Fprintln(c.out, "No devices. Add a laptop with: bwf device add NAME")
+		fmt.Fprintln(c.out, "No clients. Add a client with: bwf client add NAME")
 		return nil
 	}
 	if len(l.Devices) > 0 {
@@ -531,7 +531,7 @@ func (c *cli) deviceList(g globals, args []string) error {
 		tw.Flush()
 	}
 	if len(l.PendingEnrolments) > 0 {
-		fmt.Fprintln(c.out, "Pending enrolments:")
+		fmt.Fprintln(c.out, "Pending connections:")
 		for _, e := range l.PendingEnrolments {
 			line := fmt.Sprintf("  %s  %s  expires %s", e.Name, e.State, formatTime(e.ExpiresAt))
 			if e.SetID == "" {
@@ -547,14 +547,14 @@ func (c *cli) deviceList(g globals, args []string) error {
 }
 
 func (c *cli) deviceShow(g globals, args []string) error {
-	fs := c.newFlagSet("device show", &g)
+	fs := c.newFlagSet("client show", &g)
 	asJSON := fs.Bool("json", false, "print JSON")
 	pos, err := parseArgs(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(pos) != 1 {
-		return usagef("usage: bwf device show REF [--json]")
+		return usagef("usage: bwf client show REF [--json]")
 	}
 	if err := c.connect(g); err != nil {
 		return err
@@ -574,16 +574,16 @@ func (c *cli) deviceShow(g globals, args []string) error {
 	w("system", "%s/%s, %s", d.OS, d.Arch, d.Software)
 	w("public key", "%s", d.PublicKey)
 	if d.Words != "" {
-		w("words", "%s (the laptop shows the same)", d.Words)
+		w("words", "%s (the client shows the same)", d.Words)
 	}
 	if d.JoinNotice != "" {
 		w("notice", "%s", d.JoinNotice)
 	}
 	if d.ConfirmNeeded {
-		w("waiting", "for your confirmation to continue the set %s, until %s: bwf device confirm %q", d.ContinuesSet, formatTime(d.ConfirmBy), d.Name)
+		w("waiting", "for your confirmation to continue the set %s, until %s: bwf client confirm %q", d.ContinuesSet, formatTime(d.ConfirmBy), d.Name)
 	}
 	w("tunnel address", "%s", d.TunnelAddress)
-	w("enrolled", "%s", formatTime(d.EnrolledAt))
+	w("connected", "%s", formatTime(d.EnrolledAt))
 	w("last seen", "%s", formatTime(d.LastSeenAt))
 	w("last backup", "%s", formatTime(d.LastBackupAt))
 	w("set", "%s (%s)", d.SetID, localapi.FormatQuota(d.SizeBytes))
@@ -617,13 +617,13 @@ func (c *cli) deviceShow(g globals, args []string) error {
 }
 
 func (c *cli) deviceRename(g globals, args []string) error {
-	fs := c.newFlagSet("device rename", &g)
+	fs := c.newFlagSet("client rename", &g)
 	pos, err := parseArgs(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(pos) != 2 {
-		return usagef("usage: bwf device rename REF NEW_NAME")
+		return usagef("usage: bwf client rename REF NEW_NAME")
 	}
 	if err := c.connect(g); err != nil {
 		return err
@@ -639,16 +639,16 @@ func (c *cli) deviceRename(g globals, args []string) error {
 }
 
 func (c *cli) deviceEdit(g globals, args []string) error {
-	fs := c.newFlagSet("device edit", &g)
-	days := fs.String("backup-old-days", "", "the device_backup_old alert: N days (1 to 365), off, or default (the box setting)")
-	quota := fs.String("quota", "", "the most this device's set may hold here: SIZE or none")
+	fs := c.newFlagSet("client edit", &g)
+	days := fs.String("backup-old-days", "", "the device_backup_old alert: N days (1 to 365), off, or default (the server setting)")
+	quota := fs.String("quota", "", "the most this client's set may hold here: SIZE or none")
 	asJSON := fs.Bool("json", false, "print JSON")
 	pos, err := parseArgs(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(pos) != 1 || (*days == "" && *quota == "") {
-		return usagef("usage: bwf device edit REF [--backup-old-days N|off|default] [--quota SIZE|none]")
+		return usagef("usage: bwf client edit REF [--backup-old-days N|off|default] [--quota SIZE|none] [--json]")
 	}
 	var req localapi.DeviceUpdate
 	switch v := strings.TrimSpace(*days); v {
@@ -692,15 +692,15 @@ func (c *cli) deviceEdit(g globals, args []string) error {
 }
 
 func (c *cli) deviceRevoke(g globals, args []string) error {
-	fs := c.newFlagSet("device revoke", &g)
-	confirm := fs.String("confirm-name", "", "the device's name, for scripts")
+	fs := c.newFlagSet("client revoke", &g)
+	confirm := fs.String("confirm-name", "", "the client's name, for scripts")
 	asJSON := fs.Bool("json", false, "print JSON")
 	pos, err := parseArgs(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(pos) != 1 {
-		return usagef("usage: bwf device revoke REF [--confirm-name NAME]")
+		return usagef("usage: bwf client revoke REF [--confirm-name NAME] [--json]")
 	}
 	if err := c.connect(g); err != nil {
 		return err
@@ -719,9 +719,9 @@ func (c *cli) deviceRevoke(g globals, args []string) error {
 		}
 	})
 	if !set {
-		fmt.Fprintf(c.out, "Removing %s: its key is removed from this box now and it can no longer connect or back up.\n", d.Name)
-		fmt.Fprintf(c.out, "Its backups stay on this box as the set %s; delete that set later if you no longer need them.\n", d.Name)
-		fmt.Fprintf(c.errw, "Type the device's name, %s, to confirm: ", d.Name)
+		fmt.Fprintf(c.out, "Removing %s: its key is removed from this server now and it can no longer connect or back up.\n", d.Name)
+		fmt.Fprintf(c.out, "Its backups stay on this server as the set %s; delete that set later if you no longer need them.\n", d.Name)
+		fmt.Fprintf(c.errw, "Type the client's name, %s, to confirm: ", d.Name)
 		line, _ := bufio.NewReader(c.stdin).ReadString('\n')
 		name = line
 	}
@@ -735,16 +735,16 @@ func (c *cli) deviceRevoke(g globals, args []string) error {
 	if *asJSON {
 		return printJSON(c.out, res)
 	}
-	fmt.Fprintf(c.out, "%s was removed. Its backups stay on this box as the set %s.\n", d.Name, res.Set.Label)
+	fmt.Fprintf(c.out, "%s was removed. Its backups stay on this server as the set %s.\n", d.Name, res.Set.Label)
 	return nil
 }
 
 // ---- Device role
 
 func (c *cli) enrol(g globals, args []string) error {
-	fs := c.newFlagSet("enrol", &g)
-	cancelIt := fs.Bool("cancel", false, "cancel an enrolment in progress")
-	forget := fs.Bool("forget", false, "forget the box (after a revoke, or to enrol with another box)")
+	fs := c.newFlagSet("connect", &g)
+	cancelIt := fs.Bool("cancel", false, "cancel a connection in progress")
+	forget := fs.Bool("forget", false, "forget the server (after a revoke, or to connect with another server)")
 	asJSON := fs.Bool("json", false, "print JSON")
 	pos, err := parseArgs(fs, args)
 	if err != nil {
@@ -758,34 +758,34 @@ func (c *cli) enrol(g globals, args []string) error {
 	switch {
 	case *cancelIt:
 		if len(pos) != 0 {
-			return usagef("usage: bwf enrol --cancel")
+			return usagef("usage: bwf connect --cancel")
 		}
 		if err := c.api.EnrolCancel(cx); err != nil {
 			return err
 		}
-		fmt.Fprintln(c.out, "The enrolment was cancelled.")
+		fmt.Fprintln(c.out, "The connection was cancelled.")
 		return nil
 	case *forget:
 		if len(pos) != 0 {
-			return usagef("usage: bwf enrol --forget")
+			return usagef("usage: bwf connect --forget")
 		}
 		if cur, ok := c.pendingLink(cx); ok {
-			if !c.askYes(bufio.NewReader(c.stdin), "This device is still connecting to "+boxWord(cur)+" (since "+formatTime(cur.CreatedAt)+"). Cancel it?") {
+			if !c.askYes(bufio.NewReader(c.stdin), "This computer is still connecting to "+boxWord(cur)+" (since "+formatTime(cur.CreatedAt)+"). Cancel it?") {
 				return errNotConfirmed
 			}
 			if err := c.api.EnrolForget(cx); err != nil {
 				return err
 			}
-			fmt.Fprintln(c.out, "The enrolment was cancelled. To connect again, ask your box for a new code: bwf enrol CODE")
+			fmt.Fprintln(c.out, "The connection was cancelled. To connect again, ask your server for a new code: bwf connect CODE")
 			return nil
 		}
-		if !c.askYes(bufio.NewReader(c.stdin), "Forget the box? This device stops backing up until it is enrolled again.") {
+		if !c.askYes(bufio.NewReader(c.stdin), "Forget the server? This computer stops backing up until it is connected again.") {
 			return errNotConfirmed
 		}
 		if err := c.api.EnrolForget(cx); err != nil {
 			return err
 		}
-		fmt.Fprintln(c.out, "The box was forgotten. Your folders and schedule are kept for a new enrolment.")
+		fmt.Fprintln(c.out, "The server was forgotten. Your folders and schedule are kept for a new connection.")
 		return nil
 	case len(pos) == 1 && pos[0] == "status":
 		s, err := c.api.EnrolStatus(cx)
@@ -795,9 +795,9 @@ func (c *cli) enrol(g globals, args []string) error {
 		if *asJSON {
 			return printJSON(c.out, s)
 		}
-		fmt.Fprintf(c.out, "Enrolment: %s\n", s.State)
+		fmt.Fprintf(c.out, "Connection: %s\n", s.State)
 		if s.BoxName != "" {
-			fmt.Fprintf(c.out, "  box     %s\n  device  %s\n", s.BoxName, s.DeviceName)
+			fmt.Fprintf(c.out, "  server  %s\n  client  %s\n", s.BoxName, s.DeviceName)
 		}
 		if s.Words != "" {
 			fmt.Fprintf(c.out, "  words   %s\n", s.Words)
@@ -806,19 +806,19 @@ func (c *cli) enrol(g globals, args []string) error {
 			fmt.Fprintf(c.out, "  expires %s\n", formatTime(s.ExpiresAt))
 		}
 		if s.AwaitingConfirm {
-			fmt.Fprintf(c.out, "Waiting for %s to confirm this laptop. Its owner confirms it on the box: bwf device confirm %q, or Devices in the box's web page.\n", boxWord(s), s.DeviceName)
+			fmt.Fprintf(c.out, "Waiting for %s to confirm this computer. Its owner confirms it on the server: bwf client confirm %q, or Clients in the server's web page.\n", boxWord(s), s.DeviceName)
 		}
 		if s.State == "confirm_needed" || s.State == "waiting_box" {
-			fmt.Fprintf(c.out, "Connecting to %s: it connects as soon as %s is online. If it does not, ask the box for a new code and start again: bwf enrol --cancel\n", boxWord(s), boxWord(s))
+			fmt.Fprintf(c.out, "Connecting to %s: it connects as soon as %s is online. If it does not, ask the server for a new code and start again: bwf connect --cancel\n", boxWord(s), boxWord(s))
 		}
 		return nil
 	case len(pos) != 1:
-		return usagef("usage: bwf enrol CODE | bwf enrol status | bwf enrol --cancel | bwf enrol --forget")
+		return usagef("usage: bwf connect CODE | bwf connect status | bwf connect --cancel | bwf connect --forget")
 	}
 	req := localapi.EnrolRequest{Code: pos[0]}
 	if cur, ok := c.pendingLink(cx); ok && stdinIsTerminal(c.stdin) {
 		// A new code while an enrolment is in progress (contracts §28.1.3).
-		if !c.askYes(bufio.NewReader(c.stdin), "This device is still connecting to "+boxWord(cur)+" (since "+formatTime(cur.CreatedAt)+"). Cancel that and use the new code?") {
+		if !c.askYes(bufio.NewReader(c.stdin), "This computer is still connecting to "+boxWord(cur)+" (since "+formatTime(cur.CreatedAt)+"). Cancel that and use the new code?") {
 			return errNotConfirmed
 		}
 		req.ReplacePending = true
@@ -828,11 +828,11 @@ func (c *cli) enrol(g globals, args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(c.out, "Box: %s\nThis device is called: %s\n", s.BoxName, s.DeviceName)
+	fmt.Fprintf(c.out, "Server: %s\nThis computer is called: %s\n", s.BoxName, s.DeviceName)
 	if s.Words != "" {
-		fmt.Fprintf(c.out, "Words: %s (the box shows the same on this device's page)\n", s.Words)
+		fmt.Fprintf(c.out, "Words: %s (the server shows the same on this computer's page)\n", s.Words)
 	}
-	fmt.Fprintf(c.out, "This device joined %s and connects by itself within a minute or two. Check with: bwf enrol status\n", s.BoxName)
+	fmt.Fprintf(c.out, "This computer joined %s and connects by itself within a minute or two. Check with: bwf connect status\n", s.BoxName)
 	fmt.Fprintln(c.out, "Then choose the folders to back up: run bwf backup to see the suggested folders.")
 	return nil
 }
@@ -846,12 +846,12 @@ func (c *cli) pendingLink(cx context.Context) (localapi.DeviceEnrolment, bool) {
 	return cur, cur.State == "confirm_needed" || cur.State == "waiting_box"
 }
 
-// boxWord is the box's name, or "its box".
+// boxWord is the box's name, or "its server".
 func boxWord(e localapi.DeviceEnrolment) string {
 	if e.BoxName != "" {
 		return e.BoxName
 	}
-	return "its box"
+	return "its server"
 }
 
 func (c *cli) backup(g globals, args []string) error {
@@ -908,7 +908,7 @@ func (c *cli) printSuggestions(cx context.Context, s localapi.DeviceSelf) {
 	case localapi.LinkConfirmNeeded, localapi.LinkWaitingBox:
 		return // the warning says what to do
 	default:
-		fmt.Fprintln(c.out, "Connect this device to a box first: bwf enrol CODE (ask your box for a device code)")
+		fmt.Fprintln(c.out, "Connect this computer to a server first: bwf connect CODE (ask your server for a connection code)")
 		return
 	}
 	// An older bwfd has no suggestions: the same as nothing to suggest.
@@ -932,7 +932,7 @@ func (c *cli) printSuggestions(cx context.Context, s localapi.DeviceSelf) {
 func (c *cli) printDeviceSelf(s localapi.DeviceSelf) {
 	w := func(k, f string, a ...any) { fmt.Fprintf(c.out, "  %-16s %s\n", k, fmt.Sprintf(f, a...)) }
 	if s.Box.Name != "" {
-		fmt.Fprintf(c.out, "Box: %s (%s", s.Box.Name, s.Box.Connection)
+		fmt.Fprintf(c.out, "Server: %s (%s", s.Box.Name, s.Box.Connection)
 		if s.Box.Endpoint != "" {
 			fmt.Fprintf(c.out, " at %s", s.Box.Endpoint)
 		}
@@ -960,7 +960,7 @@ func (c *cli) printDeviceSelf(s localapi.DeviceSelf) {
 		w("last error", "%s", s.Run.LastError)
 	}
 	if v := s.BoxView; v != nil {
-		w("on the box", "%d snapshots, %s (as of %s)", v.Snapshots, localapi.FormatQuota(v.SizeBytes), formatTime(v.FetchedAt))
+		w("on the server", "%d snapshots, %s (as of %s)", v.Snapshots, localapi.FormatQuota(v.SizeBytes), formatTime(v.FetchedAt))
 		for _, cp := range v.Copies {
 			w("copy", "%s: %s", cp.Friend, cp.State)
 		}
@@ -971,14 +971,14 @@ func (c *cli) printDeviceSelf(s localapi.DeviceSelf) {
 }
 
 // waitingText is the "waiting" line of a device that waits for its box:
-// "for BOX since WHEN (BOX not reachable since WHEN)".
+// "for SERVER since WHEN (SERVER not reachable since WHEN)".
 func waitingText(s localapi.DeviceSelf) string {
 	box := s.Box.Name
 	if box == "" {
 		box = s.Link.BoxName
 	}
 	if box == "" {
-		box = "the box"
+		box = "the server"
 	}
 	out := "for " + box
 	if !s.Run.WaitingSince.IsZero() {
@@ -1061,7 +1061,7 @@ func (c *cli) backupNow(g globals, args []string) error {
 // runStartedText is the answer of "back up now".
 func runStartedText(info localapi.DeviceRunInfo) string {
 	if info.State == localapi.DeviceRunWaiting {
-		return "The backup waits for the box; it starts as soon as the box is connected."
+		return "The backup waits for the server; it starts as soon as the server is connected."
 	}
 	return "Backup started."
 }
@@ -1280,7 +1280,7 @@ func (c *cli) deviceSnapshots(asJSON bool) error {
 		return printJSON(c.out, l)
 	}
 	if len(l.Snapshots) == 0 {
-		fmt.Fprintln(c.out, "No snapshots on the box yet.")
+		fmt.Fprintln(c.out, "No snapshots on the server yet.")
 	} else {
 		tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
 		fmt.Fprintln(tw, "ID\tTIME\tPATHS")

@@ -31,7 +31,7 @@ func TestDeviceRevoke(t *testing.T) {
 	w.pair(a, b, 500_000_000, 500_000_000)
 	d := w.startDevice("device-1", false, nil)
 	// Copied to Box B, asked for (home only is the default, §25.3).
-	dev := enrolDevice(t, a, d, "Laptop A", map[string]any{"all_friends": true})
+	dev := enrolDevice(t, a, d, "Client A", map[string]any{"all_friends": true})
 	setID, devID := deviceSetID(t, dev), jstr(dev, "id")
 	src := srcDir(t, 61)
 	d.setDeviceSources(src)
@@ -44,17 +44,17 @@ func TestDeviceRevoke(t *testing.T) {
 	if c, m := a.call(http.MethodPost, "/v1/devices/"+devID+"/revoke", map[string]any{"confirm_name": "Somebody else"}); c != http.StatusBadRequest {
 		t.Errorf("revoke with the wrong name = %d %v, want 400", c, m)
 	}
-	if _, _, code := a.cli("not the name\n", "device", "revoke", "Laptop A"); code == 0 {
-		t.Errorf("bwf device revoke with a wrong typed name succeeded")
+	if _, _, code := a.cli("not the name\n", "client", "revoke", "Client A"); code == 0 {
+		t.Errorf("bwf client revoke with a wrong typed name succeeded")
 	}
 	if len(a.devices()) != 1 {
-		t.Fatalf("a refused revoke removed the device")
+		t.Fatalf("a refused revoke removed the client")
 	}
 
 	// A device with a live session and an open storage connection.
 	s := newStandIn(t, a, d)
 	if !s.waitHandshake(30 * time.Second) {
-		t.Fatal("the stand-in cannot reach the box")
+		t.Fatal("the stand-in cannot reach the server")
 	}
 	sid, _, code, m := s.session("backup")
 	if code != 200 {
@@ -87,14 +87,14 @@ func TestDeviceRevoke(t *testing.T) {
 
 	// Revoke on the box, with the typed name, on the CLI.
 	start := time.Now()
-	out := a.mustCLI("", "device", "revoke", "Laptop A", "--confirm-name", "Laptop A")
-	t.Logf("bwf device revoke took %v:\n%s", time.Since(start).Round(time.Millisecond), out)
+	out := a.mustCLI("", "client", "revoke", "Client A", "--confirm-name", "Client A")
+	t.Logf("bwf client revoke took %v:\n%s", time.Since(start).Round(time.Millisecond), out)
 	s.setTimeout(6 * time.Second)
 
 	// At once: no answer on the open connection, no new request, no
 	// renewal, no new handshake.
 	if c, err := get(); err == nil && c == 200 {
-		t.Errorf("the device's open storage connection still works after the revoke")
+		t.Errorf("the client's open storage connection still works after the revoke")
 	}
 	if c := s.repo("GET", "/config", nil); c == 200 {
 		t.Errorf("a new storage request works after the revoke")
@@ -113,22 +113,22 @@ func TestDeviceRevoke(t *testing.T) {
 
 	// The box: no device, the set stays as an ordinary set.
 	if n := len(a.devices()); n != 0 {
-		t.Errorf("%d devices after the revoke", n)
+		t.Errorf("%d clients after the revoke", n)
 	}
 	set := a.getSet(setID)
 	if jstr(set, "device_id") != "" || jtime(set, "device_revoked_at").IsZero() {
-		t.Errorf("the kept set should have no device and a revoke time: %v", set)
+		t.Errorf("the kept set should have no client and a revoke time: %v", set)
 	}
-	if jstr(set, "label") != "Laptop A" || runOf(set).Snapshots != 1 {
+	if jstr(set, "label") != "Client A" || runOf(set).Snapshots != 1 {
 		t.Errorf("the kept set changed: label %q, %d snapshots", jstr(set, "label"), runOf(set).Snapshots)
 	}
 	if warningOf(set, "device_revoked") == nil {
 		t.Errorf("the kept set has no device_revoked warning: %v", set["warnings"])
 	}
-	keepsEverything(t, "box repository after revoke", repoA, treeDigest(a.localRepo(setID)))
+	keepsEverything(t, "server repository after revoke", repoA, treeDigest(a.localRepo(setID)))
 	keepsEverything(t, "friend's copy after revoke", copyB, treeDigest(remB))
 	if p := a.partner(b.name); p.Connection != "connected" {
-		t.Errorf("revoking a device disturbed the friend: %+v", p)
+		t.Errorf("revoking a client disturbed the friend: %+v", p)
 	}
 	// The kept set can be restored from on the box, as any set (§24.8.2).
 	a.localRestic(t, setID).restoreAndCompare(src)
@@ -137,60 +137,60 @@ func TestDeviceRevoke(t *testing.T) {
 	// same keys: it goes first.
 	s.close()
 	d.start()
-	waitFor(t, 90*time.Second, "the laptop to learn it was revoked", func() string {
+	waitFor(t, 90*time.Second, "the client to learn it was revoked", func() string {
 		if st := jstr(d.deviceSelf(), "link", "state"); st != "revoked" {
 			return "link state " + st
 		}
 		return ""
 	})
 	if !strings.Contains(dump(d.deviceSelf()["warnings"]), "revoked") {
-		t.Errorf("a revoked laptop shows no revoked warning: %v", d.deviceSelf()["warnings"])
+		t.Errorf("a revoked client shows no revoked warning: %v", d.deviceSelf()["warnings"])
 	}
 	prev := jtime(d.deviceRun(), "last_success_at")
 	d.apiText(http.MethodPost, "/v1/device/run", map[string]any{})
 	time.Sleep(6 * time.Second)
 	if !jtime(d.deviceRun(), "last_success_at").Equal(prev) || runOf(a.getSet(setID)).Snapshots != 1 {
-		t.Errorf("a revoked laptop still backs up: %v", d.deviceRun())
+		t.Errorf("a revoked client still backs up: %v", d.deviceRun())
 	}
 
 	// A new enrolment of the same laptop continues the same set (§24.8.6):
 	// forget, add the device again with --set, enrol, back up.
 	sources := d.deviceSelf()["sources"]
-	if _, e, c := d.cli("y\n", "enrol", "--forget"); c != 0 {
-		t.Fatalf("bwf enrol --forget: exit %d %s", c, e)
+	if _, e, c := d.cli("y\n", "connect", "--forget"); c != 0 {
+		t.Fatalf("bwf connect --forget: exit %d %s", c, e)
 	}
 	if dump(d.deviceSelf()["sources"]) != dump(sources) {
-		t.Errorf("forgetting the box lost the folders: %v -> %v", sources, d.deviceSelf()["sources"])
+		t.Errorf("forgetting the server lost the folders: %v -> %v", sources, d.deviceSelf()["sources"])
 	}
-	dev2 := enrolDevice(t, a, d, "Laptop A", map[string]any{"set": setID})
+	dev2 := enrolDevice(t, a, d, "Client A", map[string]any{"set": setID})
 	if jstr(dev2, "set_id") != setID {
-		t.Errorf("the reattached device has set %q, want the old %q", jstr(dev2, "set_id"), setID)
+		t.Errorf("the reattached client has set %q, want the old %q", jstr(dev2, "set_id"), setID)
 	}
 	if set := a.getSet(setID); jstr(set, "device_id") != jstr(dev2, "id") || !jtime(set, "device_revoked_at").IsZero() {
 		t.Errorf("the reattached set = %v", set)
 	}
 	if c, mm := a.call(http.MethodDelete, "/v1/sets/"+setID, nil); c != http.StatusConflict {
-		t.Errorf("deleting a set that has a device = %d %v, want 409", c, mm)
+		t.Errorf("deleting a set that has a client = %d %v, want 409", c, mm)
 	}
 	// It continues the set only once the box's owner confirms it
 	// (contracts §29.12); until then the laptop says it waits.
 	if dev2["confirm_needed"] != true {
-		t.Fatalf("the reattached device needs no confirmation: %v", dev2)
+		t.Fatalf("the reattached client needs no confirmation: %v", dev2)
 	}
-	waitFor(t, 60*time.Second, "the laptop says it waits for its box", func() string {
-		if out, _, _ := d.cli("", "enrol", "status"); !strings.Contains(out, "Waiting for ") || !strings.Contains(out, " to confirm this laptop") {
+	waitFor(t, 60*time.Second, "the client says it waits for its server", func() string {
+		if out, _, _ := d.cli("", "connect", "status"); !strings.Contains(out, "Waiting for ") || !strings.Contains(out, " to confirm this computer") {
 			return out
 		}
 		return ""
 	})
-	if out, _, _ := a.cli("", "status"); !strings.Contains(out, "waiting: Laptop A") {
-		t.Errorf("bwf status on the box:\n%s", out)
+	if out, _, _ := a.cli("", "status"); !strings.Contains(out, "waiting: Client A") {
+		t.Errorf("bwf status on the server:\n%s", out)
 	}
-	if out := a.mustCLI("y\n", "device", "confirm", "Laptop A"); !strings.Contains(out, "Laptop A is confirmed") {
-		t.Fatalf("bwf device confirm: %s", out)
+	if out := a.mustCLI("y\n", "client", "confirm", "Client A"); !strings.Contains(out, "Client A is confirmed") {
+		t.Fatalf("bwf client confirm: %s", out)
 	}
-	waitFor(t, 60*time.Second, "the laptop learns it is confirmed", func() string {
-		if out, _, _ := d.cli("", "enrol", "status"); strings.Contains(out, "to confirm this laptop") {
+	waitFor(t, 60*time.Second, "the client learns it is confirmed", func() string {
+		if out, _, _ := d.cli("", "connect", "status"); strings.Contains(out, "to confirm this computer") {
 			return out
 		}
 		return ""
@@ -226,7 +226,7 @@ func TestDeviceReconnectWithoutRendezvous(t *testing.T) {
 	w := newWorld(t)
 	a := w.startHome("box-a", 2, nil)
 	d := w.startDevice("device-1", false, nil)
-	dev := enrolDevice(t, a, d, "Laptop A", map[string]any{"home_only": true})
+	dev := enrolDevice(t, a, d, "Client A", map[string]any{"home_only": true})
 	setID := deviceSetID(t, dev)
 	src := srcDir(t, 71)
 	d.setDeviceSources(src)
@@ -243,7 +243,7 @@ func TestDeviceReconnectWithoutRendezvous(t *testing.T) {
 		} `json:"device_link"`
 	}
 	if err := json.Unmarshal(raw, &disk); err != nil || len(disk.DeviceLink.BoxCandidates) == 0 {
-		t.Fatalf("the device stored no box_candidates (err %v, key present: %v)", err, strings.Contains(string(raw), "box_candidates"))
+		t.Fatalf("the client stored no box_candidates (err %v, key present: %v)", err, strings.Contains(string(raw), "box_candidates"))
 	}
 	t.Logf("persisted candidates: %+v", disk.DeviceLink.BoxCandidates)
 
@@ -268,17 +268,17 @@ func TestDeviceReconnectWithoutRendezvous(t *testing.T) {
 	at := time.Now()
 	d.cfg.UDPPort = &port
 	d.start()
-	waitFor(t, 40*time.Second, "the device to find its box without the rendezvous", func() string {
+	waitFor(t, 40*time.Second, "the client to find its server without the meeting point", func() string {
 		if c := jstr(d.deviceSelf(), "box", "connection"); c != "connected" {
 			return "connection " + c
 		}
 		return ""
 	})
-	t.Logf("reconnected without the rendezvous after %v", time.Since(at).Round(100*time.Millisecond))
+	t.Logf("reconnected without the meeting point after %v", time.Since(at).Round(100*time.Millisecond))
 	addFile(t, src, "offline-rendezvous.bin", 30_000)
 	d.deviceBackup(2 * time.Minute)
 	if n := runOf(a.getSet(setID)).Snapshots; n != 2 {
-		t.Errorf("the box's set has %d snapshots, want 2", n)
+		t.Errorf("the server's set has %d snapshots, want 2", n)
 	}
 }
 
@@ -296,10 +296,10 @@ func TestDeviceBackupOldAlert(t *testing.T) {
 	a := w.startHome("box-a", 2, func(tm *daemon.Timing) { setTiming(t, tm, "HoldDay", 2*time.Second) })
 	a.putSettings(alertSettings(wh.URL, map[string]any{"device_backup_old_days": 3}))
 	d := w.startDevice("device-1", false, nil)
-	dev := enrolDevice(t, a, d, "Laptop A", map[string]any{"home_only": true})
+	dev := enrolDevice(t, a, d, "Client A", map[string]any{"home_only": true})
 	setID, devID := deviceSetID(t, dev), jstr(dev, "id")
 	if got := asInt(dev["backup_old_days_in_force"]); got != 3 {
-		t.Errorf("backup_old_days_in_force = %d, want the box's 3", got)
+		t.Errorf("backup_old_days_in_force = %d, want the server's 3", got)
 	}
 
 	// Not before 3 "days" (6 s) have passed since the enrolment: without a
@@ -308,7 +308,7 @@ func TestDeviceBackupOldAlert(t *testing.T) {
 	if early := time.Until(earliest) - time.Second; early > 0 {
 		time.Sleep(early)
 		if n := wh.count("device_backup_old", "started"); n != 0 {
-			t.Fatalf("the alert fired before 3 days had passed since the enrolment: %v", wh.sequence())
+			t.Fatalf("the alert fired before 3 days had passed since the connection: %v", wh.sequence())
 		}
 	}
 	waitFor(t, 40*time.Second, "device_backup_old (never backed up)", func() string {
@@ -327,8 +327,8 @@ func TestDeviceBackupOldAlert(t *testing.T) {
 	if at := asTime(first.Time); at.Before(earliest.Add(-time.Second)) {
 		t.Errorf("the alert was raised at %v, before enrolled_at + 3 days = %v", at, earliest)
 	}
-	if !strings.Contains(first.Message, "Laptop A") || !strings.Contains(strings.ToLower(first.Message), "first backup") {
-		t.Errorf("the alert for a device that never backed up says %q", first.Message)
+	if !strings.Contains(first.Message, "Client A") || !strings.Contains(strings.ToLower(first.Message), "first backup") {
+		t.Errorf("the alert for a client that never backed up says %q", first.Message)
 	}
 	active := a.mustAPI(http.MethodGet, "/v1/alerts", nil)["active"]
 	found := false
@@ -370,7 +370,7 @@ func TestDeviceBackupOldAlert(t *testing.T) {
 			second = m
 		}
 	}
-	if !strings.Contains(second.Message, "Laptop A") || !strings.Contains(second.Message, "has not backed up") {
+	if !strings.Contains(second.Message, "Client A") || !strings.Contains(second.Message, "has not backed up") {
 		t.Errorf("the second alert says %q", second.Message)
 	}
 
@@ -378,7 +378,7 @@ func TestDeviceBackupOldAlert(t *testing.T) {
 	if c, m := a.call(http.MethodPut, "/v1/devices/"+devID, map[string]any{"backup_old_days": -1}); c/100 != 2 {
 		t.Fatalf("PUT backup_old_days -1 = %d %v", c, m)
 	}
-	waitFor(t, 20*time.Second, "the alert to clear when the device's alert is off", func() string {
+	waitFor(t, 20*time.Second, "the alert to clear when the client's alert is off", func() string {
 		if wh.count("device_backup_old", "cleared") != 2 {
 			return dump(wh.sequence())
 		}
@@ -390,7 +390,7 @@ func TestDeviceBackupOldAlert(t *testing.T) {
 	if c, m := a.call(http.MethodPut, "/v1/devices/"+devID, map[string]any{"backup_old_days": 0}); c/100 != 2 {
 		t.Fatalf("PUT backup_old_days 0 = %d %v", c, m)
 	}
-	waitFor(t, 40*time.Second, "the alert to return with the box's period", func() string {
+	waitFor(t, 40*time.Second, "the alert to return with the server's period", func() string {
 		if wh.count("device_backup_old", "started") != 3 {
 			return dump(wh.sequence())
 		}
@@ -398,7 +398,7 @@ func TestDeviceBackupOldAlert(t *testing.T) {
 	})
 
 	// Revoking resolves it (and a revoked device is not alerted about).
-	a.mustCLI("", "device", "revoke", "Laptop A", "--confirm-name", "Laptop A")
+	a.mustCLI("", "client", "revoke", "Client A", "--confirm-name", "Client A")
 	waitFor(t, 20*time.Second, "the alert to clear at the revoke", func() string {
 		if wh.count("device_backup_old", "cleared") != 3 {
 			return dump(wh.sequence())
@@ -407,6 +407,6 @@ func TestDeviceBackupOldAlert(t *testing.T) {
 	})
 	time.Sleep(8 * time.Second)
 	if n := wh.count("device_backup_old", "started"); n != 3 {
-		t.Errorf("a revoked device raised the alert again: %v", wh.sequence())
+		t.Errorf("a revoked client raised the alert again: %v", wh.sequence())
 	}
 }

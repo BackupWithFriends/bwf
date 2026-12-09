@@ -30,7 +30,7 @@ func TestLifecycleLine(t *testing.T) {
 		{localapi.Partner{Name: "Bob", Unpair: &localapi.UnpairView{At: at, By: "me", TheirDataFrozen: "here"}},
 			[]string{"ended by you on", "kept while frozen"}},
 		{localapi.Partner{Name: "Bob", Unpair: &localapi.UnpairView{At: at, By: "partner", Reason: "replaced", TheirDataDeleted: true, MyDataDeleted: true}},
-			[]string{"Bob replaced this box on", "Bob's data here deleted;", "your data there is gone"}},
+			[]string{"Bob replaced this server on", "Bob's data here deleted;", "your data there is gone"}},
 		{localapi.Partner{Name: "Bob", Replace: &localapi.ReplaceView{Candidate: &localapi.CandidateView{}}},
 			[]string{"replacement waiting for your confirmation (bwf replace Bob --confirm)"}},
 		{localapi.Partner{Name: "Bob", BlockedAt: at}, []string{"blocked since"}},
@@ -84,7 +84,7 @@ func TestReplaceConfirmAsks(t *testing.T) {
 	if err != nil {
 		t.Skipf("unix sockets unavailable: %v", err)
 	}
-	cand := &localapi.CandidateView{PublicKey: "Y2FuZGlkYXRlLWtleS1jYW5kaWRhdGUta2V5LTMyYj0=", DisplayName: "Alice's new box",
+	cand := &localapi.CandidateView{PublicKey: "Y2FuZGlkYXRlLWtleS1jYW5kaWRhdGUta2V5LTMyYj0=", DisplayName: "Alice's new server",
 		VerificationPhrase: "tiger noodle tractor tennis cotton violin", Proof: "verified"}
 	partner := localapi.Partner{ID: "p1", Name: "Alice", DisplayName: "Alice", Replace: &localapi.ReplaceView{Candidate: cand}}
 	var mu sync.Mutex
@@ -190,7 +190,7 @@ func TestDeleteNowTypedName(t *testing.T) {
 	code, _, errs := runCLI(t, env, "", "unpair", "Bob", "--delete-now", "--yes")
 	if code != 1 || !strings.Contains(errs, "not confirmed") || !strings.Contains(errs, "This also ends the pairing") ||
 		!strings.Contains(errs, "(Photos, Docs)") || !strings.Contains(errs, "Left with no friend: Photos.") ||
-		!strings.Contains(errs, "all of Bob's data on this box now (12.3 GB)") {
+		!strings.Contains(errs, "all of Bob's data on this server now (12.3 GB)") {
 		t.Fatalf("--yes alone: %d %q", code, errs)
 	}
 	// While the burst alert is on, --confirm-name is refused: the name is
@@ -200,7 +200,7 @@ func TestDeleteNowTypedName(t *testing.T) {
 		t.Fatalf("--confirm-name during a burst: %d %q", code, errs)
 	}
 	code, out, errs := runCLI(t, env, " bob\n", "unpair", "Bob", "--delete-now")
-	if code != 0 || !strings.Contains(out, "Deleted 12.3 GB of Bob's data") || !strings.Contains(errs, "Warning: Bob's box deleted much") {
+	if code != 0 || !strings.Contains(out, "Deleted 12.3 GB of Bob's data") || !strings.Contains(errs, "Warning: Bob's server deleted much") {
 		t.Fatalf("end and delete: %d %q %q", code, out, errs)
 	}
 	code, _, errs = runCLI(t, env, "Carol\n", "unpair", "Carol", "--delete-now")
@@ -208,7 +208,7 @@ func TestDeleteNowTypedName(t *testing.T) {
 		t.Fatalf("frozen without the override: %d %q", code, errs)
 	}
 	code, _, errs = runCLI(t, env, "", "unpair", "Carol", "--delete-now", "--override-freeze", "--confirm-name", "Carl")
-	if code != 1 || !strings.Contains(errs, "You froze Carol's data on this box") || !strings.Contains(errs, "not confirmed") {
+	if code != 1 || !strings.Contains(errs, "You froze Carol's data on this server") || !strings.Contains(errs, "not confirmed") {
 		t.Fatalf("wrong --confirm-name: %d %q", code, errs)
 	}
 	if code, _, errs = runCLI(t, env, "", "unpair", "Carol", "--delete-now", "--override-freeze", "--confirm-name", "carol"); code != 0 {
@@ -218,7 +218,7 @@ func TestDeleteNowTypedName(t *testing.T) {
 	if code, _, errs = runCLI(t, env, "n\n", "unpair", "Carol", "--forget"); code != 1 || !strings.Contains(errs, "has not been told yet") {
 		t.Fatalf("forget: %d %q", code, errs)
 	}
-	if code, out, _ = runCLI(t, env, "", "partner", "Bob", "dismiss-removal"); code != 0 || !strings.Contains(out, "Dismissed") {
+	if code, out, _ = runCLI(t, env, "", "friend", "Bob", "dismiss-removal"); code != 0 || !strings.Contains(out, "Dismissed") {
 		t.Fatalf("dismiss-removal: %d %q", code, out)
 	}
 	want := []string{

@@ -36,11 +36,11 @@ func canonicalCode(display string) string {
 }
 
 // TestDeviceEnrolWithWords is the whole enrolment through the real CLI on
-// both sides (contracts §29): `bwf device add` returns at once with the
-// code, `bwf enrol CODE` returns at once, and the laptop joins with no
+// both sides (contracts §29): `bwf client add` returns at once with the
+// code, `bwf connect CODE` returns at once, and the laptop joins with no
 // confirmation. The two screens show the same six words, which are the
 // words of both WireGuard keys (§2.2), for information; the box records
-// an event that says how to remove the laptop; `bwf device confirm` only
+// an event that says how to remove the laptop; `bwf client confirm` only
 // says it is no longer needed; and neither the code nor any secret ends up
 // in a log or state file.
 func TestDeviceEnrolWithWords(t *testing.T) {
@@ -50,21 +50,21 @@ func TestDeviceEnrolWithWords(t *testing.T) {
 	a := w.startHome("box-a", 2, nil)
 	d := w.startDevice("device-1", false, nil)
 
-	out := a.mustCLI("", "device", "add", "Laptop A")
+	out := a.mustCLI("", "client", "add", "Client A")
 	m := codeLine.FindStringSubmatch(out)
 	if m == nil || !codeShape.MatchString(m[1]) {
-		t.Fatalf("bwf device add printed no code like bwfdev1:...@127.0.0.1:PORT:\n%s", out)
+		t.Fatalf("bwf client add printed no code like bwfdev1:...@127.0.0.1:PORT:\n%s", out)
 	}
 	code := m[1]
-	if !strings.Contains(out, "The laptop joins as soon as it uses the code") || !strings.Contains(out, "(in 24 hours)") {
-		t.Errorf("bwf device add does not say what happens next:\n%s", out)
+	if !strings.Contains(out, "The client joins as soon as it uses the code") || !strings.Contains(out, "(in 24 hours)") {
+		t.Errorf("bwf client add does not say what happens next:\n%s", out)
 	}
 	if len(a.devices()) != 0 {
-		t.Errorf("a device is enrolled before anything was entered on the laptop")
+		t.Errorf("a client is connected before anything was entered on the client")
 	}
 	pend := a.pendingEnrolments()
 	if len(pend) != 1 {
-		t.Fatalf("pending enrolments = %v, want one", pend)
+		t.Fatalf("pending connections = %v, want one", pend)
 	}
 	id, _ := pend[0].(map[string]any)["id"].(string)
 	if st, _ := pend[0].(map[string]any)["state"].(string); st != "waiting" {
@@ -75,89 +75,89 @@ func TestDeviceEnrolWithWords(t *testing.T) {
 	}
 
 	// The laptop: bwf enrol CODE returns at once; nothing asks.
-	eo, ee, ec := d.cli("", "enrol", code)
+	eo, ee, ec := d.cli("", "connect", code)
 	if ec != 0 || strings.Contains(eo+ee, "[y/N]") {
-		t.Fatalf("bwf enrol: exit %d\n%s\n%s", ec, eo, ee)
+		t.Fatalf("bwf connect: exit %d\n%s\n%s", ec, eo, ee)
 	}
 	done := a.waitEnrolState(id, "done", 30*time.Second)
 	words := jstr(done, "words")
 	if len(strings.Fields(words)) != 6 {
-		t.Fatalf("the box shows %q, want six words", words)
+		t.Fatalf("the server shows %q, want six words", words)
 	}
 	if !strings.Contains(squash(eo), words) {
-		t.Errorf("the laptop does not show the box's words %q:\n%s", words, eo)
+		t.Errorf("the client does not show the server's words %q:\n%s", words, eo)
 	}
-	for _, want := range []string{a.name, "Laptop A", "bwf enrol status"} {
+	for _, want := range []string{a.name, "Client A", "bwf connect status"} {
 		if !strings.Contains(eo, want) {
-			t.Errorf("bwf enrol does not say %q:\n%s", want, eo)
+			t.Errorf("bwf connect does not say %q:\n%s", want, eo)
 		}
 	}
 	boxKey, _ := tunnel.ParsePublicKey(jstr(a.mustAPI("GET", "/v1/status", nil), "box", "public_key"))
 	devKey, err := tunnel.ParsePublicKey(jstr(done, "public_key"))
 	if err != nil {
-		t.Fatalf("the enrolled public key: %v", err)
+		t.Fatalf("the connected public key: %v", err)
 	}
 	if want, _ := pairing.VerificationPhrase(boxKey, devKey); want != words {
 		t.Errorf("the words are %q, VerificationPhrase of the two keys is %q", words, want)
 	}
 	for _, f := range []string{"os", "arch", "software"} {
 		if jstr(done, f) == "" {
-			t.Errorf("the box does not show the device's %s", f)
+			t.Errorf("the server does not show the client's %s", f)
 		}
 	}
 	d.waitLinkState("active", 60*time.Second)
 
-	dev := a.device("Laptop A")
+	dev := a.device("Client A")
 	if jstr(dev, "words") != words {
-		t.Errorf("the box's device view shows the words %q, want %q", jstr(dev, "words"), words)
+		t.Errorf("the server's client view shows the words %q, want %q", jstr(dev, "words"), words)
 	}
-	if so := a.mustCLI("", "device", "show", "Laptop A"); !strings.Contains(squash(so), words) {
-		t.Errorf("bwf device show does not show the words:\n%s", so)
+	if so := a.mustCLI("", "client", "show", "Client A"); !strings.Contains(squash(so), words) {
+		t.Errorf("bwf client show does not show the words:\n%s", so)
 	}
 	setID := deviceSetID(t, dev)
 	set := a.getSet(setID)
-	if jstr(set, "source") != "device" || jstr(set, "label") != "Laptop A" || jstr(set, "device_id") != jstr(dev, "id") {
-		t.Errorf("the device's set = %v, want source device, label Laptop A, device_id %s", set, jstr(dev, "id"))
+	if jstr(set, "source") != "device" || jstr(set, "label") != "Client A" || jstr(set, "device_id") != jstr(dev, "id") {
+		t.Errorf("the client's set = %v, want source client, label Client A, device_id %s", set, jstr(dev, "id"))
 	}
 	if jstr(d.deviceSelf(), "set_id") != setID {
-		t.Errorf("the device's set id %q differs from the box's %q", jstr(d.deviceSelf(), "set_id"), setID)
+		t.Errorf("the client's set id %q differs from the server's %q", jstr(d.deviceSelf(), "set_id"), setID)
 	}
-	waitFor(t, 30*time.Second, "the box to see the device connected", func() string {
-		if c := jstr(a.device("Laptop A"), "connection"); c != "connected" {
+	waitFor(t, 30*time.Second, "the server to see the client connected", func() string {
+		if c := jstr(a.device("Client A"), "connection"); c != "connected" {
 			return "connection = " + c
 		}
 		return ""
 	})
 	if n := len(a.pendingEnrolments()); n != 0 {
-		t.Errorf("%d enrolments still pending after the device joined", n)
+		t.Errorf("%d connections still pending after the client joined", n)
 	}
 	if l, _ := a.mustAPI("GET", "/v1/status", nil)["devices"].([]any); len(l) != 1 {
-		t.Errorf("GET /v1/status devices = %v, want one", l)
+		t.Errorf("GET /v1/status clients = %v, want one", l)
 	}
-	if ev := a.eventsText(); !strings.Contains(ev, "Laptop A ("+runtime.GOOS+"/"+runtime.GOARCH+") joined this box with its device code.") ||
-		!strings.Contains(ev, `Not yours? Remove it: bwf device revoke \"Laptop A\"`) {
+	if ev := a.eventsText(); !strings.Contains(ev, "Client A ("+runtime.GOOS+"/"+runtime.GOARCH+") joined this server with its connection code.") ||
+		!strings.Contains(ev, `Not yours? Remove it: bwf client revoke \"Client A\"`) {
 		t.Errorf("no join event:\n%s", ev)
 	}
 	// The join notice: in bwf status until the owner hides it.
-	if so := a.mustCLI("", "status"); !strings.Contains(so, "notice: Laptop A ("+runtime.GOOS+"/"+runtime.GOARCH+") connected on ") {
+	if so := a.mustCLI("", "status"); !strings.Contains(so, "notice: Client A ("+runtime.GOOS+"/"+runtime.GOARCH+") connected on ") {
 		t.Errorf("bwf status shows no join notice:\n%s", so)
 	}
 	// And in bwf doctor, as a warning with the way out.
-	if do, _, _ := a.cli("", "doctor"); !strings.Contains(do, "Laptop A ("+runtime.GOOS+"/"+runtime.GOARCH+") joined this box with its device code") ||
-		!strings.Contains(do, `bwf device dismiss "Laptop A"`) {
+	if do, _, _ := a.cli("", "doctor"); !strings.Contains(do, "Client A ("+runtime.GOOS+"/"+runtime.GOARCH+") joined this server with its connection code") ||
+		!strings.Contains(do, `bwf client dismiss "Client A"`) {
 		t.Errorf("bwf doctor shows no join check:\n%s", do)
 	}
 	// The laptop's bwf enrol status shows the same words.
-	if es := d.mustCLI("", "enrol", "status"); !strings.Contains(squash(es), words) {
-		t.Errorf("bwf enrol status does not show the words:\n%s", es)
+	if es := d.mustCLI("", "connect", "status"); !strings.Contains(squash(es), words) {
+		t.Errorf("bwf connect status does not show the words:\n%s", es)
 	}
-	a.mustCLI("", "device", "dismiss", "Laptop A")
-	if so := a.mustCLI("", "status"); strings.Contains(so, "notice: Laptop A") {
+	a.mustCLI("", "client", "dismiss", "Client A")
+	if so := a.mustCLI("", "status"); strings.Contains(so, "notice: Client A") {
 		t.Errorf("bwf status shows a dismissed notice:\n%s", so)
 	}
 	// An ordinary device needs no confirmation; the old routes are gone.
-	if co, ce, cc := a.cli("", "device", "confirm", "Laptop A"); cc != 0 || !strings.Contains(co, "Laptop A needs no confirmation") {
-		t.Errorf("bwf device confirm: %d %q %q", cc, co, ce)
+	if co, ce, cc := a.cli("", "client", "confirm", "Client A"); cc != 0 || !strings.Contains(co, "Client A needs no confirmation") {
+		t.Errorf("bwf client confirm: %d %q %q", cc, co, ce)
 	}
 	if c, _ := a.call(http.MethodPost, "/v1/devices/enrolments/"+id+"/confirm", map[string]any{"words_match": true}); c != http.StatusGone {
 		t.Errorf("POST .../confirm = %d, want 410", c)
@@ -173,15 +173,15 @@ func TestDeviceEnrolWithWords(t *testing.T) {
 		forms["display-"+k] = v
 	}
 	if got := leaks(forms, "the logs", []byte(w.logs.String())); len(got) > 0 {
-		t.Errorf("the enrolment code is logged: %v", got)
+		t.Errorf("the connection code is logged: %v", got)
 	}
 	for _, x := range []*box{a, d} {
 		if got := treeContains(t, x.dataDir, forms); len(got) > 0 {
-			t.Errorf("%s: the enrolment code is on disk: %v", x.name, got)
+			t.Errorf("%s: the connection code is on disk: %v", x.name, got)
 		}
 	}
 	if strings.Contains(a.eventsText(), canonicalCode(code)) || strings.Contains(d.eventsText(), canonicalCode(code)) {
-		t.Errorf("an event carries the enrolment code")
+		t.Errorf("an event carries the connection code")
 	}
 }
 
@@ -195,23 +195,23 @@ func TestDeviceEnrolCancelled(t *testing.T) {
 	a := w.startHome("box-a", 2, nil)
 	d := w.startDevice("device-1", false, nil)
 
-	enr := a.mustAddDevice("Laptop A", nil)
+	enr := a.mustAddDevice("Client A", nil)
 	id, code := jstr(enr, "id"), jstr(enr, "code")
-	if _, e2, c := a.cli("", "device", "cancel", "Laptop A"); c != 0 {
-		t.Fatalf("bwf device cancel: exit %d %s", c, e2)
+	if _, e2, c := a.cli("", "client", "cancel", "Client A"); c != 0 {
+		t.Fatalf("bwf client cancel: exit %d %s", c, e2)
 	}
 	a.waitEnrolState(id, "cancelled", 10*time.Second)
 	if c, m := d.enrol(code); c != http.StatusUnprocessableEntity {
 		t.Errorf("a cancelled code worked: %d %v", c, m)
 	}
 	if c, m := d.call(http.MethodGet, "/v1/enrol", nil); c == 200 && jstr(m, "state") != "none" {
-		t.Errorf("the device keeps a link after a cancelled code: %v", m)
+		t.Errorf("the client keeps a link after a cancelled code: %v", m)
 	}
 	if n := len(a.devices()); n != 0 {
-		t.Errorf("%d devices enrolled with a cancelled code", n)
+		t.Errorf("%d clients connected with a cancelled code", n)
 	}
 	if n := len(a.mustAPI("GET", "/v1/sets", nil)["sets"].([]any)); n != 0 {
-		t.Errorf("a cancelled code left %d sets on the box", n)
+		t.Errorf("a cancelled code left %d sets on the server", n)
 	}
 }
 
@@ -230,13 +230,13 @@ func TestDeviceEnrolBadCodes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	enr := a.mustAddDevice("Laptop A", nil)
+	enr := a.mustAddDevice("Client A", nil)
 	real := jstr(enr, "code")
 	secret, host, ok := strings.Cut(strings.TrimPrefix(real, pairing.DeviceCodePrefix), "@")
 	if !ok || host == "" {
 		// A code without @host would make the device use the default
 		// (public) rendezvous: never in a test.
-		t.Fatalf("the box's code %q has no @host although its rendezvous is not the default", real)
+		t.Fatalf("the server's code %q has no @host although its meeting point is not the default", real)
 	}
 	host = "@" + host
 	flipped := []byte(secret)
@@ -247,7 +247,7 @@ func TestDeviceEnrolBadCodes(t *testing.T) {
 	}
 	cases := []struct{ name, code, says string }{
 		{"empty", "", ""},
-		{"words", "my laptop please", ""},
+		{"words", "my client please", ""},
 		{"too short", pairing.DeviceCodePrefix + secret[:51] + host, ""},
 		{"an invite", inv.Invite, "invite"},
 		{"an old-style code", "k7qpm-x2rta" + host, "older version of bwf"},
@@ -286,9 +286,9 @@ func TestDeviceEnrolBadCodes(t *testing.T) {
 	// And a device code is refused by the box's accept, saying where it
 	// belongs.
 	if _, err := a.api.Accept(ctx(t), real, 1000); err == nil {
-		t.Errorf("a box accepted a device code as an invite")
-	} else if !strings.Contains(strings.ToLower(err.Error()), "device") {
-		t.Errorf("accepting a device code says %q, want it to mention the device", err)
+		t.Errorf("a server accepted a connection code as an invite")
+	} else if !strings.Contains(strings.ToLower(err.Error()), "client") {
+		t.Errorf("accepting a connection code says %q, want it to mention the client", err)
 	}
 }
 
@@ -305,44 +305,44 @@ func TestDeviceEnrolReusedCode(t *testing.T) {
 	rogue := w.startDevice("rogue", false, nil)
 	real := w.startDevice("device-1", false, nil)
 
-	enr := a.mustAddDevice("Laptop A", nil)
+	enr := a.mustAddDevice("Client A", nil)
 	id, code := jstr(enr, "id"), jstr(enr, "code")
 	rc, rde := rogue.enrol(code)
 	if rc/100 != 2 {
-		t.Fatalf("the rogue's enrol = %d %v", rc, rde)
+		t.Fatalf("the rogue's connect = %d %v", rc, rde)
 	}
 	done := a.waitEnrolState(id, "done", 30*time.Second)
 	if jstr(done, "words") != jstr(rde, "words") {
-		t.Errorf("the box's words %q differ from the rogue's own screen %q", jstr(done, "words"), jstr(rde, "words"))
+		t.Errorf("the server's words %q differ from the rogue's own screen %q", jstr(done, "words"), jstr(rde, "words"))
 	}
 	c, m := real.enrol(code)
 	if c != http.StatusUnprocessableEntity {
-		t.Errorf("the real laptop's enrol after the rogue = %d %v, want 422", c, m)
+		t.Errorf("the real client's connect after the rogue = %d %v, want 422", c, m)
 	}
 	if cc, mm := real.call(http.MethodGet, "/v1/enrol", nil); cc == 200 && jstr(mm, "state") != "none" {
-		t.Errorf("the real laptop kept a link: %v", mm)
+		t.Errorf("the real client kept a link: %v", mm)
 	}
 	// The rogue holds only its own, new set.
-	if l := a.devices(); len(l) != 1 || jstr(l[0], "name") != "Laptop A" {
-		t.Fatalf("devices %v", l)
+	if l := a.devices(); len(l) != 1 || jstr(l[0], "name") != "Client A" {
+		t.Fatalf("clients %v", l)
 	}
 	if n := len(a.mustAPI("GET", "/v1/sets", nil)["sets"].([]any)); n != 1 {
-		t.Errorf("%d sets on the box, want only the rogue's own", n)
+		t.Errorf("%d sets on the server, want only the rogue's own", n)
 	}
-	if !strings.Contains(a.eventsText(), `Not yours? Remove it: bwf device revoke \"Laptop A\"`) {
+	if !strings.Contains(a.eventsText(), `Not yours? Remove it: bwf client revoke \"Client A\"`) {
 		t.Errorf("no join event:\n%s", a.eventsText())
 	}
-	a.mustCLI("", "device", "revoke", "Laptop A", "--confirm-name", "Laptop A")
+	a.mustCLI("", "client", "revoke", "Client A", "--confirm-name", "Client A")
 	if len(a.devices()) != 0 {
 		t.Errorf("the rogue is still listed after the revoke")
 	}
 	// The real laptop gets a new code; the old one stays spent.
-	if jstr(enrolDevice(t, a, real, "Laptop B", nil), "name") != "Laptop B" {
-		t.Fatal("the real laptop did not enrol")
+	if jstr(enrolDevice(t, a, real, "Client B", nil), "name") != "Client B" {
+		t.Fatal("the real client did not connect")
 	}
 	third := w.startDevice("device-3", false, nil)
 	if c, m := third.enrol(code); c != http.StatusUnprocessableEntity {
-		t.Errorf("a code from an earlier enrolment worked: %d %v", c, m)
+		t.Errorf("a code from an earlier connection worked: %d %v", c, m)
 	}
 }
 
@@ -357,14 +357,14 @@ func TestDeviceEnrolExpired(t *testing.T) {
 		setTiming(t, tm, "EnrolCode", 3*time.Second)
 	})
 	d := w.startDevice("device-1", false, nil)
-	enr := a.mustAddDevice("Laptop A", nil)
+	enr := a.mustAddDevice("Client A", nil)
 	id, code := jstr(enr, "id"), jstr(enr, "code")
 	if exp := jtime(enr, "expires_at"); time.Until(exp) > 10*time.Second || time.Until(exp) < 0 {
 		t.Errorf("expires_at = %v, want about 3 s from now", exp)
 	}
 	a.waitEnrolState(id, "expired", 20*time.Second)
 	if n := len(a.pendingEnrolments()); n != 0 {
-		t.Errorf("an expired enrolment is still pending: %v", a.pendingEnrolments())
+		t.Errorf("an expired connection is still pending: %v", a.pendingEnrolments())
 	}
 	if c, m := d.enrol(code); c != http.StatusUnprocessableEntity {
 		t.Errorf("an expired code was accepted: %d %v", c, m)
@@ -381,15 +381,15 @@ func TestDeviceEnrolCaps(t *testing.T) {
 	a := w.startHome("box-a", 2, nil)
 	d := w.startDevice("device-1", false, nil)
 
-	for i, n := range []string{"Laptop A", "Laptop B", "Laptop C", "Laptop D"} {
+	for i, n := range []string{"Client A", "Client B", "Client C", "Client D"} {
 		if c, m := a.addDevice(n, nil); c/100 != 2 {
-			t.Fatalf("pending enrolment %d = %d %v", i+1, c, m)
+			t.Fatalf("pending connection %d = %d %v", i+1, c, m)
 		}
 	}
-	if c, m := a.addDevice("Laptop E", nil); c != http.StatusConflict {
-		t.Errorf("a fifth pending enrolment = %d %v, want 409", c, m)
+	if c, m := a.addDevice("Client E", nil); c != http.StatusConflict {
+		t.Errorf("a fifth pending connection = %d %v, want 409", c, m)
 	}
-	if c, m := a.addDevice("laptop a", nil); c != http.StatusConflict {
+	if c, m := a.addDevice("client a", nil); c != http.StatusConflict {
 		t.Errorf("a duplicate name = %d %v, want 409", c, m)
 	}
 	if c, m := a.addDevice("", nil); c/100 != 4 {
@@ -398,7 +398,7 @@ func TestDeviceEnrolCaps(t *testing.T) {
 	if c, m := a.addDevice(strings.Repeat("x", 200), nil); c/100 != 4 {
 		t.Errorf("a 200-character name = %d %v, want 4xx", c, m)
 	}
-	if c, m := a.addDevice("Laptop F", map[string]any{"home_only": true, "all_friends": true}); c/100 != 4 {
+	if c, m := a.addDevice("Client F", map[string]any{"home_only": true, "all_friends": true}); c/100 != 4 {
 		t.Errorf("home_only with all_friends = %d %v, want 4xx", c, m)
 	}
 
@@ -424,10 +424,10 @@ func TestDeviceEnrolCaps(t *testing.T) {
 		}
 	}
 	if jstr(a.mustAPI("GET", "/v1/status", nil), "role") != "box" {
-		t.Errorf("a box's status role is not \"box\"")
+		t.Errorf("a server's status role is not \"box\"")
 	}
 	if jstr(d.mustAPI("GET", "/v1/status", nil), "role") != "device" {
-		t.Errorf("a device's status role is not \"device\"")
+		t.Errorf("a client's status role is not \"device\"")
 	}
 }
 
@@ -453,47 +453,47 @@ func TestDeviceEnrolTampered(t *testing.T) {
 		})
 	}
 
-	t.Run("the box's message changed", func(t *testing.T) {
+	t.Run("the server's message changed", func(t *testing.T) {
 		w := newWorld(t)
 		a := w.startHome("box-a", 2, nil)
 		d := w.startDevice("device-1", false, nil)
 		flip(w, "a")
-		enr := a.mustAddDevice("Laptop A", nil)
+		enr := a.mustAddDevice("Client A", nil)
 		code, m := d.enrol(jstr(enr, "code"))
 		if code/100 == 2 {
-			t.Fatalf("the device accepted a tampered message from the box: %v", m)
+			t.Fatalf("the client accepted a tampered message from the server: %v", m)
 		}
 		if c, mm := d.call(http.MethodGet, "/v1/enrol", nil); c == 200 && jstr(mm, "state") != "none" {
-			t.Errorf("the device kept a link after a tampered message: %v", mm)
+			t.Errorf("the client kept a link after a tampered message: %v", mm)
 		}
 		if len(a.devices()) != 0 {
-			t.Errorf("a device was enrolled")
+			t.Errorf("a client was connected")
 		}
 	})
 
-	t.Run("the device's message changed", func(t *testing.T) {
+	t.Run("the client's message changed", func(t *testing.T) {
 		w := newWorld(t)
 		a := w.startHome("box-a", 2, nil)
 		d := w.startDevice("device-1", false, nil)
 		flip(w, "b")
-		enr := a.mustAddDevice("Laptop A", nil)
+		enr := a.mustAddDevice("Client A", nil)
 		id := jstr(enr, "id")
 		d.enrol(jstr(enr, "code"))
 		got := a.waitEnrolState(id, "failed", 30*time.Second)
 		if jstr(got, "error") == "" {
-			t.Errorf("a failed enrolment has no error: %v", got)
+			t.Errorf("a failed connection has no error: %v", got)
 		}
 		if len(a.devices()) != 0 || len(a.pendingEnrolments()) != 0 {
-			t.Errorf("a tampered reply left a device or a pending enrolment: %v %v", a.devices(), a.pendingEnrolments())
+			t.Errorf("a tampered reply left a client or a pending connection: %v %v", a.devices(), a.pendingEnrolments())
 		}
 		// Nothing ever connects.
 		time.Sleep(5 * time.Second)
 		if jstr(d.deviceSelf(), "link", "state") == "active" {
-			t.Errorf("the device became active after a failed enrolment")
+			t.Errorf("the client became active after a failed connection")
 		}
 	})
 
-	t.Run("a reply from another enrolment is replayed", func(t *testing.T) {
+	t.Run("a reply from another connection is replayed", func(t *testing.T) {
 		w := newWorld(t)
 		a := w.startHome("box-a", 2, nil)
 		d1 := w.startDevice("device-1", false, nil)
@@ -517,18 +517,18 @@ func TestDeviceEnrolTampered(t *testing.T) {
 			r.Body = io.NopCloser(bytes.NewReader(raw))
 			r.ContentLength = int64(len(raw))
 		})
-		enrolDevice(t, a, d1, "Laptop A", nil)
+		enrolDevice(t, a, d1, "Client A", nil)
 		mu.Lock()
 		replay = true
 		mu.Unlock()
-		enr := a.mustAddDevice("Laptop B", nil)
+		enr := a.mustAddDevice("Client B", nil)
 		d2.enrol(jstr(enr, "code"))
 		got := a.waitEnrolState(jstr(enr, "id"), "failed", 30*time.Second)
 		if jstr(got, "error") == "" {
 			t.Errorf("replayed reply: no error in %v", got)
 		}
 		if n := len(a.devices()); n != 1 {
-			t.Errorf("%d devices after a replayed reply, want only the first", n)
+			t.Errorf("%d clients after a replayed reply, want only the first", n)
 		}
 	})
 }
