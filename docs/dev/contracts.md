@@ -22999,6 +22999,20 @@ numbers given with `--keep` win for their number.
   the Home folder preset then backs up what it can, with restic's
   warnings.
 
+### 32.7 `bwf settings` shows what is in force
+
+`GET /v1/settings` gains, additively and for GET only,
+`rendezvous_effective` and `rendezvous_source` (as `bwf status`:
+`flag`, `env`, `config`, `enrolment`, `state`), `udp_port_in_use` and
+`web.listen_effective` / `web.listen_source` (`flag`, `env`, `config`,
+`state`, `default`). The stored fields keep their meaning, since a PUT
+changes them. `bwf settings` prints the effective meeting point with its
+source, the UDP port in use, and the web UI listen address with its
+source, and a "stored setting" line only when the stored value is not the
+one in force (a bwfd flag or variable, or a connection code on a client).
+Other settings have no override of this kind; forwarder port and the
+alert thresholds already say "overridden". Test: `TestWebCommands`.
+
 ---
 
 ## 33. Renaming a friend

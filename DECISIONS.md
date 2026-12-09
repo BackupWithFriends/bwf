@@ -1482,3 +1482,7 @@ The "middle way". It amends "Destinations are always chosen, never defaulted" (2
 ### Default offer follows the free space (contracts §32.3)
 
 The invite and accept offer fields (and the wizard's) were filled with `500G` when there was no suggestion, even on a small disk. Now, with the free space of the data folder's disk known, the fallback is half of it, rounded down to 1, 2 or 5 times a power of ten, at least 1 GB, at most 500 GB; with the free space unknown it stays 500G. A suggestion from the backups still wins and is not capped (the "Offer it anyway" check covers it). The CLI prompt without a suggestion is unchanged.
+
+### `bwf settings` shows the setting in force (contracts §32.7)
+
+`bwf settings` printed the stored meeting point, which a bwfd flag, a variable or a connection code can override. The settings answer now carries the effective meeting point and source, the UDP port in use and the web listen address and source (additive, GET only); the CLI prints those and the stored value only when it differs. The stored fields are unchanged, because a PUT sets them.

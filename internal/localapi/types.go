@@ -365,6 +365,14 @@ type Settings struct {
 	// a new device gets when "add a client" names none (0 = none). It is
 	// copied at add; changing it changes no existing device.
 	DeviceDefaultQuotaBytes *uint64 `json:"device_default_quota_bytes,omitempty"`
+	// Effective values (GET only): what is in force this run and where
+	// it came from, when that is not the stored value above. A bwfd flag
+	// or variable, or a connection code, can hide the stored meeting
+	// point or UDP port; the stored value is what a PUT changes.
+	// RendezvousSource is "flag", "env", "config", "enrolment" or "state".
+	RendezvousEffective *string `json:"rendezvous_effective,omitempty"`
+	RendezvousSource    string  `json:"rendezvous_source,omitempty"`
+	UDPPortInUse        *uint16 `json:"udp_port_in_use,omitempty"`
 	// Overridden (GET only) lists the settings a bwfd flag or environment
 	// variable overrides for this run, as JSON paths
 	// ("forwarder_first_port", "alerts.unreachable_after_s", ...): the
