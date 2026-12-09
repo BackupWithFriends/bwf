@@ -2,10 +2,11 @@
 complete -c bwf -f
 complete -c bwf -l data -r
 complete -c bwf -l socket -r
-complete -c bwf -n __fish_use_subcommand -a 'status invite accept friend partner unpair replace block unblock hold freeze unfreeze settings alerts set sets snapshots restore recovery web client device clients devices connect enrol enroll backup ls doctor diagnose version help completion'
+complete -c bwf -n __fish_use_subcommand -a 'status setup invite accept friend partner unpair replace block unblock hold freeze unfreeze settings alerts set sets snapshots restore recovery web client device clients devices connect enrol enroll backup ls doctor diagnose version help completion'
 complete -c bwf -n '__fish_seen_subcommand_from status' -l json
 complete -c bwf -n '__fish_seen_subcommand_from invite' -l cancel
 complete -c bwf -n '__fish_seen_subcommand_from invite' -l json
+complete -c bwf -n '__fish_seen_subcommand_from invite' -l message
 complete -c bwf -n '__fish_seen_subcommand_from invite' -l quota
 complete -c bwf -n '__fish_seen_subcommand_from invite' -l timeout
 complete -c bwf -n '__fish_seen_subcommand_from invite' -l wait

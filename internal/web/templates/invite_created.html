@@ -5,5 +5,16 @@
 {{template "copy-button" "invite-string"}}
 <p>Valid until <time id="invite-expires" datetime="{{rfc3339 .ExpiresAt}}">{{when .ExpiresAt}}</time> (24 hours), for one friend only.</p>
 <p>Send it to your friend over any chat app; anyone who has it can pair with this server until it is used or expires. This page shows it only once.</p>
+{{with $.Data.Message}}
+<h2>A message to send</h2>
+<p>Or send your friend this message. It says what bwf is, the space you offer and when the invite expires, with a link to a page that explains what to do, and the invite itself for a friend who already runs a bwf server.</p>
+<p><label for="invite-message">Message for your friend</label></p>
+<textarea id="invite-message" class="message" rows="9" readonly autocomplete="off" spellcheck="false">{{.}}</textarea>
+<button type="button" class="copy" data-copy="invite-message" hidden>Copy message</button>
+<p><label for="invite-link">The link alone</label></p>
+<textarea id="invite-link" rows="2" readonly autocomplete="off" autocapitalize="none" spellcheck="false">{{$.Data.Link}}</textarea>
+{{template "copy-button" "invite-link"}}
+<p class="muted">The invite is the part after the # in the link. A browser never sends that part to the website; the page there reads it only in your friend's browser.</p>
+{{end}}
 <p><a href="/invites/{{.ID}}">Watch whether your friend has accepted it</a></p>
 {{end}}{{end}}

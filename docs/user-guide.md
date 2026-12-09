@@ -632,7 +632,15 @@ docker exec bwf bwf invite --quota 10G
 ```
 
 On a package install, use `bwf invite --quota 10G`. The command prints
-the invite string (it works once, for 24 hours). Send it to your friend.
+the invite string (it works once, for 24 hours), a link
+`https://backupwithfriends.com/i#bwf1:...` and a message ready to send:
+one paragraph that says what bwf is, the space you offer, when the invite
+expires, the link and the invite. Send your friend the message (or the
+invite, or the link). `bwf invite --message` prints only the message. The
+link opens a page that explains the invite to a friend who has never heard
+of bwf; the invite is after the `#`, which the browser never sends to the
+website (`docs/dev/contracts.md` §34). The web page that shows a new invite
+has the same message, with a **Copy message** button.
 How much to offer? At a terminal, `bwf invite` without `--quota` suggests
 an amount and asks: your sets take about some size here, and with room to
 grow you should ask your friend for about one and a half times that
@@ -642,7 +650,7 @@ form (Friends, Invite a friend) is filled with the same amount. Both say
 how much is free on this server.
 Sizes are decimal: `500G` is 500 gigabytes, `1.5T` is allowed, `200GiB`
 is binary. In a script, `--json` prints one JSON object (the invite, its
-`id` and `expires_at`) and nothing else; `--wait` prints the invite and then
+`id`, `expires_at`, `link` and `message`) and nothing else; `--wait` prints the invite and then
 waits for your friend, and `--timeout 10m` ends that wait with exit status
 124 (see `docs/guides/agents`).
 
@@ -655,7 +663,11 @@ offer you):
 docker exec -i bwf bwf accept --quota 10G
 ```
 
-and pastes the invite, presses Enter, then Ctrl-D. (Reading it from
+and pastes the invite, presses Enter, then Ctrl-D. (Got a link
+`https://backupwithfriends.com/i#...` instead? The invite is the part after
+the `#`; the page the link opens shows it with a Copy button, and its
+**Open my server's page** button opens Accept an invite on your server's
+web UI with the invite filled in.) (Reading it from
 standard input keeps it out of the process list. With a package, `bwf
 accept --quota 10G`, same way.) Server B prints "Paired with ..." and
 connects. Server A shows the new friend in `bwf status`. At a terminal,

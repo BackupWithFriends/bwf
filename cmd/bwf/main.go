@@ -38,9 +38,11 @@ Commands:
                                      over SSH): name, folders, recovery sheet, a friend;
                                      each step can be skipped; needs a terminal. Scripts
                                      and agents use the commands below instead
-  invite --quota SIZE [--json] [--wait [--timeout DURATION]]
-                                     make an invite string offering SIZE (e.g. 500G);
+  invite --quota SIZE [--json|--message] [--wait [--timeout DURATION]]
+                                     make an invite string offering SIZE (e.g. 500G),
+                                     with a link and a message to send your friend;
                                      --json prints one JSON object and nothing else;
+                                     --message prints only the message;
                                      --wait prints the invite, then waits (status 124
                                      when --timeout ends the wait)
                                      at a terminal without --quota it asks, with
@@ -765,7 +767,8 @@ func (c *cli) invite(g globals, args []string) error {
 	quotaStr := fs.String("quota", "", "space offered to the friend, e.g. 500G")
 	wait := fs.Bool("wait", false, "wait for the friend to accept")
 	cancelID := fs.String("cancel", "", "cancel the pending invite with this ID")
-	asJSON := fs.Bool("json", false, "print one JSON object (the invite, its id and expiry) and nothing else")
+	asJSON := fs.Bool("json", false, "print one JSON object (the invite, its id, expiry, link and message) and nothing else")
+	asMessage := fs.Bool("message", false, "print only the message to send your friend (the invite, its link, the space and the expiry)")
 	tmo := timeoutFlag(fs)
 	pos, err := parseArgs(fs, args)
 	if err != nil {
@@ -784,6 +787,9 @@ func (c *cli) invite(g globals, args []string) error {
 	if *asJSON && *cancelID != "" {
 		return usagef("--cancel cannot be combined with --json")
 	}
+	if *asMessage && (*asJSON || *wait || *cancelID != "") {
+		return usagef("--message prints only the message; it cannot be combined with --json, --wait or --cancel")
+	}
 	if *cancelID != "" {
 		if *quotaStr != "" || *wait {
 			return usagef("--cancel cannot be combined with --quota or --wait")
@@ -801,7 +807,7 @@ func (c *cli) invite(g globals, args []string) error {
 	}
 	if *quotaStr == "" {
 		// At a terminal, ask with the suggested space (contracts §32.4).
-		q, err := c.askQuota(g, *asJSON)
+		q, err := c.askQuota(g, *asJSON || *asMessage)
 		if err != nil {
 			return err
 		}
@@ -817,7 +823,7 @@ func (c *cli) invite(g globals, args []string) error {
 	if err := c.connect(g); err != nil {
 		return err
 	}
-	if sp, ok := c.spaceAtTerminal(*asJSON); ok {
+	if sp, ok := c.spaceAtTerminal(*asJSON || *asMessage); ok {
 		c.printFreeSpace(sp, quota)
 	}
 	cx, cancel := ctx()
@@ -826,13 +832,22 @@ func (c *cli) invite(g globals, args []string) error {
 	if err != nil {
 		return err
 	}
+	// The link and the message (contracts §34).
+	link := localapi.InviteLink(ii.Invite)
+	message := localapi.InviteMessage(ii.Invite, ii.QuotaBytes, "on "+formatTime(ii.ExpiresAt))
 	if *asJSON {
-		return printJSON(c.out, ii)
+		return printJSON(c.out, inviteJSON{InviteInfo: ii, Link: link, Message: message})
+	}
+	if *asMessage {
+		fmt.Fprintln(c.out, message)
+		return nil
 	}
 	fmt.Fprintf(c.out, "Send this invite to your friend (it works once, until %s):\n\n", formatTime(ii.ExpiresAt))
 	fmt.Fprintln(c.out, ii.Invite)
 	fmt.Fprintf(c.out, "\nYou offer %s. Invite ID: %s (cancel with: bwf invite --cancel %s)\n",
 		localapi.FormatQuota(ii.QuotaBytes), ii.ID, ii.ID)
+	fmt.Fprintf(c.out, "\nOr send this link; its page tells your friend what the invite is and what to do:\n\n%s\n", link)
+	fmt.Fprintf(c.out, "\nA message ready to send (bwf invite --message prints only this):\n\n%s\n", message)
 	if !*wait {
 		return nil
 	}
@@ -863,6 +878,14 @@ func (c *cli) invite(g globals, args []string) error {
 			return fmt.Errorf("the invite %s", cur.State)
 		}
 	}
+}
+
+// inviteJSON is invite --json: the InviteInfo with the link and the
+// message (contracts §31.2, §34; additive).
+type inviteJSON struct {
+	localapi.InviteInfo
+	Link    string `json:"link"`
+	Message string `json:"message"`
 }
 
 // flushOut flushes w if it buffers (standard output of bwf does not: every

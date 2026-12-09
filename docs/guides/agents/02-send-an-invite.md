@@ -47,9 +47,13 @@ bwf invite --quota 10G --json
 
 `--json` prints one JSON object and nothing else on standard output:
 `invite` (**secret**, `bwf1:...`), `id`, `expires_at` (RFC 3339),
-`quota_bytes`, `kind`, `state` (`waiting`). It cannot be combined with
-`--wait`. Without `--json` the text is (the invite is the single line that
-starts with `bwf1:`):
+`quota_bytes`, `kind`, `state` (`waiting`), `link` and `message` (both
+**contain the secret**: `link` is `https://backupwithfriends.com/i#` and
+the invite; `message` is one paragraph for the friend with the space, the
+expiry, the link and the invite). It cannot be combined with `--wait`.
+`--message` prints only the message (one line) and cannot be combined with
+`--json`, `--wait` or `--cancel`. Without either the text is (the invite is
+the first line that starts with `bwf1:`, on its own line):
 
 ```
 Send this invite to your friend (it works once, until TIME):
@@ -57,7 +61,21 @@ Send this invite to your friend (it works once, until TIME):
 bwf1:...
 
 You offer 10 GB. Invite ID: ID (cancel with: bwf invite --cancel ID)
+
+Or send this link; its page tells your friend what the invite is and what to do:
+
+https://backupwithfriends.com/i#bwf1:...
+
+A message ready to send (bwf invite --message prints only this):
+
+Would you back up with me? ... bwf1:... ...
 ```
+
+- **What to hand the human:** the `message` is the easiest thing to send
+  a friend who is new to bwf; the bare `invite` suits a friend who runs
+  bwf already. Show one of them, once. The link's page reads the invite
+  in the friend's browser (the part after `#` is never sent to the
+  website) and explains the six words.
 
 - **Prefer `--json` without `--wait`**, then poll. `--wait` prints the
   invite first and flushes it, then polls every 2 s until the friend accepts;
@@ -67,8 +85,8 @@ You offer 10 GB. Invite ID: ID (cancel with: bwf invite --cancel ID)
   returns only when the command ends still never shows you the invite while
   it is valid, so do not use `--wait` unless you read the output as it comes.
 - The invite string is a **secret**. It lasts **24 hours** and works
-  **once**. Show it to the human, once, in your reply, and say where to
-  send it. Do not write it to a file, a log or a commit. Do not repeat it
+  **once**. The same holds for `link` and `message`. Show it to the
+  human, once, in your reply, and say where to send it. Do not write it to a file, a log or a commit. Do not repeat it
   later. When the human prefers, they run the command in their own terminal
   and you never see it.
 - Read the invite's ID from `bwf status --json`: `pending_invites[].id`

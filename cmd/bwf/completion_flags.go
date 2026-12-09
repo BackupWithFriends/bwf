@@ -23,7 +23,7 @@ var completionFlags = map[string][]string{
 	"freeze":        {"here", "json", "there"},
 	"friend":        {"json"},
 	"hold":          {"confirm-name", "json", "override-freeze", "set", "there", "yes"},
-	"invite":        {"cancel", "json", "quota", "timeout", "wait"},
+	"invite":        {"cancel", "json", "message", "quota", "timeout", "wait"},
 	"ls":            {"json"},
 	"recovery":      {"from", "json", "to"},
 	"replace":       {"cancel", "confirm", "decline", "json", "without-proof"},

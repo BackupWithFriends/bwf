@@ -11,7 +11,8 @@ it. This guide makes the invite. Your friend then follows
 
 - Your server is set up and named ([1. Set up a server](01-set-up-a-server.md)).
   Your friend sees its name.
-- A friend who runs bwf on their own server.
+- A friend who runs bwf on their own server, or is willing to set one up
+  (the link in step 2 explains it to them).
 - How much space you offer your friend on your server, for example 500G.
   Sizes are decimal, like disk labels: 500G is 500 gigabytes; 1.5T is
   allowed. Not sure? bwf suggests an amount (step 1).
@@ -42,6 +43,14 @@ Send this invite to your friend (it works once, until 2026-12-10 13:31 CST):
 bwf1:EXAMPLE-INVITE@rendezvous.example.org
 
 You offer 10 GB. Invite ID: a6ea31badd45754f0d9e1e6bbc06a7e7 (cancel with: bwf invite --cancel a6ea31badd45754f0d9e1e6bbc06a7e7)
+
+Or send this link; its page tells your friend what the invite is and what to do:
+
+https://backupwithfriends.com/i#bwf1:EXAMPLE-INVITE@rendezvous.example.org
+
+A message ready to send (bwf invite --message prints only this):
+
+Would you back up with me? Backup With Friends (bwf) lets our home servers keep an encrypted copy of each other's backups: ...
 ```
 
 (from [examples/02-server-invite.txt](../examples/02-server-invite.txt);
@@ -58,6 +67,20 @@ Space you offer your friend on this server [150 GB]:
 
 The page shows the invite **once**. Copy it and send it to your friend in
 a chat you trust.
+
+Easier for a friend who is new to bwf: under **A message to send**, the
+page has one paragraph ready to send. It says what bwf is (your servers
+keep an encrypted copy of each other's backups), the space you offer,
+when the invite expires, a link, and the invite itself. Choose **Copy
+message** and paste it into the chat. In a terminal, `bwf invite --quota
+10G --message` prints only the message.
+
+The link, `https://backupwithfriends.com/i#bwf1:...`, opens a page that
+explains what you are asking, what to do with or without a bwf server, and
+the six words. Its **Open my server's page** button opens Accept an invite
+on your friend's own server with the invite filled in. The invite is the
+part after the `#`: a browser never sends that part to the website, and the
+page reads it only in your friend's browser.
 
 ![The page Invite created: the invite in a box (shown here as bwf1:EXAMPLE-INVITE@rendezvous.example.org), valid for 24 hours, for one friend only](../img/09-server-invite-created.png)
 

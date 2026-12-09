@@ -102,6 +102,10 @@ func (s *Server) boxRoutes(h func(string, access, handlerFunc)) {
 	h("GET /invites/{id}", accessAdmin, s.invitePage)
 	h("POST /invites/{id}/cancel", accessAdmin, s.inviteCancelPost)
 	h("GET /accept", accessAdmin, s.acceptPage)
+	// Where an invite link's page sends the browser (contracts §34.4):
+	// public, sets no cookie, and only loads app.js, which goes on to
+	// /accept with the fragment.
+	h("GET /accept/link", accessPublic, s.acceptLinkPage)
 	h("POST /accept", accessAdmin, s.acceptPost)
 
 	h("GET /sets", accessAdmin, s.setsPage)

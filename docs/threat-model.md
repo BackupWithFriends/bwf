@@ -193,6 +193,62 @@ it, and you can reject it at once with `bwf client revoke`.
 **Residual:** a stranger with a stolen code can fill the space up to its
 limit until you revoke it.
 
+## The invite link and message
+
+An invite can also be sent as a link, `https://backupwithfriends.com/i#INVITE`,
+inside a ready-made message (contracts §34). A link is the invite: treat
+it as the same secret.
+
+- **The website does not receive the invite.** A browser does not put the
+  part of an address after `#` (the fragment) in its request, so a visit to
+  the link sends the website only `/i`. The page's script reads the invite
+  in the browser and makes no request with it (no network calls, no
+  storage, no logging; the page's Content-Security-Policy allows no
+  connections, and a packaging test checks the script).
+- **Chat apps.** Many chat apps fetch a link to show a preview. That fetch
+  does not send the fragment to the website either. But the chat service
+  holds the whole message, link included, exactly as it holds a bare
+  invite: sending the link instead of the invite does not change who on
+  the chat's path can read it.
+- **Browser history.** The browser that opens the link keeps the whole
+  address, fragment included, in its history (and in synced history). The
+  `/i` page leaves the fragment in the address bar so that a reload or a
+  bookmark still works. The server's Accept page removes it from the
+  address bar once it has filled the field, which does not remove it from
+  history already written. An invite found in a history is useless once it
+  has been used or after 24 hours.
+- **The website serves the script.** Whoever controls
+  `backupwithfriends.com` could serve a script that sends the invite
+  elsewhere. That is the same trust as downloading bwf from the website, with
+  one more consequence: the website and the default meeting point have the
+  same operator, so a malicious page would hand the invite's secret to the
+  party that plan §15.1 keeps it from. With it, that operator could accept
+  the invite first, or show the friend another invite of its own and stand
+  in the middle. **The six words expose both.** In the first case the
+  friend's own accept fails ("already used"). In the second, the two servers
+  show different words. Matching them costs about 2^48 work, as for any
+  swapped invite. Nothing in bwf needs the page: the message carries the
+  bare invite too, for anyone who prefers to paste it.
+- **A swapped link.** Someone who can change the message can change the
+  link and the invite alike. As for a bare invite, the six words expose it.
+- **Prefill only.** Anyone can make a link that opens a server's
+  `/accept/link#INVITE` (and so `/accept`) with an invite of their
+  choosing. The Accept page only fills the field; nothing is submitted.
+  But the space field is already filled with the suggested amount, so a
+  signed-in person is **one click** (**Accept and pair**) from pairing with
+  whoever made that invite. The question is who sent the link, as for a
+  bare invite; the six words still show the other side is not the friend
+  they think. The sign-in that may come first follows
+  only the fixed path `/accept` afterwards (no open redirect). The
+  fragment travels in the browser only, never to the server.
+- **An expired or used invite is harmless.** The page cannot tell. Accepting
+  it fails with "invite not found" or "already been used".
+- **What the page does not claim.** The invite carries neither the space
+  offered (it is in the encrypted pairing message) nor its expiry (the
+  inviting server and the meeting point keep it), so the page states
+  neither. The message, written by the inviting server,
+  does.
+
 ## Another account on the server
 
 **A person who cannot run commands as `bwf`'s group** (a non-member): on a

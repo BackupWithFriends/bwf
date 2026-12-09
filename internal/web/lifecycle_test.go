@@ -88,6 +88,9 @@ func TestLifecycleWeb(t *testing.T) {
 	if r.Status != 200 || !strings.Contains(r.Body, secretInvite) || !strings.Contains(r.Body, "new server") {
 		t.Fatalf("replace: %d", r.Status)
 	}
+	if strings.Contains(r.Body, "invite-message") || strings.Contains(r.Body, "invite-link") {
+		t.Error("a replace invite has the pairing message or link (contracts §34)")
+	}
 	if strings.Contains(b.Get(friend).Body, secretInvite) {
 		t.Error("the invite is shown again")
 	}

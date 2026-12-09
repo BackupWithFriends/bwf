@@ -26,7 +26,7 @@ _bwf() {
         ;;
     invite)
         subs=""
-        flags="--data --socket --cancel --json --quota --timeout --wait"
+        flags="--data --socket --cancel --json --message --quota --timeout --wait"
         ;;
     accept)
         subs=""
@@ -150,7 +150,7 @@ _bwf() {
     esac
 
     if [[ -z "$cmd" && "$cur" != -* ]]; then
-        COMPREPLY=($(compgen -W "status invite accept friend partner unpair replace block unblock hold freeze unfreeze settings alerts set sets snapshots restore recovery web client device clients devices connect enrol enroll backup ls doctor diagnose version help completion" -- "$cur"))
+        COMPREPLY=($(compgen -W "status setup invite accept friend partner unpair replace block unblock hold freeze unfreeze settings alerts set sets snapshots restore recovery web client device clients devices connect enrol enroll backup ls doctor diagnose version help completion" -- "$cur"))
     elif [[ "$cur" == -* ]]; then
         COMPREPLY=($(compgen -W "$flags" -- "$cur"))
     elif [[ -n "$subs" && -z "$sub" ]]; then

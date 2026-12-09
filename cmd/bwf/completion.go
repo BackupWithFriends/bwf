@@ -23,6 +23,7 @@ type compCommand struct {
 // help lists them. Every name in dispatch's switch must be here.
 var completionCommands = []compCommand{
 	{name: "status"},
+	{name: "setup"},
 	{name: "invite"},
 	{name: "accept"},
 	{name: "friend", aliases: []string{"partner"}, subs: []string{"rename"}},

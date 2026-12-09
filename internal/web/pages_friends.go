@@ -126,6 +126,19 @@ type inviteCreatedData struct {
 	// Replaces is the friend a replace invite is for ("" for a pairing
 	// invite).
 	Replaces string
+	// Link and Message: the share link and the ready-to-send message of
+	// a pairing invite (contracts §34); empty for a replace invite.
+	Link, Message string
+}
+
+// newInviteCreated is the page data for a new pairing invite, with its
+// link and message (contracts §34).
+func newInviteCreated(inv localapi.InviteInfo) inviteCreatedData {
+	return inviteCreatedData{
+		Invite:  inv,
+		Link:    localapi.InviteLink(inv.Invite),
+		Message: localapi.InviteMessage(inv.Invite, inv.QuotaBytes, "on "+inv.ExpiresAt.Local().Format("2006-01-02 15:04 MST")),
+	}
 }
 
 // invitePost creates an invite and shows its string once, in this
@@ -169,7 +182,7 @@ func (s *Server) invitePost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 	}
 	p := s.newPage(c, "Invite created", "friends")
 	p.Script = true
-	p.Data = inviteCreatedData{Invite: inv}
+	p.Data = newInviteCreated(inv)
 	s.render(w, http.StatusOK, "invite_created.html", p)
 }
 
@@ -222,8 +235,24 @@ func (s *Server) acceptPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 	defer cancel()
 	sp := s.spaceOf(ctx)
 	p := s.newPage(c, "Accept an invite", "friends")
+	p.Script = true // app.js fills the invite from the address's fragment (contracts §34)
 	p.Data = acceptData{Quota: sp.quotaDefault(), Space: sp}
 	s.render(w, http.StatusOK, "accept.html", p)
+}
+
+// acceptLinkPage is the first stop of an invite link (contracts §34.4):
+// the page at backupwithfriends.com/i opens /accept/link#INVITE. That
+// navigation comes from another site, so the browser does not send the
+// SameSite=Strict session cookie with it; this page reads no session and
+// sets no cookie (so a signed-in browser keeps its own), and app.js
+// navigates on to /accept with the fragment. That navigation starts on
+// this site, so the cookie goes with it. The fragment never reaches the
+// server.
+func (s *Server) acceptLinkPage(w http.ResponseWriter, r *http.Request, _ *reqCtx) {
+	p := s.newPage(nil, "Accept an invite", "")
+	p.Script = true
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	s.render(w, http.StatusOK, "accept_link.html", p)
 }
 
 // acceptPost pairs with a friend's invite. The invite string is never

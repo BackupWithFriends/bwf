@@ -24,7 +24,13 @@ on that host are not touched.
   client to 64 connections.
 - `nginx/backupwithfriends.com.bootstrap.conf`: port 80 only, used until
   the first certificate exists.
-- `site/`: the website. No scripts, no external resources, no tracking.
+- `site/`: the website. No external resources, no tracking. The only
+  script is the invite page's own, `site/i/invite.js` (contracts §34): the
+  page `https://backupwithfriends.com/i#INVITE` reads the invite after the
+  `#` in the browser and sends it nowhere. The nginx config gives `/i` and
+  `/i/` their own headers (the site's CSP plus `script-src 'self'`,
+  `Referrer-Policy: no-referrer`); `install.sh` installs that config with
+  the site, so deploy both together.
 - `install.sh`: builds and installs everything (below).
 
 ## DNS (Porkbun)
