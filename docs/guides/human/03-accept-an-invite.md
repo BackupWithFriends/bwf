@@ -10,7 +10,8 @@ with theirs. Then you compare six words with your friend by phone.
 ## What you need first
 
 - Your server is set up and named ([1. Set up a server](01-set-up-a-server.md)).
-- The invite, a long string that starts with `bwf1:`, from a friend you
+- The invite, a long string that starts with `bwf1:`, or a link
+  `https://backupwithfriends.com/i#bwf1:...`, from a friend you
   know, over a channel you trust. **Never accept an invite from someone
   you cannot place**: whoever's invite you accept becomes your friend.
 - How much space you offer your friend on your server, for example 500G.
@@ -20,6 +21,23 @@ In Docker, type `docker exec -i bwf bwf` where the examples say `bwf`
 (`-i` lets you paste the invite).
 
 ## Steps
+
+### Got a link?
+
+Open it. The page explains what your friend is asking and shows the
+invite, with a **Copy the invite** button. If your server is running, type
+its address (such as `https://192.168.1.10:8420`; on the server itself
+`https://localhost:8420` is already there) and choose **Open my server's
+page**: your server's **Accept an invite** page opens with the invite filled
+in (sign in first if it asks; the invite stays filled in). Then go on with
+step 1 from "type the space you offer". The invite is the part of the link
+after the `#`: a browser never sends that part to the website, and neither
+page sends it anywhere else.
+
+No server yet? Set one up first ([1. Set up a server](01-set-up-a-server.md)),
+and keep the link: the invite in it works once and expires 24 hours after
+your friend made it (their message says when). If it expires, ask for a
+new one.
 
 ### 1. Paste the invite
 

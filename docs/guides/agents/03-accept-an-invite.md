@@ -40,6 +40,13 @@ Ask the human:
 Check the shape: an invite starts with `bwf1:`. A string starting
 `bwfdev1:` is a connection code for a client (task 05), not an invite.
 
+A **link** `https://backupwithfriends.com/i#...` carries the invite after
+the `#` (contracts §34). Take the part after the first `#` and
+percent-decode it (an IPv6 host's brackets are `%5B` and `%5D`); the result
+starts with `bwf1:`. Do not fetch the link: the page only shows the invite
+to a person and offers to open the server's Accept page with it. The
+trust question above is the same for a link as for a bare invite.
+
 ## Steps
 
 Pass the invite on stdin, not as an argument, so it stays out of the
