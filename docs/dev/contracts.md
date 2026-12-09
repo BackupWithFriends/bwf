@@ -22680,12 +22680,18 @@ unchanged (§30.2).
   `bwf client show` says "backup-old alert".
 - A bad meeting point address names its source "from the connection
   code" or "the stored setting" (were `enrolment` and `state`).
+- `bwf status`, `bwf set show`, `bwf clients`, `bwf client show` and
+  `bwf web` say a copy's `quota_full` and `set_limit`, a client's
+  `never_connected` and a setting's source `state` in words.
 - The storage log lines say per-client and per-friend limit.
 - CI's Windows smoke test starts `bwfd --mode client`.
 
-Left as they are: alert condition ids (`device_backup_old`, ...) in `bwf
+Left as they are: plain-word API values the CLI prints as they are
+(`connected`, `idle`, `running`, `done`, a NAT mapping `stable`, ...);
+warning codes (only their messages are printed); alert condition ids (`device_backup_old`, ...) in `bwf
 alerts`, `bwf status`, `bwf friend` and the email subject and body (ids,
 §30.2; each comes with a message in words); state-file validation errors
-(they name the file's fields); "device" for the WireGuard device in the
+(they name the file's fields; "this box's own key" and "a partner's
+key" among them); "device" for the WireGuard device in the
 tunnel's errors; "Tick the box" (a checkbox); the 409 for a server setting
 on a client, which names the setting's key (`rendezvous`, as the flag).
