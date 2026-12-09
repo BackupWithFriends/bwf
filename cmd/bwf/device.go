@@ -524,7 +524,7 @@ func (c *cli) deviceList(g globals, args []string) error {
 			if d.QuotaBytes > 0 {
 				limit = localapi.FormatQuota(d.QuotaBytes)
 			}
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", d.Name, d.Connection, formatTime(d.LastBackupAt),
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", d.Name, connWords(d.Connection), formatTime(d.LastBackupAt),
 				formatTime(d.LastSeenAt), localapi.FormatQuota(d.SizeBytes), limit,
 				localapi.Copies(d.AllFriends, d.HomeOnly, d.Destinations), shortID(d.SetID))
 		}
@@ -570,7 +570,7 @@ func (c *cli) deviceShow(g globals, args []string) error {
 	}
 	w := func(k, f string, a ...any) { fmt.Fprintf(c.out, "  %-18s %s\n", k, fmt.Sprintf(f, a...)) }
 	fmt.Fprintf(c.out, "%s\n", d.Name)
-	w("connection", "%s %s", d.Connection, d.Endpoint)
+	w("connection", "%s %s", connWords(d.Connection), d.Endpoint)
 	w("system", "%s/%s, %s", d.OS, d.Arch, d.Software)
 	w("public key", "%s", d.PublicKey)
 	if d.Words != "" {
@@ -1001,7 +1001,7 @@ func (c *cli) printDeviceSelf(s localapi.DeviceSelf) {
 	if v := s.BoxView; v != nil {
 		w("on the server", "%d snapshots, %s (as of %s)", v.Snapshots, localapi.FormatQuota(v.SizeBytes), formatTime(v.FetchedAt))
 		for _, cp := range v.Copies {
-			w("copy", "%s: %s", cp.Friend, cp.State)
+			w("copy", "%s: %s", cp.Friend, copyWords(cp.State))
 		}
 	}
 	for _, x := range s.Warnings {

@@ -1344,11 +1344,15 @@ func formatLayout(t time.Time, layout string, zero ...string) string {
 // read the clock.
 var displayZone *time.Location
 
-// sourceWord is where the meeting point address came from, in words: the
-// API's value "enrolment" (a connection code named it) reads "connection code".
+// sourceWord is where a setting came from, in words: the API's value
+// "enrolment" (a connection code named the meeting point) reads
+// "connection code", "state" reads "stored setting".
 func sourceWord(s string) string {
-	if s == "enrolment" {
+	switch s {
+	case "enrolment":
 		return "connection code"
+	case "state":
+		return "stored setting"
 	}
 	return s
 }

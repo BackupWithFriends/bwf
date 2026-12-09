@@ -121,7 +121,7 @@ func (c *cli) printWeb(ws localapi.WebStatus) {
 		state = "off"
 	}
 	fmt.Fprintf(w, "web UI           %s\n", state)
-	fmt.Fprintf(w, "listen           %s (%s)\n", ws.Listen, ws.ListenSource)
+	fmt.Fprintf(w, "listen           %s (%s)\n", ws.Listen, sourceWord(ws.ListenSource))
 	if len(ws.Addresses) > 0 {
 		fmt.Fprintf(w, "listening on     %s\n", strings.Join(ws.Addresses, ", "))
 	}

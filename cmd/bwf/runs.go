@@ -363,9 +363,29 @@ func runLine(s localapi.Set) string {
 	return strings.Join(parts, ", ")
 }
 
+// copyWords is a copy's state at a friend in words; the plain ones
+// (idle, copying, waiting, error, unsupported, damaged) stay as they are.
+func copyWords(st string) string {
+	switch st {
+	case localapi.MirrorQuotaFull:
+		return "full (does not fit in the space the friend offers)"
+	case localapi.MirrorSetLimit:
+		return "refused (the friend's server stores no more sets from this one)"
+	}
+	return st
+}
+
+// connWords is a client's connection in words (the API's never_connected).
+func connWords(st string) string {
+	if st == localapi.DeviceNeverConnected {
+		return "never connected"
+	}
+	return st
+}
+
 // mirrorLine is one line about a set's copy on a friend.
 func mirrorLine(m localapi.MirrorState) string {
-	parts := []string{m.State}
+	parts := []string{copyWords(m.State)}
 	if !m.LastCompleteAt.IsZero() {
 		parts = append(parts, "complete "+formatTime(m.LastCompleteAt))
 	}

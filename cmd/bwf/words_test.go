@@ -82,3 +82,17 @@ func TestRestoreFromWords(t *testing.T) {
 		})
 	}
 }
+
+func TestCopyAndConnWords(t *testing.T) {
+	for _, st := range []string{localapi.MirrorIdle, localapi.MirrorCopying, localapi.MirrorWaiting, localapi.MirrorError,
+		localapi.MirrorQuotaFull, localapi.MirrorSetLimit, localapi.MirrorUnsupported, localapi.MirrorDamaged} {
+		if w := copyWords(st); oldOrRaw.MatchString(w) {
+			t.Errorf("copy state %q reads %q", st, w)
+		}
+	}
+	for _, st := range []string{localapi.DeviceConnected, localapi.DeviceOffline, localapi.DeviceNeverConnected} {
+		if w := connWords(st); oldOrRaw.MatchString(w) {
+			t.Errorf("connection %q reads %q", st, w)
+		}
+	}
+}
