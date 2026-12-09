@@ -125,6 +125,14 @@ lines are not what a real pair shows.
 * `img/43-client-home-final.png`: The client's home page after backups and a restore
 * `img/44-client-diagnostics.png`: The client's Diagnostics page: its checklist (the top of the page)
 
+### 6. Edit backup configuration on a server
+
+* `img/45-server-set-picker.png`: The new backup set form with the folder list open on /srv: each folder with its size, Documents ticked
+
+### 7. Edit backup configuration on a client
+
+* `img/46-client-backup-picker.png`: The client's Backup page with the folder list open on the home folder: each folder with its size, Documents ticked
+
 ## What could not be captured
 
 * The system tray (menu, notifications): there is no desktop here. The

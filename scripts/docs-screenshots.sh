@@ -669,6 +669,23 @@ page l1 /diagnostics client-diagnostics "The client's Diagnostics page: its chec
 ws crop "$IMGN" 570
 
 # ======================================================================
+# Easier configuration (contracts §32): the folder list of the forms.
+# Last, so that the numbers of the earlier pictures do not change. Only
+# folders of this world are opened (never the places of this computer).
+# ======================================================================
+task "6. Edit backup configuration on a server"
+# The first post starts the size counts; the second shows them.
+post a /sets/new - "" label=Documents sources="$WORK/srv/documents" every=24h keep=standard keep_was=standard keep_daily=7 keep_weekly=4 keep_monthly=12 keep_yearly=3 browse="$WORK/srv" >/dev/null
+sleep 1
+post a /sets/new server-set-picker "The new backup set form with the folder list open on /srv: each folder with its size, Documents ticked" label=Documents sources="$WORK/srv/documents" every=24h keep=standard keep_was=standard keep_daily=7 keep_weekly=4 keep_monthly=12 keep_yearly=3 browse="$WORK/srv" >/dev/null
+ws crop "$IMGN" 900
+task "7. Edit backup configuration on a client"
+post l1 /backup - "" sources="$WORK/home/alex/Documents" every=24h browse="$WORK/home/alex" >/dev/null
+sleep 1
+post l1 /backup client-backup-picker "The client's Backup page with the folder list open on the home folder: each folder with its size, Documents ticked" sources="$WORK/home/alex/Documents" every=24h browse="$WORK/home/alex" >/dev/null
+ws crop "$IMGN" 1100
+
+# ======================================================================
 # Finish: placeholders, leak gate, screenshots, README
 # ======================================================================
 echo "== cleaning and checking the transcripts"
