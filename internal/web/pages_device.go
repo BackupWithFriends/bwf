@@ -637,6 +637,7 @@ func (s *Server) deviceBrowsePage(w http.ResponseWriter, r *http.Request, c *req
 // deviceRestoreData is device_restore.html's data.
 type deviceRestoreData struct {
 	Snapshot, Target, Include string
+	NeedForce                 bool // see restoreFormData
 }
 
 func (s *Server) deviceRestorePage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
@@ -675,7 +676,7 @@ func (s *Server) deviceRestorePost(w http.ResponseWriter, r *http.Request, c *re
 		fail(http.StatusBadRequest, "Snapshot: use \"latest\" or a snapshot ID.")
 		return
 	}
-	req := localapi.DeviceRestoreRequest{Snapshot: d.Snapshot, Target: d.Target}
+	req := localapi.DeviceRestoreRequest{Snapshot: d.Snapshot, Target: d.Target, Force: r.PostFormValue("force") != ""}
 	if inc := splitLines(d.Include); len(inc) > 0 {
 		req.Include = inc
 	}
@@ -683,6 +684,7 @@ func (s *Server) deviceRestorePost(w http.ResponseWriter, r *http.Request, c *re
 	defer cancel()
 	job, err := s.api.DeviceRestore(ctx, req)
 	if err != nil {
+		d.NeedForce = notMounted(err)
 		fail(apiMessage(err))
 		return
 	}

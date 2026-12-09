@@ -103,6 +103,12 @@ type WebSettings struct {
 	// Listen is "" (the default :8420), "off", or host:port with an IP
 	// literal or empty host; it takes effect at the next start.
 	Listen *string `json:"listen,omitempty"`
+	// ListenEffective and ListenSource (GET only) are the address in force
+	// and where it came from ("flag", "env", "config", "state" or
+	// "default"); they differ from Listen when a bwfd flag or variable
+	// overrides it, or when it is empty (the default).
+	ListenEffective *string `json:"listen_effective,omitempty"`
+	ListenSource    string  `json:"listen_source,omitempty"`
 	// AllowedHosts are extra DNS names the UI answers to; live.
 	AllowedHosts *[]string `json:"allowed_hosts,omitempty"`
 	// ACME is the Let's Encrypt setting (contracts §21.12.5); in a PUT,

@@ -43,11 +43,7 @@ func RealPlaceEnv(dataDir string, device bool, known func(string) (string, error
 		Stat: os.Stat, Glob: filepath.Glob}
 	if runtime.GOOS == "linux" {
 		e.MountInfo = func() (io.ReadCloser, error) { return os.Open("/proc/self/mountinfo") }
-		for _, f := range []string{"/.dockerenv", "/run/.containerenv"} {
-			if _, err := os.Stat(f); err == nil {
-				e.InContainer = true
-			}
-		}
+		e.InContainer = realInContainer()
 	}
 	return e
 }
@@ -154,6 +150,7 @@ type mount struct {
 	point  string
 	fstype string
 	bind   bool // a folder from outside: a bind mount or a volume
+	ro     bool // mounted read-only
 }
 
 // virtualFS are the file systems that hold no one's data.
@@ -204,7 +201,7 @@ func parseMountInfo(r io.Reader) []mount {
 			continue
 		}
 		point, fstype := unescapeMount(f[4]), f[sep+1]
-		m := mount{point: point, fstype: fstype}
+		m := mount{point: point, fstype: fstype, ro: slices.Contains(strings.Split(f[5], ","), "ro")}
 		m.bind = !virtualFS[fstype] && !strings.HasPrefix(fstype, "fuse.snap") && !skipMountPoint(point)
 		out = append(out, m)
 	}

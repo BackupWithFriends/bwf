@@ -142,7 +142,9 @@ Commands:
           [--include PATH]... [--wait [--timeout DURATION]] [--json]
                                      restore a snapshot (default the latest)
                                      into a new or empty directory; from a
-                                     friend it reads their copy, read-only
+                                     friend it reads their copy, read-only; in a
+                                     container the folder must be mounted into it
+                                     (--force: restore there anyway)
   restore --cancel JOB               stop a running restore
   restore status [JOB] [--json]      the restores bwfd remembers (the last 20, until
                                      it restarts), or one
@@ -242,6 +244,9 @@ On a client (bwfd --mode client):
   diagnose [--json]                  check the meeting point and this computer's
                                      network, explain friends that are not connected,
                                      and list recent connection events
+  completion bash|zsh|fish|powershell
+                                     print a script that completes commands,
+                                     subcommands and flags (see docs/user-guide.md)
   version                            print the version
 
 Alert flags of settings (alerts go to a webhook, by email, or both):
@@ -301,6 +306,9 @@ type cli struct {
 	socket string
 	// doc replaces bwf doctor's system calls in tests (nil: the real ones).
 	doc *doctorHooks
+	// onFlagSet, when set, sees every flag set a command makes (the
+	// completion test reads the flags from them).
+	onFlagSet func(name string, fs *flag.FlagSet)
 }
 
 // globals are the flags every command accepts.
@@ -456,6 +464,9 @@ func (c *cli) newFlagSet(name string, g *globals) *flag.FlagSet {
 	fs := flag.NewFlagSet("bwf "+name, flag.ContinueOnError)
 	fs.SetOutput(io.Discard) // errors are reported by run
 	g.register(fs)
+	if c.onFlagSet != nil {
+		c.onFlagSet(name, fs)
+	}
 	return fs
 }
 
@@ -543,6 +554,8 @@ func (c *cli) dispatch(args []string) error {
 		return nil
 	case "help":
 		return flag.ErrHelp
+	case "completion":
+		return c.completion(g, rest)
 	default:
 		return usagef("unknown command %q", cmd)
 	}
@@ -1281,10 +1294,7 @@ func (c *cli) settings(g globals, args []string) error {
 		return *p
 	}
 	fmt.Fprintf(c.out, "display name     %s\n", deref(cur.DisplayName))
-	fmt.Fprintf(c.out, "meeting point    %s\n", deref(cur.Rendezvous))
-	if cur.UDPPort != nil {
-		fmt.Fprintf(c.out, "UDP port         %d\n", *cur.UDPPort)
-	}
+	printEffectiveSettings(c.out, cur)
 	manual := deref(cur.ManualEndpoint)
 	if manual == "" {
 		manual = "(none)"
@@ -1330,11 +1340,7 @@ func (c *cli) settings(g globals, args []string) error {
 		fmt.Fprintln(c.out, "The new UDP port takes effect when bwfd restarts.")
 	}
 	if cur.Web != nil {
-		listen := deref(cur.Web.Listen)
-		if listen == "" {
-			listen = "(default, :8420)"
-		}
-		fmt.Fprintf(c.out, "web UI listen    %s\n", listen)
+		printWebListen(c.out, cur.Web)
 		if cur.Web.AllowedHosts != nil && len(*cur.Web.AllowedHosts) > 0 {
 			fmt.Fprintf(c.out, "web UI names     %s\n", strings.Join(*cur.Web.AllowedHosts, ", "))
 		}
@@ -1363,6 +1369,52 @@ func (c *cli) settings(g globals, args []string) error {
 		}
 	}
 	return nil
+}
+
+// printEffectiveSettings prints the meeting point and UDP port as in
+// force, with the meeting point's source like bwf status, and the stored
+// value only when something else is in force (a bwfd flag or variable, a
+// connection code).
+func printEffectiveSettings(w io.Writer, cur localapi.Settings) {
+	stored := ""
+	if cur.Rendezvous != nil {
+		stored = *cur.Rendezvous
+	}
+	if cur.RendezvousEffective == nil { // an older bwfd
+		fmt.Fprintf(w, "meeting point    %s\n", stored)
+	} else {
+		fmt.Fprintf(w, "meeting point    %s (%s)\n", *cur.RendezvousEffective, sourceWord(cur.RendezvousSource))
+		if cur.RendezvousSource != "state" && stored != "" {
+			fmt.Fprintf(w, "  stored setting %s (not in use now)\n", stored)
+		}
+	}
+	if cur.UDPPort != nil {
+		if cur.UDPPortInUse != nil && *cur.UDPPortInUse != *cur.UDPPort {
+			fmt.Fprintf(w, "UDP port         %d (in use now; stored setting %d, used after bwfd restarts)\n", *cur.UDPPortInUse, *cur.UDPPort)
+		} else {
+			fmt.Fprintf(w, "UDP port         %d\n", *cur.UDPPort)
+		}
+	}
+}
+
+// printWebListen prints the web UI's listen address as in force and its
+// source, and the stored one when a flag or variable overrides it.
+func printWebListen(w io.Writer, ws *localapi.WebSettings) {
+	stored := ""
+	if ws.Listen != nil {
+		stored = *ws.Listen
+	}
+	if ws.ListenEffective == nil { // an older bwfd
+		if stored == "" {
+			stored = "(default, :8420)"
+		}
+		fmt.Fprintf(w, "web UI listen    %s\n", stored)
+		return
+	}
+	fmt.Fprintf(w, "web UI listen    %s (%s)\n", *ws.ListenEffective, sourceWord(ws.ListenSource))
+	if ws.ListenSource != "state" && ws.ListenSource != "default" && stored != "" && stored != *ws.ListenEffective {
+		fmt.Fprintf(w, "  stored setting %s (not in use now)\n", stored)
+	}
 }
 
 // storedOverridden lists the overridden settings the request set.

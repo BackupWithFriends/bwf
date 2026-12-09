@@ -6806,8 +6806,12 @@ plain sentence and any unknown value into itself.
 **Every page works without JavaScript.** `app.js` (at most about 60
 lines, no framework) only adds: copy buttons (`<button type="button"
 data-copy="ELEMENT-ID" hidden>Copy</button>`, un-hidden by the script;
-`navigator.clipboard.writeText`, falling back to selecting the text)
-and the print button on the sheet (`window.print()`). Without the
+`navigator.clipboard.writeText`, falling back to selecting the text;
+the text is the element's `innerText`, so a `<pre>` keeps its lines and
+the sheet's table its rows). Copy buttons are on the invite, the
+connection code and its command, the friend page's repository address
+and restic commands, and the recovery sheet; nothing is logged or sent
+(`TestCopyButtons`), and the print button on the sheet (`window.print()`). Without the
 script the buttons stay hidden and the text is selectable. Auto-refresh
 is `<meta http-equiv="refresh" content="N">`, stops once the state is
 final, and is said under the page heading with a "Stop reloading" link
@@ -18780,6 +18784,7 @@ packages shipping `/usr/bin/bwfd`.
 | `/usr/lib/systemd/user/bwfd.service` | 0644 | §27.6.1 |
 | `/usr/lib/sysusers.d/bwf.conf` | 0644 | §27.5.1 |
 | `/usr/share/applications/bwf-tray.desktop` | 0644 | menu entry: `Name=bwf`, `Comment=Backup With Friends: backup status`, `Exec=bwf-tray`, `Icon=bwf-tray`, `Terminal=false`, `Categories=Utility;Archiving;` |
+| `/usr/share/bash-completion/completions/bwf`, `/usr/share/fish/vendor_completions.d/bwf.fish`, `/usr/share/zsh/vendor-completions/_bwf` (deb) or `/usr/share/zsh/site-functions/_bwf` (rpm) | 0644 | tab completion (§32.9) |
 | `/usr/share/icons/hicolor/SIZExSIZE/apps/bwf-tray.png` | 0644 | `internal/tray/icons/ok.png` (its own pixel size names the directory) |
 | `/usr/share/doc/bwf/` | 0644 | `README.md`, `user-guide.md`, `clients.md`, `THIRD_PARTY_LICENSES.txt` (Go modules of the three binaries, plus restic's licence), `examples/bwfd-read-all.conf`; Debian: `copyright` (machine-readable format: bwf MIT, restic BSD-2-Clause, each linked module with its licence); RPM: `%license LICENSE THIRD_PARTY_LICENSES.txt` |
 
@@ -22941,7 +22946,10 @@ each other the same is fair"). Nothing is added to the invite or the
 pairing message.
 
 - Web: `/invite` and the wizard's invite form are filled with the
-  suggestion (else `500G`) and say "Your backups on this server take about
+  suggestion (else the default offer: half of the free space of the data
+  folder's disk, rounded down to 1, 2 or 5 times a power of ten, at least
+  1 GB and at most `500G`; `500G` when the free space is unknown;
+  `defaultOffer` in `internal/web/space.go`) and say "Your backups on this server take about
   X. With room to grow, ask your friend to offer you about Y". The
   accept form is filled the same way. Both show "Free on this server now:
   Z." An offer above the free space answers 409 with the problem and a
@@ -22995,6 +23003,67 @@ numbers given with `--keep` win for their number.
 - A server running as the `bwf` account may not be able to read `/home/*`;
   the Home folder preset then backs up what it can, with restic's
   warnings.
+
+### 32.7 `bwf settings` shows what is in force
+
+`GET /v1/settings` gains, additively and for GET only,
+`rendezvous_effective` and `rendezvous_source` (as `bwf status`:
+`flag`, `env`, `config`, `enrolment`, `state`), `udp_port_in_use` and
+`web.listen_effective` / `web.listen_source` (`flag`, `env`, `config`,
+`state`, `default`). The stored fields keep their meaning, since a PUT
+changes them. `bwf settings` prints the effective meeting point with its
+source, the UDP port in use, and the web UI listen address with its
+source, and a "stored setting" line only when the stored value is not the
+one in force (a bwfd flag or variable, or a connection code on a client).
+Other settings have no override of this kind; forwarder port and the
+alert thresholds already say "overridden". Test: `TestWebCommands`.
+
+### 32.8 Restore targets in a container
+
+A restore into a folder inside a container that is not on a bind mount or
+a volume puts the files in the container's own layer, which is gone when
+the container is recreated (this happened to the owner). `bwfd` now
+refuses such a target (`checkTarget` in `internal/daemon/restore.go`, for
+the server's restore and the client's): 409 `target_not_mounted`, with a
+message that names the writable mounted folders (not bwf's data folder, not
+read-only mounts) and says how to go on anyway. `RestoreRequest.Force` and
+`DeviceRestoreRequest.Force` (`force`) accept it: `bwf restore --force`, and
+the "I understand" tick that the web form shows after the refusal.
+Container detection (`browse.InContainer`): `/.dockerenv`,
+`/run/.containerenv`, or a container name in the cgroup of process 1 or of
+bwfd (cgroup v1 and systemd scopes; with cgroup v2 only the marker files
+remain). The mounts come from `/proc/self/mountinfo` (the picker's
+reading); when they cannot be read nothing is refused. Outside a
+container nothing changes. Tests: `TestNotMounted`, `TestInContainer`
+(`internal/browse`), `TestRestoreTargetMustBeMounted` (`internal/daemon`,
+a fake mountinfo), `TestRestoreFormNotMountedForce`.
+
+### 32.9 Tab completion
+
+`bwf completion bash|zsh|fish|powershell` prints a script that completes
+the commands (with their older names), the subcommands and the flags
+(`cmd/bwf/completion.go`). The commands and subcommands are a table in
+that file; the flags are `completion_flags.go`, generated from the flag
+sets the commands register (`go test ./cmd/bwf -run TestCompletionFlags
+-update-completion`). Tests: `TestCompletionCommands` (every `case` of
+`dispatch` is in the table and the other way round, and each subcommand
+is in the help text), `TestCompletionFlags` (the table equals the flags
+the commands register), `TestCompletionScripts` (syntax with `bash -n`,
+`zsh -n`, `fish --no-execute` when installed), `TestCompletionBashWords`
+(runs the bash function), `TestCompletionFilesCurrent` and
+`TestCompletionPackaged` (`test/packaging`). The release builds run no
+`bwf` binary, so the scripts are committed in `packaging/completion/`
+(`bwf.bash`, `_bwf`, `bwf.fish`, `bwf.ps1`; regenerated by the same
+`-update-completion`) and installed by `scripts/release.sh`:
+`/usr/share/bash-completion/completions/bwf`,
+`/usr/share/fish/vendor_completions.d/bwf.fish`, zsh in
+`/usr/share/zsh/vendor-completions/_bwf` (deb) or
+`/usr/share/zsh/site-functions/_bwf` (rpm), and a `completion/` folder in
+the Linux, macOS and Windows (PowerShell only) archives. Names of sets,
+friends and clients are not completed (a script would have to ask bwfd).
+Known gaps: the PowerShell script and the fish script were not run (no
+`pwsh` or `fish` on the build machine), the packages were not built with
+the new files.
 
 ---
 

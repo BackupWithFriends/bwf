@@ -656,6 +656,13 @@ func (s *Server) serveStatic(w http.ResponseWriter, r *http.Request, _ *reqCtx) 
 }
 
 // apiMessage is the text of a local API error for a page.
+// notMounted reports whether err is bwfd's refusal of a restore target
+// that is in a container but not on a mounted folder.
+func notMounted(err error) bool {
+	var ae *localapi.APIError
+	return errors.As(err, &ae) && ae.Code == localapi.CodeNotMounted
+}
+
 func apiMessage(err error) (int, string) {
 	var ae *localapi.APIError
 	if errors.As(err, &ae) {

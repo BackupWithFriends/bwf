@@ -9,7 +9,8 @@
     if (!el) { return; }
     btn.hidden = false;
     btn.addEventListener("click", function () {
-      var text = el.value !== undefined && el.tagName === "TEXTAREA" ? el.value : el.textContent;
+      // innerText keeps the line breaks of a <pre> and the rows of a table.
+      var text = el.tagName === "TEXTAREA" ? el.value : (el.innerText || el.textContent);
       var done = function () { btn.textContent = "Copied"; setTimeout(function () { btn.textContent = "Copy"; }, 2000); };
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(text).then(done, function () { select(el); });

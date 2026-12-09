@@ -686,6 +686,9 @@ type restoreFormData struct {
 	Snapshot string
 	Target   string
 	Include  string
+	// NeedForce: the target is in a container and not on a mounted folder;
+	// the form offers the "I understand" tick.
+	NeedForce bool
 }
 
 // copyHolders lists the friends that hold a copy of set: its
@@ -772,12 +775,13 @@ func (s *Server) restorePost(w http.ResponseWriter, r *http.Request, c *reqCtx) 
 		return
 	}
 	include := splitLines(d.Include)
-	req := localapi.RestoreRequest{From: d.From, Snapshot: d.Snapshot, Target: d.Target}
+	req := localapi.RestoreRequest{From: d.From, Snapshot: d.Snapshot, Target: d.Target, Force: r.PostFormValue("force") != ""}
 	if len(include) > 0 {
 		req.Include = include
 	}
 	job, err := s.api.Restore(ctx, id, req)
 	if err != nil {
+		d.NeedForce = notMounted(err)
 		fail(apiMessage(err))
 		return
 	}

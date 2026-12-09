@@ -1,0 +1,38 @@
+<?xml version="1.0"?>
+<!--
+  Backup With Friends: an Unraid container template.
+
+  No image is published. On the Unraid terminal, load the one the release
+  makes, then use the name it prints in Repository below:
+
+    docker load -i bwf-VERSION-linux-ARCH.docker.tar
+
+  Copy this file to /boot/config/plugins/dockerMan/templates-user/bwf.xml,
+  then Docker, Add Container, Template: bwf. docs/nas.md has the steps.
+-->
+<Container version="2">
+  <Name>bwf</Name>
+  <Repository>localhost/bwf:VERSION</Repository>
+  <Registry/>
+  <Network>host</Network>
+  <MyIP/>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support/>
+  <Overview>Backup With Friends: back up your computers to this server, and keep a copy at a friend's server (and theirs here). Open the web page at https://SERVER-ADDRESS:8420/ and enter the one-time setup token from this container's log (the line "no admin password yet").</Overview>
+  <Category>Backup: Tools:</Category>
+  <WebUI>https://[IP]:8420/</WebUI>
+  <TemplateURL/>
+  <Icon/>
+  <ExtraParams>--user 99:100 --restart unless-stopped</ExtraParams>
+  <PostArgs/>
+  <CPUset/>
+  <DateInstalled/>
+  <DonateText/>
+  <DonateLink/>
+  <Requires/>
+  <Config Name="Data (the server's state)" Target="/data" Default="/mnt/user/appdata/bwf" Mode="rw" Description="Keys, friends, sets and the backups your friends send. Losing it loses the server." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/bwf</Config>
+  <Config Name="Restored files" Target="/restore" Default="/mnt/user/bwf-restore" Mode="rw" Description="Where restored files appear. The only folder the server may write." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/bwf-restore</Config>
+  <Config Name="Folder to back up" Target="/mnt/user/photos" Default="/mnt/user/photos" Mode="ro" Description="A share to back up, read-only. Add one Path like this per share (host and container path the same)." Type="Path" Display="always" Required="false" Mask="false">/mnt/user/photos</Config>
+  <Config Name="Time zone" Target="TZ" Default="Europe/Berlin" Mode="" Description="Schedules and log times use it." Type="Variable" Display="always" Required="false" Mask="false">Europe/Berlin</Config>
+</Container>

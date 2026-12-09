@@ -1827,7 +1827,7 @@ func (d *Daemon) handleDeviceRestore(_ http.ResponseWriter, r *http.Request) (an
 	if req.Snapshot != "latest" && !validSnapshotID(req.Snapshot) {
 		return nil, badRequest("snapshot: latest or a snapshot id")
 	}
-	target, err := d.checkTarget(req.Target)
+	target, err := d.checkTarget(req.Target, req.Force)
 	if err != nil {
 		return nil, err
 	}

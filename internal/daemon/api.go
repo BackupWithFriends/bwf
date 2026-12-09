@@ -314,6 +314,17 @@ func (d *Daemon) settingsWithACME(st *state.State) localapi.Settings {
 	s.ForwarderFirstPort = &port
 	s.Alerts = alertSettingsOf(d.alertSettings(st))
 	s.Overridden = d.overridden()
+	if rv, source, err := d.rendezvous(); err == nil {
+		eff := rv.String()
+		s.RendezvousEffective, s.RendezvousSource = &eff, source
+	}
+	if d.tun != nil {
+		if p := d.tun.LocalPort(); p != 0 {
+			s.UDPPortInUse = &p
+		}
+	}
+	listen, source := d.effectiveWebListen(st)
+	s.Web.ListenEffective, s.Web.ListenSource = &listen, source
 	return s
 }
 

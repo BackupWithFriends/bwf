@@ -1457,9 +1457,9 @@ func (c *cli) ls(g globals, args []string) error {
 }
 
 // deviceRestore is `bwf restore` without a set (a device).
-func (c *cli) deviceRestore(snapshot, target string, includes []string, wait, asJSON bool, limit waitLimit) error {
+func (c *cli) deviceRestore(snapshot, target string, includes []string, force, wait, asJSON bool, limit waitLimit) error {
 	cx, cancel := ctx()
-	job, err := c.api.DeviceRestore(cx, localapi.DeviceRestoreRequest{Snapshot: snapshot, Target: target, Include: includes})
+	job, err := c.api.DeviceRestore(cx, localapi.DeviceRestoreRequest{Snapshot: snapshot, Target: target, Include: includes, Force: force})
 	cancel()
 	if err != nil {
 		return err

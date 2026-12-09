@@ -24,7 +24,7 @@ its web page, Recovery sheet, then
 "Bring the household key back from a recovery sheet"), then ask each
 friend to replace your server (bwf accept their invite).</p>
 </div>
-<p class="noprint">{{template "print-button" ""}} This page is shown only now and is not stored by your browser.</p>
+<p class="noprint">{{template "print-button" ""}} {{template "copy-button" "sheet"}} This page is shown only now and is not stored by your browser.</p>
 <form id="challenge-form" class="noprint" method="post" action="/recovery/challenge">
 {{template "csrf" $}}
 <input type="hidden" name="from" value="{{.From}}">

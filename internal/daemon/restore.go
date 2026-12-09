@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/bwf/bwf/internal/browse"
 	"github.com/bwf/bwf/internal/household"
 	"github.com/bwf/bwf/internal/localapi"
 	"github.com/bwf/bwf/internal/restic"
@@ -228,7 +229,7 @@ func nonNilStrings(s []string) []string {
 
 // checkTarget checks a restore target (§19.12): absolute, not existing
 // or an empty directory, and not inside the data directory.
-func (d *Daemon) checkTarget(target string) (string, error) {
+func (d *Daemon) checkTarget(target string, force bool) (string, error) {
 	if target == "" {
 		return "", badRequest("target: give the directory to restore into")
 	}
@@ -266,6 +267,11 @@ func (d *Daemon) checkTarget(target string) (string, error) {
 			}
 		}
 	}
+	if !force {
+		if err := d.checkMounted(resolved); err != nil {
+			return "", err
+		}
+	}
 	fi, err := os.Stat(target)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -283,6 +289,24 @@ func (d *Daemon) checkTarget(target string) (string, error) {
 		return "", badRequest("target: the directory is not empty; restore into a new or empty directory")
 	}
 	return target, nil
+}
+
+// checkMounted refuses, in a container, a restore target that is not on a
+// bind mount or a volume: the files would land in the container's own
+// layer and vanish when it is recreated (contracts §32.8).
+func (d *Daemon) checkMounted(resolved string) error {
+	not, mounted := browse.NotMounted(d.placeEnv(), resolved)
+	if !not {
+		return nil
+	}
+	msg := "target: " + resolved + " is inside this container but not on a folder mounted into it, so the restored files would be lost when the container is recreated."
+	if len(mounted) > 0 {
+		msg += " Restore into one of the mounted folders: " + strings.Join(mounted, ", ") + "."
+	} else {
+		msg += " No writable folder is mounted into it; add one when you start the container (for example -v /path/on/the/host:/restore) and restore into that."
+	}
+	msg += " To restore here anyway, confirm it (bwf restore --force, or tick \"I understand\" in the web page)."
+	return &apiError{http.StatusConflict, localapi.CodeNotMounted, msg}
 }
 
 // validSnapshotRef: "latest" or a (short or full) snapshot id.
@@ -315,7 +339,7 @@ func (d *Daemon) handleRestore(_ http.ResponseWriter, r *http.Request) (any, err
 	if !validSnapshotRef(req.Snapshot) {
 		return nil, badRequest(`snapshot: give "latest" or a snapshot id`)
 	}
-	target, err := d.checkTarget(req.Target)
+	target, err := d.checkTarget(req.Target, req.Force)
 	if err != nil {
 		return nil, err
 	}

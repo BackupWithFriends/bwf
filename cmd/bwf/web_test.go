@@ -60,7 +60,7 @@ func TestWebCommands(t *testing.T) {
 	}
 	// Settings.
 	code, out, errOut = runCLI(t, env, "", "settings", "--web-listen", "127.0.0.1:9000", "--web-allowed-hosts", "Backup.Home.Arpa, nas")
-	if code != 0 || !strings.Contains(out, "web UI listen    127.0.0.1:9000") || !strings.Contains(out, "web UI names     backup.home.arpa, nas") ||
+	if code != 0 || !strings.Contains(out, "web UI listen    127.0.0.1:0 (config)\n  stored setting 127.0.0.1:9000") || !strings.Contains(out, "meeting point    http://127.0.0.1:9 (config)\n  stored setting ") || !strings.Contains(out, "web UI names     backup.home.arpa, nas") ||
 		!strings.Contains(out, "takes effect when bwfd restarts") {
 		t.Errorf("settings: %d %q %q", code, out, errOut)
 	}
@@ -68,7 +68,7 @@ func TestWebCommands(t *testing.T) {
 		t.Errorf("bad listen: %d %q", code, errOut)
 	}
 	code, out, _ = runCLI(t, env, "", "settings", "--web-allowed-hosts", "", "--web-listen", "")
-	if code != 0 || strings.Contains(out, "web UI names") || !strings.Contains(out, "(default, :8420)") {
+	if code != 0 || strings.Contains(out, "web UI names") || !strings.Contains(out, "web UI listen    127.0.0.1:0 (config)\nThe new") {
 		t.Errorf("clear: %d %q", code, out)
 	}
 }

@@ -198,6 +198,9 @@ type RestoreRequest struct {
 	Snapshot string   `json:"snapshot,omitempty"` // "latest" (default) or a snapshot id
 	Target   string   `json:"target"`             // an absolute directory that does not exist or is empty
 	Include  []string `json:"include,omitempty"`  // restore only these paths
+	// Force accepts a target inside a container that is not on a mounted
+	// folder (the files vanish when the container is recreated).
+	Force bool `json:"force,omitempty"`
 }
 
 // Restore job states.

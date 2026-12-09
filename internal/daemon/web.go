@@ -118,6 +118,19 @@ func (a webAdmin) UpdateAdmin(fn func(*web.AdminRecord) error) error {
 	})
 }
 
+// effectiveWebListen is the address the web UI listens on in this run and
+// where it came from: what startWeb resolved, or, before Run, the
+// resolution now.
+func (d *Daemon) effectiveWebListen(st *state.State) (listen, source string) {
+	d.web.mu.Lock()
+	listen, source = d.web.listen, d.web.source
+	d.web.mu.Unlock()
+	if listen == "" {
+		listen, source = d.webListen(st)
+	}
+	return listen, source
+}
+
 // startWeb creates and runs the web UI when the configuration asks for
 // it (Config.WebUI and a listen address that is not "off"). It never
 // fails bwfd: an error is logged, recorded as an event and reported by
@@ -203,11 +216,9 @@ func (d *Daemon) webServer() *web.Server {
 func (d *Daemon) webStatus() localapi.WebStatus {
 	st := d.store.Get()
 	d.web.mu.Lock()
-	srv, startErr, listen, source := d.web.srv, d.web.err, d.web.listen, d.web.source
+	srv, startErr := d.web.srv, d.web.err
 	d.web.mu.Unlock()
-	if listen == "" { // before Run
-		listen, source = d.webListen(st)
-	}
+	listen, source := d.effectiveWebListen(st)
 	ws := localapi.WebStatus{
 		Enabled:      d.cfg.WebUI && listen != state.WebListenOff,
 		Listen:       listen,

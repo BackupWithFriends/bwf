@@ -205,6 +205,8 @@ func testPackage(t *testing.T, k pkgKind) {
 		"/usr/lib/systemd/user/bwfd.service":             "644 root:root",
 		"/usr/lib/sysusers.d/bwf.conf":                   "644 root:root",
 		"/usr/share/applications/bwf-tray.desktop":       "644 root:root",
+		"/usr/share/bash-completion/completions/bwf":     "644 root:root",
+		"/usr/share/fish/vendor_completions.d/bwf.fish":  "644 root:root",
 		"/usr/share/doc/bwf/README.md":                   "644 root:root",
 		"/usr/share/doc/bwf/user-guide.md":               "644 root:root",
 		"/usr/share/doc/bwf/clients.md":                  "644 root:root",

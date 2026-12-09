@@ -163,6 +163,7 @@ func (c *cli) restore(g globals, args []string) error {
 	from := fs.String("from", "local", `"local" or a friend`)
 	snapshot := fs.String("snapshot", "latest", `"latest" or a snapshot ID`)
 	target := fs.String("target", "", "an absolute directory that does not exist or is empty")
+	force := fs.Bool("force", false, "restore into a folder that is not mounted into the container, although the files are lost when it is recreated")
 	wait := fs.Bool("wait", false, "wait until the restore has ended")
 	tmo := timeoutFlag(fs)
 	var includes listFlag
@@ -216,16 +217,16 @@ func (c *cli) restore(g globals, args []string) error {
 		if fromGiven {
 			return fmt.Errorf("this client restores only from its server, not from %s; --from is for a server. A friend's copy of this client's backups is restored on the server: bwf restore SET --from FRIEND --target DIR", *from)
 		}
-		return c.deviceRestore(*snapshot, *target, includes, *wait, *asJSON, limit)
+		return c.deviceRestore(*snapshot, *target, includes, *force, *wait, *asJSON, limit)
 	}
 	if len(pos) != 1 || *target == "" {
-		return usagef("usage: bwf restore SET [--from local|FRIEND] [--snapshot ID] --target DIR [--include PATH]... [--wait [--timeout DURATION]] [--json]\n       bwf restore --cancel JOB\n       bwf restore status [JOB] [--json]")
+		return usagef("usage: bwf restore SET [--from local|FRIEND] [--snapshot ID] --target DIR [--include PATH]... [--force] [--wait [--timeout DURATION]] [--json]\n       bwf restore --cancel JOB\n       bwf restore status [JOB] [--json]")
 	}
 	if err := c.connect(g); err != nil {
 		return err
 	}
 	cx, cancel := ctx()
-	job, err := c.api.Restore(cx, pos[0], localapi.RestoreRequest{From: *from, Snapshot: *snapshot, Target: *target, Include: includes})
+	job, err := c.api.Restore(cx, pos[0], localapi.RestoreRequest{From: *from, Snapshot: *snapshot, Target: *target, Include: includes, Force: *force})
 	cancel()
 	if err != nil {
 		return err
