@@ -3,3 +3,10 @@
 *.test
 *.out
 .cache/
+
+# Binaries built by hand at the top of the tree (go build ./cmd/...)
+/bwf
+/bwfd
+/bwf-tray
+/bwf-rendezvous
+/bwf-spike
