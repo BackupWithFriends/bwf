@@ -938,6 +938,13 @@ tells its owner that a device joined (an event, and a notice for seven
 days in `bwf status`, `bwf doctor` and the web pages) with the way to
 remove it.
 
+**Except a code that continues a set.** A code made to continue an
+earlier device's set would hand over that set's history. The laptop that
+uses it joins, but the box gives it no session, and so not the set's
+password, until the box's owner confirms it after comparing the six
+words; unconfirmed for seven days, the box removes it (contracts
+§29.12).
+
 ### 11A.3 The device link
 
 A device link is a pair of endpoint-blob slots at the rendezvous, as in

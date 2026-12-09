@@ -14082,6 +14082,8 @@ as built.
 
 ### 24.6 Control API for devices (the box answers; control version 1)
 
+> **Amended by §29.12:** before the owner confirms a device that continues a set, `POST /v1/device/session` answers `409 awaiting_confirm`, `GET /v1/device/status` carries nothing about the set's history, and `GET /v1/device/config` carries `awaiting_confirm: true`.
+
 **Identity.** `control.ServerConfig` gains:
 
 ```go
@@ -22255,6 +22257,8 @@ unchanged; the root, mailbox and key rows there belong to the old code.
 ### 29.7 State, schema v10
 
 - `devices[].join_notice_dismissed_at` (RFC 3339 or `null`).
+- `devices[].confirm_needed` (bool, omitted when false): a device that
+  continues a set and waits for the owner's confirmation (§29.12).
 - Migration v9 → v10: each device gets `join_notice_dismissed_at` =
   its `enrolled_at` (the owner confirmed it under the old rules);
   `pending_enrolments` becomes `[]` (their codes had the old format,
@@ -22287,9 +22291,11 @@ unchanged; the root, mailbox and key rows there belong to the old code.
   not connected yet. See it with: bwf device show "NAME""). An expired
   or cancelled code exits 1. If bwfd restarted and forgot the outcome,
   it finds the device by name.
-- `bwf device confirm` prints "Confirmation is no longer needed: a
-  laptop joins this box as soon as it uses its code. See it with: bwf
-  device list" and exits 0. It is no longer in the help.
+- `bwf device confirm` without a name prints "Confirmation is no longer
+  needed: a laptop joins this box as soon as it uses its code. See it
+  with: bwf device list" and exits 0; with the name of an ordinary
+  device, "NAME needs no confirmation: …". It confirms only a device that
+  continues a set (§29.12).
 - `bwf device dismiss REF` (new): "The notice that NAME joined is
   hidden. bwf device list still shows it."
 - `bwf device show` prints `words` and `notice`; `bwf status` prints
@@ -22429,6 +22435,8 @@ yet released).
   `awaiting_confirm`, before any other check. No session, so not the
   set's password, not its repository, not its snapshots: nothing that
   unlocks the set's history.
+- `GET /v1/device/status` carries only the set id and the device's
+  storage limit: no snapshot count, size, times or friends.
 - `GET /v1/device/config` answers as usual with `awaiting_confirm: true`.
   It carries no secret.
 - The device runs no backup. A run that is asked for, or that is due,
@@ -22449,16 +22457,19 @@ time it joined, the six words and the set it would continue:
 - the event when it joins;
 - `bwf status` (`waiting: ...`), `bwf device show` (`notice` and
   `waiting` lines), `bwf doctor` (check `devices`, status `todo`);
-- the box web home and the Devices page, with Confirm (to the device's
-  page) and Reject (to its revoke page); the device's page shows the
+- the box web home and the Devices page, with Confirm (a link to the
+  device's page, since confirming needs the password) and Reject (a link
+  to its revoke page); the device's page shows the
   words and a confirm form: a tick "This is my laptop and it shows these
   six words" and the admin password, as the old confirmation (§24.3).
 
 The notice reads: "NAME (OS/ARCH) connected on DATE to continue the set
 SET. It waits for your confirmation and gets nothing from that set until
 then: bwf device confirm "NAME" if it is yours, else bwf device revoke
-"NAME". Unconfirmed, it is removed on DATE". It cannot be dismissed;
-confirming ends it.
+"NAME". Unconfirmed, it is removed on DATE". It cannot be dismissed (`dismiss_join_notice` answers
+`409`); confirming ends it. The web page that shows a reattach code says
+that the laptop waits for this confirmation, as `bwf device add --set`
+does.
 
 **Confirming.** `POST /v1/devices/{ref}/confirm` with
 `{"words_match": true}`: `400` without the tick, `404` for an unknown

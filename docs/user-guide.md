@@ -565,7 +565,10 @@ nothing to confirm. Keep the code private until it is used: whoever has
 it can use it. Box A tells you when a laptop joins (in `bwf status`,
 `bwf doctor` and its web pages, for seven days), with "Not yours? Remove
 it: bwf device revoke NAME"; a stranger with your code gets only an
-empty space of their own on the box, never your data. Then choose the
+empty space of their own on the box, never your data. (A code that
+continues an earlier laptop's backups, `--set`, is the one case to
+confirm: see `docs/laptops.md`, "A new laptop, a reinstalled laptop, a
+new box".) Then choose the
 laptop's folders: run `bwf backup` to see the suggested ones and
 `bwf backup edit --suggested` to accept them (or choose your own with
 `bwf backup edit --source ~/Documents`). Nothing is backed up until you
