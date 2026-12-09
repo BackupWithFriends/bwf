@@ -6,8 +6,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/web/webtest"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/web/webtest"
 	"net/http"
 	"net/http/httptest"
 	"testing"

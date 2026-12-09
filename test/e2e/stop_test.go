@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/testnet"
-	"github.com/bwf/bwf/internal/tray"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/testnet"
+	"github.com/backupwithfriends/bwf/internal/tray"
 )
 
 // TestStopRealBwfd: the tray's stop (tray.StopBwfd: "Stop bwf" and

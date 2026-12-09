@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/daemon"
+	"github.com/backupwithfriends/bwf/internal/daemon"
 )
 
 // TestDeviceBackupMirrorRestore: enrol, choose a folder with `bwf backup

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/localapi"
 )
 
 // lifecycleCalls counts the recorded POSTs whose path ends in suffix;

@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/daemon"
-	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/web"
+	"github.com/backupwithfriends/bwf/internal/daemon"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/web"
 )
 
 // TestWebACMECommand: bwf web acme against a real bwfd serving the UI. The

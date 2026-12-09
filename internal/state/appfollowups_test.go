@@ -3,7 +3,7 @@ package state
 import (
 	"os"
 
-	"github.com/bwf/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/localapi"
 	"strings"
 	"testing"
 	"time"

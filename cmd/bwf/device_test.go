@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bwf/bwf/internal/daemon"
-	"github.com/bwf/bwf/internal/rendezvous"
+	"github.com/backupwithfriends/bwf/internal/daemon"
+	"github.com/backupwithfriends/bwf/internal/rendezvous"
 )
 
 // testRendezvous runs a rendezvous without echo ports.

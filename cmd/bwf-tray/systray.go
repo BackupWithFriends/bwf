@@ -8,8 +8,8 @@ import (
 
 	"fyne.io/systray"
 
-	"github.com/bwf/bwf/internal/tray"
-	"github.com/bwf/bwf/internal/tray/icons"
+	"github.com/backupwithfriends/bwf/internal/tray"
+	"github.com/backupwithfriends/bwf/internal/tray/icons"
 )
 
 // systrayBackend draws the tray with fyne.io/systray (contracts

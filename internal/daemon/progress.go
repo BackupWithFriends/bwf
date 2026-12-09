@@ -3,8 +3,8 @@ package daemon
 import (
 	"time"
 
-	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/restic"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/restic"
 )
 
 // progressEvery is the least time between two stored progress updates of

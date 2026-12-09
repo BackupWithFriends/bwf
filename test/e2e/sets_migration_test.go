@@ -18,8 +18,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/daemon"
-	"github.com/bwf/bwf/internal/state"
+	"github.com/backupwithfriends/bwf/internal/daemon"
+	"github.com/backupwithfriends/bwf/internal/state"
 )
 
 // copyTree copies a directory tree (files and directories only).

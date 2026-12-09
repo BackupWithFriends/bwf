@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bwf/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/localapi"
 )
 
 // askYes asks a yes/no question on stderr and reads the answer.

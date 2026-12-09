@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/bwf/bwf/internal/pairing"
+	"github.com/backupwithfriends/bwf/internal/pairing"
 )
 
 // The recovery sheet, format 1 (contracts §19.2.3): the 32 key bytes as

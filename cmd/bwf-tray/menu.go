@@ -1,6 +1,6 @@
 package main
 
-import "github.com/bwf/bwf/internal/tray"
+import "github.com/backupwithfriends/bwf/internal/tray"
 
 // menuLayer is the part of the tray library that building the menu
 // uses: the systray backend in systray.go, a fake in tests.

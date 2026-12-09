@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/bwf/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/localapi"
 )
 
 // maxEvents is how many connection events the daemon keeps in memory

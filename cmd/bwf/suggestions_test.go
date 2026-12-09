@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/localapi/localapitest"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/localapi/localapitest"
 )
 
 // suggestFake is a device in the given link state with the given saved

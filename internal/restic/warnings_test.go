@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bwf/bwf/internal/restic/restictest"
+	"github.com/backupwithfriends/bwf/internal/restic/restictest"
 )
 
 // TestEveryOperationKeepsThePasswordOffArgv runs every exported operation

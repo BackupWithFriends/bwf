@@ -20,7 +20,7 @@ import (
 	"io"
 	"log/slog"
 
-	"github.com/bwf/bwf/internal/tunnel"
+	"github.com/backupwithfriends/bwf/internal/tunnel"
 )
 
 // identitySalt is the HKDF salt of the recovery identity (contracts

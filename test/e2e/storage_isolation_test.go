@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/tunnel"
+	"github.com/backupwithfriends/bwf/internal/tunnel"
 )
 
 // tunnelPartner is a scripted partner of a box, with its own tunnel.

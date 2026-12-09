@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/discovery"
-	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/pairing"
-	"github.com/bwf/bwf/internal/rendezvous"
+	"github.com/backupwithfriends/bwf/internal/discovery"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/pairing"
+	"github.com/backupwithfriends/bwf/internal/rendezvous"
 )
 
 func TestFetchIntervalSchedule(t *testing.T) {

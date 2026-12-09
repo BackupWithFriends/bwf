@@ -7,7 +7,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/bwf/bwf/internal/tray/icongen"
+	"github.com/backupwithfriends/bwf/internal/tray/icongen"
 )
 
 // same compares decoded pixels, so that another zlib does not matter.

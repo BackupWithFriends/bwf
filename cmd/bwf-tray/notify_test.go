@@ -8,7 +8,7 @@ import (
 	"testing"
 	"unicode/utf16"
 
-	"github.com/bwf/bwf/internal/tray"
+	"github.com/backupwithfriends/bwf/internal/tray"
 )
 
 // TestNotifyFlags: --notifications and --notify-after-days write the

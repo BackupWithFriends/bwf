@@ -11,9 +11,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bwf/bwf/internal/household"
-	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/state"
+	"github.com/backupwithfriends/bwf/internal/household"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/state"
 )
 
 // The household key and the recovery sheet in the local API (contracts

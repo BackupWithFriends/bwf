@@ -13,11 +13,11 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/bwf/bwf/internal/browse"
-	"github.com/bwf/bwf/internal/household"
-	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/restic"
-	"github.com/bwf/bwf/internal/state"
+	"github.com/backupwithfriends/bwf/internal/browse"
+	"github.com/backupwithfriends/bwf/internal/household"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/restic"
+	"github.com/backupwithfriends/bwf/internal/state"
 )
 
 // Restore and household recovery (contracts §19.12).

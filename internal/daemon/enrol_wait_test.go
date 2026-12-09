@@ -14,11 +14,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/control"
-	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/pairing"
-	"github.com/bwf/bwf/internal/rendezvous"
-	"github.com/bwf/bwf/internal/state"
+	"github.com/backupwithfriends/bwf/internal/control"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/pairing"
+	"github.com/backupwithfriends/bwf/internal/rendezvous"
+	"github.com/backupwithfriends/bwf/internal/state"
 )
 
 // shiftClock is the real clock moved by an offset the test sets.

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bwf/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/localapi"
 )
 
 // stringList is a repeatable string flag.

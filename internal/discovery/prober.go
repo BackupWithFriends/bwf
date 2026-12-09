@@ -20,8 +20,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bwf/bwf/internal/echo"
-	"github.com/bwf/bwf/internal/tunnel"
+	"github.com/backupwithfriends/bwf/internal/echo"
+	"github.com/backupwithfriends/bwf/internal/tunnel"
 )
 
 // MaxOutstanding is the number of probes that may wait for an answer at the

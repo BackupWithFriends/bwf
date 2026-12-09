@@ -18,7 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/bwf/bwf/internal/tunnel"
+	"github.com/backupwithfriends/bwf/internal/tunnel"
 )
 
 const tempPrefix = ".state.json.tmp-"

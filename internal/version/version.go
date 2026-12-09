@@ -1,8 +1,8 @@
 // Package version holds the software version and commit, set at build
 // time with
 //
-//	-ldflags "-X github.com/bwf/bwf/internal/version.Version=1.2.3
-//	          -X github.com/bwf/bwf/internal/version.Commit=<40 hex>"
+//	-ldflags "-X github.com/backupwithfriends/bwf/internal/version.Version=1.2.3
+//	          -X github.com/backupwithfriends/bwf/internal/version.Commit=<40 hex>"
 //
 // (scripts/release.sh, contracts §27.13.2).
 package version

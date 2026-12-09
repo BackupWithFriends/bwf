@@ -10,10 +10,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/bwf/bwf/internal/browse"
-	"github.com/bwf/bwf/internal/diskfree"
-	"github.com/bwf/bwf/internal/folders"
-	"github.com/bwf/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/browse"
+	"github.com/backupwithfriends/bwf/internal/diskfree"
+	"github.com/backupwithfriends/bwf/internal/folders"
+	"github.com/backupwithfriends/bwf/internal/localapi"
 )
 
 // The folder picker, folder sizes, presets and disk space (contracts

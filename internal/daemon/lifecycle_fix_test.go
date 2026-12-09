@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/alert"
-	"github.com/bwf/bwf/internal/control"
-	"github.com/bwf/bwf/internal/state"
+	"github.com/backupwithfriends/bwf/internal/alert"
+	"github.com/backupwithfriends/bwf/internal/control"
+	"github.com/backupwithfriends/bwf/internal/state"
 )
 
 // Tests of the M7 review fixes on a daemon that is not running (the

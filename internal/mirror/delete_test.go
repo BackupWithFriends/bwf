@@ -12,9 +12,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/bwf/bwf/internal/restic"
-	"github.com/bwf/bwf/internal/restic/restictest"
-	"github.com/bwf/bwf/internal/storage"
+	"github.com/backupwithfriends/bwf/internal/restic"
+	"github.com/backupwithfriends/bwf/internal/restic/restictest"
+	"github.com/backupwithfriends/bwf/internal/storage"
 )
 
 // resticCmd runs the restic binary directly on a repository directory

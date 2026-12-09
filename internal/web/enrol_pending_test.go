@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/localapi"
 )
 
 // pendingEnv is a device whose enrolment is in the given state.

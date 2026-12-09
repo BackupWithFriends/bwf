@@ -26,8 +26,8 @@ func TestDeps(t *testing.T) {
 	for _, goos := range []string{"linux", "windows", "darwin"} {
 		for _, pkg := range []string{"../../cmd/bwfd", "../../cmd/bwf"} {
 			d := deps(goos, pkg)
-			for _, bad := range []string{"fyne.io/systray", "github.com/godbus/dbus", "github.com/bwf/bwf/internal/tray",
-				"github.com/bwf/bwf/internal/localapi/localapitest"} {
+			for _, bad := range []string{"fyne.io/systray", "github.com/godbus/dbus", "github.com/backupwithfriends/bwf/internal/tray",
+				"github.com/backupwithfriends/bwf/internal/localapi/localapitest"} {
 				if strings.Contains(d, bad) {
 					t.Errorf("%s on %s links %s", pkg, goos, bad)
 				}
@@ -39,7 +39,7 @@ func TestDeps(t *testing.T) {
 				t.Errorf("internal/tray on %s links %s", goos, bad)
 			}
 		}
-		if !strings.Contains(deps(goos, "../../cmd/bwf"), "github.com/bwf/bwf/internal/browser\n") {
+		if !strings.Contains(deps(goos, "../../cmd/bwf"), "github.com/backupwithfriends/bwf/internal/browser\n") {
 			t.Errorf("bwf on %s does not link internal/browser (the test would prove nothing)", goos)
 		}
 	}
@@ -55,7 +55,7 @@ func TestImportRules(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs go list")
 	}
-	const m = "github.com/bwf/bwf/"
+	const m = "github.com/backupwithfriends/bwf/"
 	allowed := map[string][]string{
 		"internal/browser":               {"golang.org/x/sys/windows"},
 		"internal/tray":                  {m + "internal/localapi", m + "internal/browser", m + "internal/tray/icons", m + "internal/bwfdlog", "golang.org/x/sys/windows/registry", "golang.org/x/sys/windows"},

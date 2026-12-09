@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bwf/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/localapi"
 )
 
 // The delete hold on a friend's page (contracts §21.11): the setting,

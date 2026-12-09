@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/web/webtest"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/web/webtest"
 )
 
 // POST /v1/web/signin-link (contracts §26.8.1).

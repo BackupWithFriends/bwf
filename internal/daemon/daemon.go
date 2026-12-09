@@ -44,17 +44,17 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/bwf/bwf/internal/control"
-	"github.com/bwf/bwf/internal/discovery"
-	"github.com/bwf/bwf/internal/folders"
-	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/pairing"
-	"github.com/bwf/bwf/internal/rendezvous"
-	"github.com/bwf/bwf/internal/state"
-	"github.com/bwf/bwf/internal/storage"
-	"github.com/bwf/bwf/internal/tunnel"
-	"github.com/bwf/bwf/internal/version"
-	"github.com/bwf/bwf/internal/web"
+	"github.com/backupwithfriends/bwf/internal/control"
+	"github.com/backupwithfriends/bwf/internal/discovery"
+	"github.com/backupwithfriends/bwf/internal/folders"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/pairing"
+	"github.com/backupwithfriends/bwf/internal/rendezvous"
+	"github.com/backupwithfriends/bwf/internal/state"
+	"github.com/backupwithfriends/bwf/internal/storage"
+	"github.com/backupwithfriends/bwf/internal/tunnel"
+	"github.com/backupwithfriends/bwf/internal/version"
+	"github.com/backupwithfriends/bwf/internal/web"
 )
 
 // Timing constants from contracts §1.

@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bwf/bwf/internal/browse"
-	"github.com/bwf/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/browse"
+	"github.com/backupwithfriends/bwf/internal/localapi"
 )
 
 // A restore target inside a container must be on a mounted folder unless

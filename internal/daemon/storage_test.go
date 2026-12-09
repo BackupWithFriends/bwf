@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/storage"
-	"github.com/bwf/bwf/internal/testnet"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/storage"
+	"github.com/backupwithfriends/bwf/internal/testnet"
 )
 
 func TestRepoURL(t *testing.T) {

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bwf/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/localapi"
 )
 
 // The household key's recovery sheet: show (after the admin password),

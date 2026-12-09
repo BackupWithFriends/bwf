@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/daemon"
+	"github.com/backupwithfriends/bwf/internal/daemon"
 )
 
 // TestPropagateDeletesToFriend: A's box runs a set that goes to B. A's own

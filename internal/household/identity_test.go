@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bwf/bwf/internal/pairing"
-	"github.com/bwf/bwf/internal/tunnel"
+	"github.com/backupwithfriends/bwf/internal/pairing"
+	"github.com/backupwithfriends/bwf/internal/tunnel"
 )
 
 // seq returns n bytes counting up from start.

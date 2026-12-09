@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/tunnel"
+	"github.com/backupwithfriends/bwf/internal/tunnel"
 )
 
 // TestV7StateFileMigrates: testdata/state-v7-followups.json was written by

@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bwf/bwf/internal/control"
-	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/state"
-	"github.com/bwf/bwf/internal/storage"
+	"github.com/backupwithfriends/bwf/internal/control"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/state"
+	"github.com/backupwithfriends/bwf/internal/storage"
 )
 
 // Health status (plan §10, contracts §18.3, §18.4, §19.7): both

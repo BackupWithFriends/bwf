@@ -8,8 +8,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/state"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/state"
 )
 
 // Every file an approval releases is reported (review of the owner follow-ups, contracts §23.2.2).

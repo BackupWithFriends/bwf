@@ -5,9 +5,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/bwf/bwf/internal/alert"
-	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/state"
+	"github.com/backupwithfriends/bwf/internal/alert"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/state"
 )
 
 // unpairedEdges returns the "unpaired" edges among an evaluation's.

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/tunnel"
+	"github.com/backupwithfriends/bwf/internal/tunnel"
 )
 
 // Known-answer tests against contracts §16. Each derivation is checked twice:

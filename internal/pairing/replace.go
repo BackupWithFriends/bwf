@@ -1,6 +1,6 @@
 package pairing
 
-import "github.com/bwf/bwf/internal/tunnel"
+import "github.com/backupwithfriends/bwf/internal/tunnel"
 
 // replaceProofLabel starts every replace transcript (contracts §22.4.3).
 const replaceProofLabel = "bwf-replace-proof-v1"

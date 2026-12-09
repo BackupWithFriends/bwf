@@ -119,7 +119,7 @@ changed only by the person who merges the work.
 
 ```go
 // Package version holds the software version, set at build time with
-//   -ldflags "-X github.com/bwf/bwf/internal/version.Version=1.2.3"
+//   -ldflags "-X github.com/backupwithfriends/bwf/internal/version.Version=1.2.3"
 package version
 
 // Version is the release version, or "0.0.0-dev" for development builds.
@@ -18283,7 +18283,7 @@ packaging/
   macos/postinstall, macos/com.backupwithfriends.bwf-tray.plist.in,
   macos/sign-and-notarize.sh, macos/uninstall.sh, macos/README.md
 scripts/release.sh                     the release script (§27.14)
-tools/go.mod                           module github.com/bwf/bwf/tools (go 1.27.4, no require lines)
+tools/go.mod                           module github.com/backupwithfriends/bwf/tools (go 1.27.4, no require lines)
 tools/cmd/bwf-licenses/                THIRD_PARTY_LICENSES.txt generator (§27.13.3)
 tools/cmd/bwf-archive/                 deterministic tar.gz and zip writer (§27.9)
 test/packaging/                        file checks in the normal gate (§27.15.2)
@@ -19198,8 +19198,8 @@ Computed by `scripts/release.sh` from git (no `VERSION` file):
   volume `bwf-rel-gomod` as module cache (kept between runs; modules are
   verified against `go.sum` on download).
 - Command per binary: `go build -trimpath -buildvcs=false -ldflags "-s
-  -w -buildid= -X github.com/bwf/bwf/internal/version.Version=$VERSION
-  -X github.com/bwf/bwf/internal/version.Commit=$COMMIT" -o OUT ./cmd/NAME`;
+  -w -buildid= -X github.com/backupwithfriends/bwf/internal/version.Version=$VERSION
+  -X github.com/backupwithfriends/bwf/internal/version.Commit=$COMMIT" -o OUT ./cmd/NAME`;
   `bwf-tray` for windows adds `-H=windowsgui`.
 - Matrix: `bwfd`, `bwf`: linux, darwin, windows × amd64, arm64;
   `bwf-tray`: linux, windows × amd64, arm64; `bwf-rendezvous`: linux ×
@@ -19255,7 +19255,7 @@ Computed by `scripts/release.sh` from git (no `VERSION` file):
 
 #### 27.13.4 The `tools/` module
 
-- `tools/go.mod`: `module github.com/bwf/bwf/tools`, `go 1.27.4`, no
+- `tools/go.mod`: `module github.com/backupwithfriends/bwf/tools`, `go 1.27.4`, no
   `require`. Standard library only (a test in `test/packaging` reads
   `tools/go.mod` and fails on any `require`). Never imported by product
   code (a nested module cannot be, and `go list -deps` of every command

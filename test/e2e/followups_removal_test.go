@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/daemon"
+	"github.com/backupwithfriends/bwf/internal/daemon"
 )
 
 // m7Wire makes a box behave as an M7 box on the wire (contracts §23.14).

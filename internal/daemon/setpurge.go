@@ -12,10 +12,10 @@ import (
 	"slices"
 	"time"
 
-	"github.com/bwf/bwf/internal/control"
-	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/mirror"
-	"github.com/bwf/bwf/internal/state"
+	"github.com/backupwithfriends/bwf/internal/control"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/mirror"
+	"github.com/backupwithfriends/bwf/internal/state"
 )
 
 // purgeLive is the in-memory progress of one set purge (worker only, under

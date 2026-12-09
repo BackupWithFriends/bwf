@@ -16,7 +16,7 @@ func TestDepsOfBwfd(t *testing.T) {
 		t.Fatalf("go list: %v: %s", err, out)
 	}
 	deps := string(out)
-	if !strings.Contains(deps, "github.com/bwf/bwf/internal/web\n") {
+	if !strings.Contains(deps, "github.com/backupwithfriends/bwf/internal/web\n") {
 		t.Error("bwfd does not link the web UI")
 	}
 	for _, bad := range []string{"internal/web/webtest", "golang.org/x/net/html"} {

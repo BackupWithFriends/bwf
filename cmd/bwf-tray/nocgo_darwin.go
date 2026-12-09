@@ -6,7 +6,7 @@ import (
 	"errors"
 	"log/slog"
 
-	"github.com/bwf/bwf/internal/tray"
+	"github.com/backupwithfriends/bwf/internal/tray"
 )
 
 // newBackend: the macOS tray needs cgo (Cocoa), so this build has none.

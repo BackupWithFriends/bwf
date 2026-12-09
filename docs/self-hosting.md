@@ -198,7 +198,7 @@ itself configured with exactly that `http://` URL.
 ## Building
 
 ```sh
-CGO_ENABLED=0 go build -ldflags "-X github.com/bwf/bwf/internal/version.Version=1.2.3" ./cmd/bwf-rendezvous
+CGO_ENABLED=0 go build -ldflags "-X github.com/backupwithfriends/bwf/internal/version.Version=1.2.3" ./cmd/bwf-rendezvous
 ```
 
 Built-in automatic certificates need no extra build flags.

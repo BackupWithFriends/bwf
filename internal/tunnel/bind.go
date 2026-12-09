@@ -12,7 +12,7 @@ import (
 
 	"golang.zx2c4.com/wireguard/conn"
 
-	"github.com/bwf/bwf/internal/echo"
+	"github.com/backupwithfriends/bwf/internal/echo"
 )
 
 // ProbeHandler receives rendezvous echo packets (plan §5.1) that arrive on

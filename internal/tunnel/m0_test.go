@@ -32,7 +32,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/echo"
+	"github.com/backupwithfriends/bwf/internal/echo"
 )
 
 // ---------------------------------------------------------------------------
@@ -132,7 +132,7 @@ func TestTwoProcessHTTP(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		bin += ".exe"
 	}
-	build := exec.Command(goTool(t), "build", "-o", bin, "github.com/bwf/bwf/cmd/bwf-spike")
+	build := exec.Command(goTool(t), "build", "-o", bin, "github.com/backupwithfriends/bwf/cmd/bwf-spike")
 	build.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("building cmd/bwf-spike: %v\n%s", err, out)

@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/localapi"
 )
 
 // holdDaemon is a fake bwfd for the hold commands.

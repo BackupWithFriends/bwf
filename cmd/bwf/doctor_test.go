@@ -20,8 +20,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/restic/restictest"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/restic/restictest"
 )
 
 // doctorDaemon is a bwfd that answers GET /v1/doctor and GET /v1/web.

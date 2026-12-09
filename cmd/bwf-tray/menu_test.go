@@ -4,7 +4,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/bwf/bwf/internal/tray"
+	"github.com/backupwithfriends/bwf/internal/tray"
 )
 
 // fakeMenu records what buildMenu adds: "-" for a separator, the item's

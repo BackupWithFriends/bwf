@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/daemon"
-	"github.com/bwf/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/daemon"
+	"github.com/backupwithfriends/bwf/internal/localapi"
 )
 
 // TestHealthVersionMismatch is the plan §16 version-mismatch test: B's test

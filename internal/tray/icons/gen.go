@@ -11,7 +11,7 @@ import (
 	"image/png"
 	"os"
 
-	"github.com/bwf/bwf/internal/tray/icongen"
+	"github.com/backupwithfriends/bwf/internal/tray/icongen"
 )
 
 // The generated sizes; icons_test.go checks the committed files have them.

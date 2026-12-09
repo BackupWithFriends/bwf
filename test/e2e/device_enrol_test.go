@@ -17,9 +17,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/daemon"
-	"github.com/bwf/bwf/internal/pairing"
-	"github.com/bwf/bwf/internal/tunnel"
+	"github.com/backupwithfriends/bwf/internal/daemon"
+	"github.com/backupwithfriends/bwf/internal/pairing"
+	"github.com/backupwithfriends/bwf/internal/tunnel"
 )
 
 // codeShape is the displayed code with the rendezvous this world uses

@@ -11,7 +11,7 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/bwf/bwf/internal/bwfdlog"
+	"github.com/backupwithfriends/bwf/internal/bwfdlog"
 )
 
 // The launcher: bwf-tray --start-bwfd starts the laptop's bwfd when none

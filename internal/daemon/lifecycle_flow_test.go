@@ -15,11 +15,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/alert"
-	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/restic/restictest"
-	"github.com/bwf/bwf/internal/state"
-	"github.com/bwf/bwf/internal/tunnel"
+	"github.com/backupwithfriends/bwf/internal/alert"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/restic/restictest"
+	"github.com/backupwithfriends/bwf/internal/state"
+	"github.com/backupwithfriends/bwf/internal/tunnel"
 )
 
 // lockFile is a restic lock file: random content named by its SHA-256.

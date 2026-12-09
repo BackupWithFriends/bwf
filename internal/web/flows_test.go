@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/localapi"
 )
 
 // TestFirstRunStates walks S0 → S3 (contracts §20.7) on an empty box.

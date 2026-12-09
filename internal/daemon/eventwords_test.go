@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bwf/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/localapi"
 )
 
 // TestEventKindWords: every event kind the daemon sends (a const evXxx in

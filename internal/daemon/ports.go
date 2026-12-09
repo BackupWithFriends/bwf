@@ -16,7 +16,7 @@ import (
 	"net/netip"
 	"strconv"
 
-	"github.com/bwf/bwf/internal/state"
+	"github.com/backupwithfriends/bwf/internal/state"
 )
 
 const (

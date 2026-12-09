@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"os"
 
-	"github.com/bwf/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/localapi"
 )
 
 // msgStopBox refuses POST /v1/shutdown on a box: its service manager

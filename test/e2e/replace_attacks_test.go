@@ -16,10 +16,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/daemon"
-	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/pairing"
-	"github.com/bwf/bwf/internal/rendezvous"
+	"github.com/backupwithfriends/bwf/internal/daemon"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/pairing"
+	"github.com/backupwithfriends/bwf/internal/rendezvous"
 )
 
 // unchangedAtB checks that B still has A's key and A's data, and that the

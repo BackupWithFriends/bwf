@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/alert"
+	"github.com/backupwithfriends/bwf/internal/alert"
 )
 
 // stripV7 removes what schema v7 adds (contracts §23.8.1) from a decoded

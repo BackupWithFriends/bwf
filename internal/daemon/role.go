@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bwf/bwf/internal/bwfdlog"
-	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/state"
+	"github.com/backupwithfriends/bwf/internal/bwfdlog"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/state"
 )
 
 // devClock is a clock with separate wall and monotonic readings (the

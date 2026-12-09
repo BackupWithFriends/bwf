@@ -35,7 +35,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/bwf/bwf/internal/tunnel"
+	"github.com/backupwithfriends/bwf/internal/tunnel"
 )
 
 func main() {

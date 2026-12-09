@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/control"
-	"github.com/bwf/bwf/internal/household"
-	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/state"
+	"github.com/backupwithfriends/bwf/internal/control"
+	"github.com/backupwithfriends/bwf/internal/household"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/state"
 )
 
 // Owner follow-ups after laptop app slice 1 (contracts §25): devices.

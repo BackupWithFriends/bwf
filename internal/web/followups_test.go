@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/localapi"
 )
 
 // The owner follow-ups in the web UI (contracts §23.11).

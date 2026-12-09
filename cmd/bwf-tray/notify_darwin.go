@@ -6,7 +6,7 @@ import (
 	"log/slog"
 	"os/exec"
 
-	"github.com/bwf/bwf/internal/tray"
+	"github.com/backupwithfriends/bwf/internal/tray"
 )
 
 // osascriptNotifier shows a notification with osascript's "display

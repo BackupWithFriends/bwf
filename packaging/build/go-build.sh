@@ -12,7 +12,7 @@ v=$(go env GOVERSION)
 [ "$v" = "$GO_VERSION" ] || { echo "the Go image has $v, pinned $GO_VERSION" >&2; exit 1; }
 [ -z "$(go env GOEXPERIMENT)" ] || { echo "GOEXPERIMENT is set in the Go image" >&2; exit 1; }
 
-ld="-s -w -buildid= -X github.com/bwf/bwf/internal/version.Version=$VERSION -X github.com/bwf/bwf/internal/version.Commit=$COMMIT"
+ld="-s -w -buildid= -X github.com/backupwithfriends/bwf/internal/version.Version=$VERSION -X github.com/backupwithfriends/bwf/internal/version.Commit=$COMMIT"
 
 # build OS ARCH NAME [EXTRA_LDFLAGS]
 build() {

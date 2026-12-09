@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/pairing"
+	"github.com/backupwithfriends/bwf/internal/pairing"
 )
 
 // TestV2StateFileMigrates: a schema v2 file written by a real M5 bwfd

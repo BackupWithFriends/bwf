@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/restic"
-	"github.com/bwf/bwf/internal/restic/restictest"
-	"github.com/bwf/bwf/internal/state"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/restic"
+	"github.com/backupwithfriends/bwf/internal/restic/restictest"
+	"github.com/backupwithfriends/bwf/internal/state"
 )
 
 // Tests of contracts §28.5: a backup's progress and the waiting time.

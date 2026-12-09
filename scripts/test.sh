@@ -186,7 +186,7 @@ deps_check() {
 				rc=1
 				continue
 			}
-			for bad in fyne.io/systray github.com/godbus/dbus github.com/bwf/bwf/internal/tray; do
+			for bad in fyne.io/systray github.com/godbus/dbus github.com/backupwithfriends/bwf/internal/tray; do
 				if grep -q "^$bad" <<<"$deps"; then
 					echo "$cmd on $goos links $bad"
 					rc=1

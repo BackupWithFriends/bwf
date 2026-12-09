@@ -11,11 +11,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/bwf/bwf/internal/alert"
-	"github.com/bwf/bwf/internal/control"
-	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/state"
-	"github.com/bwf/bwf/internal/storage"
+	"github.com/backupwithfriends/bwf/internal/alert"
+	"github.com/backupwithfriends/bwf/internal/control"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/state"
+	"github.com/backupwithfriends/bwf/internal/storage"
 )
 
 // Alerts (plan §10, contracts §18.5).

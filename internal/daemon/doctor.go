@@ -10,9 +10,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bwf/bwf/internal/diskfree"
-	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/state"
+	"github.com/backupwithfriends/bwf/internal/diskfree"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/state"
 )
 
 // bwf doctor (contracts §28.7): GET /v1/doctor answers the checklist from

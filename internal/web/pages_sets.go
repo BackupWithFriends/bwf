@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bwf/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/localapi"
 )
 
 // Backup sets: list, create, edit, delete, run now, snapshots, restore

@@ -28,11 +28,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/daemon"
-	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/testnet"
-	"github.com/bwf/bwf/internal/web"
-	"github.com/bwf/bwf/internal/web/webtest"
+	"github.com/backupwithfriends/bwf/internal/daemon"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/testnet"
+	"github.com/backupwithfriends/bwf/internal/web"
+	"github.com/backupwithfriends/bwf/internal/web/webtest"
 )
 
 // acmeE2EName is the box's "public" name in these tests. The fake CA

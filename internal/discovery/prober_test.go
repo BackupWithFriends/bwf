@@ -12,8 +12,8 @@ import (
 
 	"golang.zx2c4.com/wireguard/conn"
 
-	"github.com/bwf/bwf/internal/echo"
-	"github.com/bwf/bwf/internal/tunnel"
+	"github.com/backupwithfriends/bwf/internal/echo"
+	"github.com/backupwithfriends/bwf/internal/tunnel"
 )
 
 // ---- A real bind and a real echo server on loopback

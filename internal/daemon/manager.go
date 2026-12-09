@@ -14,12 +14,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/bwf/bwf/internal/control"
-	"github.com/bwf/bwf/internal/discovery"
-	"github.com/bwf/bwf/internal/pairing"
-	"github.com/bwf/bwf/internal/rendezvous"
-	"github.com/bwf/bwf/internal/state"
-	"github.com/bwf/bwf/internal/tunnel"
+	"github.com/backupwithfriends/bwf/internal/control"
+	"github.com/backupwithfriends/bwf/internal/discovery"
+	"github.com/backupwithfriends/bwf/internal/pairing"
+	"github.com/backupwithfriends/bwf/internal/rendezvous"
+	"github.com/backupwithfriends/bwf/internal/state"
+	"github.com/backupwithfriends/bwf/internal/tunnel"
 )
 
 // Pairing manager constants that are not part of the connection schedule

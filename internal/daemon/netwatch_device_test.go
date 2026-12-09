@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/state"
+	"github.com/backupwithfriends/bwf/internal/state"
 )
 
 // fakeDevClock is a device clock the test steps by hand.

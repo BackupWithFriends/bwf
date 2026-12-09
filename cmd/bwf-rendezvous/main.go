@@ -29,8 +29,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/bwf/bwf/internal/rendezvous"
-	"github.com/bwf/bwf/internal/version"
+	"github.com/backupwithfriends/bwf/internal/rendezvous"
+	"github.com/backupwithfriends/bwf/internal/version"
 )
 
 func main() {

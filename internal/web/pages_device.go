@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/bwf/bwf/internal/folders"
-	"github.com/bwf/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/folders"
+	"github.com/backupwithfriends/bwf/internal/localapi"
 )
 
 // A device's own pages (contracts §24.13.2): its first-run wizard (enter

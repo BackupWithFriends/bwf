@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/tray/icons"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/tray/icons"
 )
 
 // ItemID names a menu item; the order is the menu's (contracts §26.5.1).

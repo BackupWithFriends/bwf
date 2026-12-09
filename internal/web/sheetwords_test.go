@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bwf/bwf/internal/household"
-	"github.com/bwf/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/household"
+	"github.com/backupwithfriends/bwf/internal/localapi"
 )
 
 // The daemon's sheet errors in the printed sheet's terms. The messages

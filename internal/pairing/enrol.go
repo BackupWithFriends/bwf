@@ -23,7 +23,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/bwf/bwf/internal/tunnel"
+	"github.com/backupwithfriends/bwf/internal/tunnel"
 )
 
 // Constants of the enrolment protocol (contracts §24.3, §29). They are

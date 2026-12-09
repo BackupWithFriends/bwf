@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/daemon"
+	"github.com/backupwithfriends/bwf/internal/daemon"
 )
 
 // theirMaxSets is the storer's view of what it accepts from the partner:

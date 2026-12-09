@@ -12,10 +12,10 @@ import (
 	"slices"
 	"time"
 
-	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/mirror"
-	"github.com/bwf/bwf/internal/state"
-	"github.com/bwf/bwf/internal/storage"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/mirror"
+	"github.com/backupwithfriends/bwf/internal/state"
+	"github.com/backupwithfriends/bwf/internal/storage"
 )
 
 // The mirror (contracts §19.10): each pairing's manager runs one worker

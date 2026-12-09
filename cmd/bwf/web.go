@@ -8,8 +8,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/bwf/bwf/internal/browser"
-	"github.com/bwf/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/browser"
+	"github.com/backupwithfriends/bwf/internal/localapi"
 )
 
 // openBrowser opens an address in the default browser; a test replaces

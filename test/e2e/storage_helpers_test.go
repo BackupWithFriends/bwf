@@ -23,8 +23,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/daemon"
-	"github.com/bwf/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/daemon"
+	"github.com/backupwithfriends/bwf/internal/localapi"
 )
 
 // findRestic returns the restic binary: $BWF_RESTIC, then PATH, then the

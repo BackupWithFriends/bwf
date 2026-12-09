@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bwf/bwf/internal/bwfdlog"
+	"github.com/backupwithfriends/bwf/internal/bwfdlog"
 )
 
 // Unit is a service manager entry that runs bwfd: on Linux the packages'

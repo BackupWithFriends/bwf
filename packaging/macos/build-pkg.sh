@@ -37,7 +37,7 @@ have=$(go env GOVERSION)
 #    of contracts §27.13.2; then universal binaries of everything.
 mkdir -p "$WORK/src"
 tar -xzf "bwf-$VERSION-src.tar.gz" -C "$WORK/src" --strip-components 1
-ld="-s -w -buildid= -X github.com/bwf/bwf/internal/version.Version=$VERSION -X github.com/bwf/bwf/internal/version.Commit=$COMMIT"
+ld="-s -w -buildid= -X github.com/backupwithfriends/bwf/internal/version.Version=$VERSION -X github.com/backupwithfriends/bwf/internal/version.Commit=$COMMIT"
 for a in arm64 amd64; do
 	(cd "$WORK/src" && CGO_ENABLED=1 GOOS=darwin GOARCH=$a MACOSX_DEPLOYMENT_TARGET=12.0 GOTOOLCHAIN=local GOFLAGS=-mod=readonly \
 		go build -trimpath -buildvcs=false -ldflags "$ld" -o "$WORK/darwin-$a/bwf-tray" ./cmd/bwf-tray)

@@ -8,7 +8,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"github.com/bwf/bwf/internal/tray"
+	"github.com/backupwithfriends/bwf/internal/tray"
 )
 
 // balloonNotifier shows a balloon (a toast on Windows 10 and 11) on the

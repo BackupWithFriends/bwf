@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/state"
-	"github.com/bwf/bwf/internal/web"
-	"github.com/bwf/bwf/internal/web/webtest"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/state"
+	"github.com/backupwithfriends/bwf/internal/web"
+	"github.com/backupwithfriends/bwf/internal/web/webtest"
 )
 
 // webTestKDF keeps password hashing cheap in tests.

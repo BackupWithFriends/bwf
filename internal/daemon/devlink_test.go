@@ -4,7 +4,7 @@ import (
 	"net/netip"
 	"testing"
 
-	"github.com/bwf/bwf/internal/pairing"
+	"github.com/backupwithfriends/bwf/internal/pairing"
 )
 
 // TestCandidatesHold: the box skips a newer device blob only while the

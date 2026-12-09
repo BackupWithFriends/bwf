@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/localapi/localapitest"
-	"github.com/bwf/bwf/internal/tray/icons"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/localapi/localapitest"
+	"github.com/backupwithfriends/bwf/internal/tray/icons"
 )
 
 // ---- a fake clock: time moves only when the test says

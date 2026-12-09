@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/echo"
+	"github.com/backupwithfriends/bwf/internal/echo"
 )
 
 // newEchoServer starts a Server with echo on two random ports and the

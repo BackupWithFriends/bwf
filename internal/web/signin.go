@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bwf/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/localapi"
 )
 
 // The one-time sign-in link (contracts §26.8): the daemon mints a link for

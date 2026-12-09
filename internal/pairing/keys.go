@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bwf/bwf/internal/tunnel"
+	"github.com/backupwithfriends/bwf/internal/tunnel"
 )
 
 // Constants from contracts §1. Other packages copy these values and name

@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/tray/icons"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/tray/icons"
 )
 
 // TestDeriveProgress: a running backup's progress (row 5) and a wait for

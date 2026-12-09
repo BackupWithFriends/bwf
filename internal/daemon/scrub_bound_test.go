@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/bwf/bwf/internal/scrub"
-	"github.com/bwf/bwf/internal/state"
+	"github.com/backupwithfriends/bwf/internal/scrub"
+	"github.com/backupwithfriends/bwf/internal/state"
 )
 
 // The per-pairing bound of scrub names (review of the owner follow-ups, contracts §23.5.5).

@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/bwf/bwf/internal/tunnel"
+	"github.com/backupwithfriends/bwf/internal/tunnel"
 )
 
 // The on-disk form uses plain string fields. Secrets are written through

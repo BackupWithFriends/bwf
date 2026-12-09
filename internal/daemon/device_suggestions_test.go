@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/bwf/bwf/internal/folders"
-	"github.com/bwf/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/folders"
+	"github.com/backupwithfriends/bwf/internal/localapi"
 )
 
 // TestDeviceSuggestions: a device answers the suggestion and stores

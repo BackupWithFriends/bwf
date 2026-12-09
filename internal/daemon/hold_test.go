@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/alert"
-	"github.com/bwf/bwf/internal/control"
-	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/restic/restictest"
-	"github.com/bwf/bwf/internal/storage"
+	"github.com/backupwithfriends/bwf/internal/alert"
+	"github.com/backupwithfriends/bwf/internal/control"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/restic/restictest"
+	"github.com/backupwithfriends/bwf/internal/storage"
 )
 
 // holdPair pairs Alice and Bob (Bob stores 1 MB for Alice) and waits for

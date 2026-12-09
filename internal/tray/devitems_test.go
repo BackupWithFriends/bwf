@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/localapi/localapitest"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/localapi/localapitest"
 )
 
 // The tray's items for device users (contracts §28.4).

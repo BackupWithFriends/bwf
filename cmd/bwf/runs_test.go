@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/daemon"
-	"github.com/bwf/bwf/internal/restic/restictest"
+	"github.com/backupwithfriends/bwf/internal/daemon"
+	"github.com/backupwithfriends/bwf/internal/restic/restictest"
 )
 
 // TestRunWarningsAndRestoreCancel: `bwf status` and `bwf set show` show a

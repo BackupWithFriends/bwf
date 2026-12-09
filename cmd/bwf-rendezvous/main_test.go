@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/version"
+	"github.com/backupwithfriends/bwf/internal/version"
 )
 
 func TestParseSize(t *testing.T) {

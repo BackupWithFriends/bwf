@@ -30,7 +30,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/daemon"
+	"github.com/backupwithfriends/bwf/internal/daemon"
 )
 
 // lifeDay is what one "day" lasts in the M7 tests: the hold day of the

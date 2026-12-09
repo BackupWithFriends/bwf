@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/web/webtest"
+	"github.com/backupwithfriends/bwf/internal/web/webtest"
 )
 
 // fakeACME is the fake ACME directory of these tests (contracts

@@ -124,7 +124,7 @@ toolchain string into the binaries. The release builds in a pinned
 for everyone. The build command per program is:
 
 ```
-CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "-s -w -buildid= -X github.com/bwf/bwf/internal/version.Version=VERSION -X github.com/bwf/bwf/internal/version.Commit=COMMIT" ./cmd/NAME
+CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "-s -w -buildid= -X github.com/backupwithfriends/bwf/internal/version.Version=VERSION -X github.com/backupwithfriends/bwf/internal/version.Commit=COMMIT" ./cmd/NAME
 ```
 
 (`bwf-tray` for Windows adds `-H=windowsgui` so that it opens no console

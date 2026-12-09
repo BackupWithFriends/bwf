@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/localapi"
 )
 
 // healthDaemon is a fake bwfd local API with the M5 health and alert

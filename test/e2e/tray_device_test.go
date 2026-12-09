@@ -19,9 +19,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/tray"
-	"github.com/bwf/bwf/internal/tray/icons"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/tray"
+	"github.com/backupwithfriends/bwf/internal/tray/icons"
 )
 
 // trayRun is a running tray.App with a fake backend.

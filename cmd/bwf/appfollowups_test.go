@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bwf/bwf/internal/daemon"
-	"github.com/bwf/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/daemon"
+	"github.com/backupwithfriends/bwf/internal/localapi"
 )
 
 // Owner follow-ups after laptop app slice 1 (contracts §25), CLI side.

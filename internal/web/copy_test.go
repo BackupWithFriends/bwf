@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/web/webtest"
+	"github.com/backupwithfriends/bwf/internal/web/webtest"
 )
 
 // copyTargets returns the ids the page's copy buttons point at, and fails

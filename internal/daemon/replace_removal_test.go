@@ -3,9 +3,9 @@ package daemon
 import (
 	"testing"
 
-	"github.com/bwf/bwf/internal/alert"
-	"github.com/bwf/bwf/internal/control"
-	"github.com/bwf/bwf/internal/state"
+	"github.com/backupwithfriends/bwf/internal/alert"
+	"github.com/backupwithfriends/bwf/internal/control"
+	"github.com/backupwithfriends/bwf/internal/state"
 )
 
 // A confirmed replace and the removal notices of the new box (review of the owner follow-ups, contracts §22.5.5, §23.2.5).

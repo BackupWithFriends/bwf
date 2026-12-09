@@ -5,7 +5,7 @@ import (
 	"errors"
 	"net"
 
-	"github.com/bwf/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/localapi"
 )
 
 // Unreachable is why the tray got no status (contracts §28.1.4).

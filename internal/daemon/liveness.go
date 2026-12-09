@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/bwf/bwf/internal/control"
+	"github.com/backupwithfriends/bwf/internal/control"
 )
 
 // The in-tunnel liveness ping (contracts §18.2; approved by the owner after

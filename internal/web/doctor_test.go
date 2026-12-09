@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/localapi"
 )
 
 // TestDiagnosticsChecklist: the checklist is at the top of /diagnostics

@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/web/webtest"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/web/webtest"
 )
 
 // Every set's destinations are chosen, never defaulted (contracts §26.2).

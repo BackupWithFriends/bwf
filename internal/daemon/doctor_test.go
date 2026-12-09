@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/localapi"
 )
 
 // doctorChecks returns the checks of GET /v1/doctor by id (the first of

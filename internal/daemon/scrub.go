@@ -8,10 +8,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bwf/bwf/internal/control"
-	"github.com/bwf/bwf/internal/scrub"
-	"github.com/bwf/bwf/internal/state"
-	"github.com/bwf/bwf/internal/storage"
+	"github.com/backupwithfriends/bwf/internal/control"
+	"github.com/backupwithfriends/bwf/internal/scrub"
+	"github.com/backupwithfriends/bwf/internal/state"
+	"github.com/backupwithfriends/bwf/internal/storage"
 )
 
 // Scrub on the storing box (contracts §19.11): every repository of every

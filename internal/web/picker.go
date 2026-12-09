@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/bwf/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/localapi"
 )
 
 // The folder picker, presets and sizes in the forms that choose folders

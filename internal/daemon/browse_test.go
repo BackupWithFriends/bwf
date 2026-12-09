@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/browse"
-	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/state"
+	"github.com/backupwithfriends/bwf/internal/browse"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/state"
 )
 
 // TestBrowseAPI: GET /v1/browse lists folders and never the data folder;

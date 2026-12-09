@@ -4,7 +4,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/bwf/bwf/internal/testnet"
+	"github.com/backupwithfriends/bwf/internal/testnet"
 )
 
 // TestMain caps how many tests run at once when -parallel is not given:

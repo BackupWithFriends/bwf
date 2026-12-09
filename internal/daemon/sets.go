@@ -16,10 +16,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bwf/bwf/internal/browse"
-	"github.com/bwf/bwf/internal/household"
-	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/state"
+	"github.com/backupwithfriends/bwf/internal/browse"
+	"github.com/backupwithfriends/bwf/internal/household"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/state"
 )
 
 // Backup sets in the local API (contracts §19.4).

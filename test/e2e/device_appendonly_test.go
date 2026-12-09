@@ -24,7 +24,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/daemon"
+	"github.com/backupwithfriends/bwf/internal/daemon"
 )
 
 // TestDeviceAppendOnly: with a backup session a device may read and add,

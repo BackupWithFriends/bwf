@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bwf/bwf/internal/discovery"
-	"github.com/bwf/bwf/internal/rendezvous"
+	"github.com/backupwithfriends/bwf/internal/discovery"
+	"github.com/backupwithfriends/bwf/internal/rendezvous"
 )
 
 // Network discovery in the daemon (plan §7.2 to §7.4, contracts §13.3).

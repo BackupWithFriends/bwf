@@ -14,11 +14,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/rendezvous"
-	"github.com/bwf/bwf/internal/state"
-	"github.com/bwf/bwf/internal/testnet"
-	"github.com/bwf/bwf/internal/tunnel"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/rendezvous"
+	"github.com/backupwithfriends/bwf/internal/state"
+	"github.com/backupwithfriends/bwf/internal/testnet"
+	"github.com/backupwithfriends/bwf/internal/tunnel"
 )
 
 func TestCandidateSet(t *testing.T) {

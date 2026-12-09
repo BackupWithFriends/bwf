@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/web/webtest"
+	"github.com/backupwithfriends/bwf/internal/web/webtest"
 )
 
 // The one-time sign-in link (contracts §26.8, §26.14.2).

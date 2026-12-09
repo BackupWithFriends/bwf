@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/tunnel"
+	"github.com/backupwithfriends/bwf/internal/tunnel"
 )
 
 // newTestServer serves the control API with httptest. Every caller from

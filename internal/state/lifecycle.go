@@ -16,7 +16,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/bwf/bwf/internal/tunnel"
+	"github.com/backupwithfriends/bwf/internal/tunnel"
 )
 
 // Pairing status values (contracts §22.2). StatusActive is in state.go.

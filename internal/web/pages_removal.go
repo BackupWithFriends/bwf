@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/bwf/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/localapi"
 )
 
 // Removals of a friend's data by this box's owner (contracts §23.2,

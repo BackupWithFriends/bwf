@@ -14,7 +14,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/bwf/bwf/internal/tunnel"
+	"github.com/backupwithfriends/bwf/internal/tunnel"
 )
 
 // Schema and defaults (contracts §9.3, §18.7, §19.3, §20.12, §21.9,

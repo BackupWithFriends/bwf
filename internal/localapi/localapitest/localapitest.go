@@ -18,7 +18,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/bwf/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/localapi"
 )
 
 // Call is one request the fake received.

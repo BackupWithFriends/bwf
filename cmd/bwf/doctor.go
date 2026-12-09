@@ -28,12 +28,12 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/bwf/bwf/internal/bwfdlog"
-	"github.com/bwf/bwf/internal/diskfree"
-	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/restic"
-	"github.com/bwf/bwf/internal/state"
-	"github.com/bwf/bwf/internal/version"
+	"github.com/backupwithfriends/bwf/internal/bwfdlog"
+	"github.com/backupwithfriends/bwf/internal/diskfree"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/restic"
+	"github.com/backupwithfriends/bwf/internal/state"
+	"github.com/backupwithfriends/bwf/internal/version"
 )
 
 // doctorAnswerWait is how long bwfd has to answer the checklist.

@@ -38,8 +38,8 @@ func pkg(path, version, dir string) listedPackage {
 // standard and main packages are skipped; NOTICE files are kept.
 func TestModules(t *testing.T) {
 	good := fakeModule(t, map[string]string{"LICENSE": "MIT text", "NOTICE": "notice", "README": "no"})
-	main := listedPackage{ImportPath: "github.com/bwf/bwf/cmd/bwfd"}
-	main.Module = &mod{Path: "github.com/bwf/bwf", Main: true}
+	main := listedPackage{ImportPath: "github.com/backupwithfriends/bwf/cmd/bwfd"}
+	main.Module = &mod{Path: "github.com/backupwithfriends/bwf", Main: true}
 	std := listedPackage{ImportPath: "fmt", Standard: true}
 
 	mods, err := modules([]listedPackage{main, std, pkg("golang.org/x/sys", "v0.50.0", good), pkg("golang.zx2c4.com/wireguard", "v0", good)})

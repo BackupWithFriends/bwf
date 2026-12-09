@@ -87,10 +87,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/bwf/bwf/internal/daemon"
-	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/storage"
-	"github.com/bwf/bwf/internal/version"
+	"github.com/backupwithfriends/bwf/internal/daemon"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/storage"
+	"github.com/backupwithfriends/bwf/internal/version"
 )
 
 func main() {

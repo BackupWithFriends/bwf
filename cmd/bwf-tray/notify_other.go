@@ -5,7 +5,7 @@ package main
 import (
 	"log/slog"
 
-	"github.com/bwf/bwf/internal/tray"
+	"github.com/backupwithfriends/bwf/internal/tray"
 )
 
 // newNotifier: no notifier on this system.

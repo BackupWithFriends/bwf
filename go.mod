@@ -1,4 +1,4 @@
-module github.com/bwf/bwf
+module github.com/backupwithfriends/bwf
 
 go 1.27.4
 

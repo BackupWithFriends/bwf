@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/bwf/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/localapi"
 )
 
 // The dashboard, friends, invites and accepting an invite (product-model

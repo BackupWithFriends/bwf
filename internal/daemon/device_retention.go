@@ -10,11 +10,11 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/bwf/bwf/internal/alert"
-	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/restic"
-	"github.com/bwf/bwf/internal/retention"
-	"github.com/bwf/bwf/internal/state"
+	"github.com/backupwithfriends/bwf/internal/alert"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/restic"
+	"github.com/backupwithfriends/bwf/internal/retention"
+	"github.com/backupwithfriends/bwf/internal/state"
 )
 
 // deviceExclusiveWait is how long retention waits for sessions to end

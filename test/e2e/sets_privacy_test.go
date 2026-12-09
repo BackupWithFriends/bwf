@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/daemon"
+	"github.com/backupwithfriends/bwf/internal/daemon"
 )
 
 // startHookedBox is startHealthBox with every tunnel connection of the box

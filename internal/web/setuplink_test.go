@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/web/webtest"
+	"github.com/backupwithfriends/bwf/internal/web/webtest"
 )
 
 // The setup link and the link's destination (contracts §28.2).

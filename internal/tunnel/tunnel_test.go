@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/echo"
+	"github.com/backupwithfriends/bwf/internal/echo"
 )
 
 // newTestTunnel starts a tunnel with a fresh key on a random port.

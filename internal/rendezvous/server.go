@@ -15,7 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/bwf/bwf/internal/echo"
+	"github.com/backupwithfriends/bwf/internal/echo"
 )
 
 // Config configures a Server. The zero value of every field means its default.

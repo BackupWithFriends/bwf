@@ -4,7 +4,7 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/bwf/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/localapi"
 )
 
 // Sizes before choosing a quota (contracts §32.3): the invite forms

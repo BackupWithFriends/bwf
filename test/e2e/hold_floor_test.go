@@ -3,7 +3,7 @@ package e2e
 import (
 	"testing"
 
-	"github.com/bwf/bwf/internal/storage"
+	"github.com/backupwithfriends/bwf/internal/storage"
 )
 
 // The purge floor (contracts §21.5.1): a rule whose numeric hold is

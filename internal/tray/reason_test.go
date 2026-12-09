@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/tray/icons"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/tray/icons"
 )
 
 const roleText = "bwfd: this data directory belongs to a server, not a client: /d holds 2 friends.\n  bwfd was started as a client (--mode client).\n  If this computer is that server, start bwfd without --mode client.\n"

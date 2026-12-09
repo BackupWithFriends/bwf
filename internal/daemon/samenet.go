@@ -5,8 +5,8 @@ import (
 	"net/netip"
 	"slices"
 
-	"github.com/bwf/bwf/internal/discovery"
-	"github.com/bwf/bwf/internal/pairing"
+	"github.com/backupwithfriends/bwf/internal/discovery"
+	"github.com/backupwithfriends/bwf/internal/pairing"
 )
 
 // Two partner boxes on the same network (DECISIONS.md, "Owner decisions

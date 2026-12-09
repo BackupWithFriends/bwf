@@ -7,9 +7,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/bwf/bwf/internal/pairing"
-	"github.com/bwf/bwf/internal/state"
-	"github.com/bwf/bwf/internal/tunnel"
+	"github.com/backupwithfriends/bwf/internal/pairing"
+	"github.com/backupwithfriends/bwf/internal/state"
+	"github.com/backupwithfriends/bwf/internal/tunnel"
 )
 
 func aps(ss ...string) []netip.AddrPort {

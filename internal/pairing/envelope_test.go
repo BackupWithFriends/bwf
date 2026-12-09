@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/tunnel"
+	"github.com/backupwithfriends/bwf/internal/tunnel"
 )
 
 func testPublicKey(t testing.TB) tunnel.PublicKey {

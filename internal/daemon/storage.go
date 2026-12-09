@@ -9,9 +9,9 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/bwf/bwf/internal/forwarder"
-	"github.com/bwf/bwf/internal/state"
-	"github.com/bwf/bwf/internal/storage"
+	"github.com/backupwithfriends/bwf/internal/forwarder"
+	"github.com/backupwithfriends/bwf/internal/state"
+	"github.com/backupwithfriends/bwf/internal/storage"
 )
 
 // Storage and forwarder intervals (contracts §17). Variables so that tests

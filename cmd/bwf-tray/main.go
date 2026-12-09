@@ -20,9 +20,9 @@ import (
 	"strconv"
 	"syscall"
 
-	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/tray"
-	"github.com/bwf/bwf/internal/version"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/tray"
+	"github.com/backupwithfriends/bwf/internal/version"
 )
 
 func main() {

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/restic/restictest"
+	"github.com/backupwithfriends/bwf/internal/restic/restictest"
 )
 
 // TestBackupProgressLines: each status line reaches the callback with its

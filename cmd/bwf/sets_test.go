@@ -15,9 +15,9 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/bwf/bwf/internal/daemon"
-	"github.com/bwf/bwf/internal/household"
-	"github.com/bwf/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/daemon"
+	"github.com/backupwithfriends/bwf/internal/household"
+	"github.com/backupwithfriends/bwf/internal/localapi"
 )
 
 // setRequestOf parses set flags and returns the request as JSON.
@@ -278,22 +278,22 @@ func TestCLIImports(t *testing.T) {
 	// password from the sheet, so household (and what it needs: state for
 	// SecretString, which brings pairing, tunnel and echo) is linked too.
 	allowed := map[string]bool{
-		"github.com/bwf/bwf/cmd/bwf":            true,
-		"github.com/bwf/bwf/internal/localapi":  true,
-		"github.com/bwf/bwf/internal/browser":   true, // bwf web open (contracts §26.8.4)
-		"github.com/bwf/bwf/internal/version":   true,
-		"github.com/bwf/bwf/internal/household": true,
-		"github.com/bwf/bwf/internal/state":     true,
-		"github.com/bwf/bwf/internal/pairing":   true,
-		"github.com/bwf/bwf/internal/tunnel":    true,
-		"github.com/bwf/bwf/internal/echo":      true,
+		"github.com/backupwithfriends/bwf/cmd/bwf":            true,
+		"github.com/backupwithfriends/bwf/internal/localapi":  true,
+		"github.com/backupwithfriends/bwf/internal/browser":   true, // bwf web open (contracts §26.8.4)
+		"github.com/backupwithfriends/bwf/internal/version":   true,
+		"github.com/backupwithfriends/bwf/internal/household": true,
+		"github.com/backupwithfriends/bwf/internal/state":     true,
+		"github.com/backupwithfriends/bwf/internal/pairing":   true,
+		"github.com/backupwithfriends/bwf/internal/tunnel":    true,
+		"github.com/backupwithfriends/bwf/internal/echo":      true,
 		// bwf doctor (contracts §28.7.4) while bwfd does not answer.
-		"github.com/bwf/bwf/internal/bwfdlog":  true,
-		"github.com/bwf/bwf/internal/diskfree": true,
-		"github.com/bwf/bwf/internal/restic":   true,
+		"github.com/backupwithfriends/bwf/internal/bwfdlog":  true,
+		"github.com/backupwithfriends/bwf/internal/diskfree": true,
+		"github.com/backupwithfriends/bwf/internal/restic":   true,
 	}
 	for _, p := range strings.Fields(string(out)) {
-		if strings.HasPrefix(p, "github.com/bwf/bwf/") && !allowed[p] {
+		if strings.HasPrefix(p, "github.com/backupwithfriends/bwf/") && !allowed[p] {
 			t.Errorf("cmd/bwf links %s", p)
 		}
 	}

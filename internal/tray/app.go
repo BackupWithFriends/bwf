@@ -8,8 +8,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/bwf/bwf/internal/browser"
-	"github.com/bwf/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/browser"
+	"github.com/backupwithfriends/bwf/internal/localapi"
 )
 
 // Backend draws the tray (contracts §26.12.1). The real one wraps

@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/tray"
+	"github.com/backupwithfriends/bwf/internal/tray"
 )
 
 // TestTrayBox: on a box the tray shows the box's status (its friends),

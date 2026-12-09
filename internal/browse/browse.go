@@ -13,7 +13,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/bwf/bwf/internal/state"
+	"github.com/backupwithfriends/bwf/internal/state"
 )
 
 // MaxEntries is the most folders one listing returns; the rest are left

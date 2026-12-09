@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bwf/bwf/internal/restic"
+	"github.com/backupwithfriends/bwf/internal/restic"
 )
 
 // fetchFrom is a FetchConfig for the friend's copy into dir.

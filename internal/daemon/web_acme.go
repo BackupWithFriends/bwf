@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/state"
-	"github.com/bwf/bwf/internal/web"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/state"
+	"github.com/backupwithfriends/bwf/internal/web"
 )
 
 // Let's Encrypt for the web UI (contracts §21.12): the daemon resolves the

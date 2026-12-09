@@ -13,7 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 
-	"github.com/bwf/bwf/internal/testnet"
+	"github.com/backupwithfriends/bwf/internal/testnet"
 )
 
 // How many tests run at once when -parallel is not given (Go's default

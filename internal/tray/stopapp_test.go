@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/localapi/localapitest"
-	"github.com/bwf/bwf/internal/tray/icons"
+	"github.com/backupwithfriends/bwf/internal/localapi/localapitest"
+	"github.com/backupwithfriends/bwf/internal/tray/icons"
 )
 
 // "Stop bwf" and "Start bwf" (owner decision after M8).

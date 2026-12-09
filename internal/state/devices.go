@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bwf/bwf/internal/tunnel"
+	"github.com/backupwithfriends/bwf/internal/tunnel"
 )
 
 // Schema v8 (contracts §24.14): the laptop app, slice 1. A data directory

@@ -12,7 +12,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/bwf/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/localapi"
 )
 
 // errNotConfirmed: the typed name did not match (exit 1).

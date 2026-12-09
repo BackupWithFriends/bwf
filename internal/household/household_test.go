@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bwf/bwf/internal/state"
+	"github.com/backupwithfriends/bwf/internal/state"
 )
 
 // Known-answer vectors from contracts §19.16. If this implementation

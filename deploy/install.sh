@@ -53,7 +53,7 @@ esac
 say "building bwf-rendezvous at $REV for linux/$GOARCH"
 git -C "$REPO" worktree add --detach -q "$WORK/src" "$REV"
 (cd "$WORK/src" && CGO_ENABLED=0 GOOS=linux GOARCH=$GOARCH go build -trimpath \
-  -ldflags "-s -w -X github.com/bwf/bwf/internal/version.Version=0.0.0-$REV" \
+  -ldflags "-s -w -X github.com/backupwithfriends/bwf/internal/version.Version=0.0.0-$REV" \
   -o "$WORK/bwf-rendezvous" ./cmd/bwf-rendezvous)
 
 # --- copy ----------------------------------------------------------------

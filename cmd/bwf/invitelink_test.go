@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/localapi/localapitest"
-	"github.com/bwf/bwf/internal/pairing"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/localapi/localapitest"
+	"github.com/backupwithfriends/bwf/internal/pairing"
 )
 
 const linkInvite = "bwf1:aaaqeayeaudaocajbifqydiob4@backupwithfriends.com"

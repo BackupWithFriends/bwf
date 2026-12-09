@@ -19,8 +19,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/restic/restictest"
-	"github.com/bwf/bwf/internal/storage"
+	"github.com/backupwithfriends/bwf/internal/restic/restictest"
+	"github.com/backupwithfriends/bwf/internal/storage"
 )
 
 const testPassword = "z7L8FTPVohxtbMOWpqyp1kUJQ6NEh5fQGUubOjmsoZw"

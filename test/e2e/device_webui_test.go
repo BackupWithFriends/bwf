@@ -22,7 +22,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/daemon"
+	"github.com/backupwithfriends/bwf/internal/daemon"
 )
 
 // startHomeWeb is startHome with the web UI on a free loopback port.

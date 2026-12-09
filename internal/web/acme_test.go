@@ -28,7 +28,7 @@ import (
 
 	"golang.org/x/crypto/acme/autocert"
 
-	"github.com/bwf/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/localapi"
 )
 
 // Tests of the web UI's Let's Encrypt part (contracts §21.12.7) against

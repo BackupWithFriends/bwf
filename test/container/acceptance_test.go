@@ -26,8 +26,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/localapi"
-	"github.com/bwf/bwf/internal/testnet"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/testnet"
 )
 
 // The M8 acceptance test (contracts §27.15.3; plan §17 M8 "done when": a

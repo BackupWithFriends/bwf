@@ -23,7 +23,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/daemon"
+	"github.com/backupwithfriends/bwf/internal/daemon"
 )
 
 // holdDay is what one hold "day" lasts in these tests (Timing.HoldDay,

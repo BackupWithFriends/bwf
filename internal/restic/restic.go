@@ -41,7 +41,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bwf/bwf/internal/state"
+	"github.com/backupwithfriends/bwf/internal/state"
 )
 
 // MinVersion is the oldest restic bwf runs. Only 0.18.0 has been measured

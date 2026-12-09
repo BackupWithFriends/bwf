@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/state"
+	"github.com/backupwithfriends/bwf/internal/state"
 )
 
 // TestHouseholdVectors checks this package's re-implementation of the

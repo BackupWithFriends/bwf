@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bwf/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/localapi"
 )
 
 // livenessBound is how soon A must see a dead partner with fast timers.

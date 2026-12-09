@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bwf/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/localapi"
 )
 
 // The lifecycle pages (contracts §22.13): unpair, undo, delete now,
