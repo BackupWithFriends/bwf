@@ -355,4 +355,4 @@ WireGuard (§24.16.3).
 
 - `protocol.md`: the exact messages and what each party learns (§12).
 - `dev/contracts.md`: the analyses cited above, with the reasons.
-- `user-guide.md`, `laptops.md`, `self-hosting.md`: how to run it.
+- `user-guide.md`, `clients.md`, `self-hosting.md`: how to run it.

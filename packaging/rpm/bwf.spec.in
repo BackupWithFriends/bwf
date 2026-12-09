@@ -86,7 +86,7 @@ fi
 %license %{_defaultlicensedir}/%{name}/THIRD_PARTY_LICENSES.txt
 %doc %{_docdir}/%{name}/README.md
 %doc %{_docdir}/%{name}/user-guide.md
-%doc %{_docdir}/%{name}/laptops.md
+%doc %{_docdir}/%{name}/clients.md
 %doc %{_docdir}/%{name}/examples/bwfd-read-all.conf
 %dir %{_docdir}/%{name}
 %dir %{_docdir}/%{name}/examples

@@ -96,7 +96,7 @@ Check `sources`, `excludes`, `schedule`, `paused`, and that `run.state` is
 not `unavailable` and `run.missing_sources` is empty (a listed folder that
 does not exist is skipped with a warning). On macOS, the first backup of
 Desktop, Documents and Pictures makes the system ask the human to allow it,
-and bwf (and `bwfd`) may need Full Disk Access: `docs/laptops.md`. Only the
+and bwf (and `bwfd`) may need Full Disk Access: `docs/clients.md`. Only the
 human can click that.
 
 Other views: `bwf backup history --json` (last 50 runs: `kind`, `result`,

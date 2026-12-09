@@ -545,7 +545,7 @@ stage_linux_root() {
 	size=$(icon_size)
 	install -d -m 0755 "$r/usr/share/icons/hicolor/$size/apps"
 	install -m 0644 "$WORK/src/internal/tray/icons/ok.png" "$r/usr/share/icons/hicolor/$size/apps/bwf-tray.png"
-	install -m 0644 "$WORK/src/README.md" "$WORK/src/docs/user-guide.md" "$WORK/src/docs/laptops.md" "$r/usr/share/doc/bwf/"
+	install -m 0644 "$WORK/src/README.md" "$WORK/src/docs/user-guide.md" "$WORK/src/docs/clients.md" "$r/usr/share/doc/bwf/"
 	install -m 0644 "$WORK/src/packaging/linux/bwfd-read-all.conf" "$r/usr/share/doc/bwf/examples/"
 	if [ "$kind" = deb ]; then
 		install -m 0644 "$WORK/bin/licenses/linux-$a/package.txt" "$r/usr/share/doc/bwf/THIRD_PARTY_LICENSES.txt"
@@ -572,7 +572,7 @@ icon_size() {
 # ---- step: deb ----
 
 step_deb() {
-	need_docs README.md docs/user-guide.md docs/laptops.md
+	need_docs README.md docs/user-guide.md docs/clients.md
 	local -a tlist=()
 	local a img
 	for a in $ARCHES; do tlist+=("linux/$a"); done
@@ -606,7 +606,7 @@ step_deb() {
 # ---- step: rpm ----
 
 step_rpm() {
-	need_docs README.md docs/user-guide.md docs/laptops.md
+	need_docs README.md docs/user-guide.md docs/clients.md
 	local -a tlist=()
 	local a img rarch
 	for a in $ARCHES; do tlist+=("linux/$a"); done

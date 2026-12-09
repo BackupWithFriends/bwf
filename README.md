@@ -52,7 +52,7 @@ one, run `bwf device add "Laptop A"` on the box and paste the code it
 shows into the laptop's tray ("Connect to a box…") within 24 hours;
 the laptop joins at once, and the box tells you that it did. See [the
 user guide, section 4](docs/user-guide.md#4-a-laptop) and
-[docs/laptops.md](docs/laptops.md).
+[docs/clients.md](docs/clients.md).
 
 ## The first backup in short
 
@@ -78,7 +78,7 @@ connect.
 
 - [docs/user-guide.md](docs/user-guide.md): install, pair, back up,
   restore, recover, troubleshoot.
-- [docs/laptops.md](docs/laptops.md): laptops, the tray, lost laptops.
+- [docs/clients.md](docs/clients.md): laptops, the tray, lost laptops.
 - [docs/self-hosting.md](docs/self-hosting.md): run your own rendezvous
   (binary or Docker).
 - [docs/threat-model.md](docs/threat-model.md): who can do what, and what
@@ -89,7 +89,7 @@ connect.
   signing.
 
 The `.deb` and `.rpm` packages carry this file, the user guide and
-`laptops.md` in `/usr/share/doc/bwf/`, and the archives carry this file;
+`clients.md` in `/usr/share/doc/bwf/`, and the archives carry this file;
 the other documents above are in the source archive
 (`bwf-VERSION-src.tar.gz`) and the repository.
 

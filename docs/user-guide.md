@@ -3,7 +3,7 @@
 This guide takes a machine with nothing on it to a finished backup on a
 friend's computer, and back. It covers a **box** (the always-on computer
 that keeps your backups) with Docker or with a `.deb`/`.rpm` package, and
-a **laptop**. For the details of laptops, see `laptops.md`; for what bwf
+a **laptop**. For the details of laptops, see `clients.md`; for what bwf
 does and does not protect against, see `threat-model.md`.
 
 Names used here are neutral: "Box A" is yours, "Box B" is your friend's,
@@ -430,7 +430,7 @@ one under `/tmp` would be invisible to you (the service has a private
 
 A laptop backs up its owner's folders to the home box, and does not have
 friends of its own. The full story, with the enrolment steps, the laptop's
-own web page, lost laptops and restores, is in `laptops.md`. Here is how
+own web page, lost laptops and restores, is in `clients.md`. Here is how
 to install it and how `bwfd` starts on each system.
 
 On a laptop `bwfd` runs **as you, only for your files**, in "device
@@ -454,7 +454,7 @@ works with or without a tray. It writes its log to your user journal
 
 Start the tray from the menu ("bwf") or with `bwf-tray`. In the tray, tick
 "Start at login" if you want the icon at login. The tray needs a desktop
-that shows StatusNotifierItem icons (see `laptops.md`). It also tells you
+that shows StatusNotifierItem icons (see `clients.md`). It also tells you
 when the first backup is done, when backups fail or stop, and when the
 box removes the laptop; untick "Notifications" to turn that off. Its "Stop bwf"
 runs `systemctl --user stop bwfd` for you, and "Start bwf" starts it
@@ -514,7 +514,7 @@ programs, the Start menu entry and the start-at-login entry. Your data
 stays in
 `%LocalAppData%\bwf`; delete that folder yourself if you want it gone,
 after removing the laptop on your box (`bwf device revoke "Laptop A"`,
-see `laptops.md`).
+see `clients.md`).
 
 ### 4.3 macOS
 
@@ -567,13 +567,13 @@ it can use it. Box A tells you when a laptop joins (in `bwf status`,
 it: bwf device revoke NAME"; a stranger with your code gets only an
 empty space of their own on the box, never your data. (A code that
 continues an earlier laptop's backups, `--set`, is the one case to
-confirm: see `docs/laptops.md`, "A new laptop, a reinstalled laptop, a
+confirm: see `docs/clients.md`, "A new laptop, a reinstalled laptop, a
 new box".) Then choose the
 laptop's folders: run `bwf backup` to see the suggested ones and
 `bwf backup edit --suggested` to accept them (or choose your own with
 `bwf backup edit --source ~/Documents`). Nothing is backed up until you
 do. See
-`laptops.md` for the details.
+`clients.md` for the details.
 
 ### 4.5 A shared computer
 
@@ -582,7 +582,7 @@ enrolment: two devices. A laptop's `bwfd` chooses its own ports when it
 makes its data directory, and keeps them: a random free UDP port, and
 the first free web address from `127.0.0.1:8420` on. So two people's
 `bwfd`s run side by side with nothing to set up, on every system; `bwf
-web` and the tray find each one's address. `laptops.md` ("A computer
+web` and the tray find each one's address. `clients.md` ("A computer
 shared by several people") covers the two cases that need a hand: a web
 port that was free when it was chosen but is not now, and laptops set up
 with an older version, which keep UDP 41820 and `127.0.0.1:8420`.
@@ -758,7 +758,7 @@ temporary folder (`--include`), and open it. A backup you have never
 restored is a guess.
 
 For a laptop, the laptop restores from the box: `bwf restore --target
-~/restored --wait` (see `laptops.md`).
+~/restored --wait` (see `clients.md`).
 
 ## 8. The recovery sheet
 

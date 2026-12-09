@@ -207,7 +207,7 @@ func testPackage(t *testing.T, k pkgKind) {
 		"/usr/share/applications/bwf-tray.desktop":       "644 root:root",
 		"/usr/share/doc/bwf/README.md":                   "644 root:root",
 		"/usr/share/doc/bwf/user-guide.md":               "644 root:root",
-		"/usr/share/doc/bwf/laptops.md":                  "644 root:root",
+		"/usr/share/doc/bwf/clients.md":                  "644 root:root",
 		"/usr/share/doc/bwf/examples/bwfd-read-all.conf": "644 root:root",
 	} {
 		if got := s.statOf(path); got != want {

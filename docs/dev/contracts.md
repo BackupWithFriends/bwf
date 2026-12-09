@@ -15862,7 +15862,7 @@ The six words use §2.2 unchanged; its vectors (§16) cover them.
   retention's guard. Section 12 ("Security properties and limits")
   gains the device cases of §24.16. Section 13 lists the enrolment
   protocol version.
-- **`docs/laptops.md`** (new, user-facing): what the laptop app does
+- **`docs/clients.md`** (new, user-facing): what the laptop app does
   and does not do; installing `bwfd` and `bwf` and starting
   `bwfd --mode device` by hand on Linux, macOS and Windows until M8;
   restic on the laptop (`BWF_RESTIC` or `PATH`, at least 0.18.0); "Add a
@@ -16696,7 +16696,7 @@ This section wins over earlier text; the in-place notes point here.
 
 ### 25.11 Documentation (part of the work)
 
-- `docs/laptops.md`: the device's web address (`http://127.0.0.1:8420/`,
+- `docs/clients.md`: the device's web address (`http://127.0.0.1:8420/`,
   no certificate warning), `--web-allow-remote`; the backup window;
   "add a device" asks for destinations (home only otherwise); the
   storage limit and what the laptop shows when it is full.
@@ -17677,7 +17677,7 @@ errors, never our texts) go to the tray's log.
   error's text), each action and its result (never a URL or a token).
 - **macOS without cgo** (`nocgo_darwin.go`): `main` prints "bwf-tray for
   macOS needs cgo: build it on a Mac with CGO_ENABLED=1 (see
-  docs/laptops.md)" and exits 1. (As built: `newBackend` returns that
+  docs/clients.md)" and exits 1. (As built: `newBackend` returns that
   error and `run` logs it at Error (and prints "bwf-tray: …" to
   standard error when the log is a file), after the flags and the log
   and before the lock (§26.19), and exits 1.)
@@ -17901,12 +17901,12 @@ This section wins over earlier text; the in-place notes point here.
 - **§24.16.6:** add §26.9.
 - **§25.12 item 10:** decided: every set (§26.2).
 - `docs/design/product-model.md` §12 ("A tray icon needs cgo on
-  macOS") and `docs/laptops.md` ("There is no tray icon yet"): as built
+  macOS") and `docs/clients.md` ("There is no tray icon yet"): as built
   (§26.16).
 
 ### 26.16 Documentation (part of the work)
 
-- `docs/laptops.md`: a section "The tray icon (bwf-tray)": starting it
+- `docs/clients.md`: a section "The tray icon (bwf-tray)": starting it
   (`bwf-tray`, with `--data`/`--socket` as `bwf`), the four icon states,
   the menu lines and items, "Open bwf" signs in without the password
   (the link works once, for a minute, only in a browser of the same
@@ -18099,7 +18099,7 @@ checked):
    resolved socket. Test: `TestRunAutostartFromEnv` (Linux: `BWF_DATA`,
    `BWF_SOCKET`, `--data` with `--log-file`, and the default socket
    without `--socket`, read back from the written `.desktop` file).
-4. **The user page's promise** (`docs/laptops.md`): "only in a browser
+4. **The user page's promise** (`docs/clients.md`): "only in a browser
    of the same account" holds on Linux only (§26.9.2); the page now
    says so and names the reliance on macOS and Windows.
 5. **`internal/browser`'s test** reached the URL check only through
@@ -18159,7 +18159,7 @@ This section builds:
    `.rpm` installed in systemd containers).
 6. **Documentation** (§27.16): `README.md`, `docs/user-guide.md`,
    `docs/threat-model.md`, `docs/building.md`, additions to
-   `docs/self-hosting.md`, `docs/laptops.md` and `docs/protocol.md`.
+   `docs/self-hosting.md`, `docs/clients.md` and `docs/protocol.md`.
 
 **What changes in plan §15: nothing.** §15.10 ("the state file is
 readable only by the daemon's user"): unchanged; `state.json` stays
@@ -18703,10 +18703,10 @@ Why not one mechanism everywhere:
 
 ```ini
 # bwfd on a laptop: runs as you, backs up your files to your home box
-# (docs/laptops.md). Enable with: systemctl --user enable --now bwfd
+# (docs/clients.md). Enable with: systemctl --user enable --now bwfd
 [Unit]
 Description=Backup With Friends on this computer (bwfd, device mode)
-Documentation=file:///usr/share/doc/bwf/laptops.md
+Documentation=file:///usr/share/doc/bwf/clients.md
 
 [Service]
 Type=simple
@@ -18772,7 +18772,7 @@ packages shipping `/usr/bin/bwfd`.
 | `/usr/lib/sysusers.d/bwf.conf` | 0644 | §27.5.1 |
 | `/usr/share/applications/bwf-tray.desktop` | 0644 | menu entry: `Name=bwf`, `Comment=Backup With Friends: backup status`, `Exec=bwf-tray`, `Icon=bwf-tray`, `Terminal=false`, `Categories=Utility;Archiving;` |
 | `/usr/share/icons/hicolor/SIZExSIZE/apps/bwf-tray.png` | 0644 | `internal/tray/icons/ok.png` (its own pixel size names the directory) |
-| `/usr/share/doc/bwf/` | 0644 | `README.md`, `user-guide.md`, `laptops.md`, `THIRD_PARTY_LICENSES.txt` (Go modules of the three binaries, plus restic's licence), `examples/bwfd-read-all.conf`; Debian: `copyright` (machine-readable format: bwf MIT, restic BSD-2-Clause, each linked module with its licence); RPM: `%license LICENSE THIRD_PARTY_LICENSES.txt` |
+| `/usr/share/doc/bwf/` | 0644 | `README.md`, `user-guide.md`, `clients.md`, `THIRD_PARTY_LICENSES.txt` (Go modules of the three binaries, plus restic's licence), `examples/bwfd-read-all.conf`; Debian: `copyright` (machine-readable format: bwf MIT, restic BSD-2-Clause, each linked module with its licence); RPM: `%license LICENSE THIRD_PARTY_LICENSES.txt` |
 
 - **Metadata:** Name `bwf`; summary "Backup With Friends: back up to
   your friends' computers"; licence field `MIT AND BSD-2-Clause AND
@@ -19576,7 +19576,7 @@ namespaces, `DAC_READ_SEARCH` lets the read-all drop-in be tested):
   means: administrator of the box), firewall ports, reading sources
   (§27.5.4, with the warning), restores (§27.5.4), logs (`journalctl -u
   bwfd`). 4. A laptop on Linux, Windows and macOS (short; details stay
-  in `docs/laptops.md`): install, how `bwfd` starts (§27.6), the tray,
+  in `docs/clients.md`): install, how `bwfd` starts (§27.6), the tray,
   enrolling, a shared computer (§27.6.2), macOS Full Disk Access,
   Windows SmartScreen for an unsigned MSI. 5. Pairing with a friend
   (invite, accept, comparing the verification phrase, what the friend
@@ -19616,7 +19616,7 @@ namespaces, `DAC_READ_SEARCH` lets the read-all drop-in be tested):
   key must never be (not in the repository, not in CI logs).
 - **`docs/self-hosting.md`:** add "Option C: the Docker image" (§27.8.2)
   and a "Release archives" note; no existing sentence changes.
-- **`docs/laptops.md`:** "Installing on the laptop" is rewritten for the
+- **`docs/clients.md`:** "Installing on the laptop" is rewritten for the
   packages and how `bwfd` starts on each OS (§27.6), keeping the
   by-hand instructions as "Without a package"; the shared-computer
   note; restic is bundled with the packages.
@@ -19653,7 +19653,7 @@ namespaces, `DAC_READ_SEARCH` lets the read-all drop-in be tested):
   it.
 - **§26.10:** the entry also records `--start-bwfd`; the MSI and the
   macOS postinstall write the entry (§27.10, §27.11.1).
-- **`docs/laptops.md`** ("Until installers exist, start `bwfd` by
+- **`docs/clients.md`** ("Until installers exist, start `bwfd` by
   hand"): §27.16.
 - **After M8 (§27.19):** "the tray never stops `bwfd`" (§26 "Out of
   scope", §27 intro, §27.4.5) → "Stop bwf"; "no custom actions" and the
@@ -19905,7 +19905,7 @@ ports of §27.19.4 were stored already).
 - Known limit: "first free" is at creation. A person whose `bwfd` was
   not running then may share 8420 with the new one; the second to start
   has no web UI (its log says why) until `bwf settings --web-listen`
-  gives it another (`docs/laptops.md`).
+  gives it another (`docs/clients.md`).
 - Tests: `TestDevicePortsProbe` (the choice, with a fake probe),
   `TestNewDevicePortsStored` (stored; kept at the next start with or
   without `--mode`; a new box keeps the defaults; a converted empty box
@@ -20402,7 +20402,7 @@ hidden label is not shown. In these rows `ItemLast`, `ItemNext`,
 
 #### 28.1.6 Documentation
 
-- `docs/laptops.md`: "If something goes wrong": the tray's lines, where
+- `docs/clients.md`: "If something goes wrong": the tray's lines, where
   the log is per OS, the "belongs to a box" message and the rename,
   "Cancel and start again".
 - `docs/user-guide.md`: the box/laptop folder message, under
@@ -20653,7 +20653,7 @@ control of the socket or of the log, as stated in §28 and in
 - `docs/threat-model.md` "Another account on the box" and a new
   paragraph "First run": the setup link, its higher stake in S0 on macOS
   and Windows, the token as the other way.
-- `docs/laptops.md` first-run steps: "Open bwf in the tray; choose a
+- `docs/clients.md` first-run steps: "Open bwf in the tray; choose a
   password" (the token only when the browser is not on this computer).
 - `docs/user-guide.md` first run of a box: the token as today, and "or
   choose Open bwf in the tray, or run bwf web open, on the box itself".
@@ -20877,7 +20877,7 @@ when the device has no sources:
 
 #### 28.3.6 Documentation
 
-`docs/laptops.md` (the folder step, the suggestions per OS, `bwf backup
+`docs/clients.md` (the folder step, the suggestions per OS, `bwf backup
 edit --suggested`; on macOS, the first backup of Desktop, Documents and
 Pictures makes the system ask for permission for bwf: allow it, else
 those folders are skipped with a warning), `docs/user-guide.md` (the
@@ -20966,7 +20966,7 @@ otherwise follows §26.5.
 
 #### 28.4.4 Documentation
 
-`docs/laptops.md`: the tray's menu, item by item, per state.
+`docs/clients.md`: the tray's menu, item by item, per state.
 
 #### 28.4.5 As built
 
@@ -21158,7 +21158,7 @@ or the `time` partial (web), with "never" for zero (§28.1.1).
 
 #### 28.5.7 Documentation
 
-`docs/laptops.md` (what the tray and the page show during a backup and
+`docs/clients.md` (what the tray and the page show during a backup and
 while the box is away); `docs/user-guide.md` (the box's set page and
 `bwf status` show a running backup's progress).
 
@@ -21424,7 +21424,7 @@ type Notifier interface {
 
 #### 28.6.6 Documentation
 
-`docs/laptops.md`: what is notified and when, the menu checkbox, the two
+`docs/clients.md`: what is notified and when, the menu checkbox, the two
 flags, and per OS where notifications appear: macOS "Script Editor";
 Linux needs a notification service, which desktops have.
 
@@ -21694,7 +21694,7 @@ A failed call shows "The checklist is not available: MSG". Both roles.
 
 #### 28.7.8 Documentation
 
-`docs/laptops.md` and `docs/user-guide.md` ("If something goes wrong:
+`docs/clients.md` and `docs/user-guide.md` ("If something goes wrong:
 run bwf doctor"), the CLI reference in the user guide, and
 `docs/dev/testing.md` (§28.8 uses it).
 

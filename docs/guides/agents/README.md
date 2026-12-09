@@ -3,7 +3,7 @@
 These guides tell an AI agent, or a script, how to run Backup With Friends
 (`bwf`) on a person's behalf. Each task has its own file. They are written
 from the source (usage text, flag definitions, `internal/localapi` types)
-and from `docs/user-guide.md`, `docs/laptops.md`, `docs/threat-model.md` and
+and from `docs/user-guide.md`, `docs/clients.md`, `docs/threat-model.md` and
 `docs/dev/contracts.md` section 29. Read the task file in full before you
 start the task.
 
