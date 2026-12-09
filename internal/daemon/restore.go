@@ -480,6 +480,18 @@ func treeSize(dir string) (files, bytes int64) {
 	return files, bytes
 }
 
+// handleListRestores is GET /v1/restores: the restore jobs bwfd keeps in
+// memory (at most maxRestoreJobs), newest first.
+func (d *Daemon) handleListRestores(_ http.ResponseWriter, _ *http.Request) (any, error) {
+	d.restores.mu.Lock()
+	defer d.restores.mu.Unlock()
+	out := localapi.RestoreList{Restores: make([]localapi.RestoreJob, 0, len(d.restores.jobs))}
+	for i := len(d.restores.jobs) - 1; i >= 0; i-- {
+		out.Restores = append(out.Restores, *d.restores.jobs[i])
+	}
+	return out, nil
+}
+
 // handleRestoreStatus is GET /v1/restores/{id}.
 func (d *Daemon) handleRestoreStatus(_ http.ResponseWriter, r *http.Request) (any, error) {
 	id := r.PathValue("id")

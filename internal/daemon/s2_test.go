@@ -376,6 +376,11 @@ func TestS2RealResticMirrorRestore(t *testing.T) {
 			}
 		}
 	}
+	// GET /v1/restores lists both jobs, newest first.
+	if l, err := a.api.Restores(ctx); err != nil || len(l.Restores) != 2 ||
+		l.Restores[0].From != "Bob" || l.Restores[1].From != "local" || l.Restores[0].State != localapi.RestoreDone {
+		t.Fatalf("restores: %+v %v", l, err)
+	}
 	// Refused targets.
 	for _, target := range []string{"rel/dir", filepath.Join(a.cfg.DataDir, "x"), src} {
 		if _, err := a.api.Restore(ctx, set.ID, localapi.RestoreRequest{Target: target}); !hasCode(err, http.StatusBadRequest) {

@@ -115,6 +115,7 @@ func (d *Daemon) apiHandler() http.Handler {
 	handle("POST /v1/sets/{ref}/run", d.handleRunSet)
 	handle("GET /v1/sets/{ref}/snapshots", d.handleSnapshots)
 	handle("POST /v1/sets/{ref}/restore", d.handleRestore)
+	handle("GET /v1/restores", d.handleListRestores)
 	handle("GET /v1/restores/{id}", d.handleRestoreStatus)
 	handle("POST /v1/restores/{id}/cancel", d.handleCancelRestore)
 	handle("GET /v1/recovery", d.handleRecovery)

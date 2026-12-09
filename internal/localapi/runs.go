@@ -227,6 +227,12 @@ type RestoreJob struct {
 	Warnings []string `json:"warnings,omitempty"`
 }
 
+// RestoreList is the answer to GET /v1/restores: the restore jobs bwfd
+// keeps in memory, newest first (never null).
+type RestoreList struct {
+	Restores []RestoreJob `json:"restores"`
+}
+
 // RecoveryImportRequest is the body of POST /v1/recovery/import.
 type RecoveryImportRequest struct {
 	Words []string `json:"words"` // the 42 words of the sheet, in order
@@ -300,6 +306,14 @@ func (c *Client) Restore(ctx context.Context, ref string, req RestoreRequest) (R
 func (c *Client) RestoreStatus(ctx context.Context, id string) (RestoreJob, error) {
 	var out RestoreJob
 	err := c.do(ctx, http.MethodGet, "/v1/restores/"+url.PathEscape(id), nil, &out)
+	return out, err
+}
+
+// Restores lists the restore jobs bwfd remembers, newest first (GET
+// /v1/restores).
+func (c *Client) Restores(ctx context.Context) (RestoreList, error) {
+	var out RestoreList
+	err := c.do(ctx, http.MethodGet, "/v1/restores", nil, &out)
 	return out, err
 }
 
