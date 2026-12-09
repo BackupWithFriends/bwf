@@ -1,0 +1,48 @@
+# Backup With Friends: a server (bwfd) in Docker Compose.
+#
+# No image is published: load the one the release makes, then start:
+#
+#   docker load -i bwf-VERSION-linux-ARCH.docker.tar     # prints the image name
+#   sudo install -d -o 65532 -g 65532 -m 0755 /srv/bwf-restore
+#   BWF_IMAGE=localhost/bwf:VERSION docker compose up -d
+#
+# Or put BWF_IMAGE=... in a file named .env next to this one.
+# Then open https://SERVER-ADDRESS:8420/ and read the one-time setup token
+# from the log (the line "no admin password yet"):
+#
+#   docker compose logs bwf
+#   docker compose exec bwf bwf web token       # prints it again
+#
+# Every bwf command: docker compose exec bwf bwf status
+# The guide: docs/user-guide.md section 2 and docs/nas.md.
+
+services:
+  bwf:
+    image: ${BWF_IMAGE:?set BWF_IMAGE to the name docker load printed, for example localhost/bwf:1.2.3}
+    container_name: bwf
+    restart: unless-stopped
+    # Host networking (Linux): the server sees the real network addresses,
+    # so your own clients at home connect to it directly. It opens UDP 41820
+    # (the tunnel) and TCP 8420 (the web UI, HTTPS).
+    network_mode: host
+    # Without host networking (Docker Desktop, or a host that cannot use it),
+    # delete the line above and publish the two ports instead:
+    # ports:
+    #   - "41820:41820/udp"
+    #   - "8420:8420"
+    # and tell your own clients the server's address on your network with
+    #   docker compose exec bwf bwf settings --local-endpoint 192.168.1.20:41820
+    environment:
+      TZ: Europe/Berlin            # your time zone; schedules use it
+    volumes:
+      # The server's state: keys, friends, sets and the backups your friends
+      # send you. Losing it loses the server.
+      - bwf-data:/data
+      # Folders to back up, read-only: one line per folder.
+      - /srv/photos:/srv/photos:ro
+      # Where restored files appear on the host; the only folder the server
+      # may write. Must be writable by user 65532 (see above).
+      - /srv/bwf-restore:/restore
+
+volumes:
+  bwf-data:

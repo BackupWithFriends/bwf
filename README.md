@@ -40,6 +40,9 @@ or images are published yet**: build the files you need (see
 1. **Docker** (amd64 or arm64): one image, one volume at `/data`, restic
    inside, runs as a non-root user. Recommended with `--network host` on
    Linux. See [the user guide, section 2](docs/user-guide.md#2-a-server-with-docker).
+   On a NAS (Unraid, TrueNAS SCALE, Synology, or any Docker Compose host):
+   [docs/nas.md](docs/nas.md), with a Compose file and an Unraid template
+   in `deploy/`.
 2. **A `.deb` or `.rpm` package** (Debian, Ubuntu, Fedora and relatives):
    a systemd service under its own account `bwf`, data in `/var/lib/bwf`,
    and a group `bwf` whose members manage the server without `sudo`. See

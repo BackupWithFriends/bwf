@@ -41,7 +41,9 @@ docker run -d --name bwf --network host -e TZ=Europe/Berlin -v bwf-data:/data -v
 Change `Europe/Berlin` to your time zone. The server can only see the
 folders you give it with `-v`. On Docker Desktop (Mac or Windows) use the
 form with `-p` ports in [the user guide, section
-2.2](../../user-guide.md#22-start-the-server).
+2.2](../../user-guide.md#22-start-the-server). On a NAS (Unraid, TrueNAS
+SCALE, Synology) see [the NAS page](../../nas.md), which also has a Compose
+file.
 
 **A `.deb` or `.rpm` package.** Install it, start the service, and let
 your own account manage the server:
