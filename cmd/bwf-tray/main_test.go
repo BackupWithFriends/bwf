@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -166,7 +167,7 @@ func TestRunLogFile(t *testing.T) {
 	if !strings.Contains(string(b), "bwf-tray starting") || strings.Contains(errb.String(), "bwf-tray starting") {
 		t.Errorf("log file %q, stderr %q", b, errb)
 	}
-	if fi, _ := os.Stat(logf); fi.Mode().Perm() != 0o600 {
+	if fi, _ := os.Stat(logf); runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
 		t.Errorf("log file mode %v", fi.Mode().Perm())
 	}
 }

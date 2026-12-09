@@ -344,7 +344,7 @@ func TestRealLocal(t *testing.T) {
 		t.Errorf("no repository: %v", err)
 	}
 	// A partial backup (an unreadable file) is a success with a warning.
-	if os.Geteuid() != 0 {
+	if os.Geteuid() != 0 && runtime.GOOS != "windows" { // Windows has no file modes
 		un := filepath.Join(src, "unreadable")
 		writeRandom(t, un, 10)
 		os.Chmod(un, 0)
@@ -604,11 +604,13 @@ func TestLocateBundled(t *testing.T) {
 
 	// A link to bwfd elsewhere (as /usr/local/bin/bwfd on a Mac) finds
 	// the copy next to the real program.
-	link := filepath.Join(t.TempDir(), "bwfd")
-	if err := os.Symlink(bwfd, link); err != nil {
-		t.Fatal(err)
+	if runtime.GOOS != "windows" { // os.Symlink needs a privilege on Windows
+		link := filepath.Join(t.TempDir(), "bwfd")
+		if err := os.Symlink(bwfd, link); err != nil {
+			t.Fatal(err)
+		}
+		check("links resolved", func() (string, error) { return link, nil }, nil, lib, "bundled")
 	}
-	check("links resolved", func() (string, error) { return link, nil }, nil, lib, "bundled")
 
 	// A program path that cannot be found falls through to PATH.
 	check("no executable", func() (string, error) { return "", errors.New("unknown") }, nil, onPath, "path")

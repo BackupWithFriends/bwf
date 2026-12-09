@@ -205,7 +205,7 @@ func TestLauncherBackoff(t *testing.T) {
 			t.Errorf("log lacks %q:\n%s", s, out)
 		}
 	}
-	if fi, err := os.Stat(data); err != nil || fi.Mode().Perm() != 0o700 {
+	if fi, err := os.Stat(data); err != nil || (runtime.GOOS != "windows" && fi.Mode().Perm() != 0o700) {
 		t.Errorf("data directory: %v %v", fi, err)
 	}
 }
@@ -269,11 +269,13 @@ func TestLauncherLog(t *testing.T) {
 	if b, _ := os.ReadFile(path); string(b) != "one\ntwo\n" {
 		t.Errorf("not appended: %q", b)
 	}
-	if fi, _ := os.Stat(dir); fi.Mode().Perm() != 0o700 {
-		t.Errorf("directory %v", fi.Mode().Perm())
-	}
-	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
-		t.Errorf("file %v", fi.Mode().Perm())
+	if runtime.GOOS != "windows" { // Windows has no file modes; the profile's ACL protects the log
+		if fi, _ := os.Stat(dir); fi.Mode().Perm() != 0o700 {
+			t.Errorf("directory %v", fi.Mode().Perm())
+		}
+		if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
+			t.Errorf("file %v", fi.Mode().Perm())
+		}
 	}
 	// Just under the limit: kept.
 	os.Truncate(path, logRotateSize-1)
@@ -299,6 +301,9 @@ func TestLauncherLog(t *testing.T) {
 func TestStartDetached(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake bwfd is a symlink to the test executable")
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("os.Symlink needs a privilege on Windows")
 	}
 	self, err := os.Executable()
 	if err != nil {

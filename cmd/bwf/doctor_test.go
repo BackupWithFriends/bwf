@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -345,6 +346,9 @@ exit 0
 // TestDoctorPermission: a socket the account may not open is a failure
 // that names the group; the local checks still run.
 func TestDoctorPermission(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no directory modes; the socket is protected by the profile's ACL")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("root may open every socket")
 	}

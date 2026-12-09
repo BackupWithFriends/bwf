@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -303,7 +304,7 @@ func TestCertificate(t *testing.T) {
 	if !strings.Contains(names, "localhost") || !strings.Contains(names, "testbox") || !strings.Contains(names, "testbox.local") {
 		t.Errorf("SANs %v", leaf.DNSNames)
 	}
-	if fi, err := os.Stat(filepath.Join(dir, "tls-key.pem")); err != nil || fi.Mode().Perm() != 0o600 {
+	if fi, err := os.Stat(filepath.Join(dir, "tls-key.pem")); err != nil || (runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600) {
 		t.Errorf("key file: %v %v", err, fi.Mode())
 	}
 	// A restart keeps the certificate.

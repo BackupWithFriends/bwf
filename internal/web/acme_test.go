@@ -20,6 +20,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -175,7 +176,7 @@ func TestACMEIssueTLSALPN(t *testing.T) {
 	dir := ACMECacheDir(a.certDir, a.fake.directory())
 	for _, d := range []string{filepath.Dir(dir), dir} {
 		fi, err := os.Stat(d)
-		if err != nil || fi.Mode().Perm() != 0o700 {
+		if err != nil || (runtime.GOOS != "windows" && fi.Mode().Perm() != 0o700) {
 			t.Fatalf("cache dir mode of %s: %v %v", d, fi, err)
 		}
 	}
@@ -183,7 +184,7 @@ func TestACMEIssueTLSALPN(t *testing.T) {
 	var secrets []string
 	for _, e := range ents {
 		fi, _ := e.Info()
-		if fi.Mode().Perm() != 0o600 {
+		if runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
 			t.Errorf("%s mode %v, want 0600", e.Name(), fi.Mode().Perm())
 		}
 		b, _ := os.ReadFile(filepath.Join(dir, e.Name()))
