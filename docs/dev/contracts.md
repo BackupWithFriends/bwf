@@ -22650,3 +22650,42 @@ container acceptance test uses the guide's "Server A".
 Kept: the hidden command and flag aliases above, `--mode box|device`
 and `BWF_MODE=box|device`, and the old web paths (GET 308, POST
 served). Nothing is released, so no other compatibility is promised.
+
+### 30.5 As built: the leftovers pass
+
+A sweep of every string a person reads (string literals in `cmd/` and
+`internal/`, the web templates, `--help` of `bwf`, `bwfd`, `bwf-tray` and
+`bwf-rendezvous`, the web page titles) changed what still showed an old
+word or a raw value. The API, `--json` and the stored values are
+unchanged (§30.2).
+
+- `bwf connect status` ("Connection: ..."), the `link` line of `bwf status`
+  on a client and the pending connection lines on a server print the link
+  and connection-code states in words (`waiting_box` reads "connecting
+  (waiting for the server)"); an unknown value reads "unknown (VALUE)".
+- `bwf restore` and `bwf snapshots` say "this server", "FRIEND's server"
+  or, on a client, "the server" for the API's `from` (`local`, a friend's
+  name, `box`).
+- The web UI's list of recent events names each event kind in words on
+  both roles (`localapi.EventKindWord`: `rendezvous` is "Meeting point",
+  `devices` "Clients", `device` "This computer"); a daemon test finds every
+  event kind and checks it has a word. A client's history, `bwf backup
+  history` and the backup-started event say "catch-up" for `catch_up`.
+- `pairing.ErrNotDeviceCode` says "this is not a connection code; it
+  should start with bwfdev1:".
+- The alert email's fields are "Server:" and "Friend:" (were "Box:" and
+  "Partner:"); the webhook's JSON keys stay.
+- A client's page on a server says "Joined" (was "Enrolled"); a
+  connection in `confirm_needed` reads in words on the Clients page;
+  `bwf client show` says "backup-old alert".
+- A bad meeting point address names its source "from the connection
+  code" or "the stored setting" (were `enrolment` and `state`).
+- The storage log lines say per-client and per-friend limit.
+- CI's Windows smoke test starts `bwfd --mode client`.
+
+Left as they are: alert condition ids (`device_backup_old`, ...) in `bwf
+alerts`, `bwf status`, `bwf friend` and the email subject and body (ids,
+§30.2; each comes with a message in words); state-file validation errors
+(they name the file's fields); "device" for the WireGuard device in the
+tunnel's errors; "Tick the box" (a checkbox); the 409 for a server setting
+on a client, which names the setting's key (`rendezvous`, as the flag).
