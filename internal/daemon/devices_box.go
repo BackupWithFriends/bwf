@@ -662,8 +662,8 @@ func (d *Daemon) enrolled(pe state.PendingEnrolment, dev state.Device, set state
 		"os", dev.OS, "arch", dev.Arch, "software", dev.Software)
 	what := fmt.Sprintf("Its backups go to the set %s (%s).", set.Label, where)
 	if pe.SetID != "" {
-		d.event(evDevices, dev.ID, dev.Name, "%s (%s/%s) joined this box with its device code to continue the set %s (%s). It gets nothing from that set until you confirm it: bwf device confirm %q (by %s). Not yours? Remove it: bwf device revoke %q",
-			dev.Name, dev.OS, dev.Arch, set.Label, where, dev.Name, fmtDate(dev.ConfirmBy()), dev.Name)
+		d.event(evDevices, dev.ID, dev.Name, "%s (%s/%s) joined this box with its device code to continue the set %s (%s). It gets nothing from that set until you confirm it: bwf device confirm %q if it is yours, else bwf device revoke %q. Unconfirmed, it is removed on %s.",
+			dev.Name, dev.OS, dev.Arch, set.Label, where, dev.Name, dev.Name, fmtDate(dev.ConfirmBy()))
 		what = ""
 	} else if where == "home only" && len(st.Pairings) > 0 {
 		// A new set is home only until the owner picks friends
@@ -1079,6 +1079,9 @@ func (d *Daemon) handleUpdateDevice(_ http.ResponseWriter, r *http.Request) (any
 		if req.QuotaBytes != nil {
 			dv.QuotaBytes = *req.QuotaBytes
 		}
+		if req.DismissJoinNotice && dv.ConfirmNeeded {
+			return conflict(dv.Name + " waits for your confirmation: confirm it (bwf device confirm) or remove it (bwf device revoke)")
+		}
 		if req.DismissJoinNotice && dv.JoinNoticeDismissedAt.IsZero() {
 			dv.JoinNoticeDismissedAt = d.now().UTC()
 		}
@@ -1164,7 +1167,7 @@ func (d *Daemon) deviceView(st *state.State, dv state.Device) localapi.Device {
 			label = b.Label
 		}
 		v.ContinuesSet = label
-		v.JoinNotice = localapi.ConfirmNoticeText(dv.Name, dv.OS, dv.Arch, fmtDate(dv.EnrolledAt), label, fmtDate(dv.ConfirmBy()))
+		v.JoinNotice = localapi.ConfirmNoticeText(dv.Name, dv.OS, dv.Arch, fmtDate(dv.EnrolledAt), label, v.Words, fmtDate(dv.ConfirmBy()))
 	} else if dv.JoinNotice(d.now()) {
 		v.JoinNotice = localapi.JoinNoticeText(dv.Name, dv.OS, dv.Arch, fmtDate(dv.EnrolledAt))
 	}
@@ -1295,6 +1298,11 @@ func (d *Daemon) controlDeviceStatus(id string) (control.DeviceStatus, error) {
 	dv, ok := st.DeviceByID(id)
 	if !ok {
 		return control.DeviceStatus{}, control.ErrSessionNotFound
+	}
+	if dv.ConfirmNeeded {
+		// Nothing about the set's history before the owner confirms
+		// (contracts §29.12).
+		return control.DeviceStatus{SetID: dv.SetID, Copies: []control.DeviceCopy{}, Warnings: []string{}, QuotaBytes: dv.QuotaBytes}, nil
 	}
 	b, ok := st.BackupSet(dv.SetID)
 	if !ok {

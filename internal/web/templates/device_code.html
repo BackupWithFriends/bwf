@@ -5,6 +5,7 @@
 <pre id="enrol-command"><code>{{.Command}}</code></pre>
 {{template "copy-button" .Command}}
 <p>or choose "Connect to a box…" in the laptop's bwf tray menu, or open the laptop's own bwf web page, and paste the code there.</p>
+{{if .Enrolment.SetID}}<p id="code-continues">Because it continues an earlier set, the laptop gets nothing from that set until you confirm it: on the laptop's page here, check that it shows the same six words and choose Confirm.</p>{{end}}
 <p>This page shows the code only once: it is not stored anywhere you can open again. If you lose it, cancel it and make a new code.</p>
 <p><a href="/devices/enrolments/{{.Enrolment.ID}}">Next: see when the laptop joins</a></p>
 {{end}}{{end}}

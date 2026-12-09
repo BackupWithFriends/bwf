@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -421,11 +420,6 @@ func (c *cli) deviceConfirm(g globals, args []string) error {
 	defer cancel()
 	d, err := c.api.Device(cx, pos[0])
 	if err != nil {
-		var ae *localapi.APIError
-		if errors.As(err, &ae) && ae.Status == http.StatusNotFound {
-			fmt.Fprintln(c.out, "Confirmation is no longer needed: a laptop joins this box as soon as it uses its code. See it with: bwf device list")
-			return nil
-		}
 		return err
 	}
 	if !d.ConfirmNeeded {

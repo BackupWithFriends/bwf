@@ -206,9 +206,9 @@ func JoinNoticeText(name, os, arch, on string) string {
 // ConfirmNoticeText is the join notice of a device that waits for the
 // owner's confirmation (contracts §29.12). on and by are dates in the
 // box's time zone.
-func ConfirmNoticeText(name, os, arch, on, set, by string) string {
-	return fmt.Sprintf("%s (%s/%s) connected on %s to continue the set %s. It waits for your confirmation and gets nothing from that set until then: bwf device confirm %q if it is yours, else bwf device revoke %q. Unconfirmed, it is removed on %s",
-		name, os, arch, on, set, name, name, by)
+func ConfirmNoticeText(name, os, arch, on, set, words, by string) string {
+	return fmt.Sprintf("%s (%s/%s) connected on %s to continue the set %s; its six words are %s. It waits for your confirmation and gets nothing from that set until then: bwf device confirm %q if it is yours, else bwf device revoke %q. Unconfirmed, it is removed on %s",
+		name, os, arch, on, set, words, name, name, by)
 }
 
 // ConfirmDeviceRequest is the body of POST /v1/devices/{ref}/confirm

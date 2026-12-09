@@ -56,7 +56,7 @@ func TestConfirmReattach(t *testing.T) {
 	f := newFakeAPI(t, false)
 	f.device = localapi.Device{ID: deviceID, Name: "Laptop X", SetID: setID, OS: "windows", Arch: "amd64", Words: "one two three four five six",
 		ConfirmNeeded: true, ContinuesSet: "Laptop X", Runs: []localapi.DeviceRun{}, Warnings: []localapi.Warning{}, Destinations: []string{},
-		JoinNotice: localapi.ConfirmNoticeText("Laptop X", "windows", "amd64", "2026-12-09 10:00", "Laptop X", "2026-12-16 10:00")}
+		JoinNotice: localapi.ConfirmNoticeText("Laptop X", "windows", "amd64", "2026-12-09 10:00", "Laptop X", "one two three four five six", "2026-12-16 10:00")}
 	f.status.Devices = []localapi.Device{f.device}
 	e := newEnv(t, envOpts{fakeData: f})
 	b := e.browser()
@@ -91,4 +91,15 @@ func TestConfirmReattach(t *testing.T) {
 		t.Fatalf("confirm: %d\n%s", res.Status, res.Body)
 	}
 	f.lastCall(t, "POST", "/v1/devices/"+deviceID+"/confirm")
+
+	// The code page says a reattach code needs this confirmation; an
+	// ordinary code's page does not.
+	res = b.Submit(b.Get("/devices/new"), "device-new-form", url.Values{"name": {"Laptop X"}, "set": {setID}})
+	if res.Status != 200 || !strings.Contains(res.Body, `id="code-continues"`) {
+		t.Errorf("reattach code page: %d\n%s", res.Status, res.Body)
+	}
+	res = b.Submit(b.Get("/devices/new"), "device-new-form", url.Values{"name": {"Laptop Y"}})
+	if res.Status != 200 || strings.Contains(res.Body, `id="code-continues"`) {
+		t.Errorf("ordinary code page: %d\n%s", res.Status, res.Body)
+	}
 }

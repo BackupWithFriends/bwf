@@ -142,14 +142,15 @@ func TestDeviceAddWait(t *testing.T) {
 
 func TestDeviceConfirmGone(t *testing.T) {
 	f := localapitest.New(t)
-	code, out, _ := runCLI(t, map[string]string{"BWF_SOCKET": f.Socket}, "", "device", "confirm", "Laptop A")
+	// Without a name, as the old command was used: nothing to do.
+	code, out, _ := runCLI(t, map[string]string{"BWF_SOCKET": f.Socket}, "", "device", "confirm")
 	if code != 0 || !strings.Contains(out, "Confirmation is no longer needed: a laptop joins this box as soon as it uses its code.") {
 		t.Errorf("%d %q", code, out)
 	}
-	for _, c := range f.Calls() {
-		if c.Method != "GET" {
-			t.Errorf("calls %v", f.Calls())
-		}
+	// An unknown name is an error, not "nothing needed".
+	f.Set("GET /v1/devices/Laptop B", 404, map[string]any{"error": map[string]any{"code": "not_found", "message": "no device Laptop B"}})
+	if code, out, _ := runCLI(t, map[string]string{"BWF_SOCKET": f.Socket}, "", "device", "confirm", "Laptop B"); code == 0 {
+		t.Errorf("unknown device: %d %q", code, out)
 	}
 	// An ordinary device: no confirmation, nothing sent.
 	f.Set("GET /v1/devices/Laptop A", 200, localapi.Device{ID: "d1", Name: "Laptop A"})

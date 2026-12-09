@@ -99,3 +99,18 @@ func TestBoxSetPageProgress(t *testing.T) {
 		t.Errorf("set page:\n%s", p.Body)
 	}
 }
+
+// TestDeviceHomeAwaitingConfirm: a laptop whose box's owner has not
+// confirmed it yet says so, not that the box is unreachable, with the
+// warning as a banner (contracts §29.12).
+func TestDeviceHomeAwaitingConfirm(t *testing.T) {
+	body := homeEnv(t, func(d *localapi.DeviceSelf) {
+		d.Run.State = localapi.DeviceRunWaiting
+		d.Link.AwaitingConfirm = true
+		d.Warnings = []localapi.Warning{{Code: "box_confirm", Message: "Waiting for Home to confirm this laptop. Its owner confirms it on the box."}}
+	})
+	if !strings.Contains(body, `<p id="run-awaiting">Waiting for Home to confirm this laptop.`) || strings.Contains(body, "run-waiting") ||
+		!strings.Contains(body, "<strong>Warning:</strong> Waiting for Home to confirm this laptop.") {
+		t.Errorf("home:\n%s", body)
+	}
+}

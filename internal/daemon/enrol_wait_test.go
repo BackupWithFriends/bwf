@@ -261,12 +261,20 @@ func reattachDevice(t *testing.T, box, dev1, dev2 *testBox) (localapi.Device, st
 			t.Fatalf("old laptop's backup %+v", run)
 		}
 	}
+	// An ordinary device needs no confirmation.
+	if old.ConfirmNeeded || !old.ConfirmBy.IsZero() || old.ContinuesSet != "" {
+		t.Fatalf("ordinary device %+v", old)
+	}
+	if code, body := box.rawCall(http.MethodPost, "/v1/devices/"+old.ID+"/confirm", `{"words_match":true}`); code != http.StatusConflict {
+		t.Fatalf("confirming an ordinary device: %d %s", code, body)
+	}
 	if _, err := box.api.RevokeDevice(ctx, old.ID, "laptop-a"); err != nil {
 		t.Fatal(err)
 	}
 	dv := enrolDeviceWith(t, box, dev2, localapi.DeviceAddRequest{Name: "laptop-a", Set: old.SetID})
 	if dv.SetID != old.SetID || !dv.ConfirmNeeded || dv.ContinuesSet != "laptop-a" ||
-		!strings.Contains(dv.JoinNotice, "It waits for your confirmation") || !dv.ConfirmBy.Equal(dv.EnrolledAt.AddDate(0, 0, 7)) {
+		!strings.Contains(dv.JoinNotice, "It waits for your confirmation") || !dv.ConfirmBy.Equal(dv.EnrolledAt.AddDate(0, 0, 7)) ||
+		dv.Words == "" || !strings.Contains(dv.JoinNotice, "its six words are "+dv.Words) {
 		t.Fatalf("reattached device %+v", dv)
 	}
 	return dv, old.SetID
@@ -305,6 +313,13 @@ func TestReattachNeedsConfirm(t *testing.T) {
 	}
 	if !hasEvent(t, box, `It gets nothing from that set until you confirm it: bwf device confirm "laptop-a"`) {
 		t.Error("no join event")
+	}
+	// Nothing about the set's history either, and the notice stays.
+	if s, err := box.d.controlDeviceStatus(dv.ID); err != nil || s.Snapshots != 0 || s.SizeBytes != 0 || len(s.Copies) != 0 {
+		t.Errorf("status before the confirmation: %+v %v", s, err)
+	}
+	if code, body := box.rawCall(http.MethodPut, "/v1/devices/"+dv.ID, `{"dismiss_join_notice":true}`); code != http.StatusConflict {
+		t.Errorf("dismissing a waiting device: %d %s", code, body)
 	}
 	by, _, _ := doctorChecks(t, box)
 	if c := by[localapi.DoctorDevices]; c.Status != localapi.DoctorTodo || !strings.Contains(c.Fix, `bwf device confirm "laptop-a"`) {

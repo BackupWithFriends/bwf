@@ -532,7 +532,7 @@ func (f *fakeAPI) handler() http.Handler {
 	h("POST /v1/devices", func(w http.ResponseWriter, r *http.Request, body string) {
 		var req localapi.DeviceAddRequest
 		json.Unmarshal([]byte(body), &req)
-		f.reply(w, localapi.Enrolment{ID: enrolID, Name: req.Name, State: localapi.EnrolWaiting,
+		f.reply(w, localapi.Enrolment{ID: enrolID, Name: req.Name, State: localapi.EnrolWaiting, SetID: req.Set,
 			Code: "bwfdev1:abcdefghjkabcdefghjkabcdefghjkabcdefghjkabcdefghjkab@127.0.0.1:41820", ExpiresAt: time.Now().Add(time.Hour), CreatedAt: time.Now()})
 	})
 	deviceOf := func(w http.ResponseWriter, id string) bool {
