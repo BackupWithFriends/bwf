@@ -22649,5 +22649,4 @@ container acceptance test uses the guide's "Server A".
 
 Kept: the hidden command and flag aliases above, `--mode box|device`
 and `BWF_MODE=box|device`, and the old web paths (GET 308, POST
-served). Nothing is released, so no other compatibility is promised:
-the aliases may be removed before the first release.
+served). Nothing is released, so no other compatibility is promised.
