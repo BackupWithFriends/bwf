@@ -14486,6 +14486,8 @@ its next connection and before each run (its snapshots carry the new
 
 #### 24.8.6 Reattach, and devices after a disaster
 
+> **Amended by §29.12:** the reattached device gets no session, so nothing from the set, until the box's owner confirms it; unconfirmed for 7 days, it is revoked.
+
 - **Reattach** (`POST /v1/devices` with `set`, §24.3.5 step 3): a device
   set without a device gets a new device. The set id, and so the
   password, stay the same; the history continues. Use: a reinstalled
@@ -22063,8 +22065,9 @@ Owner decision of 2026-12-09 ("Owner decision: device codes like invites
 `bwf device add` had to stay open until the laptop answered, a code
 lived 15 minutes, and both sides had to compare six words and confirm.
 This section replaces that with a code as strong as a box invite, which
-lasts up to 24 hours and is used without any confirmation. It
-supersedes the text listed in §29.9. Nothing between boxes changes, and
+lasts up to 24 hours and is used without any confirmation, except a
+code that continues an earlier set (§29.12). It supersedes the text
+listed in §29.9. Nothing between boxes changes, and
 the box invite (§3) and its vectors are unchanged.
 
 ### 29.1 Decisions
@@ -22086,6 +22089,9 @@ the box invite (§3) and its vectors are unchanged.
    the box web home, the Devices page and the device's page.
 5. **`bwf device add` returns at once** with the next steps; `--wait`
    waits for the laptop.
+6. **A code that continues an earlier set needs the owner's
+   confirmation** before the laptop gets anything from that set
+   (owner decision of 2026-12-09, §29.12).
 
 ### 29.2 The code
 
@@ -22357,10 +22363,11 @@ What changes against §24.16:
   Remove it: bwf device revoke "NAME"". Revoking removes the peer at
   once (§24.8.4).
 - **Exception, a code made to continue a set** (`bwf device add --set`,
-  "Continue an earlier device's backups"): such a code gives whoever
-  uses it the set's whole history, readable (§24.8.6). Keep such a code
-  private and short-lived (`--expires 10m`), and check the notice. This
-  is listed for the owner in §29.11.
+  "Continue an earlier device's backups"): such a code would give
+  whoever uses it the set's whole history, readable (§24.8.6). So the
+  laptop that uses it gets nothing from the set until the box's owner
+  confirms it (§29.12): a stolen reattach code gives a device record and
+  a tunnel, no data, and the owner sees it waiting.
 - **A malicious rendezvous** can no longer guess the code: the mailbox id
   is HKDF of a 256-bit secret, so neither an online nor an offline
   search is possible. Without the code it cannot read or answer an
@@ -22382,18 +22389,15 @@ What changes against §24.16:
 
 **For the owner:**
 
-1. **Reattach codes** (§29.10) give the set's history to whoever uses
-   them, with no confirmation. Options: keep (proposed: the notice and
-   a short `--expires` are enough for a code the owner makes for a
-   laptop they hold); require the admin password on the box before a
-   reattached device may read; or shorten the default life of a
-   reattach code.
+1. **Reattach codes**: decided (owner decision of 2026-12-09): the box's
+   owner confirms the laptop before it gets the set (§29.12).
 2. **The secret is 256 bits**, as the brief preferred; a box invite's
    secret is 128 bits (§3). Both are far beyond any search.
 
 **Departures from the brief:** `pairing.EnrolProtoVersions` stays `[1]`
-(the messages did not change). `bwf device confirm` prints a message
-and exits 0 rather than failing. The confirm routes answer `410 gone`.
+(the messages did not change). For an ordinary device, `bwf device
+confirm` prints that no confirmation is needed and exits 0 rather than
+failing; it confirms only a device that continues a set (§29.12). The confirm routes answer `410 gone`.
 `--json` without `--wait` now prints the `Enrolment` and returns (it
 used to wait).
 
@@ -22405,3 +22409,91 @@ used to wait).
   ends (25 h 10 min) or the user cancels.
 - A device running an earlier build cannot say "update bwf" for a new
   code (§29.2).
+
+### 29.12 Confirming a laptop that continues a set
+
+Owner decision of 2026-12-09 (`DECISIONS.md`, under "Owner decision:
+device codes like invites"). A code made with `--set` hands over a set
+whose history the new laptop can read and restore (§24.8.6), so the box's
+owner confirms that laptop. Ordinary codes are unchanged: no
+confirmation.
+
+**Joining.** The laptop uses the code and joins as any other: the device
+record, the tunnel, its link (`active`). The box records the device with
+`confirm_needed` (state, devices, `omitempty`; schema v10, which is not
+yet released).
+
+**What it does not get.** While `confirm_needed` holds:
+
+- `POST /v1/device/session` (§24.6) answers `409` with code
+  `awaiting_confirm`, before any other check. No session, so not the
+  set's password, not its repository, not its snapshots: nothing that
+  unlocks the set's history.
+- `GET /v1/device/config` answers as usual with `awaiting_confirm: true`.
+  It carries no secret.
+- The device runs no backup. A run that is asked for, or that is due,
+  waits (run state `waiting`, nothing in its history) and starts once
+  the owner confirms.
+
+**The device.** It learns the state from the config when it connects,
+from a `409 awaiting_confirm`, and asks the box again every
+`DeviceConfirmPoll` (1 minute) while it waits. It shows
+"Waiting for BOX to confirm this laptop": the warning `box_confirm` in
+`GET /v1/device`, `awaiting_confirm` in the link (`bwf enrol status`),
+the tray headline and the device web page. When confirmed, an event
+says so and the waiting run starts.
+
+**The box.** The waiting device is shown with its name, OS/ARCH, the
+time it joined, the six words and the set it would continue:
+
+- the event when it joins;
+- `bwf status` (`waiting: ...`), `bwf device show` (`notice` and
+  `waiting` lines), `bwf doctor` (check `devices`, status `todo`);
+- the box web home and the Devices page, with Confirm (to the device's
+  page) and Reject (to its revoke page); the device's page shows the
+  words and a confirm form: a tick "This is my laptop and it shows these
+  six words" and the admin password, as the old confirmation (§24.3).
+
+The notice reads: "NAME (OS/ARCH) connected on DATE to continue the set
+SET. It waits for your confirmation and gets nothing from that set until
+then: bwf device confirm "NAME" if it is yours, else bwf device revoke
+"NAME". Unconfirmed, it is removed on DATE". It cannot be dismissed;
+confirming ends it.
+
+**Confirming.** `POST /v1/devices/{ref}/confirm` with
+`{"words_match": true}`: `400` without the tick, `404` for an unknown
+device, `409` for a device that needs no confirmation. It clears
+`confirm_needed`, dismisses the join notice, records an event ("NAME was
+confirmed. It continues the set SET.") and returns the device.
+`bwf device confirm NAME` shows the device, its words and the set, and
+asks `[y/N]`; for an ordinary device it prints that no confirmation is
+needed.
+
+**Rejecting.** `bwf device revoke NAME`, or Reject on the web: the
+ordinary revoke (§24.8.4). The set is untouched and can be continued
+again with a new code.
+
+**The window.** 7 days (`state.ConfirmDays`) from the time the device
+joined. Then the box's sweep revokes it like a revoke, with the event
+"NAME was not confirmed within 7 days and was removed. The set SET is
+unchanged; to continue it, make a new code: bwf device add "NAME" --set
+"SET"". The set itself is untouched.
+
+**Restarts.** `confirm_needed` is in the state, so it holds across
+restarts of the box; the device learns it again when it reconnects.
+
+**Threat analysis.** A stolen or seen reattach code now gives what an
+ordinary code gives (§29.10): a device record and a tunnel, plus a
+pending item the owner sees for 7 days. It gives no data from the set:
+the set's password reaches a device only in a session answer, and the
+box refuses sessions before the confirmation. The six words let the
+owner check the laptop is theirs before confirming; the confirmation
+on the web needs the admin password, so a person at an unlocked web
+session cannot confirm alone. An attacker who also controls the box's
+owner's terminal or web login is out of scope, as before (§24.16).
+Until the confirmation, the set receives nothing from the new laptop,
+so its earlier history is not mixed with a stranger's files.
+
+**Known gaps.** The laptop learns of a confirmation within a minute (the
+poll), not at once. A run already waiting when the box revokes the
+device is dropped with the link.

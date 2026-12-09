@@ -160,9 +160,9 @@ dismiss "Laptop A"`, or "It is mine: hide this" on the web page). Your
 own laptop's attempt then fails (the code was used already). A stranger who used
 your code gets only an empty backup space of their own on Box A, up to
 the laptop's storage limit, and nothing of yours. Revoke it and make a
-new code. A code that continues an earlier laptop's set (`--set`) is the
-exception: it gives that set's backups, so make it just before you use
-it, with a short `--expires`.
+new code. A code that continues an earlier laptop's set (`--set`) is different:
+that laptop gets nothing from the set until you confirm it on Box A (see
+"A new laptop, a reinstalled laptop, a new box" below).
 
 **With the web UI instead of the command line:** on Box A open Devices,
 "Add a device" (tick the friends that get copies, none are ticked for
@@ -599,10 +599,19 @@ and never thinned out. If the laptop was stolen, revoke it.
 
 ## A new laptop, a reinstalled laptop, a new box
 
-- **Reinstalled laptop or a laptop removed by mistake:** on the box,
-  `bwf device add "Laptop A" --set "Laptop A"` continues the old set;
-  on the laptop, `bwf enrol --forget` (if it was enrolled), then
-  `bwf enrol CODE`.
+- **A lost or stolen laptop replaced, a reinstalled laptop, or a laptop
+  removed by mistake:** revoke the old one if it is still listed
+  (`bwf device revoke "Laptop A"`). On the box,
+  `bwf device add "Laptop A" --set "Laptop A"` makes a code that
+  continues the old set. On the new laptop, `bwf enrol --forget` (if it
+  was enrolled), then `bwf enrol CODE`. The laptop joins but shows
+  "Waiting for Box A to confirm this laptop" and backs up nothing yet.
+  Then confirm it on Box A: `bwf device confirm "Laptop A"` (it shows the
+  six words; check the laptop shows the same and answer `y`), or Confirm
+  on the laptop's page in Box A's web page, with the admin password.
+  Once confirmed it can restore the old backups and its backups continue
+  the set. Not yours? `bwf device revoke "Laptop A"`. Unconfirmed, it is
+  removed after seven days; the set stays and you can make a new code.
 - **Moving Box A to new hardware:** copy its data directory **with the
   files' times** (`cp -a` or `rsync -a`, not `cp -r`). Without them every
   laptop backup looks as if it arrived on the day of the copy; nothing is

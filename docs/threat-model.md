@@ -177,10 +177,14 @@ X (windows/amd64) connected on DATE. Not yours? Remove it: bwf
 device revoke "Laptop X"". Your real laptop's attempt fails, which is a
 second sign. The six words are still shown on both screens, for
 information: the rendezvous cannot guess the code, so only someone who
-has the code could stand in the middle. **Exception:** a code made to
-continue an earlier laptop's set (`--set`, "Continue an earlier device's
-backups") gives whoever uses it that set's whole history. Make such a
-code just before you use it, with a short `--expires`.
+has the code could stand in the middle. A code made to continue an earlier laptop's set (`--set`, "Continue an
+earlier device's backups") would give that set's whole history, so the
+laptop that uses it gets nothing from the set until you confirm it on the
+box (`bwf device confirm "Laptop X"`, or Confirm on the web page with the
+admin password), after checking that it shows the same six words. A
+stranger with such a code gets a waiting device and no data; it is
+removed after seven days if you do not confirm it, and you can reject it
+at once with `bwf device revoke`.
 **Residual:** a stranger with a stolen code can fill the space up to its
 limit until you revoke it.
 
