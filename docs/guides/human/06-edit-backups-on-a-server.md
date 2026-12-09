@@ -53,6 +53,8 @@ Fill in:
 
 Then choose **Save**.
 
+![The New backup set form with the folder list open on /srv: documents ticked, about 300 KB in 4 files; photos, about 2 MB in 6 files](../img/45-server-set-picker.png)
+
 ![The New backup set form: the name Documents, the folder /srv/documents, Server B ticked under Copy to, the schedule, and Snapshots to keep 7, 4, 12 and 3](../img/24-server-set-new.png)
 
 Or in a terminal (from

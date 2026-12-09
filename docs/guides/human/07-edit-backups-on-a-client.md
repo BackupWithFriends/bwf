@@ -37,6 +37,8 @@ caches). You can also type one full path per line under **Folders to back
 up**. Under **Leave out**, add patterns of files to skip, one per line,
 such as `*.tmp` (optional). Then choose **Save**.
 
+![The Backup page with the folder list open on /home/alex: Desktop, Documents (ticked, about 700.6 MB in 6 files), Pictures and other folders, each with its size](../img/46-client-backup-picker.png)
+
 Or in a terminal. `bwf backup` shows what is backed up now, and the
 suggested folders while none are chosen. To accept the suggestion:
 
