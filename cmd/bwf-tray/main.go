@@ -17,6 +17,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"syscall"
 
 	"github.com/bwf/bwf/internal/localapi"
@@ -30,9 +31,11 @@ func main() {
 		stdout:     os.Stdout,
 		stderr:     os.Stderr,
 		cacheDir:   os.UserCacheDir,
+		configDir:  os.UserConfigDir,
 		executable: executable,
 		newBackend: newBackend,
 		userUnit:   userUnit,
+		notifier:   newNotifier,
 		signals:    true,
 	}))
 }
@@ -53,10 +56,13 @@ func userUnit() tray.Unit {
 // system is what run needs from the outside, so that tests replace it
 // (no real tray, cache directory or start-at-login entry in tests).
 type system struct {
-	getenv     func(string) string
-	stdout     io.Writer
-	stderr     io.Writer
-	cacheDir   func() (string, error)
+	getenv   func(string) string
+	stdout   io.Writer
+	stderr   io.Writer
+	cacheDir func() (string, error)
+	// configDir holds the tray's settings file (contracts §28.6.4); nil:
+	// none, the settings live in memory.
+	configDir  func() (string, error)
 	executable func() (string, error)
 	newBackend func(*slog.Logger) (tray.Backend, error)
 	startBwfd  tray.StartFunc // nil: tray.StartDetached
@@ -64,6 +70,9 @@ type system struct {
 	// (Linux: the systemd user unit), for "Stop bwf"; nil, or nil
 	// returned: none.
 	userUnit func() tray.Unit
+	// notifier makes the desktop notifier (contracts §28.6.2); nil, or
+	// nil returned: no notifications.
+	notifier func(*slog.Logger) tray.Notifier
 	signals  bool // SIGINT and SIGTERM end the tray
 }
 
@@ -79,6 +88,8 @@ func executable() (string, error) {
 
 const usage = `usage: bwf-tray [--data DIR] [--socket PATH] [--log-file PATH] [--start-bwfd] [--version]
        bwf-tray --stop-bwfd [--data DIR] [--socket PATH] [--log-file PATH]
+       bwf-tray --notifications on|off [--data DIR] [--socket PATH]
+       bwf-tray --notify-after-days N [--data DIR] [--socket PATH]
 
 bwf-tray shows bwfd's backup status in the system tray. Quitting it does
 not stop bwfd; "Stop bwf" in its menu does, where the tray starts bwfd
@@ -97,6 +108,12 @@ not stop bwfd; "Stop bwf" in its menu does, where the tray starts bwfd
                     it has not after 30 seconds. Exit status 0 when it is
                     stopped or was not running. The Windows installer runs
                     this.
+  --notifications on|off
+                    turn the tray's notifications on or off and exit,
+                    without a tray (a running tray picks it up)
+  --notify-after-days N
+                    notify when nothing was backed up for N days (1 to
+                    365, default 3) and exit, without a tray
   --version         print the version and exit
 `
 
@@ -106,7 +123,9 @@ type options struct {
 	version               bool
 	stopBwfd              bool
 	startBwfd             bool
-	startBwfdSet          bool // --start-bwfd was given (it wins over the variable)
+	startBwfdSet          bool   // --start-bwfd was given (it wins over the variable)
+	notifications         string // --notifications: "on", "off", or "" when not given
+	notifyAfterDays       int    // --notify-after-days; 0 when not given
 }
 
 // parseFlags reads the flags; no argument is accepted.
@@ -120,10 +139,26 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	fs.BoolVar(&o.version, "version", false, "")
 	fs.BoolVar(&o.startBwfd, "start-bwfd", false, "")
 	fs.BoolVar(&o.stopBwfd, "stop-bwfd", false, "")
+	fs.StringVar(&o.notifications, "notifications", "", "")
+	fs.IntVar(&o.notifyAfterDays, "notify-after-days", 0, "")
 	err := fs.Parse(args)
-	fs.Visit(func(f *flag.Flag) { o.startBwfdSet = o.startBwfdSet || f.Name == "start-bwfd" })
-	if err == nil && fs.NArg() > 0 {
+	var notifySet, daysSet bool
+	fs.Visit(func(f *flag.Flag) {
+		o.startBwfdSet = o.startBwfdSet || f.Name == "start-bwfd"
+		notifySet = notifySet || f.Name == "notifications"
+		daysSet = daysSet || f.Name == "notify-after-days"
+	})
+	switch {
+	case err != nil:
+	case fs.NArg() > 0:
 		err = fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	case notifySet && o.notifications != "on" && o.notifications != "off":
+		err = fmt.Errorf("--notifications %q: give on or off", o.notifications)
+	case daysSet && (o.notifyAfterDays < tray.MinNotifyAfterDays || o.notifyAfterDays > tray.MaxNotifyAfterDays):
+		err = fmt.Errorf("--notify-after-days %d: give a number of days from %d to %d",
+			o.notifyAfterDays, tray.MinNotifyAfterDays, tray.MaxNotifyAfterDays)
+	case (notifySet || daysSet) && (o.stopBwfd || (o.startBwfdSet && o.startBwfd)):
+		err = errors.New("--notifications and --notify-after-days cannot be combined with --start-bwfd or --stop-bwfd")
 	}
 	if err != nil {
 		if !errors.Is(err, flag.ErrHelp) {
@@ -169,6 +204,9 @@ func run(args []string, sys system) int {
 
 	if o.stopBwfd {
 		return stopOnly(o, sys, logger)
+	}
+	if o.notifications != "" || o.notifyAfterDays != 0 {
+		return settingsOnly(o, sys)
 	}
 
 	start, err := startBwfd(o, sys.getenv)
@@ -248,13 +286,19 @@ func run(args []string, sys system) int {
 	if unit != nil {
 		logger.Info("bwf-tray: Stop bwf uses the systemd user unit", "unit", tray.UserUnitName)
 	}
+	var notifier tray.Notifier
+	if sys.notifier != nil {
+		notifier = sys.notifier(logger)
+	}
 	app := tray.NewApp(tray.Config{
-		API:       localapi.NewClient(socket),
-		Backend:   be,
-		Autostart: autostart(sys, socket, o.logFile, start, logger),
-		Logger:    logger,
-		Launcher:  launcher,
-		Unit:      unit,
+		API:          localapi.NewClient(socket),
+		Backend:      be,
+		Autostart:    autostart(sys, socket, o.logFile, start, logger),
+		Logger:       logger,
+		Launcher:     launcher,
+		Unit:         unit,
+		Notifier:     notifier,
+		SettingsPath: settingsPath(sys, socket, logger),
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -395,6 +439,80 @@ func stopOnly(o options, sys system, logger *slog.Logger) int {
 		logger.Info("bwf-tray: bwfd stopped", "socket", socket)
 	}
 	return 0
+}
+
+// settingsPath is the tray's settings file for socket; "" (the settings
+// in memory only) without a configuration directory.
+func settingsPath(sys system, socket string, logger *slog.Logger) string {
+	if sys.configDir == nil {
+		return ""
+	}
+	dir, err := sys.configDir()
+	if err != nil {
+		logger.Warn("bwf-tray: no configuration directory; notification settings are not kept", "err", err)
+		return ""
+	}
+	return tray.SettingsPath(dir, socket)
+}
+
+// settingsOnly is bwf-tray --notifications and --notify-after-days: it
+// changes the tray's settings file (contracts §28.6.4) and exits,
+// without a tray or the lock. The socket, which names the file, is
+// resolved as the tray resolves it. Exit status 0 when written, 1 when
+// the file cannot be written (one of a newer bwf-tray is left as it is).
+func settingsOnly(o options, sys system) int {
+	start, err := startBwfd(o, sys.getenv)
+	var socket string
+	switch {
+	case err != nil:
+	case start: // BWF_TRAY_START_BWFD=1: the tray uses the default socket
+		_, socket, err = startSocket(o, sys.getenv)
+	default:
+		socket, err = localapi.ResolveSocket(o.socket, o.data, sys.getenv)
+		if err == nil {
+			socket, err = filepath.Abs(socket)
+		}
+	}
+	if err != nil {
+		fmt.Fprintln(sys.stderr, "bwf-tray:", err)
+		return 1
+	}
+	if sys.configDir == nil {
+		fmt.Fprintln(sys.stderr, "bwf-tray: no configuration directory for the settings")
+		return 1
+	}
+	dir, err := sys.configDir()
+	if err != nil {
+		fmt.Fprintln(sys.stderr, "bwf-tray: no configuration directory for the settings:", err)
+		return 1
+	}
+	var said []string
+	err = tray.UpdateSettings(tray.SettingsPath(dir, socket), func(n *tray.NotifySettings) {
+		if o.notifications != "" {
+			n.On = o.notifications == "on"
+			said = append(said, "Notifications "+o.notifications+".")
+		}
+		if o.notifyAfterDays != 0 {
+			n.AfterDays = o.notifyAfterDays
+			said = append(said, "bwf-tray notifies when nothing was backed up for "+plural(o.notifyAfterDays, "day")+".")
+		}
+	})
+	if err != nil {
+		fmt.Fprintln(sys.stderr, "bwf-tray: could not change the settings:", err)
+		return 1
+	}
+	for _, s := range said {
+		fmt.Fprintln(sys.stdout, s)
+	}
+	return 0
+}
+
+// plural is "1 day" or "3 days".
+func plural(n int, word string) string {
+	if n == 1 {
+		return "1 " + word
+	}
+	return strconv.Itoa(n) + " " + word + "s"
 }
 
 // libraryLog writes the tray library's log lines to the tray's log.

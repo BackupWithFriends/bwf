@@ -60,8 +60,9 @@ func (b *quitBackend) Quit()                      { b.once.Do(func() { close(b.q
 // directory and no signals.
 func testSystem(t *testing.T, env map[string]string, be tray.Backend) (system, *bytes.Buffer, *bytes.Buffer) {
 	var out, errb bytes.Buffer
-	cache := t.TempDir()
+	cache, config := t.TempDir(), t.TempDir()
 	return system{
+		configDir:  func() (string, error) { return config, nil },
 		getenv:     func(k string) string { return env[k] },
 		stdout:     &out,
 		stderr:     &errb,

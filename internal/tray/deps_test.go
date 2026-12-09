@@ -63,7 +63,8 @@ func TestImportRules(t *testing.T) {
 		"internal/tray/icons":            nil,
 		"internal/tray/icongen":          nil,
 		"internal/localapi/localapitest": {m + "internal/localapi"},
-		"cmd/bwf-tray":                   {m + "internal/tray", m + "internal/tray/icons", m + "internal/localapi", m + "internal/version", "fyne.io/systray", "github.com/godbus/dbus/v5"},
+		"cmd/bwf-tray": {m + "internal/tray", m + "internal/tray/icons", m + "internal/localapi", m + "internal/version", "fyne.io/systray", "github.com/godbus/dbus/v5",
+			"golang.org/x/sys/windows"}, // the balloon notifier (contracts §28.6.2)
 	}
 	for pkg, ok := range allowed {
 		for _, goos := range []string{"linux", "windows", "darwin"} {
