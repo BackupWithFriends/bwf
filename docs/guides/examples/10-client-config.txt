@@ -1,0 +1,45 @@
+$ bwf backup
+Server: Server A (connected at 192.168.1.10:41820)
+  link             connected
+  folders          
+  schedule         every day, starting between 13:27 and 14:27
+  state            idle
+  next run         not planned
+  last success     never
+  on the server    0 snapshots, 0 B (as of 2026-12-09 13:31 CST)
+  copy             Server B: waiting
+warning: Choose the folders to back up: open bwf, or run bwf backup to see the suggested folders.
+No folders are backed up yet. Suggested for this computer:
+  /home/alex
+leaving out caches and the trash (/home/alex/.cache, /home/alex/.local/share/Trash, /home/alex/.var/app/*/cache, /home/alex/snap/*/*/.cache).
+To back these up, run: bwf backup edit --suggested
+To choose others: bwf backup edit --source FOLDER [--source FOLDER]...
+
+$ bwf backup edit --suggested
+Backing up: /home/alex (leaving out caches and the trash).
+Backup started.
+
+$ bwf backup edit --exclude "*.tmp" --every 12h
+Server: Server A (connected at 192.168.1.10:41820)
+  link             connected
+  folders          /home/alex
+  excludes         *.tmp
+  schedule         every 12h, starting between 13:27 and 14:27
+  state            running
+  next run         2026-12-09 14:18 CST
+  last success     never
+  on the server    0 snapshots, 0 B (as of 2026-12-09 13:31 CST)
+  copy             Server B: waiting
+
+$ bwf backup show
+Server: Server A (connected at 192.168.1.10:41820)
+  link             connected
+  folders          /home/alex
+  excludes         *.tmp
+  schedule         every 12h, starting between 13:27 and 14:27
+  state            running
+  next run         2026-12-09 14:18 CST
+  last success     never
+  on the server    0 snapshots, 0 B (as of 2026-12-09 13:31 CST)
+  copy             Server B: waiting
+

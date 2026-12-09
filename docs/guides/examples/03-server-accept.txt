@@ -1,0 +1,84 @@
+$ bwf accept --quota 10G
+bwf1:EXAMPLE-INVITE@rendezvous.example.org
+^D
+Paired with Server A.
+Verification phrase: apron pine pilot bridge garden turtle
+  (compare it with your friend, for example on the phone; it should be the same on both servers)
+They store 10 GB for you; you store 10 GB for them.
+
+Connecting to Server A...
+Connected. Your restic repository on Server A's server:
+  restic -r rest:http://127.0.0.1:8431/ init
+
+$ bwf status
+This server: Server B
+  public key      4RL+aQYQczJ4e+rQ+kckGJGuAtasRNUUfCaMsb7kDGA=
+  tunnel address  fdee:a1a7:d3:aa3d:1aab:43:61ba:a68b
+  UDP port        41820
+  meeting point   https://rendezvous.example.org (flag)
+  software        bwf/0.0.0-dev
+
+Backup sets: 0 (0 with friends)
+
+Friends:
+  NAME      CONNECTION  LAST SEEN             MY DATA THERE  THEIR DATA HERE  REPOSITORY
+  Server A  connected   2026-12-09 13:31 CST  0 B of 10 GB   0 B of 10 GB     rest:http://127.0.0.1:8431/
+
+Server A: warning: Your repository on Server A's server is not initialised yet: run restic -r rest:http://127.0.0.1:8431/ init.
+
+$ bwf friend "Server A"
+Server A
+  id                   27320cfae9d744ca2b6f05a1aa572332
+  connection           connected
+  last handshake       2026-12-09 13:31 CST
+  address              192.168.1.10:41820
+  last reply           2026-12-09 13:31 CST
+  verification phrase  apron pine pilot bridge garden turtle
+  recovery identity    Server A's server registered its recovery identity here on 2026-12-09 13:31 CST
+  your identity there  registered: Server A can check your recovery sheet if this server is lost
+  they store for us    10 GB
+  we store for them    10 GB
+  stored here          0 B
+  forwarder            127.0.0.1:8431
+  public key           xSN48q5OreRs2ebwMDAbvbmqE7KZbI5LSGTovLoi0Hg=
+  tunnel address       fd5f:cd1d:cef6:3099:c0ed:790d:4853:e6db
+  friend software      bwf/0.0.0-dev
+
+My data on Server A's server:
+  (reported 2026-12-09 13:31 CST)
+  repository default
+    used               0 B of 10 GB
+    files              0 of 152587
+    initialised        no
+    last snapshot      none
+    append-only        no
+
+Their data on this server:
+  repository default
+    used               0 B of 10 GB
+    files              0 of 152587
+    initialised        no
+    last snapshot      none
+    append-only        no
+
+Delete protection:
+  your setting           30 days
+  Server A's setting     30 days
+  their data here        held nothing (applies 30 days)
+    frozen               no
+    week                 0 B deleted within 7 days
+    first data           none yet: a change of either setting applies at once
+  your data there        held nothing (applies 30 days)
+    frozen               no
+    week                 0 B deleted within 7 days
+    first data           none yet: a change of either setting applies at once
+
+Warnings:
+  Your repository on Server A's server is not initialised yet: run restic -r rest:http://127.0.0.1:8431/ init.
+
+Your restic repository on this friend's server: rest:http://127.0.0.1:8431/
+Set it up once with:
+  restic -r rest:http://127.0.0.1:8431/ init
+Then back up with:
+  restic -r rest:http://127.0.0.1:8431/ backup /path/to/data
+

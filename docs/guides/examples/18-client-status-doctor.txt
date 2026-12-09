@@ -1,0 +1,30 @@
+$ bwf status
+This client: bwf on my-computer.example.lan
+  public key      RPDxim697YkyshMGpy+3TCntMdQpK3A6ZgVtFOpcQ2s=
+  UDP port        41820
+  software        bwf/0.0.0-dev
+
+Server: Server A (connected at 192.168.1.10:41820)
+  link             connected
+  folders          /home/alex
+  excludes         *.tmp
+  schedule         every 12h, starting between 13:27 and 14:27
+  state            idle
+  next run         2026-12-09 14:18 CST
+  last success     2026-12-09 13:32 CST
+  on the server    3 snapshots, 701.1 MB (as of 2026-12-09 13:32 CST)
+  copy             Server B: copying
+
+$ bwf doctor
+bwf doctor: this computer (data folder /home/alex/.local/share/bwf)
+  OK    bwfd is running (data folder /home/alex/.local/share/bwf)
+  OK    restic 0.18.0 (--restic) at /usr/libexec/bwf/restic
+  OK    Connected to Server A
+  OK    Server A is reachable over your local network at 192.168.1.10:41820
+  OK    The meeting point rendezvous.example.org is reachable
+  OK    1 folder, all present
+  OK    Last backup (2026-12-09 13:32 CST)
+  OK    bwf's pages answer at http://127.0.0.1:8420/
+  OK    24 GB free on the disk of /home/alex/.local/share/bwf
+No problem found.
+

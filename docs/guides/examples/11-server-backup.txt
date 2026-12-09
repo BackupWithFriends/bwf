@@ -1,0 +1,46 @@
+$ bwf set run Photos
+Backup of "Photos" started. Follow it with: bwf set show Photos
+
+$ bwf set show Photos
+Photos
+  id                 819958ebde0800a177611a610140abc0
+  label              Photos
+  sources            /srv/photos
+  goes to            all friends
+    Server B         since 2026-12-09 13:31 CST; copy: idle, complete 2026-12-09 13:31 CST
+  schedule           daily at 03:33 (+30m0s)
+  keeps              7 daily, 4 weekly, 12 monthly, 3 yearly
+  paused             no
+  created            2026-12-09 13:31 CST
+  local repository   /var/lib/bwf/sets/819958ebde0800a177611a610140abc0/repo
+  backup             idle
+  last run           2026-12-09 13:31 CST
+  last success       2026-12-09 13:31 CST
+  next run           2026-12-10 04:01 CST
+  snapshots          2 (2 MB on disk)
+
+$ bwf status
+This server: Server A
+  public key      xSN48q5OreRs2ebwMDAbvbmqE7KZbI5LSGTovLoi0Hg=
+  tunnel address  fd5f:cd1d:cef6:3099:c0ed:790d:4853:e6db
+  UDP port        41820
+  meeting point   https://rendezvous.example.org (flag)
+  software        bwf/0.0.0-dev
+
+Backup sets: 4 (4 with friends)
+  Photos (Photos): idle, last success 2026-12-09 13:31 CST, 2 snapshots
+    copy on Server B: idle, complete 2026-12-09 13:31 CST
+  Alex's laptop (1adac00e): idle, last success 2026-12-09 13:31 CST, 1 snapshots
+    copy on Server B: idle, complete 2026-12-09 13:31 CST
+  Sam's laptop (f5f705cb): idle, no successful backup yet, 0 snapshots
+    copy on Server B: idle, complete 2026-12-09 13:31 CST
+  Documents (Documents): idle, last success 2026-12-09 13:31 CST, 1 snapshots
+    copy on Server B: idle, complete 2026-12-09 13:31 CST
+Clients: 2 (2 backed up within their alert period)
+  notice: Alex's laptop (linux/amd64) connected on 2026-12-09 13:31. Not yours? Remove it: bwf client revoke "Alex's laptop". Yours? Hide this: bwf client dismiss "Alex's laptop"
+  notice: Sam's laptop (linux/amd64) connected on 2026-12-09 13:31. Not yours? Remove it: bwf client revoke "Sam's laptop". Yours? Hide this: bwf client dismiss "Sam's laptop"
+
+Friends:
+  NAME      CONNECTION  LAST SEEN             MY DATA THERE  THEIR DATA HERE  REPOSITORY
+  Server B  connected   2026-12-09 13:31 CST  0 B of 10 GB   0 B of 10 GB     rest:http://127.0.0.1:8431/
+

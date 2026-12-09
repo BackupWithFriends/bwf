@@ -1,0 +1,7 @@
+$ bwf invite --quota 10G
+Send this invite to your friend (it works once, until 2026-12-10 13:31 CST):
+
+bwf1:EXAMPLE-INVITE@rendezvous.example.org
+
+You offer 10 GB. Invite ID: a6ea31badd45754f0d9e1e6bbc06a7e7 (cancel with: bwf invite --cancel a6ea31badd45754f0d9e1e6bbc06a7e7)
+

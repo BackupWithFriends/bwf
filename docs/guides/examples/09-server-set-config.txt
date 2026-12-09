@@ -1,0 +1,49 @@
+$ bwf set create --label Documents --source /srv/documents --to "Server B" --every 24h
+Backup set "Documents" created (ID ce959509f38cb8dc13170701df3da0ec).
+  id                 ce959509f38cb8dc13170701df3da0ec
+  label              Documents
+  sources            /srv/documents
+  goes to            Server B
+    Server B         since 2026-12-09 13:31 CST; copy: waiting
+  schedule           daily at 04:08 (+30m0s)
+  keeps              7 daily, 4 weekly, 12 monthly, 3 yearly
+  paused             no
+  created            2026-12-09 13:31 CST
+  local repository   /var/lib/bwf/sets/ce959509f38cb8dc13170701df3da0ec/repo
+  backup             idle
+  last run           never
+  last success       never
+  next run           2026-12-10 04:09 CST
+  snapshots          0 (0 B on disk)
+
+$ bwf set edit Documents --exclude "*.tmp" --keep-daily 14
+Backup set "Documents" changed:
+  excludes      -> *.tmp
+  keeps        7/4/12/3 -> 14/4/12/3
+
+$ bwf set list
+ID        LABEL          SOURCES         GOES TO      SCHEDULE                 PAUSED
+819958eb  Photos         /srv/photos     all friends  daily at 03:33 (+30m0s)  no
+1adac00e  Alex's laptop                  Server B     daily at 12:00 (+30m0s)  no
+f5f705cb  Sam's laptop                   Server B     daily at 12:00 (+30m0s)  no
+ce959509  Documents      /srv/documents  Server B     daily at 04:08 (+30m0s)  no
+
+$ bwf set show Documents
+Documents
+  id                 ce959509f38cb8dc13170701df3da0ec
+  label              Documents
+  sources            /srv/documents
+  excludes           *.tmp
+  goes to            Server B
+    Server B         since 2026-12-09 13:31 CST; copy: waiting
+  schedule           daily at 04:08 (+30m0s)
+  keeps              14 daily, 4 weekly, 12 monthly, 3 yearly
+  paused             no
+  created            2026-12-09 13:31 CST
+  local repository   /var/lib/bwf/sets/ce959509f38cb8dc13170701df3da0ec/repo
+  backup             idle
+  last run           never
+  last success       never
+  next run           2026-12-10 04:09 CST
+  snapshots          0 (0 B on disk)
+

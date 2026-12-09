@@ -1,0 +1,28 @@
+$ bwf status
+This server: Server A
+  public key      xSN48q5OreRs2ebwMDAbvbmqE7KZbI5LSGTovLoi0Hg=
+  tunnel address  fd5f:cd1d:cef6:3099:c0ed:790d:4853:e6db
+  UDP port        41820
+  meeting point   https://rendezvous.example.org (flag)
+  software        bwf/0.0.0-dev
+
+Backup sets: 5 (4 with friends)
+  Photos (Photos): idle, last success 2026-12-09 13:31 CST, 3 snapshots
+    copy on Server B: idle, complete 2026-12-09 13:31 CST
+  Alex's laptop (1adac00e): idle, last success 2026-12-09 13:31 CST, 1 snapshots
+    copy on Server B: idle, complete 2026-12-09 13:31 CST
+  Sam's laptop (f5f705cb): idle, no successful backup yet, 0 snapshots
+    copy on Server B: idle, complete 2026-12-09 13:31 CST
+  Documents (Documents): idle, last success 2026-12-09 13:31 CST, 1 snapshots
+    copy on Server B: idle, complete 2026-12-09 13:31 CST
+  Videos (Videos): running (backup), no successful backup yet, 0 snapshots
+    progress: 566.1 MB of 1.2 GB (47%), 0 of 1 file, about a minute left
+Kept on this server only (no friend): Videos. Choose friends with: bwf set edit "Videos" --to FRIEND
+Clients: 2 (2 backed up within their alert period)
+  notice: Alex's laptop (linux/amd64) connected on 2026-12-09 13:31. Not yours? Remove it: bwf client revoke "Alex's laptop". Yours? Hide this: bwf client dismiss "Alex's laptop"
+  notice: Sam's laptop (linux/amd64) connected on 2026-12-09 13:31. Not yours? Remove it: bwf client revoke "Sam's laptop". Yours? Hide this: bwf client dismiss "Sam's laptop"
+
+Friends:
+  NAME      CONNECTION  LAST SEEN             MY DATA THERE  THEIR DATA HERE  REPOSITORY
+  Server B  connected   2026-12-09 13:31 CST  0 B of 10 GB   0 B of 10 GB     rest:http://127.0.0.1:8431/
+

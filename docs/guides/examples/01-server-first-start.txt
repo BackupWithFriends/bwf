@@ -1,0 +1,29 @@
+$ bwf web open
+Opened bwf in your browser: choose a password there (the link works once, for 60 seconds).
+
+$ bwf recovery status
+Household key created 2026-12-09 13:31 CST.
+The recovery sheet has never been shown: bwf recovery show
+Not confirmed: bwf recovery confirm
+
+warning: Your recovery sheet is not confirmed. Without it, nobody can read your backups if this server is lost. Run: bwf recovery show, then bwf recovery confirm.
+
+# (the recovery sheet itself is not shown here: it holds the household key)
+$ bwf recovery status
+Household key created 2026-12-09 13:31 CST.
+Recovery sheet last shown 2026-12-09 13:31 CST.
+Confirmed 2026-12-09 13:31 CST.
+
+$ bwf status
+This server: Server A
+  public key      xSN48q5OreRs2ebwMDAbvbmqE7KZbI5LSGTovLoi0Hg=
+  tunnel address  fd5f:cd1d:cef6:3099:c0ed:790d:4853:e6db
+  UDP port        41820
+  meeting point   https://rendezvous.example.org (flag)
+  software        bwf/0.0.0-dev
+
+Backup sets: 1 (1 with friends)
+  Photos (Photos): running (backup), no successful backup yet, 0 snapshots
+
+No friends yet. Make an invite with: bwf invite --quota 500G
+

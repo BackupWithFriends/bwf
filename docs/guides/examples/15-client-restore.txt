@@ -1,0 +1,19 @@
+$ bwf snapshots
+ID        TIME                  PATHS
+f9db61c6  2026-12-09 13:32 CST  /home/alex
+8a28764a  2026-12-09 13:32 CST  /home/alex
+bdf3607d  2026-12-09 13:31 CST  /home/alex
+
+$ bwf ls f9db61c6 /home/alex
+Desktop/      2026-12-09 13:30 CST
+Documents/    2026-12-09 13:31 CST
+Pictures/     2026-12-09 13:31 CST
+
+$ bwf restore --target /home/alex/restored --wait
+Restored 6 files (700.9 MB) from the server into /home/alex/restored.
+
+$ ls /home/alex/restored/home/alex
+Desktop
+Documents
+Pictures
+

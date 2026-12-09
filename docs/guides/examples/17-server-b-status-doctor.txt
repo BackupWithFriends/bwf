@@ -1,0 +1,29 @@
+$ bwf status
+This server: Server B
+  public key      4RL+aQYQczJ4e+rQ+kckGJGuAtasRNUUfCaMsb7kDGA=
+  tunnel address  fdee:a1a7:d3:aa3d:1aab:43:61ba:a68b
+  UDP port        41820
+  meeting point   https://rendezvous.example.org (flag)
+  software        bwf/0.0.0-dev
+
+Backup sets: 0 (0 with friends)
+
+Friends:
+  NAME      CONNECTION  LAST SEEN             MY DATA THERE  THEIR DATA HERE    REPOSITORY
+  Server A  connected   2026-12-09 13:32 CST  0 B of 10 GB   703.5 MB of 10 GB  rest:http://127.0.0.1:8431/
+
+Server A: warning: Your repository on Server A's server is not initialised yet: run restic -r rest:http://127.0.0.1:8431/ init.
+
+$ bwf doctor
+bwf doctor: this server (data folder /var/lib/bwf)
+  OK    bwfd is running (data folder /var/lib/bwf)
+  OK    restic 0.18.0 (--restic) at /usr/libexec/bwf/restic
+  OK    Server A is reachable over your local network at 192.168.1.10:41820
+  OK    The meeting point rendezvous.example.org is reachable
+  TODO  No backup sets
+        Next: bwf set create
+  SKIP  Not checked: nothing to back up yet
+  OK    bwf's pages answer at https://192.168.1.11:8420/
+  OK    24 GB free on the disk of /var/lib/bwf
+No problem found.
+

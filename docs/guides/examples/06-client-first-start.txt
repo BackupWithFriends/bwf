@@ -1,0 +1,33 @@
+$ bwf web open
+Opened bwf in your browser: choose a password there (the link works once, for 60 seconds).
+
+$ bwf connect status
+Connection: connecting (waiting for the server)
+  server  Server A
+  client  Alex's laptop
+  words   scarf museum jacket acorn juice kettle
+  expires 2026-12-10 14:41 CST
+Connecting to Server A: it connects as soon as Server A is online. If it does not, ask the server for a new code and start again: bwf connect --cancel
+
+$ bwf status
+This client: bwf on my-computer.example.lan
+  public key      RPDxim697YkyshMGpy+3TCntMdQpK3A6ZgVtFOpcQ2s=
+  UDP port        41820
+  software        bwf/0.0.0-dev
+
+Server: Server A (connected at 192.168.1.10:41820)
+  link             connected
+  folders          
+  schedule         every day, starting between 13:27 and 14:27
+  state            idle
+  next run         not planned
+  last success     never
+  on the server    0 snapshots, 0 B (as of 2026-12-09 13:31 CST)
+  copy             Server B: waiting
+warning: Choose the folders to back up: open bwf, or run bwf backup to see the suggested folders.
+No folders are backed up yet. Suggested for this computer:
+  /home/alex
+leaving out caches and the trash (/home/alex/.cache, /home/alex/.local/share/Trash, /home/alex/.var/app/*/cache, /home/alex/snap/*/*/.cache).
+To back these up, run: bwf backup edit --suggested
+To choose others: bwf backup edit --source FOLDER [--source FOLDER]...
+
