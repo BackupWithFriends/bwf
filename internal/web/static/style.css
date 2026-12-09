@@ -50,6 +50,10 @@ pre { background: var(--line); padding: .75rem; border-radius: 6px; overflow-x: 
 .banner.note { border-color: var(--green); }
 .warnings { list-style: none; padding: 0; }
 .warnings li { border-left: 4px solid var(--amber); padding-left: .75rem; }
+.checklist { list-style: none; padding: 0; }
+.checklist li { border-left: 4px solid var(--muted); padding-left: .75rem; margin: .4rem 0; }
+.checklist li[data-status="warn"] { border-left-color: var(--amber); }
+.checklist li[data-status="fail"] { border-left-color: var(--red); }
 .warning-text { border-left: 4px solid var(--amber); padding-left: .75rem; }
 .problem { border: 2px solid var(--red); border-radius: 8px; padding: .25rem 1rem; margin: 1rem 0; }
 .problem-text strong, .problem strong { color: var(--red); }

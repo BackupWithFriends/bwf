@@ -99,6 +99,8 @@ type fakeAPI struct {
 	fetchState string
 	// device is what GET and PUT /v1/devices/{id} answer for its ID.
 	device localapi.Device
+	// doctor is what GET /v1/doctor answers; nil: a default checklist.
+	doctor *localapi.Doctor
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -446,6 +448,18 @@ func (f *fakeAPI) handler() http.Handler {
 			IPv4:     localapi.FamilyDiagnosis{Available: true, Observed: []string{"203.0.113.7:41820"}, Mapping: "stable"},
 			IPv6:     localapi.FamilyDiagnosis{Mapping: "unknown"},
 			Partners: []localapi.PartnerDiagnosis{{ID: partnerID, Name: xssName, Connection: "disconnected", Message: xssAlert}}})
+	})
+	h("GET /v1/doctor", func(w http.ResponseWriter, r *http.Request, _ string) {
+		if f.doctor != nil {
+			f.reply(w, *f.doctor)
+			return
+		}
+		f.reply(w, localapi.Doctor{Role: "box", DataDir: "/var/lib/bwf", Checks: []localapi.DoctorCheck{
+			{ID: "restic", Status: "ok", Message: "restic 0.18.1 (bundled) at /usr/libexec/bwf/restic"},
+			{ID: "friends", Status: "warn", Message: xssAlert, Fix: xssName, At: time.Now().Add(-time.Hour)},
+			{ID: "web", Status: "ok", Message: "bwf's pages are served at https://127.0.0.1:8420/"},
+			{ID: "disk", Status: "fail", Message: "Only 800 MB free on the disk of /var/lib/bwf", Fix: "Free some space"},
+		}})
 	})
 	h("GET /v1/events", func(w http.ResponseWriter, r *http.Request, _ string) {
 		f.reply(w, localapi.EventList{Events: []localapi.Event{{At: time.Now(), Kind: "connected", Partner: xssName, Message: xssAlert}}})

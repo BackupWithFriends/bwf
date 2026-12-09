@@ -203,6 +203,7 @@ const (
 	apiSlow     = 150 * time.Second // snapshots, import, adopt
 	apiRemote   = 5 * time.Minute   // remote sets
 	apiDiagnose = 30 * time.Second
+	apiDoctor   = 5 * time.Second // the daemon answers within 3 s (contracts §28.7.2)
 )
 
 // apiCtx is a context for one local API call.

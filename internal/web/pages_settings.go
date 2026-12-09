@@ -682,12 +682,24 @@ func (s *Server) settingsPasswordPost(w http.ResponseWriter, r *http.Request, c 
 	s.redirect(w, r, "/settings")
 }
 
+// checklistItem is one line of the checklist at the top of /diagnostics
+// (contracts §28.7.6).
+type checklistItem struct {
+	localapi.DoctorCheck
+	Word     string
+	ShowTime bool
+}
+
 type diagnosticsData struct {
-	Diagnosis     localapi.Diagnosis
-	DiagnoseError string
-	Events        []localapi.Event // newest first
-	Restic        localapi.ResticStatus
-	ResticKnown   bool
+	// Checklist is the checks of GET /v1/doctor without bwfd and web (this
+	// page is served by them); ChecklistError says why there is none.
+	Checklist      []checklistItem
+	ChecklistError string
+	Diagnosis      localapi.Diagnosis
+	DiagnoseError  string
+	Events         []localapi.Event // newest first
+	Restic         localapi.ResticStatus
+	ResticKnown    bool
 }
 
 func (s *Server) diagnosticsPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
@@ -699,6 +711,19 @@ func (s *Server) diagnosticsPage(w http.ResponseWriter, r *http.Request, c *reqC
 		s.withStatus(p, st)
 		d.Restic, d.ResticKnown = st.Restic, true
 	}
+	dctx, dcancel := apiCtx(r, apiDoctor)
+	if doc, err := s.api.Doctor(dctx); err != nil {
+		_, msg := apiMessage(err)
+		d.ChecklistError = msg
+	} else {
+		for _, ck := range doc.Checks {
+			if ck.ID == localapi.DoctorBwfd || ck.ID == localapi.DoctorWeb {
+				continue
+			}
+			d.Checklist = append(d.Checklist, checklistItem{DoctorCheck: ck, Word: localapi.DoctorWord(ck.Status), ShowTime: ck.ShowsTime()})
+		}
+	}
+	dcancel()
 	var err error
 	if d.Diagnosis, err = s.api.Diagnose(ctx); err != nil {
 		_, d.DiagnoseError = apiMessage(err)

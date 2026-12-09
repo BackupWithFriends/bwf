@@ -1,4 +1,12 @@
 {{define "content"}}{{with .Data}}
+<section id="checklist" aria-labelledby="h-check">
+<h2 id="h-check">Checklist</h2>
+{{if .ChecklistError}}<p class="problem-text">The checklist is not available: {{.ChecklistError}}</p>
+{{else}}<ul class="checklist">
+{{range .Checklist}}<li data-status="{{.Status}}"><strong>{{.Word}}</strong> {{.Message}}{{if .ShowTime}} ({{template "time" .At}}){{end}}{{if .Fix}}<br><span class="muted">{{if eq .Status "todo"}}Next{{else}}Fix{{end}}: {{.Fix}}</span>{{end}}</li>
+{{end}}</ul>{{end}}
+<p class="muted">bwf connects directly; there is no relay server in between. <code>bwf doctor</code> shows the same list in a terminal.</p>
+</section>
 <p class="muted">Checking the network can take up to 15 seconds.</p>
 {{with .DiagnoseError}}<div class="problem"><p><strong>Problem:</strong> {{.}}</p></div>{{end}}
 {{with .Diagnosis}}
