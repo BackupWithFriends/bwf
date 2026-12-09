@@ -39,16 +39,16 @@ func TestFollowupFieldsRoundTrip(t *testing.T) {
 	raw, _ = json.Marshal(st)
 	for _, want := range []string{`"quota_bytes":50000000000`, `"used_bytes":49900000000`, `"store_full":"quota"`} {
 		if !strings.Contains(string(raw), want) {
-			t.Errorf("device status on the wire lacks %s: %s", want, raw)
+			t.Errorf("client status on the wire lacks %s: %s", want, raw)
 		}
 	}
 	var ds DeviceStatus
 	if err := json.Unmarshal(raw, &ds); err != nil || ds.QuotaBytes != st.QuotaBytes || ds.UsedBytes != st.UsedBytes || ds.StoreFull != StoreFullQuota {
-		t.Errorf("device status back: %+v %v", ds, err)
+		t.Errorf("client status back: %+v %v", ds, err)
 	}
 	var oldBox DeviceStatus
 	if err := json.Unmarshal([]byte(`{"set_id":"x","copies":[],"warnings":[]}`), &oldBox); err != nil ||
 		oldBox.QuotaBytes != 0 || oldBox.UsedBytes != 0 || oldBox.StoreFull != "" {
-		t.Errorf("an older box's status: %+v %v", oldBox, err)
+		t.Errorf("an older server's status: %+v %v", oldBox, err)
 	}
 }

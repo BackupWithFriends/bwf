@@ -267,7 +267,7 @@ func (n Notification) Body() string {
 	}
 	field("Box", n.Box)
 	field("Partner", n.Partner)
-	field("Partner ID", n.PartnerID)
+	field("Friend ID", n.PartnerID)
 	field("Condition", n.Condition)
 	field("Repository", n.Repository)
 	field("State", n.State)

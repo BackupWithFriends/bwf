@@ -17,14 +17,14 @@ import (
 
 // Errors. Every non-2xx status maps to one of these; test with errors.Is.
 var (
-	ErrBadRequest  = errors.New("rendezvous: bad request")
-	ErrNotFound    = errors.New("rendezvous: not found")
-	ErrConflict    = errors.New("rendezvous: already written with different content")
-	ErrGone        = errors.New("rendezvous: mailbox deleted")
-	ErrTooLarge    = errors.New("rendezvous: body too large")
-	ErrRateLimited = errors.New("rendezvous: rate limited")
-	ErrUnavailable = errors.New("rendezvous: temporarily unavailable")
-	ErrUnknownAPI  = errors.New("rendezvous: API not supported by server")
+	ErrBadRequest  = errors.New("meeting point: bad request")
+	ErrNotFound    = errors.New("meeting point: not found")
+	ErrConflict    = errors.New("meeting point: already written with different content")
+	ErrGone        = errors.New("meeting point: mailbox deleted")
+	ErrTooLarge    = errors.New("meeting point: body too large")
+	ErrRateLimited = errors.New("meeting point: rate limited")
+	ErrUnavailable = errors.New("meeting point: temporarily unavailable")
+	ErrUnknownAPI  = errors.New("meeting point: API not supported by server")
 )
 
 // requestTimeout bounds every request that is not a long poll.
@@ -214,9 +214,9 @@ func (c *Client) do(ctx context.Context, op, method, path string, body []byte, m
 	}
 }
 
-// wrap prefixes err with the host and op: "rendezvous HOST: OP: ERR".
+// wrap prefixes err with the host and op: "meeting point HOST: OP: ERR".
 func (c *Client) wrap(op string, err error) error {
-	return fmt.Errorf("rendezvous %s: %s: %w", c.addr.HostPort(), op, err)
+	return fmt.Errorf("meeting point %s: %s: %w", c.addr.HostPort(), op, err)
 }
 
 // stripURL removes the request URL from a *url.Error, keeping the inner
@@ -283,9 +283,9 @@ type StatusError struct {
 }
 
 // Error returns, for example,
-// "rendezvous example.org: get mailbox: rendezvous: mailbox deleted (HTTP 410)".
+// "meeting point example.org: get mailbox: meeting point: mailbox deleted (HTTP 410)".
 func (e *StatusError) Error() string {
-	return fmt.Sprintf("rendezvous %s: %s: %v (HTTP %d)", e.Host, e.Op, e.err, e.Status)
+	return fmt.Sprintf("meeting point %s: %s: %v (HTTP %d)", e.Host, e.Op, e.err, e.Status)
 }
 
 // Unwrap returns the sentinel error.

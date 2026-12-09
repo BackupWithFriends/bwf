@@ -192,10 +192,10 @@ func ValidObjectName(name string) bool {
 var (
 	// ErrQuotaFull: the friend answered 507 (its quota for this box, or its
 	// disk, is full).
-	ErrQuotaFull = errors.New("the friend's box is full (507)")
+	ErrQuotaFull = errors.New("the friend's server is full (507)")
 	// ErrSetLimit: the friend refused to create the set (403): it already
 	// stores the most sets it allows for this box.
-	ErrSetLimit = errors.New("the friend's box refused a new backup set (403): it already holds the most sets it stores for this box")
+	ErrSetLimit = errors.New("the friend's server refused a new backup set (403): it already holds the most sets it stores for this server")
 	// ErrConfigMismatch: the friend holds a different config for this set
 	// id; it is never overwritten.
 	ErrConfigMismatch = errors.New("the friend holds a different repository config for this set")

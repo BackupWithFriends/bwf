@@ -90,7 +90,7 @@ func TestReplaceProofBinding(t *testing.T) {
 		"mailbox (replayed into another invite)": pairing.ReplaceTranscript(pairing.MailboxID(flip(mb)), friend, shA, acc, shB),
 		"inviter key (another friend)":           pairing.ReplaceTranscript(mb, tunnel.PublicKey(flip(friend)), shA, acc, shB),
 		"key share a (man in the middle)":        pairing.ReplaceTranscript(mb, friend, pairing.KeyShare(flip(shA)), acc, shB),
-		"acceptor key (another box)":             pairing.ReplaceTranscript(mb, friend, shA, tunnel.PublicKey(flip(acc)), shB),
+		"acceptor key (another server)":          pairing.ReplaceTranscript(mb, friend, shA, tunnel.PublicKey(flip(acc)), shB),
 		"key share b (man in the middle)":        pairing.ReplaceTranscript(mb, friend, shA, acc, pairing.KeyShare(flip(shB))),
 	}
 	for name, v := range variants {

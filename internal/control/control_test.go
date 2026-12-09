@@ -103,7 +103,7 @@ func TestHelloNoCommonVersion(t *testing.T) {
 	if !errors.As(err, &ve) {
 		t.Fatalf("error = %v, want *VersionError", err)
 	}
-	want := "no common control API version: this box supports [1], the partner's box supports [2]; update the older box"
+	want := "no common control API version: this server supports [1], the friend's server supports [2]; update the older server"
 	if err.Error() != want {
 		t.Fatalf("error = %q\nwant    %q", err, want)
 	}

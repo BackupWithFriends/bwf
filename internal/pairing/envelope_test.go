@@ -150,7 +150,7 @@ func TestMessageRejections(t *testing.T) {
 		err.Error() != "pairing message format 2 is not supported by this version of bwf (supports 1)" {
 		t.Errorf("format 2: %v", err)
 	}
-	if ErrDecrypt.Error() != "could not decrypt the partner's pairing message (the invite is wrong, or the message was altered)" {
+	if ErrDecrypt.Error() != "could not decrypt the friend's pairing message (the invite is wrong, or the message was altered)" {
 		t.Errorf("ErrDecrypt text changed: %q", ErrDecrypt)
 	}
 
@@ -669,7 +669,7 @@ func TestNegotiateVersion(t *testing.T) {
 		}
 	}
 	_, err := NegotiateVersion([]int{1}, []int{2})
-	want := "no common pair protocol version: this box supports [1], the partner's box supports [2]; update the older box"
+	want := "no common pair protocol version: this server supports [1], the friend's server supports [2]; update the older server"
 	if err == nil || err.Error() != want {
 		t.Errorf("error = %v", err)
 	}

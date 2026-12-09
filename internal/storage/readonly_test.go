@@ -104,7 +104,7 @@ func TestReadOnlyPolicy(t *testing.T) {
 	}
 	// Kept until deleted: the other text.
 	r.SetPolicy(Policy{ReadOnly: true})
-	if w := do(t, s, addrA, "DELETE", "/data/"+data, nil, 0); !strings.Contains(w.Body.String(), "kept until this box's owner deletes it") {
+	if w := do(t, s, addrA, "DELETE", "/data/"+data, nil, 0); !strings.Contains(w.Body.String(), "kept until this server's owner deletes it") {
 		t.Errorf("text %q", w.Body)
 	}
 	// Back to normal: a delete goes to the hold again.

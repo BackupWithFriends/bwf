@@ -121,7 +121,7 @@ func TestTokenHeadLimits(t *testing.T) {
 // reason.
 func TestTokenDownReason(t *testing.T) {
 	f := listen(t, Config{Dial: dialTo("127.0.0.1:1"), Token: testToken, Ready: func() bool { return false },
-		DownReason: "bwf tunnel to the box is down"})
+		DownReason: "bwf tunnel to the server is down"})
 	req, _ := http.NewRequest("GET", "http://"+f.Addr().String()+"/", nil)
 	req.Header.Set("Authorization", basic("bwf", testToken))
 	resp, err := http.DefaultClient.Do(req)
@@ -129,7 +129,7 @@ func TestTokenDownReason(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != 503 || resp.Status != "503 bwf tunnel to the box is down" {
+	if resp.StatusCode != 503 || resp.Status != "503 bwf tunnel to the server is down" {
 		t.Fatalf("status %q", resp.Status)
 	}
 }

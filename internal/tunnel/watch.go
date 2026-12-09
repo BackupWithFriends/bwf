@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// This file lets the daemon wait for "the partner is reachable", which for
+// This file lets the daemon wait for "the friend is reachable", which for
 // WireGuard means "a handshake completed".
 //
 // wireguard-go has no callback for completed handshakes; the only way to

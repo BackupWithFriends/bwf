@@ -46,9 +46,9 @@ var ErrInvalidInvite = errors.New("this bwf invite is not valid; check that it w
 type InviteVersionError struct{ Got int }
 
 func (e *InviteVersionError) Error() string {
-	who := "this box"
+	who := "this server"
 	if e.Got < 1 {
-		who = "the box that made the invite"
+		who = "the server that made the invite"
 	}
 	return fmt.Sprintf("this invite uses invite format %d, but this version of bwf understands format 1; update bwf on %s", e.Got, who)
 }
@@ -64,10 +64,10 @@ func invalidInvite(reason string) error {
 func NewInvite(host string, port uint16) (Invite, error) {
 	h, err := normalizeHost(asciiLower(host))
 	if err != nil {
-		return Invite{}, fmt.Errorf("pairing: cannot make an invite for rendezvous host %q: not a valid DNS name or IP address", host)
+		return Invite{}, fmt.Errorf("pairing: cannot make an invite for meeting point host %q: not a valid DNS name or IP address", host)
 	}
 	if port == 0 {
-		return Invite{}, errors.New("pairing: cannot make an invite for rendezvous port 0")
+		return Invite{}, errors.New("pairing: cannot make an invite for meeting point port 0")
 	}
 	s, err := NewInviteSecret()
 	if err != nil {
@@ -254,7 +254,7 @@ func normalizeHost(h string) (string, error) {
 			return "", invalidInvite("IPv6 zones are not allowed in the host")
 		}
 		if addr.IsUnspecified() || addr.IsMulticast() {
-			return "", invalidInvite("the host address cannot be used as a rendezvous")
+			return "", invalidInvite("the host address cannot be used as a meeting point")
 		}
 		return addr.String(), nil
 	}

@@ -35,10 +35,10 @@ const DialTimeout = 10 * time.Second
 const drainTimeout = 2 * time.Second
 
 // Status lines of the forwarder's own answers. restic prints them as
-// "unexpected HTTP response (503): 503 bwf tunnel to partner is down".
+// "unexpected HTTP response (503): 503 bwf tunnel to friend is down".
 const (
-	reasonDown        = "bwf tunnel to partner is down"
-	reasonUnreachable = "bwf cannot reach the partner's storage"
+	reasonDown        = "bwf tunnel to friend is down"
+	reasonUnreachable = "bwf cannot reach the friend's storage"
 )
 
 // Config configures a Forwarder.
@@ -68,7 +68,7 @@ type Config struct {
 	// partner forwarders).
 	Token string
 	// DownReason replaces the status text of the "tunnel is down" answer
-	// ("" = "bwf tunnel to partner is down").
+	// ("" = "bwf tunnel to friend is down").
 	DownReason string
 }
 
@@ -234,7 +234,7 @@ func (f *Forwarder) handle(local net.Conn) {
 	}
 	if f.cfg.Ready != nil && !f.cfg.Ready() {
 		f.log.Debug("forwarder connection refused: the tunnel is down")
-		reason, body := reasonDown, "bwfd: the tunnel to this partner is down. Check the partner with: bwf status\n"
+		reason, body := reasonDown, "bwfd: the tunnel to this friend is down. Check the friend with: bwf status\n"
 		if f.cfg.DownReason != "" {
 			reason, body = f.cfg.DownReason, "bwfd: "+f.cfg.DownReason+".\n"
 		}
@@ -249,8 +249,8 @@ func (f *Forwarder) handle(local net.Conn) {
 	remote, err := f.cfg.Dial(ctx)
 	cancel()
 	if err != nil {
-		f.log.Debug("forwarder could not reach the partner's storage", "err", err)
-		refuse(local, reasonUnreachable, "bwfd: could not reach the partner's storage through the tunnel. Check the partner with: bwf status\n")
+		f.log.Debug("forwarder could not reach the friend's storage", "err", err)
+		refuse(local, reasonUnreachable, "bwfd: could not reach the friend's storage through the tunnel. Check the friend with: bwf status\n")
 		return
 	}
 	if !f.track(remote) {

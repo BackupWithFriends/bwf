@@ -272,10 +272,10 @@ func OpenEndpointBlob(key EndpointKey, pairID PairID, writer Slot, body []byte, 
 var (
 	// ErrReplay means a blob's counter is lower than the last accepted one:
 	// a replay or a rollback. Keep the current candidates.
-	ErrReplay = errors.New("the partner's endpoint blob is older than one already accepted (replay or rollback); ignoring it")
+	ErrReplay = errors.New("the friend's endpoint blob is older than one already accepted (replay or rollback); ignoring it")
 	// ErrUnchanged means the counter equals the last accepted one: it is the
 	// same blob. Use its candidates only if none are installed yet.
-	ErrUnchanged = errors.New("the partner's endpoint blob has not changed")
+	ErrUnchanged = errors.New("the friend's endpoint blob has not changed")
 )
 
 // NextCounter returns the counter for our next blob:

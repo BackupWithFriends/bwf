@@ -75,7 +75,7 @@ type VersionError struct {
 //
 //	no common control API version: this box supports [1], the partner's box supports [2]; update the older box
 func (e *VersionError) Error() string {
-	return fmt.Sprintf("no common %s version: this box supports %v, the partner's box supports %v; update the older box",
+	return fmt.Sprintf("no common %s version: this server supports %v, the friend's server supports %v; update the older server",
 		e.Protocol, e.Ours, e.Theirs)
 }
 

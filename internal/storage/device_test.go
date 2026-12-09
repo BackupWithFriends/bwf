@@ -150,26 +150,26 @@ func TestDeviceIsolation(t *testing.T) {
 	initRepo(t, s, addrA)
 	snapA, snapAID := object("partner", 200)
 	if w := do(t, s, addrA, "POST", "/snapshots/"+snapAID, snapA, 0); w.Code != 200 {
-		t.Fatalf("partner store: %d", w.Code)
+		t.Fatalf("friend store: %d", w.Code)
 	}
 	_, devDir, _ := deviceRepo(t, s, DevicePolicy{}, nil)
 	snapD, snapDID := object("device", 200)
 	if w := do(t, s, addrDev, "POST", "/snapshots/"+snapDID, snapD, 0); w.Code != 200 {
-		t.Fatalf("device store: %d", w.Code)
+		t.Fatalf("client store: %d", w.Code)
 	}
 	// The device sees its own snapshot only.
 	if got := list(t, s, addrDev, "snapshots"); len(got) != 1 || got[0] != snapDID {
-		t.Fatalf("device listing %v", got)
+		t.Fatalf("client listing %v", got)
 	}
 	if w := do(t, s, addrDev, "GET", "/snapshots/"+snapAID, nil, 0); w.Code != 404 {
-		t.Fatalf("device read the partner's snapshot: %d", w.Code)
+		t.Fatalf("client read the friend's snapshot: %d", w.Code)
 	}
 	// The partner sees its own only, and cannot reach the device's.
 	if got := list(t, s, addrA, "snapshots"); len(got) != 1 || got[0] != snapAID {
-		t.Fatalf("partner listing %v", got)
+		t.Fatalf("friend listing %v", got)
 	}
 	if w := do(t, s, addrA, "GET", "/snapshots/"+snapDID, nil, 0); w.Code != 404 {
-		t.Fatalf("partner read the device's snapshot: %d", w.Code)
+		t.Fatalf("friend read the client's snapshot: %d", w.Code)
 	}
 	// Another address reaches nothing.
 	if w := do(t, s, addrX, "GET", "/config", nil, 0); w.Code != 403 {
@@ -177,16 +177,16 @@ func TestDeviceIsolation(t *testing.T) {
 	}
 	// A device address cannot be registered as a partner, nor the reverse.
 	if _, err := s.Add(context.Background(), idB, addrDev, Policy{}, HoldRule{}, Hooks{}); err == nil {
-		t.Fatal("a partner was registered on a device's address")
+		t.Fatal("a friend was registered on a client's address")
 	}
 	if _, err := s.AddDevice(context.Background(), idB, addrA, devDir, DevicePolicy{},
 		func() DeviceAccess { return DeviceBackup }, nil); err == nil {
-		t.Fatal("a device was registered on a partner's address")
+		t.Fatal("a client was registered on a friend's address")
 	}
 	// After RemoveDevice the device reaches nothing.
 	s.RemoveDevice(idDev)
 	if w := do(t, s, addrDev, "GET", "/config", nil, 0); w.Code != 403 {
-		t.Fatalf("removed device: %d", w.Code)
+		t.Fatalf("removed client: %d", w.Code)
 	}
 }
 
@@ -205,7 +205,7 @@ func TestDeviceQuotaAndCap(t *testing.T) {
 	}
 	b, bID := object("b", 2*AllocUnit)
 	w := do(t, s, addrDev, "POST", "/data/"+bID, b, 0)
-	if w.Code != http.StatusInsufficientStorage || !strings.Contains(w.Body.String(), "this device's space on the box is full") {
+	if w.Code != http.StatusInsufficientStorage || !strings.Contains(w.Body.String(), "this computer's space on the server is full") {
 		t.Fatalf("over quota: %d %q", w.Code, w.Body)
 	}
 	if full != 1 {
@@ -229,7 +229,7 @@ func TestDeviceQuotaAndCap(t *testing.T) {
 	}
 	room.Store(AllocUnit)
 	c, cID := object("c", 2*AllocUnit)
-	if w := do(t, s, addrDev, "POST", "/data/"+cID, c, 0); w.Code != 507 || !strings.Contains(w.Body.String(), "the box's space for devices is full") {
+	if w := do(t, s, addrDev, "POST", "/data/"+cID, c, 0); w.Code != 507 || !strings.Contains(w.Body.String(), "the server's space for clients is full") {
 		t.Fatalf("cap: %d %q", w.Code, w.Body)
 	}
 	// The cap function may read every device's usage without deadlock.
@@ -258,7 +258,7 @@ func TestDeviceRescanAndCloseConns(t *testing.T) {
 	}
 	d.CloseConns() // with no connections: nothing to do, no panic
 	if s.Device("ffffffffffffffffffffffffffffffff") != nil {
-		t.Fatal("unknown device found")
+		t.Fatal("unknown client found")
 	}
 }
 
@@ -299,25 +299,25 @@ func TestDeviceCannotReachAnotherDevicesSet(t *testing.T) {
 		t.Fatal(w.Code)
 	}
 	if got := list(t, s, addrDev, "snapshots"); len(got) != 1 || got[0] != snap1ID {
-		t.Fatalf("device 1 sees %v", got)
+		t.Fatalf("client 1 sees %v", got)
 	}
 	if got := list(t, s, addrDev, "locks"); len(got) != 0 {
-		t.Fatalf("device 1 sees locks %v", got)
+		t.Fatalf("client 1 sees locks %v", got)
 	}
 	if w := do(t, s, addrDev, "GET", "/snapshots/"+snap2ID, nil, 0); w.Code != 404 {
-		t.Fatalf("device 1 read device 2's snapshot: %d", w.Code)
+		t.Fatalf("client 1 read client 2's snapshot: %d", w.Code)
 	}
 	// rest-server may answer a missing lock either way; what matters is
 	// that device 2's lock is still there.
 	do(t, s, addrDev, "DELETE", "/locks/"+lock2ID, nil, 0)
 	if _, err := os.Stat(filepath.Join(dir2, "locks", lock2ID)); err != nil {
-		t.Fatal("device 1 removed device 2's lock")
+		t.Fatal("client 1 removed client 2's lock")
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir1, "config")); string(b) != "box-made config" {
-		t.Fatal("device 1's config changed")
+		t.Fatal("client 1's config changed")
 	}
 	if _, err := os.Stat(filepath.Join(dir1, "snapshots", snap2ID)); err == nil {
-		t.Fatal("device 2's snapshot landed in device 1's repository")
+		t.Fatal("client 2's snapshot landed in client 1's repository")
 	}
 }
 

@@ -201,7 +201,7 @@ func WordList() []string {
 func verificationBytes(pk1, pk2 tunnel.PublicKey) ([VerificationWords]byte, error) {
 	var v [VerificationWords]byte
 	if pk1 == pk2 {
-		return v, errors.New("pairing: cannot pair a box with itself (both public keys are the same)")
+		return v, errors.New("pairing: cannot pair a server with itself (both public keys are the same)")
 	}
 	lo, hi := pk1, pk2
 	if bytes.Compare(lo[:], hi[:]) > 0 {

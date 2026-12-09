@@ -123,7 +123,7 @@ func newDefaultState(role string) (*State, error) {
 	if err != nil {
 		return nil, fmt.Errorf("state: %w", err)
 	}
-	name := "bwf box"
+	name := "bwf server"
 	if h, err := os.Hostname(); err == nil && h != "" {
 		name = truncateRunes("bwf on "+h, 64)
 	}

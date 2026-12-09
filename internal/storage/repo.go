@@ -331,10 +331,10 @@ func findSets(dir string, log *slog.Logger) ([]string, error) {
 		return nil, err
 	}
 	if ignored > 0 {
-		log.Warn("ignoring entries in the partner's sets directory that are not backup sets", "entries", ignored)
+		log.Warn("ignoring entries in the friend's sets directory that are not backup sets", "entries", ignored)
 	}
 	if len(ids) > MaxSetsCeiling {
-		log.Warn("the partner's area holds more backup sets than any area serves; serving only the first ones",
+		log.Warn("the friend's area holds more backup sets than any area serves; serving only the first ones",
 			"sets", len(ids), "served", MaxSetsCeiling, "not_served", ids[MaxSetsCeiling:])
 		ids = ids[:MaxSetsCeiling]
 	}
@@ -460,7 +460,7 @@ func (r *Repo) SetPolicy(p Policy) {
 	next.policy.MaxSets = p.MaxSets
 	r.cur.Store(next)
 	if old.policy.ReadOnly != p.ReadOnly {
-		r.log.Info("the partner's area changed policy", "read_only", p.ReadOnly)
+		r.log.Info("the friend's area changed policy", "read_only", p.ReadOnly)
 	}
 }
 
@@ -489,7 +489,7 @@ func readOnlyAllows(req *http.Request) bool {
 
 // readOnlyError answers a request that a read-only area refuses.
 func readOnlyError(w http.ResponseWriter, until time.Time) {
-	msg := "bwf: this pairing has ended; the repository is read-only; it is kept until this box's owner deletes it"
+	msg := "bwf: this pairing has ended; the repository is read-only; it is kept until this server's owner deletes it"
 	if !until.IsZero() {
 		msg = "bwf: this pairing has ended; the repository is read-only until " + until.UTC().Format("2006-01-02 15:04 UTC")
 	}
@@ -518,7 +518,7 @@ func (sv *serving) clone() *serving {
 
 // errSetLimit: the area already has as many sets as its policy's MaxSets
 // (or MaxSetsCeiling).
-var errSetLimit = errors.New("storage: the partner already has the most backup sets allowed")
+var errSetLimit = errors.New("storage: the friend already has the most backup sets allowed")
 
 // addSet registers set sid, creating its directory (0700), and returns
 // the serving state that includes it. It is called only by createSet,
@@ -551,7 +551,7 @@ func (r *Repo) addSet(sid string) (*serving, error) {
 	next := old.clone()
 	next.sets[sid] = served{sub: sub, h: h}
 	r.cur.Store(next)
-	r.log.Info("the partner created a backup set repository", "set_id", sid, "sets", len(next.sets))
+	r.log.Info("the friend created a backup set repository", "set_id", sid, "sets", len(next.sets))
 	return next, nil
 }
 
@@ -732,7 +732,7 @@ func setLimitError(w http.ResponseWriter, n int) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusForbidden)
-	fmt.Fprintf(w, "bwf: this box already stores %d backup sets for you, the most it accepts\n", n)
+	fmt.Fprintf(w, "bwf: this server already stores %d backup sets for you, the most it accepts\n", n)
 }
 
 // withPath returns a shallow copy of req whose URL path is path, as

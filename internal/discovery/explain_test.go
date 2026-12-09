@@ -59,7 +59,7 @@ func TestNotConnected(t *testing.T) {
 			want: []string{
 				"Could not connect to Bob. A connection needs at least one of you to have a public IPv4 address, or both of you to have IPv6. ",
 				"Your network: restrictive NAT, no IPv6. ",
-				"Fix: forward UDP port 41820 on your router to this box and enter your public address under Settings",
+				"Fix: forward UDP port 41820 on your router to this server and enter your public address under Settings",
 				"or ask Bob to do the same.",
 				"bwf keeps trying in the background.",
 			},
@@ -72,12 +72,12 @@ func TestNotConnected(t *testing.T) {
 				"Your network: restrictive NAT, no IPv6.", "Bob's network: restrictive NAT, no IPv6.", "forward UDP port 41820"},
 		},
 		{
-			name: "partner restrictive, we are ordinary",
+			name: "friend restrictive, we are ordinary",
 			s:    Situation{Local: ordinary, UDPPort: 41820, Partner: PartnerHints{Name: "Bob", Published: true, IPv4Varies: true}},
 			want: []string{"Bob's network uses restrictive NAT", "Your network: ordinary NAT, no IPv6.", "forward UDP port 41820"},
 		},
 		{
-			name: "ordinary: probably the partner's side",
+			name: "ordinary: probably the friend's side",
 			s:    Situation{Local: ordinary, UDPPort: 41820, Partner: bob},
 			want: []string{"Your network allows hole punching (ordinary NAT)", "Bob's network: no IPv6.", "forward UDP port 41820"},
 		},
@@ -87,7 +87,7 @@ func TestNotConnected(t *testing.T) {
 			want: []string{"You both have IPv6", "Your network: restrictive NAT, IPv6.", "Bob's network: IPv6.", "IPv6 firewall"},
 		},
 		{
-			name: "we have IPv6, the partner does not",
+			name: "we have IPv6, the friend does not",
 			s:    Situation{Local: withV6, UDPPort: 41820, Partner: bob},
 			want: []string{needSentence, "Your network: restrictive NAT, IPv6."},
 			not:  []string{"You both have IPv6"},
@@ -100,41 +100,41 @@ func TestNotConnected(t *testing.T) {
 		{
 			name: "partner's manual endpoint",
 			s:    Situation{Local: ordinary, UDPPort: 41820, Partner: PartnerHints{Name: "Bob", Published: true, Manual: true}},
-			want: []string{"Bob's box publishes a manual address", "Bob's network: port forward or public address, no IPv6."},
+			want: []string{"Bob's server publishes a manual address", "Bob's network: port forward or public address, no IPv6."},
 		},
 		{
-			name: "partner never published",
+			name: "friend never published",
 			s:    Situation{Local: ordinary, UDPPort: 41820, Partner: PartnerHints{Name: "Bob"}},
-			want: []string{"Bob's box has not published its addresses", "Your network: ordinary NAT, no IPv6."},
+			want: []string{"Bob's server has not published its addresses", "Your network: ordinary NAT, no IPv6."},
 			not:  []string{"Bob's network"},
 		},
 		{
-			name: "rendezvous unusable before any check",
+			name: "meeting point unusable before any check",
 			s:    Situation{RendezvousErr: "connection refused", UDPPort: 41820, Partner: PartnerHints{Name: "Bob"}},
-			want: []string{"cannot use the rendezvous (connection refused)", "bwf settings --rendezvous"},
+			want: []string{"cannot use the meeting point (connection refused)", "bwf settings --rendezvous"},
 		},
 		{
 			// The partner's blob arrived, so the rendezvous works for
 			// HTTP; only the echo is missing. Not a rendezvous problem.
-			name: "no echo, partner published",
-			s:    Situation{RendezvousErr: "the rendezvous offers no UDP address echo", UDPPort: 41820, Partner: bob},
+			name: "no echo, friend published",
+			s:    Situation{RendezvousErr: "the meeting point offers no UDP address echo", UDPPort: 41820, Partner: bob},
 			want: []string{needSentence, "Your network: not checked yet."},
-			not:  []string{"cannot use the rendezvous"},
+			not:  []string{"cannot use the meeting point"},
 		},
 		{
 			name: "public IPv4",
 			s:    Situation{Local: public4, UDPPort: 41820, Partner: bob},
-			want: []string{"This box has a public IPv4 address", "Your network: public IPv4 address, no IPv6.", "allow incoming UDP port 41820"},
+			want: []string{"This server has a public IPv4 address", "Your network: public IPv4 address, no IPv6.", "allow incoming UDP port 41820"},
 		},
 		{
 			name: "UDP blocked",
 			s:    Situation{Local: noAnswer, UDPPort: 41820, Partner: bob},
-			want: []string{"does not answer this box's UDP probes", "Your network: no IPv4 answer from the rendezvous, no IPv6."},
+			want: []string{"does not answer this server's UDP probes", "Your network: no IPv4 answer from the meeting point, no IPv6."},
 		},
 		{
 			name: "not checked yet, no name",
 			s:    Situation{UDPPort: 41820, Partner: PartnerHints{Published: true}},
-			want: []string{"Could not connect to your partner.", needSentence, "Your network: not checked yet.", "ask your partner to do the same"},
+			want: []string{"Could not connect to your friend.", needSentence, "Your network: not checked yet.", "ask your friend to do the same"},
 		},
 	}
 	for _, tc := range cases {
@@ -177,9 +177,9 @@ func TestSummary(t *testing.T) {
 		{"ordinary", Situation{Local: ordinary, UDPPort: 41820},
 			[]string{"Your network: ordinary NAT, no IPv6.", "hole punching should work"}, []string{"forward"}},
 		{"ipv6", Situation{Local: withV6, UDPPort: 41820},
-			[]string{"IPv6: yes, this box appears as [2001:db8:a::10]:41820"}, nil},
-		{"never checked", Situation{RendezvousErr: "rendezvous unreachable", UDPPort: 41820},
-			[]string{"could not check its network: rendezvous unreachable."}, nil},
+			[]string{"IPv6: yes, this server appears as [2001:db8:a::10]:41820"}, nil},
+		{"never checked", Situation{RendezvousErr: "meeting point unreachable", UDPPort: 41820},
+			[]string{"could not check its network: meeting point unreachable."}, nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

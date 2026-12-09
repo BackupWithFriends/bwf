@@ -95,7 +95,7 @@ func TestRefusedWhenTunnelDown(t *testing.T) {
 	}
 	_ = body
 	resp, body = get(t, http.DefaultClient, f, "GET", "/config", nil)
-	if resp.StatusCode != 503 || !strings.Contains(body, "tunnel to this partner is down") {
+	if resp.StatusCode != 503 || !strings.Contains(body, "tunnel to this friend is down") {
 		t.Fatalf("GET: %q %q", resp.Status, body)
 	}
 	// An upload that is refused still gets the answer, not a reset.

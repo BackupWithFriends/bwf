@@ -20,14 +20,14 @@ func write(t *testing.T, text string) string {
 }
 
 func TestLastFatal(t *testing.T) {
-	const fatal = "bwfd: this data directory belongs to a box.\n  bwfd was started as a laptop.\n  Rename the folder.\n"
+	const fatal = "bwfd: this data directory belongs to a server.\n  bwfd was started as a client.\n  Rename the folder.\n"
 	const log1 = "time=x level=INFO msg=\"bwfd starts\"\n"
 
 	// The indented lines are kept, trimmed; the last of two failures wins.
 	p := write(t, log1+"bwfd: first failure\n"+log1+fatal)
 	first, rest, err := LastFatal(p, 0)
-	if err != nil || first != "this data directory belongs to a box." ||
-		!reflect.DeepEqual(rest, []string{"bwfd was started as a laptop.", "Rename the folder."}) {
+	if err != nil || first != "this data directory belongs to a server." ||
+		!reflect.DeepEqual(rest, []string{"bwfd was started as a client.", "Rename the folder."}) {
 		t.Fatalf("%q %q %v", first, rest, err)
 	}
 
@@ -65,7 +65,7 @@ func TestLastFatal(t *testing.T) {
 	// A log over 64 KiB: the failure at the end is found; one at the start is out of reach.
 	big := "bwfd: too old\n" + strings.Repeat("time=x level=INFO msg=\"a line of the log\"\n", 3000) + fatal
 	p = write(t, big)
-	if first, _, _ := LastFatal(p, 0); first != "this data directory belongs to a box." {
+	if first, _, _ := LastFatal(p, 0); first != "this data directory belongs to a server." {
 		t.Errorf("big log: %q", first)
 	}
 	p = write(t, "bwfd: too old\n"+strings.Repeat("x\n", 70000))

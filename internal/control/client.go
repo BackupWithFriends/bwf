@@ -122,7 +122,7 @@ func (c *Client) Hello(ctx context.Context, partner netip.Addr) (HelloResponse, 
 		// The partner must pick a version from both lists.
 		if !slices.Contains(c.cfg.Versions, hr.ControlVersion) || !slices.Contains(hr.ControlVersions, hr.ControlVersion) {
 			return HelloResponse{}, &ResponseError{Op: "hello", Partner: partner, Status: resp.StatusCode,
-				reason: fmt.Sprintf("partner chose control API version %d, which is not offered", hr.ControlVersion)}
+				reason: fmt.Sprintf("friend chose control API version %d, which is not offered", hr.ControlVersion)}
 		}
 		if !validSoftware(hr.Software) {
 			return HelloResponse{}, &ResponseError{Op: "hello", Partner: partner, Status: resp.StatusCode, reason: "invalid software string in response"}

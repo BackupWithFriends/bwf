@@ -78,7 +78,7 @@ func CheckWebListen(s string) error {
 
 // ErrDeviceWebNotLoopback is CheckDeviceWebListen's refusal (contracts
 // §25.1.1); its text is shown to the user as it is.
-var ErrDeviceWebNotLoopback = errors.New("a device's web UI listens on this computer only: give 127.0.0.1:PORT or [::1]:PORT (or off)")
+var ErrDeviceWebNotLoopback = errors.New("a client's web UI listens on this computer only: give 127.0.0.1:PORT or [::1]:PORT (or off)")
 
 // CheckDeviceWebListen checks a device's web UI listen address (contracts
 // §25.1.1): CheckWebListen's form, and besides "" and off only a loopback

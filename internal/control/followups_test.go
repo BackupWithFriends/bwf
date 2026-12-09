@@ -325,7 +325,7 @@ func TestRemovalEndpoint(t *testing.T) {
 	old := newTestServer(t, ServerConfig{})
 	err := clientFor(t, old, nil).Removal(context.Background(), partnerAddr, 1, RemovalNotice{ID: 1, Kind: RemovalHeld})
 	if !RemovalUnsupported(err) || Conflict(err) != "" {
-		t.Fatalf("older box: %v", err)
+		t.Fatalf("older server: %v", err)
 	}
 	// An unknown peer: 403.
 	stranger := newTestServer(t, ServerConfig{Identify: func(netip.Addr) (string, bool) { return "", false },

@@ -40,7 +40,7 @@ const (
 	infoDevice      = "bwf-device-v1"
 
 	labelEnrol = "bwf-enrol-msg" // 13 bytes; keeps enrolment messages apart
-	whatEnrol  = "device enrolment message"
+	whatEnrol  = "client connection message"
 
 	// Roles named in enrolment messages.
 	EnrolRoleBox    = "box"
@@ -65,11 +65,11 @@ var (
 	ErrNotDeviceCode = errors.New("this is not a device code; it should start with bwfdev1:")
 	// ErrInvalidDeviceCode: the text starts like a device code but is
 	// damaged. Errors that wrap it add a fixed reason.
-	ErrInvalidDeviceCode = errors.New("this device code is not valid; check that it was copied completely")
+	ErrInvalidDeviceCode = errors.New("this connection code is not valid; check that it was copied completely")
 	// ErrOldDeviceCode: a 10-character code of an older bwf.
-	ErrOldDeviceCode = errors.New("this is a device code from an older version of bwf; update bwf on the box, then make a new code there")
+	ErrOldDeviceCode = errors.New("this is a connection code from an older version of bwf; update bwf on the server, then make a new code there")
 	// ErrIsInvite: the text is a pairing invite (bwf1:...), not a device code.
-	ErrIsInvite = errors.New("this is an invite for pairing two boxes, not a device code. Enter it on a box (bwf accept), or ask your box for a device code (Devices, Add a device)")
+	ErrIsInvite = errors.New("this is an invite for pairing two servers, not a connection code. Enter it on a server (bwf accept), or ask your server for a connection code (Clients, Add a client)")
 )
 
 // DeviceCodeVersionError is returned for a device code with another
@@ -77,11 +77,11 @@ var (
 type DeviceCodeVersionError struct{ Got int }
 
 func (e *DeviceCodeVersionError) Error() string {
-	who := "this device"
+	who := "this computer"
 	if e.Got < 1 {
-		who = "the box that made the code"
+		who = "the server that made the code"
 	}
-	return fmt.Sprintf("this device code uses format %d, but this version of bwf understands format 1; update bwf on %s", e.Got, who)
+	return fmt.Sprintf("this connection code uses format %d, but this version of bwf understands format 1; update bwf on %s", e.Got, who)
 }
 
 func invalidDeviceCode(reason string) error {
@@ -92,8 +92,8 @@ func invalidDeviceCode(reason string) error {
 type DeviceCodeSecret [DeviceCodeSecretSize]byte
 
 const (
-	redactedDeviceCodeSecret = "(device code secret)"
-	redactedEnrolRoot        = "(enrolment root)"
+	redactedDeviceCodeSecret = "(connection code secret)"
+	redactedEnrolRoot        = "(connection root)"
 )
 
 // IsZero reports whether s is unset.
@@ -129,14 +129,14 @@ type DeviceCode struct {
 func NewDeviceCode(host string, port uint16) (DeviceCode, error) {
 	h, err := normalizeHost(asciiLower(host))
 	if err != nil {
-		return DeviceCode{}, fmt.Errorf("pairing: cannot make a device code for rendezvous host %q: not a valid DNS name or IP address", host)
+		return DeviceCode{}, fmt.Errorf("pairing: cannot make a connection code for meeting point host %q: not a valid DNS name or IP address", host)
 	}
 	if port == 0 {
-		return DeviceCode{}, errors.New("pairing: cannot make a device code for rendezvous port 0")
+		return DeviceCode{}, errors.New("pairing: cannot make a connection code for meeting point port 0")
 	}
 	var c DeviceCode
 	if _, err := rand.Read(c.Secret[:]); err != nil {
-		return DeviceCode{}, fmt.Errorf("pairing: read random device code: %w", err)
+		return DeviceCode{}, fmt.Errorf("pairing: read random connection code: %w", err)
 	}
 	c.Host, c.Port = h, port
 	return c, nil
@@ -176,15 +176,15 @@ func ParseDeviceCode(s string) (DeviceCode, error) {
 	rest := s[len(DeviceCodePrefix):]
 	for i := 0; i < len(rest); i++ {
 		if rest[i] >= 0x80 {
-			return DeviceCode{}, invalidDeviceCode("it contains characters that do not belong in a device code")
+			return DeviceCode{}, invalidDeviceCode("it contains characters that do not belong in a connection code")
 		}
 	}
 	secretPart, hostPart, ok := strings.Cut(rest, "@")
 	if !ok {
-		return DeviceCode{}, invalidDeviceCode("the @ before the box's rendezvous is missing")
+		return DeviceCode{}, invalidDeviceCode("the @ before the server's meeting point is missing")
 	}
 	if hostPart == "" {
-		return DeviceCode{}, invalidDeviceCode("the box's rendezvous after @ is missing")
+		return DeviceCode{}, invalidDeviceCode("the server's meeting point after @ is missing")
 	}
 	var c DeviceCode
 	if len(secretPart) != deviceCodeSecretChars {
@@ -199,7 +199,7 @@ func ParseDeviceCode(s string) (DeviceCode, error) {
 	host, port, err := parseInviteHostPort(asciiLower(hostPart))
 	if err != nil {
 		// Its reasons never contain the input, but they speak of invites.
-		return DeviceCode{}, invalidDeviceCode("the box's rendezvous after @ is not valid")
+		return DeviceCode{}, invalidDeviceCode("the server's meeting point after @ is not valid")
 	}
 	c.Host, c.Port = host, port
 	return c, nil
@@ -419,7 +419,7 @@ func SealEnrolMessage(key PairingKey, mailbox MailboxID, slot Slot, m EnrolMessa
 	}
 	pt, err := json.Marshal(w)
 	if err != nil {
-		return nil, errors.New("pairing: could not encode the enrolment message")
+		return nil, errors.New("pairing: could not encode the connection message")
 	}
 	return sealRandom(key, enrolAD(mailbox, slot), pt, MaxMessageSize)
 }
@@ -436,7 +436,7 @@ func OpenEnrolMessage(key PairingKey, mailbox MailboxID, slot Slot, body []byte)
 	if err != nil {
 		if errors.Is(err, ErrDecrypt) {
 			return EnrolMessage{}, &wrappedError{
-				msg:      "could not decrypt the device enrolment message (the device code is wrong, or the message was altered)",
+				msg:      "could not decrypt the client connection message (the connection code is wrong, or the message was altered)",
 				sentinel: ErrDecrypt,
 			}
 		}

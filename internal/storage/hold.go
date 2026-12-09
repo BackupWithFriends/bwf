@@ -687,7 +687,7 @@ func (r *Repo) releaseSets() ([]string, error) {
 		r.ledger.dropRepo(sid)
 		r.hold.burst.drop(sid)
 		r.hold.week.drop(sid)
-		r.log.Info("a backup set the partner deleted has left the hold; its slot is free", "set_id", sid, "sets", len(next.sets))
+		r.log.Info("a backup set the friend deleted has left the hold; its slot is free", "set_id", sid, "sets", len(next.sets))
 	}
 	return released, nil
 }

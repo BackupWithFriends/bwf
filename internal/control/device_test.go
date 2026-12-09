@@ -41,7 +41,7 @@ type fakeBox struct {
 
 func (f *fakeBox) config(cfg *ServerConfig) {
 	cfg.DeviceConfig = func(id string) (DeviceConfig, error) {
-		return DeviceConfig{DeviceID: id, Name: "laptop-a", BoxName: "Box A", SetID: setID, BackupOldDays: 7}, nil
+		return DeviceConfig{DeviceID: id, Name: "laptop-a", BoxName: "Server A", SetID: setID, BackupOldDays: 7}, nil
 	}
 	cfg.DeviceStatus = func(id string) (DeviceStatus, error) {
 		return DeviceStatus{SetID: setID, Snapshots: 3, SizeBytes: 100}, nil
@@ -84,7 +84,7 @@ func deviceServer(t *testing.T, f *fakeBox, logBuf *bytes.Buffer) *httptest.Serv
 	cfg := ServerConfig{
 		Identify:       func(netip.Addr) (string, bool) { return "", false },
 		IdentifyDevice: func(netip.Addr) (string, bool) { return devID, true },
-		OnHello:        func(string, HelloRequest, int) { t.Error("OnHello called for a device") },
+		OnHello:        func(string, HelloRequest, int) { t.Error("OnHello called for a client") },
 	}
 	if logBuf != nil {
 		cfg.Logger = slog.New(slog.NewTextHandler(logBuf, &slog.HandlerOptions{Level: slog.LevelDebug}))
@@ -142,7 +142,7 @@ func TestDeviceRoutes(t *testing.T) {
 		t.Fatalf("expired renew: %v", err)
 	}
 	// Busy, paused, unavailable.
-	f.sessErr = &BusyError{RetryAfter: 90 * time.Second, Reason: "the box is tidying this device's backups (retention)"}
+	f.sessErr = &BusyError{RetryAfter: 90 * time.Second, Reason: "the server is tidying this computer's backups (retention)"}
 	_, err = c.DeviceSession(ctx, devAddr, DeviceSessionRequest{Kind: "backup"})
 	if DeviceRetryAfter(err) != 90*time.Second {
 		t.Fatalf("busy: %v %v", err, DeviceRetryAfter(err))
@@ -214,10 +214,10 @@ func TestDevicePartnerSeparation(t *testing.T) {
 			return devID, a == devAddr
 		},
 		Status:           func(string, int) (StatusResponse, error) { return StatusResponse{}, nil },
-		Unpair:           func(string) (UnpairReport, error) { t.Error("device unpaired"); return UnpairReport{}, nil },
-		Hold:             func(string, HoldRequest) (HoldReport, error) { t.Error("device hold"); return HoldReport{}, nil },
-		Removal:          func(string, RemovalNotice) error { t.Error("device removal"); return nil },
-		RegisterIdentity: func(string, []byte) (IdentityReport, error) { t.Error("device identity"); return IdentityReport{}, nil },
+		Unpair:           func(string) (UnpairReport, error) { t.Error("client unpaired"); return UnpairReport{}, nil },
+		Hold:             func(string, HoldRequest) (HoldReport, error) { t.Error("client hold"); return HoldReport{}, nil },
+		Removal:          func(string, RemovalNotice) error { t.Error("client removal"); return nil },
+		RegisterIdentity: func(string, []byte) (IdentityReport, error) { t.Error("client identity"); return IdentityReport{}, nil },
 	}
 	f.config(&cfg)
 	h := NewServer(cfg)
@@ -236,7 +236,7 @@ func TestDevicePartnerSeparation(t *testing.T) {
 	}
 	for _, r := range partnerRoutes {
 		if code, e := do(devAddr, r.m, r.p, "{}"); code != 403 || e != "unknown_peer" {
-			t.Errorf("device %s %s: %d %s", r.m, r.p, code, e)
+			t.Errorf("client %s %s: %d %s", r.m, r.p, code, e)
 		}
 	}
 	deviceRoutes := []struct{ m, p string }{
@@ -245,17 +245,17 @@ func TestDevicePartnerSeparation(t *testing.T) {
 	}
 	for _, r := range deviceRoutes {
 		if code, e := do(partnerAddr2, r.m, r.p, `{"kind":"backup","result":"ok"}`); code != 403 || e != "unknown_peer" {
-			t.Errorf("partner %s %s: %d %s", r.m, r.p, code, e)
+			t.Errorf("friend %s %s: %d %s", r.m, r.p, code, e)
 		}
 		if code, e := do(netip.MustParseAddr("fd00::99"), r.m, r.p, `{}`); code != 403 || e != "unknown_peer" {
 			t.Errorf("stranger %s %s: %d %s", r.m, r.p, code, e)
 		}
 	}
 	if code, _ := do(devAddr, "GET", "/v1/device/config", ""); code != 200 {
-		t.Fatalf("device config: %d", code)
+		t.Fatalf("client config: %d", code)
 	}
 	if code, _ := do(partnerAddr2, "GET", "/v1/status", ""); code != 200 {
-		t.Fatalf("partner status: %d", code)
+		t.Fatalf("friend status: %d", code)
 	}
 }
 
@@ -275,7 +275,7 @@ func TestDeviceUnsupportedBox(t *testing.T) {
 	})
 	c2 := clientFor(t, srv2, nil)
 	if _, err := c2.Hello(context.Background(), devAddr); err != nil {
-		t.Fatalf("hello on an old-wire box: %v", err)
+		t.Fatalf("hello on an old-wire server: %v", err)
 	}
 	if _, err := c2.DeviceSession(context.Background(), devAddr, DeviceSessionRequest{Kind: "backup"}); !DeviceUnsupported(err) {
 		t.Fatalf("nil handlers: %v", err)

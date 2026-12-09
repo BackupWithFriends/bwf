@@ -209,7 +209,7 @@ func TestClientErrorsHaveNoIDs(t *testing.T) {
 		if hex64Run.MatchString(err.Error()) || strings.Contains(err.Error(), "/v1/") {
 			t.Fatalf("error leaks the URL: %q", err)
 		}
-		if !strings.HasPrefix(err.Error(), "rendezvous 127.0.0.1:") {
+		if !strings.HasPrefix(err.Error(), "meeting point 127.0.0.1:") {
 			t.Fatalf("error %q does not name the host", err)
 		}
 	}
@@ -249,7 +249,7 @@ func TestCheckVersion(t *testing.T) {
 	if !errors.As(err, &ve) {
 		t.Fatalf("got %v", err)
 	}
-	want := "no common rendezvous API version: this box supports [1], the rendezvous at rv.example.org supports [2 3]"
+	want := "no common meeting point API version: this server supports [1], the meeting point at rv.example.org supports [2 3]"
 	if err.Error() != want {
 		t.Fatalf("got  %q\nwant %q", err, want)
 	}

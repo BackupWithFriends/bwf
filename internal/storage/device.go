@@ -37,11 +37,11 @@ type DevicePolicy struct {
 
 // The sentences restic prints for a refusal (contracts §24.7.2).
 const (
-	msgNoSession   = "bwf: no backup session is open for this device"
-	msgAppendOnly  = "bwf: a device cannot delete or overwrite backups on its box"
-	msgKeysConfig  = "bwf: a device cannot change its repository's keys or config"
-	msgDeviceQuota = "bwf: this device's space on the box is full (%s)"
-	msgDeviceCap   = "bwf: the box's space for devices is full"
+	msgNoSession   = "bwf: no backup session is open for this computer"
+	msgAppendOnly  = "bwf: a client cannot delete or overwrite backups on its server"
+	msgKeysConfig  = "bwf: a client cannot change its repository's keys or config"
+	msgDeviceQuota = "bwf: this computer's space on the server is full (%s)"
+	msgDeviceCap   = "bwf: the server's space for clients is full"
 )
 
 // devicePathRE is every path a device may name: the config, a type
@@ -104,11 +104,11 @@ func (d *DeviceRepo) SetOnFull(fn func(byCap bool)) {
 func (s *Service) AddDevice(ctx context.Context, id string, device netip.Addr, repoDir string,
 	p DevicePolicy, access func() DeviceAccess, cap func() uint64) (*DeviceRepo, error) {
 	if !validID(id) {
-		return nil, errors.New("storage: invalid device ID")
+		return nil, errors.New("storage: invalid client ID")
 	}
 	device = device.Unmap()
 	if !device.IsValid() || access == nil {
-		return nil, errors.New("storage: invalid device address or no access function")
+		return nil, errors.New("storage: invalid client address or no access function")
 	}
 	if cap == nil {
 		cap = func() uint64 { return math.MaxUint64 }
@@ -130,7 +130,7 @@ func (s *Service) AddDevice(ctx context.Context, id string, device netip.Addr, r
 	d.h = h
 	used, files, err := scan(ctx, repoDir, true)
 	if err != nil {
-		return nil, fmt.Errorf("storage: measure the device repository: %w", err)
+		return nil, fmt.Errorf("storage: measure the client repository: %w", err)
 	}
 	d.used, d.files = used, files
 	s.mu.Lock()
@@ -143,17 +143,17 @@ func (s *Service) AddDevice(ctx context.Context, id string, device netip.Addr, r
 		s.devBySource = make(map[netip.Addr]*DeviceRepo)
 	}
 	if _, ok := s.devByID[id]; ok {
-		return nil, errors.New("storage: repository already registered for this device")
+		return nil, errors.New("storage: repository already registered for this client")
 	}
 	if _, ok := s.devBySource[device]; ok {
-		return nil, errors.New("storage: another device already uses this tunnel address")
+		return nil, errors.New("storage: another client already uses this tunnel address")
 	}
 	if _, ok := s.bySource[device]; ok {
-		return nil, errors.New("storage: a partner already uses this tunnel address")
+		return nil, errors.New("storage: a friend already uses this tunnel address")
 	}
 	s.devByID[id] = d
 	s.devBySource[device] = d
-	s.log.Info("serving a device's repository", "device_id", id, "tunnel_address", device, "used_bytes", used)
+	s.log.Info("serving a client's repository", "device_id", id, "tunnel_address", device, "used_bytes", used)
 	return d, nil
 }
 
@@ -169,7 +169,7 @@ func (s *Service) RemoveDevice(id string) {
 	s.mu.Unlock()
 	if d != nil {
 		d.closeAll()
-		s.log.Info("stopped serving a device's repository", "device_id", id)
+		s.log.Info("stopped serving a client's repository", "device_id", id)
 	}
 }
 
@@ -262,7 +262,7 @@ func (d *DeviceRepo) Rescan() error {
 		d.mu.Unlock()
 		used, files, err := scan(context.Background(), d.dir, false)
 		if err != nil {
-			return fmt.Errorf("storage: measure the device repository: %w", err)
+			return fmt.Errorf("storage: measure the client repository: %w", err)
 		}
 		d.mu.Lock()
 		if d.gen == gen {

@@ -16,7 +16,7 @@ type EchoServers struct{ V4, V6 []netip.AddrPort }
 
 // ErrNoEchoPorts means the rendezvous advertises no UDP echo ports, so
 // nothing can be probed.
-var ErrNoEchoPorts = errors.New("the rendezvous offers no UDP address echo")
+var ErrNoEchoPorts = errors.New("the meeting point offers no UDP address echo")
 
 // lookupNetIP resolves names; a variable so that tests need no DNS.
 var lookupNetIP = net.DefaultResolver.LookupNetIP
@@ -71,7 +71,7 @@ func ResolveEchoServers(ctx context.Context, host string, ports []uint16) (EchoS
 		}
 	}
 	if len(out.V4) == 0 && len(out.V6) == 0 {
-		return out, errors.New("the rendezvous host has no usable address")
+		return out, errors.New("the meeting point host has no usable address")
 	}
 	return out, nil
 }

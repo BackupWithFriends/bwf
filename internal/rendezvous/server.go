@@ -150,10 +150,10 @@ type stats struct {
 func NewServer(cfg Config) (*Server, error) {
 	cfg = cfg.withDefaults()
 	if n := len(cfg.EchoAddrs); n != 0 && n != 2 {
-		return nil, fmt.Errorf("rendezvous: need 0 or 2 echo addresses, got %d", n)
+		return nil, fmt.Errorf("meeting point: need 0 or 2 echo addresses, got %d", n)
 	}
 	if n := len(cfg.AdvertiseEchoPorts); n != 0 && n != 2 {
-		return nil, fmt.Errorf("rendezvous: need 0 or 2 advertised echo ports, got %d", n)
+		return nil, fmt.Errorf("meeting point: need 0 or 2 advertised echo ports, got %d", n)
 	}
 	s := &Server{
 		cfg:          cfg,
@@ -180,7 +180,7 @@ func NewServer(cfg Config) (*Server, error) {
 	}
 	if len(s.echoPorts) == 2 && s.echoPorts[0] == s.echoPorts[1] {
 		s.closeEcho()
-		return nil, errors.New("rendezvous: the two echo ports must differ")
+		return nil, errors.New("meeting point: the two echo ports must differ")
 	}
 
 	es := &echo.Server{Allow: s.allowEcho}
@@ -315,16 +315,16 @@ func (s *Server) memoryBytes() int64 {
 func openEcho(addr string) ([]*net.UDPConn, uint16, error) {
 	host, portStr, err := net.SplitHostPort(addr)
 	if err != nil {
-		return nil, 0, fmt.Errorf("rendezvous: echo address %q: %w", addr, err)
+		return nil, 0, fmt.Errorf("meeting point: echo address %q: %w", addr, err)
 	}
 	port, err := strconv.ParseUint(portStr, 10, 16)
 	if err != nil {
-		return nil, 0, fmt.Errorf("rendezvous: echo address %q: bad port", addr)
+		return nil, 0, fmt.Errorf("meeting point: echo address %q: bad port", addr)
 	}
 	if host != "" {
 		pc, err := net.ListenPacket("udp", addr)
 		if err != nil {
-			return nil, 0, fmt.Errorf("rendezvous: echo: %w", err)
+			return nil, 0, fmt.Errorf("meeting point: echo: %w", err)
 		}
 		c := pc.(*net.UDPConn)
 		return []*net.UDPConn{c}, localPort(c), nil
@@ -368,7 +368,7 @@ func openDualStack(port uint16) (v4, v6 *net.UDPConn, actual uint16, err error) 
 			return v4, v6, p, nil
 
 		case err4 != nil && err6 != nil:
-			return nil, nil, 0, fmt.Errorf("rendezvous: cannot open UDP echo port %d: %w", port, errors.Join(err4, err6))
+			return nil, nil, 0, fmt.Errorf("meeting point: cannot open UDP echo port %d: %w", port, errors.Join(err4, err6))
 
 		case err6 != nil: // IPv4 open, IPv6 failed.
 			if !familyAvailable("udp6") {
@@ -378,14 +378,14 @@ func openDualStack(port uint16) (v4, v6 *net.UDPConn, actual uint16, err error) 
 			if port == 0 && try < maxPortTries {
 				continue // the random port is taken for IPv6; pick another
 			}
-			return nil, nil, 0, fmt.Errorf("rendezvous: cannot open UDP echo port %d for IPv6: %w", p, err6)
+			return nil, nil, 0, fmt.Errorf("meeting point: cannot open UDP echo port %d for IPv6: %w", p, err6)
 
 		default: // IPv6 open, IPv4 failed.
 			if !familyAvailable("udp4") {
 				return nil, v6, p, nil
 			}
 			v6.Close()
-			return nil, nil, 0, fmt.Errorf("rendezvous: cannot open UDP echo port %d for IPv4: %w", port, err4)
+			return nil, nil, 0, fmt.Errorf("meeting point: cannot open UDP echo port %d for IPv4: %w", port, err4)
 		}
 	}
 }

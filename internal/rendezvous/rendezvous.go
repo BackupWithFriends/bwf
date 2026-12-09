@@ -68,7 +68,7 @@ func (s Slot) String() string {
 // VersionError reports that this box and the rendezvous share no API
 // version. It is this package's copy of the type in contracts §4.3.
 type VersionError struct {
-	Protocol string // "rendezvous API"
+	Protocol string // "meeting point API"
 	Host     string // the rendezvous, as host[:port]
 	Ours     []int
 	Theirs   []int
@@ -77,11 +77,11 @@ type VersionError struct {
 // Error returns, for example, "no common rendezvous API version: this box
 // supports [1], the rendezvous at example.org supports [2]".
 func (e *VersionError) Error() string {
-	where := "the rendezvous"
+	where := "the meeting point"
 	if e.Host != "" {
-		where = "the rendezvous at " + e.Host
+		where = "the meeting point at " + e.Host
 	}
-	return fmt.Sprintf("no common %s version: this box supports %v, %s supports %v",
+	return fmt.Sprintf("no common %s version: this server supports %v, %s supports %v",
 		e.Protocol, e.Ours, where, e.Theirs)
 }
 
@@ -92,7 +92,7 @@ func (i Info) CheckVersion(host string) error {
 		return nil
 	}
 	return &VersionError{
-		Protocol: "rendezvous API",
+		Protocol: "meeting point API",
 		Host:     host,
 		Ours:     slices.Clone(APIVersions),
 		Theirs:   slices.Clone(i.APIVersions),

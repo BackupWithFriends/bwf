@@ -112,7 +112,7 @@ func TestRoutingBySource(t *testing.T) {
 	initRepo(t, s, addrA)
 	initRepo(t, s, addrB)
 
-	blob, name := object("partner A's data", 1000)
+	blob, name := object("friend A's data", 1000)
 	if w := do(t, s, addrA, "POST", "/data/"+name, blob, 0); w.Code != 200 {
 		t.Fatalf("A saves a blob: %d %s", w.Code, w.Body)
 	}
@@ -160,7 +160,7 @@ func TestRoutingBySource(t *testing.T) {
 	const idC = "cccccccccccccccccccccccccccccccc"
 	mustAdd(t, s, idC, netip.AddrFrom16(v4.As16()), Policy{QuotaBytes: 1 << 20})
 	if w := do(t, s, v4, "POST", "/?create=true", nil, 0); w.Code != 200 {
-		t.Fatalf("v4 partner, routed by its unmapped address: %d", w.Code)
+		t.Fatalf("v4 friend, routed by its unmapped address: %d", w.Code)
 	}
 }
 
@@ -182,7 +182,7 @@ func TestUnknownSourceRefused(t *testing.T) {
 			body = blob
 		}
 		w := do(t, s, addrX, c.method, c.path, body, 0)
-		if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "not a partner") {
+		if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "not a friend") {
 			t.Errorf("%s %s from a stranger: %d %q", c.method, c.path, w.Code, w.Body)
 		}
 	}
@@ -423,7 +423,7 @@ func TestAddRemove(t *testing.T) {
 		t.Fatal("still registered")
 	}
 	if w := do(t, s, addrA, "GET", "/config", nil, 0); w.Code != http.StatusForbidden {
-		t.Fatalf("removed partner: %d", w.Code)
+		t.Fatalf("removed friend: %d", w.Code)
 	}
 	// The same source can be registered again under another ID (a
 	// crossed invite replaces a pairing with the same box).
@@ -487,7 +487,7 @@ func TestServeRefusesStrangersAtAccept(t *testing.T) {
 	c.SetReadDeadline(time.Now().Add(5 * time.Second))
 	buf := make([]byte, 12)
 	if _, err := io.ReadFull(c, buf); err != nil || string(buf) != "HTTP/1.1 200" {
-		t.Fatalf("partner: %q %v", buf, err)
+		t.Fatalf("friend: %q %v", buf, err)
 	}
 	s.Remove(idA)
 	c.SetReadDeadline(time.Now().Add(5 * time.Second))
@@ -497,7 +497,7 @@ func TestServeRefusesStrangersAtAccept(t *testing.T) {
 			continue // the rest of the 200 answer
 		}
 		if ne, ok := err.(net.Error); ok && ne.Timeout() {
-			t.Fatal("the removed partner's connection stayed open")
+			t.Fatal("the removed friend's connection stayed open")
 		}
 		break
 	}

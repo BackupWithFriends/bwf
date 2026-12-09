@@ -108,7 +108,7 @@ func (Summary) FromState(st *State) Summary {
 
 // Holds is the box's content in words, the non-zero parts only: "2
 // friends", "1 pending invite", "3 backup sets", "1 laptop's backups",
-// "2 laptops", "1 laptop being added", "the household key". The parts
+// "2 clients", "1 client being added", "the household key". The parts
 // are joined with ", " and a last " and ". It returns "nothing" when
 // every part is zero.
 func (s Summary) Holds() string {
@@ -124,9 +124,9 @@ func (s Summary) Holds() string {
 	add(s.Friends, "friend", "friends")
 	add(s.PendingInvites, "pending invite", "pending invites")
 	add(s.BoxSets, "backup set", "backup sets")
-	add(s.DeviceSets, "laptop's backups", "laptops' backups")
-	add(s.Devices, "laptop", "laptops")
-	add(s.PendingEnrolments, "laptop being added", "laptops being added")
+	add(s.DeviceSets, "client's backups", "clients' backups")
+	add(s.Devices, "client", "clients")
+	add(s.PendingEnrolments, "client being added", "clients being added")
 	if s.HouseholdKey {
 		parts = append(parts, "the household key")
 	}

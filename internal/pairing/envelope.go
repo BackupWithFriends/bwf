@@ -31,13 +31,13 @@ const (
 // wrap one of these, so test them with errors.Is.
 var (
 	// ErrMalformed means the body is too short to be an envelope.
-	ErrMalformed = errors.New("the sealed data from the rendezvous is malformed (too short)")
+	ErrMalformed = errors.New("the sealed data from the meeting point is malformed (too short)")
 	// ErrUnsupportedFormat means the format byte is not 0x01. The returned
 	// error names the format number and wraps this value.
 	ErrUnsupportedFormat = errors.New("unsupported format")
 	// ErrDecrypt means authentication failed: wrong key, wrong slot, wrong
 	// mailbox or pair ID, or altered data.
-	ErrDecrypt = errors.New("could not decrypt the partner's pairing message (the invite is wrong, or the message was altered)")
+	ErrDecrypt = errors.New("could not decrypt the friend's pairing message (the invite is wrong, or the message was altered)")
 	// ErrInvalidMessage means the plaintext decrypted but breaks the rules.
 	// The returned error names the field but never echoes its value.
 	ErrInvalidMessage = errors.New("invalid content")
@@ -152,7 +152,7 @@ func openSized(key [32]byte, ad, body []byte, limit int, what string) ([]byte, e
 		return nil, &wrappedError{msg: what + " " + fe.Error(), sentinel: ErrUnsupportedFormat}
 	case errors.Is(err, ErrDecrypt) && what != whatMessage:
 		return nil, &wrappedError{
-			msg:      "could not decrypt the partner's " + what + " (the keys are wrong, or the " + what + " was altered)",
+			msg:      "could not decrypt the friend's " + what + " (the keys are wrong, or the " + what + " was altered)",
 			sentinel: ErrDecrypt,
 		}
 	}

@@ -146,7 +146,7 @@ func (s *server) unpair(w http.ResponseWriter, r *http.Request, pairingID string
 	rep, err := s.cfg.Unpair(pairingID)
 	if err != nil {
 		s.log.Debug("control unpair failed", "partner_id", pairingID, "err", err)
-		writeError(w, http.StatusServiceUnavailable, "unavailable", "this box could not record the end of the pairing; try again later")
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "this server could not record the end of the pairing; try again later")
 		return
 	}
 	writeJSON(w, http.StatusOK, unpairAnswer{Unpair: &rep})
@@ -164,7 +164,7 @@ func (s *server) cancelUnpair(w http.ResponseWriter, r *http.Request, pairingID 
 		writeError(w, http.StatusConflict, "cannot_resume", err.Error())
 	case err != nil:
 		s.log.Debug("control unpair cancel failed", "partner_id", pairingID, "err", err)
-		writeError(w, http.StatusServiceUnavailable, "unavailable", "this box could not resume the pairing; try again later")
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "this server could not resume the pairing; try again later")
 	default:
 		writeJSON(w, http.StatusOK, resumeAnswer{Resumed: resumed})
 	}
@@ -183,12 +183,12 @@ func (s *server) registerIdentity(w http.ResponseWriter, r *http.Request, pairin
 	rep, err := s.cfg.RegisterIdentity(pairingID, req.PublicKey)
 	switch {
 	case errors.Is(err, ErrIdentityConflict):
-		writeError(w, http.StatusConflict, "identity_conflict", "this box holds a different recovery identity for you")
+		writeError(w, http.StatusConflict, "identity_conflict", "this server holds a different recovery identity for you")
 	case errors.Is(err, ErrUnpaired):
 		writeError(w, http.StatusConflict, "unpaired", "the pairing has ended")
 	case err != nil:
 		s.log.Debug("control recovery identity failed", "partner_id", pairingID, "err", err)
-		writeError(w, http.StatusServiceUnavailable, "unavailable", "this box could not store the recovery identity; try again later")
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "this server could not store the recovery identity; try again later")
 	default:
 		writeJSON(w, http.StatusOK, rep)
 	}

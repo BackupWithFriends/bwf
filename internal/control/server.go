@@ -131,20 +131,20 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			case isDevicePath(r.URL.Path):
 				s.device(w, r, deviceID)
 			default:
-				s.log.Debug("control partner route refused to a device")
-				writeError(w, http.StatusForbidden, "unknown_peer", "this address is not a partner of this box")
+				s.log.Debug("control friend route refused to a client")
+				writeError(w, http.StatusForbidden, "unknown_peer", "this address is not a friend of this server")
 			}
 			return
 		}
 	}
 	if ok && isDevicePath(r.URL.Path) {
-		s.log.Debug("control device route refused to a partner")
-		writeError(w, http.StatusForbidden, "unknown_peer", "this address is not a device of this box")
+		s.log.Debug("control client route refused to a friend")
+		writeError(w, http.StatusForbidden, "unknown_peer", "this address is not a client of this server")
 		return
 	}
 	if !ok {
 		s.log.Debug("control request from an unknown address refused")
-		writeError(w, http.StatusForbidden, "unknown_peer", "this address is not a partner of this box")
+		writeError(w, http.StatusForbidden, "unknown_peer", "this address is not a friend of this server")
 		return
 	}
 
@@ -177,7 +177,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if s.cfg.Unpair == nil {
-			writeError(w, http.StatusNotImplemented, "not_implemented", "this box cannot end a pairing (it runs an older bwf)")
+			writeError(w, http.StatusNotImplemented, "not_implemented", "this server cannot end a pairing (it runs an older bwf)")
 			return
 		}
 		s.unpair(w, r, pairingID)
@@ -282,7 +282,7 @@ func (s *server) status(w http.ResponseWriter, pairingID string, maxRepositories
 	sr, err := s.cfg.Status(pairingID, maxRepositories)
 	if err != nil {
 		s.log.Debug("control status not available", "partner_id", pairingID, "err", err)
-		writeError(w, http.StatusServiceUnavailable, "unavailable", "your repository on this box is not being served yet; try again later")
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "your repository on this server is not being served yet; try again later")
 		return
 	}
 	if sr.Repositories == nil {

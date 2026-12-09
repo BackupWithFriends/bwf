@@ -134,7 +134,7 @@ func (s *Service) Add(ctx context.Context, id string, partner netip.Addr, p Poli
 	}
 	partner = partner.Unmap()
 	if !partner.IsValid() {
-		return nil, errors.New("storage: invalid partner address")
+		return nil, errors.New("storage: invalid friend address")
 	}
 	// Check before the (possibly slow) scan, and again under the lock.
 	if err := s.checkFree(id, partner); err != nil {
@@ -154,7 +154,7 @@ func (s *Service) Add(ctx context.Context, id string, partner netip.Addr, p Poli
 	}
 	s.byID[id] = r
 	s.bySource[partner] = r
-	s.log.Info("serving a partner's repository", "partner_id", id, "tunnel_address", partner,
+	s.log.Info("serving a friend's repository", "partner_id", id, "tunnel_address", partner,
 		"refuse_deletes", p.RefuseDeletes, "quota_bytes", p.QuotaBytes, "used_bytes", r.UsedBytes())
 	return r, nil
 }
@@ -173,7 +173,7 @@ func (s *Service) checkFreeLocked(id string, partner netip.Addr) error {
 		return errors.New("storage: another pairing already uses this tunnel address")
 	}
 	if _, ok := s.devBySource[partner]; ok {
-		return errors.New("storage: a device already uses this tunnel address")
+		return errors.New("storage: a client already uses this tunnel address")
 	}
 	return nil
 }
@@ -191,7 +191,7 @@ func (s *Service) Remove(id string) {
 	s.mu.Unlock()
 	if r != nil {
 		r.closeConns()
-		s.log.Info("stopped serving a partner's repository", "partner_id", id)
+		s.log.Info("stopped serving a friend's repository", "partner_id", id)
 	}
 }
 
@@ -246,7 +246,7 @@ func (s *Service) RescanAll() (failed []string) {
 	// Device repositories too (contracts §24.7.5).
 	for _, d := range devs {
 		if err := d.Rescan(); err != nil {
-			s.log.Debug("could not measure a device's repository; will retry", "device_id", d.id, "err", err)
+			s.log.Debug("could not measure a client's repository; will retry", "device_id", d.id, "err", err)
 			failed = append(failed, d.id)
 		}
 	}
@@ -256,9 +256,9 @@ func (s *Service) RescanAll() (failed []string) {
 		case err == nil:
 			continue
 		case errors.Is(err, ErrBusy):
-			s.log.Debug("a partner's repository was too busy to measure; will retry", "partner_id", r.id)
+			s.log.Debug("a friend's repository was too busy to measure; will retry", "partner_id", r.id)
 		default:
-			s.log.Warn("could not measure a partner's repository", "partner_id", r.id, "err", err)
+			s.log.Warn("could not measure a friend's repository", "partner_id", r.id, "err", err)
 		}
 		failed = append(failed, r.id)
 	}
@@ -282,11 +282,11 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if repo == nil {
-		s.log.Debug("storage request from an address that is not a partner refused")
+		s.log.Debug("storage request from an address that is not a friend refused")
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Connection", "close")
 		w.WriteHeader(http.StatusForbidden)
-		_, _ = w.Write([]byte("this address is not a partner of this box\n"))
+		_, _ = w.Write([]byte("this address is not a friend of this server\n"))
 		return
 	}
 	repo.ServeHTTP(w, r)
@@ -383,7 +383,7 @@ func (l *filterListener) Accept() (net.Conn, error) {
 			}
 		}
 		if repo == nil {
-			l.s.log.Debug("storage connection from an address that is not a partner closed")
+			l.s.log.Debug("storage connection from an address that is not a friend closed")
 			c.Close()
 			continue
 		}

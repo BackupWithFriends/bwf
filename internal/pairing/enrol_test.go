@@ -68,7 +68,7 @@ func TestEnrolVectors(t *testing.T) {
 	}
 	root := DeriveEnrolRoot(c.Secret)
 	if got := hex.EncodeToString(root[:]); got != vecEnrolRoot {
-		t.Fatalf("enrolment root %s, want %s", got, vecEnrolRoot)
+		t.Fatalf("connection root %s, want %s", got, vecEnrolRoot)
 	}
 	mb, key := DeriveEnrolKeys(root)
 	if mb.Hex() != vecEnrolMailbox {
@@ -86,13 +86,13 @@ func TestEnrolVectors(t *testing.T) {
 		t.Fatal("mailbox info string differs from the contract")
 	}
 	if got := refHKDF(t, root[:], "bwf-enrol-key-v1", 32); !bytes.Equal(got, key[:]) {
-		t.Fatal("enrol key info string differs from the contract")
+		t.Fatal("connect key info string differs from the contract")
 	}
 	// A device code's mailbox never equals an invite's of the same bytes.
 	var inv InviteSecret
 	copy(inv[:], sec[:])
 	if imb, _ := DeriveInviteKeys(inv); imb == mb {
-		t.Fatal("device code and invite share a mailbox")
+		t.Fatal("connection code and invite share a mailbox")
 	}
 	ad := enrolAD(mb, SlotA)
 	wantAD := mustHex(t, "6277662d656e726f6c2d6d7367"+"00"+"01"+"61"+vecEnrolMailbox)
@@ -120,7 +120,7 @@ func TestDeviceSecretVectors(t *testing.T) {
 		t.Fatal(err)
 	}
 	if dsA != dsB || hex.EncodeToString(dsA[:]) != vecDevSecret {
-		t.Fatalf("device secret %x / %x", dsA[:], dsB[:])
+		t.Fatalf("client secret %x / %x", dsA[:], dsB[:])
 	}
 	k := DerivePairKeys(dsA)
 	for name, pair := range map[string][2]string{
@@ -136,7 +136,7 @@ func TestDeviceSecretVectors(t *testing.T) {
 	}
 	// A device secret never equals the pair secret of the same shares.
 	if hex.EncodeToString(dsA[:]) == vecPairContrast {
-		t.Fatal("device secret equals the pair secret")
+		t.Fatal("client secret equals the pair secret")
 	}
 	// An all-zero X25519 result fails as in §2.1.
 	if _, err := DeriveDeviceSecret(a, SlotA, KeyShare{}); !errors.Is(err, ErrInvalidMessage) {
@@ -200,12 +200,12 @@ func TestParseDeviceCode(t *testing.T) {
 	}
 	var ve *DeviceCodeVersionError
 	if _, err := ParseDeviceCode("bwfdev2:" + secret + "@host"); !errors.As(err, &ve) || ve.Got != 2 ||
-		!strings.Contains(err.Error(), "update bwf on this device") {
+		!strings.Contains(err.Error(), "update bwf on this computer") {
 		t.Errorf("bwfdev2: %v", err)
 	}
 	// A device code is not an invite on the box side either.
 	if _, err := ParseInvite(vecDeviceCode); !errors.Is(err, ErrNotInvite) {
-		t.Fatalf("ParseInvite(device code) = %v", err)
+		t.Fatalf("ParseInvite(connection code) = %v", err)
 	}
 }
 
@@ -263,7 +263,7 @@ func enrolPair(t *testing.T) (EnrolMessage, EnrolMessage) {
 	dev := tunnelKey(t)
 	sa, _ := NewSecretShare()
 	sb, _ := NewSecretShare()
-	a := EnrolMessage{Role: EnrolRoleBox, PublicKey: box, DisplayName: "Box A", DeviceName: "Laptop A",
+	a := EnrolMessage{Role: EnrolRoleBox, PublicKey: box, DisplayName: "Server A", DeviceName: "Client A",
 		ProtoVersions: []int{1}, KeyShare: sa.KeyShare(), Software: "bwf/test"}
 	b := EnrolMessage{Role: EnrolRoleDevice, PublicKey: dev, ProtoVersions: []int{1}, KeyShare: sb.KeyShare(),
 		Software: "bwf/test", OS: "linux", Arch: "amd64"}
@@ -287,7 +287,7 @@ func TestEnrolMessages(t *testing.T) {
 		t.Fatal(err)
 	}
 	gotA, err := OpenEnrolMessage(key, mb, SlotA, bodyA)
-	if err != nil || gotA.DeviceName != "Laptop A" || gotA.DisplayName != "Box A" || gotA.PublicKey != a.PublicKey {
+	if err != nil || gotA.DeviceName != "Client A" || gotA.DisplayName != "Server A" || gotA.PublicKey != a.PublicKey {
 		t.Fatalf("slot a round trip: %+v %v", gotA, err)
 	}
 	bodyB, err := SealEnrolMessage(key, mb, SlotB, b)
@@ -311,13 +311,13 @@ func TestEnrolMessages(t *testing.T) {
 	}
 	// Fields per slot and role per slot.
 	for name, mut := range map[string]func(*EnrolMessage, *EnrolMessage){
-		"a role device":   func(a, b *EnrolMessage) { a.Role = EnrolRoleDevice },
-		"b role box":      func(a, b *EnrolMessage) { b.Role = EnrolRoleBox },
+		"a role client":   func(a, b *EnrolMessage) { a.Role = EnrolRoleDevice },
+		"b role server":   func(a, b *EnrolMessage) { b.Role = EnrolRoleBox },
 		"a with os":       func(a, b *EnrolMessage) { a.OS = "linux" },
 		"b with name":     func(a, b *EnrolMessage) { b.DeviceName = "x" },
 		"b no os":         func(a, b *EnrolMessage) { b.OS = "" },
 		"b bad arch":      func(a, b *EnrolMessage) { b.Arch = "AMD64" },
-		"a no device":     func(a, b *EnrolMessage) { a.DeviceName = "" },
+		"a no client":     func(a, b *EnrolMessage) { a.DeviceName = "" },
 		"no versions":     func(a, b *EnrolMessage) { a.ProtoVersions = nil; b.ProtoVersions = nil },
 		"zero key share":  func(a, b *EnrolMessage) { a.KeyShare = KeyShare{}; b.KeyShare = KeyShare{} },
 		"bad software":    func(a, b *EnrolMessage) { a.Software = ""; b.Software = "" },
@@ -336,9 +336,9 @@ func TestEnrolMessages(t *testing.T) {
 		"missing kind":     `{"role":"box","wg_public_key":"%s","display_name":"B","device_name":"L","proto_versions":[1],"key_share":"%s","software":"s"}`,
 		"wrong kind":       `{"kind":"pair","role":"box","wg_public_key":"%s","display_name":"B","device_name":"L","proto_versions":[1],"key_share":"%s","software":"s"}`,
 		"os in slot a":     `{"kind":"enrol","role":"box","wg_public_key":"%s","display_name":"B","device_name":"L","proto_versions":[1],"key_share":"%s","software":"s","os":"linux"}`,
-		"missing device":   `{"kind":"enrol","role":"box","wg_public_key":"%s","display_name":"B","proto_versions":[1],"key_share":"%s","software":"s"}`,
+		"missing client":   `{"kind":"enrol","role":"box","wg_public_key":"%s","display_name":"B","proto_versions":[1],"key_share":"%s","software":"s"}`,
 		"missing role":     `{"kind":"enrol","wg_public_key":"%s","display_name":"B","device_name":"L","proto_versions":[1],"key_share":"%s","software":"s"}`,
-		"role device in a": `{"kind":"enrol","role":"device","wg_public_key":"%s","display_name":"B","device_name":"L","proto_versions":[1],"key_share":"%s","software":"s"}`,
+		"role client in a": `{"kind":"enrol","role":"device","wg_public_key":"%s","display_name":"B","device_name":"L","proto_versions":[1],"key_share":"%s","software":"s"}`,
 	} {
 		pt := fmt.Sprintf(js, a.PublicKey.String(), a.KeyShare.String())
 		body, err := sealRandom(key, enrolAD(mb, SlotA), []byte(pt), MaxMessageSize)
@@ -379,21 +379,21 @@ func TestEnrolAndPairingLabels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pm := Message{Kind: KindPair, PublicKey: a.PublicKey, DisplayName: "Box A", ProtoVersions: []int{1},
+	pm := Message{Kind: KindPair, PublicKey: a.PublicKey, DisplayName: "Server A", ProtoVersions: []int{1},
 		KeyShare: a.KeyShare, Software: "bwf/test"}
 	pairBody, err := SealMessage(key, mb, SlotA, pm)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := OpenMessage(key, mb, SlotA, enrolBody); !errors.Is(err, ErrDecrypt) {
-		t.Fatalf("enrolment opened as pairing: %v", err)
+		t.Fatalf("connection opened as pairing: %v", err)
 	}
 	if _, err := OpenEnrolMessage(key, mb, SlotA, pairBody); !errors.Is(err, ErrDecrypt) {
-		t.Fatalf("pairing opened as enrolment: %v", err)
+		t.Fatalf("pairing opened as connection: %v", err)
 	}
 	// Nor as an endpoint blob.
 	if _, err := OpenEndpointBlob(EndpointKey(key), PairID(mb), SlotA, enrolBody, BlobOptions{DeviceLink: true}); !errors.Is(err, ErrDecrypt) && !errors.Is(err, ErrTooLarge) {
-		t.Fatalf("enrolment opened as blob: %v", err)
+		t.Fatalf("connection opened as blob: %v", err)
 	}
 }
 
@@ -411,14 +411,14 @@ func TestDeviceLinkBlobs(t *testing.T) {
 	for _, o := range []BlobOptions{{}, dev} {
 		body, err := SealEndpointBlob(k.SealKey(SlotA), k.PairID, SlotA, local, o)
 		if err != nil {
-			t.Fatalf("local sealed (device link %v): %v", o.DeviceLink, err)
+			t.Fatalf("local sealed (client link %v): %v", o.DeviceLink, err)
 		}
 		pt, _ := marshalBlob(local)
 		raw, _ := sealRandom(k.SealKey(SlotA), blobAD(k.PairID, SlotA), pt, MaxBlobSize)
 		for _, b := range [][]byte{body, raw} {
 			got, err := OpenEndpointBlob(k.SealKey(SlotA), k.PairID, SlotA, b, o)
 			if err != nil || len(got.Candidates) != 1 || got.Candidates[0] != local.Candidates[0] {
-				t.Errorf("local opened (device link %v): %+v %v", o.DeviceLink, got, err)
+				t.Errorf("local opened (client link %v): %+v %v", o.DeviceLink, got, err)
 			}
 		}
 	}
@@ -428,14 +428,14 @@ func TestDeviceLinkBlobs(t *testing.T) {
 		}
 		body, err := SealEndpointBlob(k.SealKey(SlotA), k.PairID, SlotA, b, dev)
 		if err != nil {
-			t.Fatalf("%s sealed for a device link: %v", name, err)
+			t.Fatalf("%s sealed for a client link: %v", name, err)
 		}
 		if _, err := OpenEndpointBlob(k.SealKey(SlotA), k.PairID, SlotA, body); !errors.Is(err, ErrInvalidMessage) {
 			t.Errorf("%s opened for a pairing: %v", name, err)
 		}
 		got, err := OpenEndpointBlob(k.SealKey(SlotA), k.PairID, SlotA, body, dev)
 		if err != nil || got.Counter != b.Counter || got.Retired != b.Retired {
-			t.Errorf("%s opened for a device link: %+v %v", name, got, err)
+			t.Errorf("%s opened for a client link: %+v %v", name, got, err)
 		}
 		// The pairing path refuses it even when sealed raw (the
 		// validation is in Open, not only in Seal).
@@ -447,15 +447,15 @@ func TestDeviceLinkBlobs(t *testing.T) {
 	}
 	// A local candidate still needs a valid IP address, for either kind
 	// of link.
-	bad := EndpointBlob{Candidates: []Candidate{{Addr: "box.example.org:41820", Source: SourceLocal}}, Timestamp: now, Counter: 1}
+	bad := EndpointBlob{Candidates: []Candidate{{Addr: "server.example.org:41820", Source: SourceLocal}}, Timestamp: now, Counter: 1}
 	for _, o := range []BlobOptions{{}, dev} {
 		if _, err := SealEndpointBlob(k.SealKey(SlotA), k.PairID, SlotA, bad, o); !errors.Is(err, ErrInvalidMessage) {
-			t.Fatalf("named local candidate (device link %v): %v", o.DeviceLink, err)
+			t.Fatalf("named local candidate (client link %v): %v", o.DeviceLink, err)
 		}
 		pt, _ := marshalBlob(bad)
 		raw, _ := sealRandom(k.SealKey(SlotA), blobAD(k.PairID, SlotA), pt, MaxBlobSize)
 		if _, err := OpenEndpointBlob(k.SealKey(SlotA), k.PairID, SlotA, raw, o); !errors.Is(err, ErrInvalidMessage) {
-			t.Fatalf("named local candidate opened (device link %v): %v", o.DeviceLink, err)
+			t.Fatalf("named local candidate opened (client link %v): %v", o.DeviceLink, err)
 		}
 	}
 	// Revoked with candidates is invalid.

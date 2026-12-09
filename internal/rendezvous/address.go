@@ -37,21 +37,21 @@ func ParseAddress(s string) (Address, error) {
 		a.PlainHTTP = true
 		port = 80
 	case strings.Contains(rest, "://"):
-		return Address{}, fmt.Errorf("rendezvous address %q: only https:// and http:// are supported", s)
+		return Address{}, fmt.Errorf("meeting point address %q: only https:// and http:// are supported", s)
 	}
 	rest = strings.TrimSuffix(rest, "/")
 	if strings.ContainsAny(rest, "/?#@ \t") {
-		return Address{}, fmt.Errorf("rendezvous address %q: must be host[:port] with no path", s)
+		return Address{}, fmt.Errorf("meeting point address %q: must be host[:port] with no path", s)
 	}
 
 	host, portStr, err := splitHostPort(rest)
 	if err != nil {
-		return Address{}, fmt.Errorf("rendezvous address %q: %w", s, err)
+		return Address{}, fmt.Errorf("meeting point address %q: %w", s, err)
 	}
 	if portStr != "" {
 		port, err = parsePort(portStr)
 		if err != nil {
-			return Address{}, fmt.Errorf("rendezvous address %q: %w", s, err)
+			return Address{}, fmt.Errorf("meeting point address %q: %w", s, err)
 		}
 	}
 	a.Host = host

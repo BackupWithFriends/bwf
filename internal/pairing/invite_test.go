@@ -184,12 +184,12 @@ func TestParseInviteErrors(t *testing.T) {
 
 func TestInviteVersionErrorMessage(t *testing.T) {
 	e := &InviteVersionError{Got: 2}
-	want := "this invite uses invite format 2, but this version of bwf understands format 1; update bwf on this box"
+	want := "this invite uses invite format 2, but this version of bwf understands format 1; update bwf on this server"
 	if e.Error() != want {
 		t.Errorf("got %q", e.Error())
 	}
-	if !strings.Contains((&InviteVersionError{Got: 0}).Error(), "the box that made the invite") {
-		t.Error("format 0 should blame the inviting box")
+	if !strings.Contains((&InviteVersionError{Got: 0}).Error(), "the server that made the invite") {
+		t.Error("format 0 should blame the inviting server")
 	}
 }
 

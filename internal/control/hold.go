@@ -199,7 +199,7 @@ func (s *server) hold(w http.ResponseWriter, r *http.Request, pairingID string) 
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid hold request")
 	case err != nil:
 		s.log.Debug("control hold not available", "partner_id", pairingID, "err", err)
-		writeError(w, http.StatusServiceUnavailable, "unavailable", "your repository on this box is not being served yet; try again later")
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "your repository on this server is not being served yet; try again later")
 	default:
 		writeJSON(w, http.StatusOK, rep)
 	}
@@ -231,10 +231,10 @@ func (s *server) putBack(w http.ResponseWriter, r *http.Request, pairingID strin
 	res, err := s.cfg.PutBack(r.Context(), pairingID, req.Repositories)
 	switch {
 	case errors.Is(err, ErrNotFrozen):
-		writeError(w, http.StatusConflict, "not_frozen", "put back needs your data on this box to be frozen")
+		writeError(w, http.StatusConflict, "not_frozen", "put back needs your data on this server to be frozen")
 	case err != nil:
 		s.log.Debug("control put back failed", "partner_id", pairingID, "err", err)
-		writeError(w, http.StatusServiceUnavailable, "unavailable", "your repository on this box is not being served yet; try again later")
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "your repository on this server is not being served yet; try again later")
 	default:
 		writeJSON(w, http.StatusOK, res)
 	}

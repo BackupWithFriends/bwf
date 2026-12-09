@@ -60,7 +60,7 @@ var (
 // the device's user.
 type BusyError struct {
 	RetryAfter time.Duration
-	Reason     string // "the box is tidying this device's backups (retention)", ...
+	Reason     string // "the server is tidying this computer's backups (retention)", ...
 }
 
 func (e *BusyError) Error() string { return e.Reason }
@@ -372,18 +372,18 @@ func (s *server) deviceError(w http.ResponseWriter, deviceID, op string, err err
 		secs := int64((busy.RetryAfter + time.Second - 1) / time.Second)
 		writeJSON(w, http.StatusConflict, errorBody{Error: "busy", Message: busy.Reason, RetryAfterS: max(secs, 1)})
 	case errors.Is(err, ErrDeviceBusy):
-		writeJSON(w, http.StatusConflict, errorBody{Error: "busy", Message: "the box is busy with this device's backups", RetryAfterS: 60})
+		writeJSON(w, http.StatusConflict, errorBody{Error: "busy", Message: "the server is busy with this computer's backups", RetryAfterS: 60})
 	case errors.Is(err, ErrDevicePaused):
-		writeError(w, http.StatusConflict, "paused", "the box's owner paused this device's backups")
+		writeError(w, http.StatusConflict, "paused", "the server's owner paused this computer's backups")
 	case errors.Is(err, ErrDeviceAwaitingConfirm):
-		writeError(w, http.StatusConflict, "awaiting_confirm", "the box's owner has not confirmed this device yet")
+		writeError(w, http.StatusConflict, "awaiting_confirm", "the server's owner has not confirmed this computer yet")
 	case errors.Is(err, ErrSessionNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "no such session: it is over")
 	case errors.Is(err, ErrDeviceUnavailable):
-		writeError(w, http.StatusServiceUnavailable, "unavailable", "the box cannot prepare this device's repository now; try again later")
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "the server cannot prepare this computer's repository now; try again later")
 	default:
-		s.log.Debug("control device request failed", "device_id", deviceID, "op", op, "err", err)
-		writeError(w, http.StatusServiceUnavailable, "unavailable", "the box could not answer; try again later")
+		s.log.Debug("control client request failed", "device_id", deviceID, "op", op, "err", err)
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "the server could not answer; try again later")
 	}
 }
 
@@ -430,11 +430,11 @@ func DeviceRetryAfter(err error) time.Duration {
 // DeviceConfig calls GET /v1/device/config on the box.
 func (c *Client) DeviceConfig(ctx context.Context, box netip.Addr) (DeviceConfig, error) {
 	var out DeviceConfig
-	if err := c.deviceCall(ctx, "device config", box, http.MethodGet, "/v1/device/config", nil, &out); err != nil {
+	if err := c.deviceCall(ctx, "client config", box, http.MethodGet, "/v1/device/config", nil, &out); err != nil {
 		return DeviceConfig{}, err
 	}
 	if !hex32RE.MatchString(out.DeviceID) || !hex32RE.MatchString(out.SetID) || out.BackupOldDays < 0 {
-		return DeviceConfig{}, &ResponseError{Op: "device config", Partner: box, Status: 200, reason: "invalid device config in response"}
+		return DeviceConfig{}, &ResponseError{Op: "client config", Partner: box, Status: 200, reason: "invalid client config in response"}
 	}
 	return out, nil
 }
@@ -442,15 +442,15 @@ func (c *Client) DeviceConfig(ctx context.Context, box netip.Addr) (DeviceConfig
 // DeviceStatus calls GET /v1/device/status on the box.
 func (c *Client) DeviceStatus(ctx context.Context, box netip.Addr) (DeviceStatus, error) {
 	var out DeviceStatus
-	if err := c.deviceCall(ctx, "device status", box, http.MethodGet, "/v1/device/status", nil, &out); err != nil {
+	if err := c.deviceCall(ctx, "client status", box, http.MethodGet, "/v1/device/status", nil, &out); err != nil {
 		return DeviceStatus{}, err
 	}
 	if out.Snapshots < 0 || len(out.Copies) > maxDeviceCopies || len(out.Warnings) > maxDeviceWarnings {
-		return DeviceStatus{}, &ResponseError{Op: "device status", Partner: box, Status: 200, reason: "invalid device status in response"}
+		return DeviceStatus{}, &ResponseError{Op: "client status", Partner: box, Status: 200, reason: "invalid client status in response"}
 	}
 	for _, w := range out.Warnings {
 		if !isCode(w) {
-			return DeviceStatus{}, &ResponseError{Op: "device status", Partner: box, Status: 200, reason: "invalid warning code in response"}
+			return DeviceStatus{}, &ResponseError{Op: "client status", Partner: box, Status: 200, reason: "invalid warning code in response"}
 		}
 	}
 	if out.Copies == nil {
@@ -473,12 +473,12 @@ func (c *Client) DeviceSession(ctx context.Context, box netip.Addr, req DeviceSe
 		ExpiresAt time.Time `json:"expires_at"`
 		RenewS    int64     `json:"renew_s"`
 	}
-	if err := c.deviceCall(ctx, "device session", box, http.MethodPost, "/v1/device/session", req, &out); err != nil {
+	if err := c.deviceCall(ctx, "client session", box, http.MethodPost, "/v1/device/session", req, &out); err != nil {
 		return DeviceSession{}, err
 	}
 	if !hex32RE.MatchString(out.ID) || out.Kind != req.Kind || out.Password == "" || !hex32RE.MatchString(out.SetID) ||
 		out.RenewS < 1 || out.ExpiresAt.IsZero() {
-		return DeviceSession{}, &ResponseError{Op: "device session", Partner: box, Status: 200, reason: "invalid session in response"}
+		return DeviceSession{}, &ResponseError{Op: "client session", Partner: box, Status: 200, reason: "invalid session in response"}
 	}
 	return DeviceSession{ID: out.ID, Kind: out.Kind, Password: SecretString(out.Password), Label: out.Label,
 		SetID: out.SetID, ExpiresAt: out.ExpiresAt, RenewS: out.RenewS}, nil
@@ -490,7 +490,7 @@ func (c *Client) DeviceRenew(ctx context.Context, box netip.Addr, sessionID stri
 		return DeviceRenewal{}, errors.New("control: invalid session id")
 	}
 	var out DeviceRenewal
-	if err := c.deviceCall(ctx, "device renew", box, http.MethodPost, "/v1/device/session/"+sessionID+"/renew", struct{}{}, &out); err != nil {
+	if err := c.deviceCall(ctx, "client renew", box, http.MethodPost, "/v1/device/session/"+sessionID+"/renew", struct{}{}, &out); err != nil {
 		return DeviceRenewal{}, err
 	}
 	return out, nil
@@ -501,7 +501,7 @@ func (c *Client) DeviceEnd(ctx context.Context, box netip.Addr, sessionID string
 	if !hex32RE.MatchString(sessionID) {
 		return errors.New("control: invalid session id")
 	}
-	return c.deviceCall(ctx, "device end", box, http.MethodPost, "/v1/device/session/"+sessionID+"/end", end, nil)
+	return c.deviceCall(ctx, "client end", box, http.MethodPost, "/v1/device/session/"+sessionID+"/end", end, nil)
 }
 
 // deviceCall sends one device request (10 s, an answer of at most 64 KiB).

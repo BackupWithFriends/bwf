@@ -108,7 +108,7 @@ func TestStatusFromOlderPartner(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 	if strings.Contains(err.Error(), "milestone") {
-		t.Fatalf("the partner's free text reached the error: %v", err)
+		t.Fatalf("the friend's free text reached the error: %v", err)
 	}
 }
 

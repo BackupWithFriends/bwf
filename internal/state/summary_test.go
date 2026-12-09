@@ -25,7 +25,7 @@ func TestPeek(t *testing.T) {
 	}
 	want := Summary{Role: "box", Friends: 2, PendingInvites: 1, BoxSets: 2, DeviceSets: 1, Devices: 2, PendingEnrolments: 1, HouseholdKey: true}
 	if got != want {
-		t.Errorf("box: %+v, want %+v", got, want)
+		t.Errorf("server: %+v, want %+v", got, want)
 	}
 	dev := `{"role":"device","device_link":{"box_name":"Home","state":"active"},"recovery":{"household_key":""}}`
 	if err := os.WriteFile(filepath.Join(dir, FileName), []byte(dev), 0o600); err != nil {
@@ -33,7 +33,7 @@ func TestPeek(t *testing.T) {
 	}
 	got, _ = Peek(dir)
 	if got.Role != "device" || got.BoxName != "Home" || got.LinkState != "active" || got.HouseholdKey {
-		t.Errorf("device: %+v", got)
+		t.Errorf("client: %+v", got)
 	}
 	if err := os.WriteFile(filepath.Join(dir, FileName), []byte(`{}`), 0o600); err != nil {
 		t.Fatal(err)
@@ -57,8 +57,8 @@ func TestHolds(t *testing.T) {
 		{Summary{Friends: 1}, "1 friend"},
 		{Summary{Friends: 2, BoxSets: 3}, "2 friends and 3 backup sets"},
 		{Summary{Friends: 2, PendingInvites: 1, BoxSets: 3, DeviceSets: 1, Devices: 2, PendingEnrolments: 1, HouseholdKey: true},
-			"2 friends, 1 pending invite, 3 backup sets, 1 laptop's backups, 2 laptops, 1 laptop being added and the household key"},
-		{Summary{DeviceSets: 2}, "2 laptops' backups"},
+			"2 friends, 1 pending invite, 3 backup sets, 1 client's backups, 2 clients, 1 client being added and the household key"},
+		{Summary{DeviceSets: 2}, "2 clients' backups"},
 	} {
 		if got := c.s.Holds(); got != c.want {
 			t.Errorf("Holds(%+v) = %q, want %q", c.s, got, c.want)
