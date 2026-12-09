@@ -250,7 +250,7 @@ the laptop's web UI already signed in, as "Open bwf" does below (on
 first run, the page first asks you to choose a password):
 
 - **Connect to a box…** shows while the laptop is not connected to a
-  box. It opens the step where you type the code from your box. It is
+  box. It opens the step where you paste the code from your box. It is
   the first item of the menu.
 - **Connecting to BOX…** shows while the laptop has used its code and
   is not connected yet. It opens the same step, which says so (and has

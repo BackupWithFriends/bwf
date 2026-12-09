@@ -183,7 +183,7 @@ func (c *cli) deviceAdd(g globals, args []string) error {
 	}
 	// The next steps (contracts §29): the command with the code itself is
 	// ready to copy.
-	fmt.Fprintf(c.out, "On the laptop, choose \"Connect to a box…\" in the bwf tray menu and type the code, or run: bwf enrol %s\n", en.Code)
+	fmt.Fprintf(c.out, "On the laptop, choose \"Connect to a box…\" in the bwf tray menu and paste the code, or run: bwf enrol %s\n", en.Code)
 	fmt.Fprintf(c.out, "The laptop joins as soon as it uses the code; bwf status then shows it here. Until then anyone with the code can use it: keep it private, or cancel it with: bwf device cancel %q\n", en.Name)
 	if en.SetID != "" {
 		fmt.Fprintf(c.out, "Because it continues an earlier set, the laptop gets nothing from that set until you confirm it here: bwf device confirm %q\n", en.Name)

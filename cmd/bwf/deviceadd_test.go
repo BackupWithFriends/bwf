@@ -41,7 +41,7 @@ func TestDeviceAddReturnsAtOnce(t *testing.T) {
 		"(in 24 hours).\n",
 		"Copies: ",
 		"Storage limit: none.\n",
-		"On the laptop, choose \"Connect to a box…\" in the bwf tray menu and type the code, or run: bwf enrol bwfdev1:ibaueq2eivdeoscjjjfuytkoj5ifcustkrkvmv2ylfnfwxc5lzpq@rv.example.org\n",
+		"On the laptop, choose \"Connect to a box…\" in the bwf tray menu and paste the code, or run: bwf enrol bwfdev1:ibaueq2eivdeoscjjjfuytkoj5ifcustkrkvmv2ylfnfwxc5lzpq@rv.example.org\n",
 		"The laptop joins as soon as it uses the code; bwf status then shows it here. Until then anyone with the code can use it: keep it private, or cancel it with: bwf device cancel \"Laptop A\"\n",
 	} {
 		if !strings.Contains(out, want) {
