@@ -29,10 +29,12 @@ bwf connect status --json
 - `doctor --json`: `bwfd` `ok`, `restic` `ok`. A new client shows
   `link` `todo` ("Not connected to a server yet"); that is fine and does not
   fail the exit code.
-- `connect status --json`: `state` is one of `none`, `confirm_needed` (the
-  answer is not posted yet), `waiting_box` (connecting), `active`
-  (connected), `revoked`.
-  - `none` or `revoked`: go on.
+- `connect status --json`: on a client that was never connected it exits 1
+  with `bwf: this computer is not connected with a server (bwf connect
+  CODE)`: go on. Otherwise `state` is one of `confirm_needed` (the answer
+  is not posted yet), `waiting_box` (connecting), `active` (connected),
+  `revoked` (the server removed this client).
+  - Not connected, or `revoked`: go on.
   - `confirm_needed` or `waiting_box`: a connection is already in progress.
     Ask the human whether to cancel it (`bwf connect --cancel`). Do not cancel
     on your own: it may be the right code, still connecting.

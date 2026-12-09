@@ -118,6 +118,7 @@ Other views: `bwf backup history --json` (last 50 runs: `kind`, `result`,
 | `use either --suggested or --source` (and `--no-excludes`, `--exclude`) (exit 2) | conflicting flags | one of them |
 | `give --window, or --at and --jitter, not both` (2) | conflicting | one form |
 | `--window: use HH:MM-HH:MM, for example 18:00-22:00` (2) | bad window | fix |
+| `--window: the window is longer than 12 hours` (2) | window over 12 hours | shorten it |
 | `--every: use for example 6h, 24h, 1d or 7d` (2) | bad value | fix |
 | `--jitter: use for example 30m, 1h or 0` (2) | bad value | fix |
 | `give --pause or --resume, not both` (2) | | one |

@@ -96,7 +96,7 @@ servers are behind home routers.
   ID)".** Cancel old invites you no longer need.
 - **"this server's display name is not valid; set one with: bwf settings
   --display-name NAME".** Name your server first (guide 1, step 3).
-- **"the quota is too large".** Offer less space.
+- **`--quota: size "..." is too large (at most N bytes)`.** Offer less space.
 - **`invite needs --quota, the space you offer the friend (for example
   --quota 500G)`.** Add `--quota` with a size such as `500G`.
 - **Your friend gets "invite not found" or "this invite has already been

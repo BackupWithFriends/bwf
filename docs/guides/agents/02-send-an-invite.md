@@ -115,8 +115,8 @@ the human wants it or it is stale. A used invite cannot be cancelled.
 | Message | Meaning | Do |
 |---|---|---|
 | `invite needs --quota ...` (exit 2) | no `--quota` | give it |
-| `--quota: ...` (exit 2) | bad size, like `10 GB` or a minus | use `10G`, `500GB`, `1.5T`, `200GiB` |
-| `the quota is too large` (1) | over the maximum | a smaller size |
+| `--quota: invalid size "abc": expected a number such as 500 or 1.5, then a unit` (exit 2) | bad size, like `abc` or a minus | use `10G`, `500GB`, `1.5T`, `200GiB` |
+| `--quota: size "..." is too large (at most N bytes)` (2) | over the maximum | a smaller size |
 | `N invites are already waiting; cancel one first (bwf invite --cancel ID)` (1) | 10 pending | cancel stale ones |
 | `this server's display name is not valid; set one with: bwf settings --display-name NAME` (1) | no good name | ask the human, task 01 |
 | meeting point error (1) | the meeting point cannot be reached | `bwf diagnose --json`; retry later |
