@@ -558,7 +558,10 @@ app covers the programs it starts has not been tried on a real Mac.
 On Box A: `bwf device add "Laptop A"` shows a code (valid 15 minutes,
 once). On the laptop: `bwf enrol CODE`. Compare the six words on both
 screens and confirm only if they are exactly the same. Then choose the
-laptop's folders: `bwf backup edit --source ~/Documents`. See
+laptop's folders: run `bwf backup` to see the suggested ones and
+`bwf backup edit --suggested` to accept them (or choose your own with
+`bwf backup edit --source ~/Documents`). Nothing is backed up until you
+do. See
 `laptops.md` for the details.
 
 ### 4.5 A shared computer

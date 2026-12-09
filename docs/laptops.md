@@ -159,8 +159,8 @@ shows the code once, and the next page shows
 the six words when the laptop has answered, with the box to tick and
 your admin password to confirm. On Laptop A open its own web page (next
 section): it starts with "Connect this device to your box", where you
-type the code, compare the words ("They match"), then choose the
-folders.
+type the code, compare the words ("They match"), then check the
+suggested folders (see "Choosing folders and the schedule").
 
 ## The laptop's web page
 
@@ -350,7 +350,30 @@ never" for a set that has not run), not as a date.
 
 ## Choosing folders and the schedule
 
-On Laptop A:
+**Suggested folders.** A new laptop has no folders yet, and nothing is
+backed up until you say so. The web page's folder step (and `bwf backup`
+in a terminal) suggests what most people want:
+
+- **Windows:** Documents, Desktop and Pictures. bwf asks Windows where
+  they are, so it finds them when OneDrive's "folder backup" moved them.
+  A folder that does not exist is left out.
+- **macOS:** `~/Documents`, `~/Desktop` and `~/Pictures`.
+- **Linux:** your home folder, without caches and the trash.
+
+On every system the suggestion leaves out caches and the trash (for
+example `~/.cache`, and the Flatpak and Snap caches on Linux). Change the
+list as you like, then choose "Save and back up now". In a terminal:
+
+```
+bwf backup                  # shows the suggested folders
+bwf backup edit --suggested # back them up now (your confirmation)
+```
+
+On macOS, the first backup of Desktop, Documents and Pictures makes the
+system ask for permission for bwf: allow it. If you do not, those folders
+are skipped, with a warning.
+
+To choose other folders, on Laptop A:
 
 ```
 bwf backup edit --source ~/Documents --source ~/Pictures

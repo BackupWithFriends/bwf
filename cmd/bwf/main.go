@@ -480,6 +480,7 @@ func (c *cli) status(g globals, args []string) error {
 		fmt.Fprintf(c.out, "  software        %s\n", b.Software)
 		fmt.Fprintln(c.out)
 		c.printDeviceSelf(*s.Device)
+		c.printSuggestions(cx, *s.Device)
 		return nil
 	}
 	fmt.Fprintf(c.out, "This box: %s\n", b.DisplayName)

@@ -699,7 +699,7 @@ func (c *cli) enrol(g globals, args []string) error {
 		}
 		switch cur.State {
 		case "active":
-			fmt.Fprintf(c.out, "This device is now backed up by %s. Choose folders with: bwf backup edit --source PATH\n", cur.BoxName)
+			fmt.Fprintf(c.out, "This device is now backed up by %s. Run bwf backup to see the suggested folders.\n", cur.BoxName)
 			return nil
 		case "revoked":
 			return errors.New("the box removed this device")
@@ -762,7 +762,40 @@ func (c *cli) backupShow(g globals, args []string) error {
 		return printJSON(c.out, s)
 	}
 	c.printDeviceSelf(s)
+	c.printSuggestions(cx, s)
 	return nil
+}
+
+// printSuggestions, for a device with no folders yet, shows the suggested
+// folders and the one command to accept them (contracts §28.3.4). The
+// suggestions are not part of DeviceSelf, nor of --json.
+func (c *cli) printSuggestions(cx context.Context, s localapi.DeviceSelf) {
+	if len(s.Sources) > 0 {
+		return
+	}
+	switch s.Link.State {
+	case localapi.LinkActive:
+	case localapi.LinkConfirmNeeded, localapi.LinkWaitingBox:
+		return // the warning says what to do
+	default:
+		fmt.Fprintln(c.out, "Connect this device to a box first: bwf enrol CODE (ask your box for a device code)")
+		return
+	}
+	// An older bwfd has no suggestions: the same as nothing to suggest.
+	sg, err := c.api.DeviceSuggestions(cx)
+	if err != nil || len(sg.Sources) == 0 {
+		fmt.Fprintln(c.out, "No folders are backed up yet. Choose them with: bwf backup edit --source FOLDER")
+		return
+	}
+	fmt.Fprintln(c.out, "No folders are backed up yet. Suggested for this computer:")
+	for _, f := range sg.Sources {
+		fmt.Fprintf(c.out, "  %s\n", f)
+	}
+	if len(sg.Excludes) > 0 {
+		fmt.Fprintf(c.out, "leaving out caches and the trash (%s).\n", strings.Join(sg.Excludes, ", "))
+	}
+	fmt.Fprintln(c.out, "To back these up, run: bwf backup edit --suggested")
+	fmt.Fprintln(c.out, "To choose others: bwf backup edit --source FOLDER [--source FOLDER]...")
 }
 
 // printDeviceSelf is the device's status for backup show and status.
@@ -825,11 +858,7 @@ func (c *cli) backupNow(g globals, args []string) error {
 		if *asJSON {
 			return printJSON(c.out, info)
 		}
-		if info.State == localapi.DeviceRunWaiting {
-			fmt.Fprintln(c.out, "The backup waits for the box; it starts as soon as the box is connected.")
-		} else {
-			fmt.Fprintln(c.out, "Backup started.")
-		}
+		fmt.Fprintln(c.out, runStartedText(info))
 		return nil
 	}
 	for {
@@ -861,6 +890,14 @@ func (c *cli) backupNow(g globals, args []string) error {
 	}
 }
 
+// runStartedText is the answer of "back up now".
+func runStartedText(info localapi.DeviceRunInfo) string {
+	if info.State == localapi.DeviceRunWaiting {
+		return "The backup waits for the box; it starts as soon as the box is connected."
+	}
+	return "Backup started."
+}
+
 // deviceScheduleText is a device's schedule in words (contracts §25.5):
 // "every day, starting between 10:23 and 11:23", or "at 10:23" with no
 // window.
@@ -881,6 +918,7 @@ func (c *cli) backupEdit(g globals, args []string) error {
 	fs.Var(&sources, "source", "a folder to back up (repeatable; replaces the list)")
 	fs.Var(&excludes, "exclude", "a restic exclude pattern (repeatable; replaces the list)")
 	noEx := fs.Bool("no-excludes", false, "remove every exclude pattern")
+	suggested := fs.Bool("suggested", false, "back up the folders suggested for this computer (see: bwf backup)")
 	every := fs.String("every", "", "how often: 1h..12h or 1d..7d")
 	at := fs.String("at", "", "the first slot of the day, HH:MM (the window's start)")
 	jitter := fs.String("jitter", "", "the window's length: each run starts up to this much after its slot, 0 to 12h")
@@ -894,6 +932,16 @@ func (c *cli) backupEdit(g globals, args []string) error {
 	given := map[string]bool{}
 	fs.Visit(func(f *flagT) { given[f.Name] = true })
 	var req localapi.DeviceSettingsRequest
+	if *suggested {
+		switch {
+		case given["source"]:
+			return usagef("use either --suggested or --source")
+		case *noEx:
+			return usagef("use either --suggested or --no-excludes")
+		case given["exclude"]:
+			return usagef("use either --suggested or --exclude")
+		}
+	}
 	if given["source"] {
 		srcs := make([]string, len(sources))
 		for i, s := range sources {
@@ -963,12 +1011,55 @@ func (c *cli) backupEdit(g globals, args []string) error {
 	}
 	cx, cancel := ctx()
 	defer cancel()
+	var sg localapi.FolderSuggestion
+	hadNone := false
+	if *suggested {
+		before, err := c.api.DeviceSelf(cx)
+		if err != nil {
+			return err
+		}
+		if sg, err = c.api.DeviceSuggestions(cx); err != nil {
+			return err
+		}
+		if len(sg.Sources) == 0 {
+			return errors.New("There is no folder to suggest on this computer; choose them with --source FOLDER")
+		}
+		hadNone = len(before.Sources) == 0
+		ex := slices.Clone(before.Excludes)
+		for _, e := range sg.Excludes {
+			if !slices.Contains(ex, e) {
+				ex = append(ex, e)
+			}
+		}
+		req.Sources, req.Excludes = &sg.Sources, &ex
+	}
 	s, err := c.api.UpdateDeviceSettings(cx, req)
 	if err != nil {
 		return err
 	}
+	var started *localapi.DeviceRunInfo
+	if *suggested && hadNone {
+		// Running the command is the user's confirmation, as the web's
+		// "Save and back up now" is.
+		info, err := c.api.DeviceRunNow(cx)
+		if err != nil {
+			return err
+		}
+		started = &info
+	}
 	if *asJSON {
 		return printJSON(c.out, s)
+	}
+	if *suggested {
+		fmt.Fprintf(c.out, "Backing up: %s", strings.Join(sg.Sources, ", "))
+		if len(sg.Excludes) > 0 {
+			fmt.Fprint(c.out, " (leaving out caches and the trash)")
+		}
+		fmt.Fprintln(c.out, ".")
+		if started != nil {
+			fmt.Fprintln(c.out, runStartedText(*started))
+		}
+		return nil
 	}
 	c.printDeviceSelf(s)
 	return nil

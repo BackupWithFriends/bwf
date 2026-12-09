@@ -20818,6 +20818,24 @@ Pictures makes the system ask for permission for bwf: allow it, else
 those folders are skipped with a warning), `docs/user-guide.md` (the
 laptop section's short form).
 
+#### 28.3.7 As built
+
+- `internal/folders` has no `golang.org/x/sys` import outside
+  `known_windows.go`; elsewhere `Known` returns an error. `Suggestion`
+  carries JSON tags, and the local API's `localapi.FolderSuggestion` is a
+  separate type of the same shape, so `internal/folders` does not import
+  `localapi`. `Suggest()` is replaceable in the daemon for tests through
+  `Daemon.suggestFolders`.
+- A Known folder that answers an empty path falls back like an error.
+- The CLI's "Connect this device to a box first" line is printed for a
+  link that is `none` or `revoked`, not while an enrolment is in progress
+  (its own warning says what to do).
+- `bwf backup edit --suggested` also refuses `--exclude` ("use either
+  --suggested or --exclude"): the contract did not say what both would
+  mean.
+- `bwf enrol` on success now ends "Run bwf backup to see the suggested
+  folders."
+
 ### 28.4 Tray menu for device users [tray]
 
 This slice relies on §28.2 (the link's destination). It adds

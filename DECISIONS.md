@@ -1298,3 +1298,13 @@ Built as contracts §28.2 (owner decision 1 above; plan §15.9 widened with the 
 - **Residual for the owner, unchanged from contracts §28.11 item 1:** on macOS and Windows, where the account check of the link does not exist, another account that gets the link first could choose the first admin password. `docs/threat-model.md` says so.
 - No new dependency.
 
+
+### Device user experience (contracts §28), slice 3: suggested folders
+
+Built as contracts §28.3 (owner decision 2 above). The device's folder step is pre-filled from `GET /v1/device/suggestions`, computed on each call by `bwfd`; suggestions are never stored, so nothing is backed up until the user saves (web) or runs `bwf backup edit --suggested` (CLI). Departures (contracts §28.3.7):
+
+- **`localapi.FolderSuggestion`** is its own type, not `folders.Suggestion`, to keep `internal/folders` free of the local API.
+- **`bwf backup edit --suggested` also refuses `--exclude`**; the contract named only `--source` and `--no-excludes`.
+- **"Connect this device to a box first"** is printed for a link that is none or revoked, not while an enrolment is in progress.
+- **Windows known folders** use `windows.KnownFolderPath` from `golang.org/x/sys` (already a direct dependency); unverified on a real Windows here (the CI of §28.8 runs `TestKnownFolderReal`).
+- No new dependency.
