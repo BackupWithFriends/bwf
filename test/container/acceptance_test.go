@@ -34,7 +34,7 @@ import (
 // fresh machine goes from docker run to a completed backup by following
 // the guide alone). The guide is the script: every command below is a
 // line of a fenced sh block of docs/user-guide.md (or, for the
-// rendezvous, docs/self-hosting.md), run after the substitutions of
+// meeting point, docs/self-hosting.md), run after the substitutions of
 // subst, with no shell.
 
 // The guide's commands, verbatim. The test fails, naming the line, when
@@ -47,7 +47,7 @@ const (
 	gWeb         = "docker exec bwf bwf web"
 	gLogs        = "docker logs bwf"
 	gWebToken    = "docker exec bwf bwf web token"
-	gDisplayName = `docker exec bwf bwf settings --display-name "Box A"`
+	gDisplayName = `docker exec bwf bwf settings --display-name "Server A"`
 	gInvite      = "docker exec bwf bwf invite --quota 10G"
 	gAccept      = "docker exec -i bwf bwf accept --quota 10G"
 	gSetCreate   = "docker exec bwf bwf set create --label Photos --source /srv/photos --to FRIEND"
@@ -61,11 +61,11 @@ const (
 	gRvBridge = "docker run -d --name bwf-rendezvous -p 8080:8080 -p 41821:41821/udp -p 41822:41822/udp --restart unless-stopped IMAGE"
 )
 
-// box is one container following the guide.
+// box is one server: a container following the guide.
 type box struct {
 	name    string // the container (the guide's "bwf")
 	volume  string // its volume (the guide's "bwf-data")
-	display string // its display name ("Box A", "Box B")
+	display string // its display name ("Server A", "Server B")
 }
 
 // subst is the fixed substitution table (contracts §27.15.3). Each entry
@@ -75,18 +75,18 @@ type box struct {
 type subst struct {
 	image   string // IMAGE: the tag "docker load" printed
 	file    string // the file name in "docker load -i": the archive's path
-	b       *box   // "bwf" as container name, "bwf-data", "Box A" (its own name)
+	b       *box   // "bwf" as container name, "bwf-data", "Server A" (its own name)
 	rv      string // "bwf-rendezvous" as container name
-	friend  string // FRIEND: the other box's display name
+	friend  string // FRIEND: the other server's display name
 	src     string // the host side of "-v /srv/photos:/srv/photos:ro"
 	restore string // the host side of "-v /srv/bwf-restore:/restore"
 	network string // added to docker run: --network NET (bridge tests)
-	rvURL   string // added to docker run: -e BWF_RENDEZVOUS=URL (boxes)
-	// Host networking only (two boxes and a rendezvous on one machine;
-	// a box on its own machine needs none of these):
+	rvURL   string // added to docker run: -e BWF_RENDEZVOUS=URL (servers)
+	// Host networking only (two servers and a meeting point on one machine;
+	// a server on its own machine needs none of these):
 	env     []string          // added -e variables (BWF_UDP_PORT=0, BWF_WEB=ADDR:8420)
-	rvArgs  map[string]string // rendezvous argument replacements (--http ADDR:8080)
-	rvExtra []string          // added rendezvous arguments (--echo-ports 0,0)
+	rvArgs  map[string]string // meeting point argument replacements (--http ADDR:8080)
+	rvExtra []string          // added meeting point arguments (--echo-ports 0,0)
 }
 
 // apply turns a guide line into the argv the test runs.
@@ -115,7 +115,7 @@ func (s subst) apply(t *testing.T, line string) []string {
 				containerNext = true
 			case "run":
 				// The additions: on the test's network, at the test's
-				// rendezvous.
+				// meeting point.
 				if s.network != "" {
 					out = append(out, "--network", s.network)
 				}
@@ -170,7 +170,7 @@ func (s subst) apply(t *testing.T, line string) []string {
 		case a == "IMAGE":
 			out = append(out, s.image)
 			if s.rv != "" {
-				// The rendezvous's own arguments follow the image.
+				// The meeting point's own arguments follow the image.
 				for _, r := range args[i+1:] {
 					if v, ok := s.rvArgs[r]; ok {
 						r = v
@@ -184,7 +184,7 @@ func (s subst) apply(t *testing.T, line string) []string {
 		case a == "FRIEND":
 			out = append(out, s.friend)
 			continue
-		case a == "Box A" && s.b != nil:
+		case a == "Server A" && s.b != nil:
 			out = append(out, s.b.display)
 			continue
 		}
@@ -221,7 +221,7 @@ var images struct {
 // hostArch is the engine's architecture in Go's names.
 func hostArch() string { return runtime.GOARCH }
 
-// loadImages loads the box and rendezvous images with the guides'
+// loadImages loads the server and meeting point images with the guides'
 // commands, once for every test.
 func loadImages(t *testing.T) (boxImage, rvImage string) {
 	t.Helper()
@@ -349,7 +349,7 @@ func neededSteps() string {
 // spaces, an empty file, 8 MiB of random bytes and a unique marker inside
 // several text files; files 0644 and directories 0755, so that uid 65532
 // reads them through the bind mount. It returns the directory, the
-// marker, and the file names that must never appear on the friend's box.
+// marker, and the file names that must never appear on the friend's server.
 func sourceTree(t *testing.T) (dir, marker string, names []string) {
 	t.Helper()
 	dir = t.TempDir()
@@ -494,7 +494,7 @@ func setJSON(b *box) (localapi.Set, error) {
 	return s, json.Unmarshal([]byte(r.stdout), &s)
 }
 
-// connected waits until b's status shows its one partner connected.
+// connected waits until b's status shows its one friend connected.
 func (w *world) connected(b *box) {
 	w.t.Helper()
 	w.waitFor(b.display+" connected to its friend", 5*time.Minute, func() string {
@@ -503,18 +503,18 @@ func (w *world) connected(b *box) {
 			return err.Error()
 		}
 		if len(st.Partners) != 1 || st.Partners[0].Connection != localapi.Connected {
-			return fmt.Sprintf("partners %+v", st.Partners)
+			return fmt.Sprintf("friends %+v", st.Partners)
 		}
 		return ""
 	})
 }
 
 // backedUpAndMirrored waits until the set's run succeeded and its mirror
-// on the friend's box is up to date with that snapshot.
+// on the friend's server is up to date with that snapshot.
 func (w *world) backedUpAndMirrored(b *box) localapi.Set {
 	w.t.Helper()
 	var set localapi.Set
-	w.waitFor("the backup and its mirror on the friend's box", 10*time.Minute, func() string {
+	w.waitFor("the backup and its mirror on the friend's server", 10*time.Minute, func() string {
 		s, err := setJSON(b)
 		if err != nil {
 			return err.Error()
@@ -554,7 +554,7 @@ func (w *world) startBox(g *guide, line string, s subst) {
 	})
 }
 
-// pair names both boxes and pairs them with the guide's commands, and
+// pair names both servers and pairs them with the guide's commands, and
 // returns the invite string (which must never appear in a log).
 func (w *world) pair(g *guide, sa, sb subst) string {
 	t := w.t
@@ -597,15 +597,15 @@ func (w *world) checkLogs(invite string) {
 // ---- the tests ----
 
 // TestAcceptance is the bridge-network run: from docker run to a backup
-// that lands encrypted on the friend's box and restores byte-identical.
+// that lands encrypted on the friend's server and restores byte-identical.
 func TestAcceptance(t *testing.T) {
 	t.Parallel()
 	g := loadGuide(t, "docs/user-guide.md", "BWF_USER_GUIDE")
 	sh := loadGuide(t, "docs/self-hosting.md", "")
 	boxImage, rvImage := loadImages(t)
 
-	// The test's network: --internal, so no box can reach the public
-	// rendezvous or anything else outside.
+	// The test's network: --internal, so no server can reach the public
+	// meeting point or anything else outside.
 	netw := name("net")
 	cleanupRm(t, "network", netw)
 	must(t, time.Minute, "", "docker", "network", "create", "--internal", netw)
@@ -617,8 +617,8 @@ func TestAcceptance(t *testing.T) {
 	must(t, 2*time.Minute, "", rv.apply(t, sh.cmd(t, gRvBridge))...)
 
 	src, marker, srcNames := sourceTree(t)
-	a := &box{name: name("a"), volume: name("a-data"), display: "Box A"}
-	b := &box{name: name("b"), volume: name("b-data"), display: "Box B"}
+	a := &box{name: name("a"), volume: name("a-data"), display: "Server A"}
+	b := &box{name: name("b"), volume: name("b-data"), display: "Server B"}
 	w.boxes = []*box{a, b}
 	sa := subst{image: boxImage, b: a, friend: b.display, src: src, restore: restoreFolder(t),
 		network: netw, rvURL: "http://" + rv.rv + ":8080"}
@@ -661,7 +661,7 @@ func TestAcceptance(t *testing.T) {
 		t.Errorf("the sheet has %d words", words)
 	}
 
-	// On box B: A's restic repository for the set, and nothing readable.
+	// On server B: A's restic repository for the set, and nothing readable.
 	checkEncrypted(t, b, set.ID, marker, srcNames)
 
 	// Restore from the friend with the guide's command: the files land
@@ -724,7 +724,7 @@ func giveBack(t *testing.T, dir string) {
 }
 
 // restoredOnHost returns where the test reads the restore into
-// /restore/NAME of s's box. The files are in s.restore/NAME on the host,
+// /restore/NAME of s's server. The files are in s.restore/NAME on the host,
 // owned by 65532 and in a folder of mode 0700 (as the guide says, the
 // user takes them over with chown): with podman the test does that too;
 // with docker it copies them out with "docker cp" instead.
@@ -806,7 +806,7 @@ func checkEncrypted(t *testing.T, b *box, setID, marker string, srcNames []strin
 		}
 		for _, n := range needles {
 			if bytes.Contains(raw, []byte(n)) || strings.Contains(p, n) {
-				t.Errorf("%s on %s's box contains %q in the clear", strings.TrimPrefix(p, root), b.display, n)
+				t.Errorf("%s on %s's server contains %q in the clear", strings.TrimPrefix(p, root), b.display, n)
 			}
 		}
 		return nil
@@ -814,21 +814,21 @@ func checkEncrypted(t *testing.T, b *box, setID, marker string, srcNames []strin
 }
 
 // TestAcceptanceHostNetwork: the guide's host-networking commands for both
-// boxes and the rendezvous. Two boxes and a rendezvous share this host's
-// network here, so (docs/dev/testing.md) the boxes get BWF_UDP_PORT=0 and
+// servers and the meeting point. Two servers and a meeting point share this host's
+// network here, so (docs/dev/testing.md) the servers get BWF_UDP_PORT=0 and
 // BWF_WEB=ADDR:8420 with a loopback address of their own from
 // internal/testnet, and one added command, bwf settings --forwarder-bind
-// ADDR (no variable sets the forwarder's address). A box alone on its
+// ADDR (no variable sets the forwarder's address). A server alone on its
 // machine needs none of these. Steps: pair, the set, its mirror.
 //
-// The rendezvous does not get a loopback address (contracts §27.15.3 says
-// it does; deviation): a box installs no partner address on loopback
+// The meeting point does not get a loopback address (contracts §27.15.3 says
+// it does; deviation): a server installs no friend address on loopback
 // (daemon.Config.AcceptLoopbackPeers, which no flag or variable sets), and
-// the address the rendezvous observes is the one the boxes then try. So it
+// the address the meeting point observes is the one the servers then try. So it
 // listens on this host's own outbound address (outboundAddr), with --http
 // ADDR:0 --echo-ports 0,0 (ports the kernel picks; it prints the HTTP
 // address it bound). Its HTTP port is open there for the test's few
-// minutes; the boxes' UDP ports are on every address anyway, as with the
+// minutes; the servers' UDP ports are on every address anyway, as with the
 // guide's command.
 func TestAcceptanceHostNetwork(t *testing.T) {
 	t.Parallel()
@@ -856,8 +856,8 @@ func TestAcceptanceHostNetwork(t *testing.T) {
 	})
 
 	src, _, _ := sourceTree(t)
-	a := &box{name: name("a"), volume: name("a-data"), display: "Box A"}
-	b := &box{name: name("b"), volume: name("b-data"), display: "Box B"}
+	a := &box{name: name("a"), volume: name("a-data"), display: "Server A"}
+	b := &box{name: name("b"), volume: name("b-data"), display: "Server B"}
 	w.boxes = []*box{a, b}
 	var subs []subst
 	for _, bx := range w.boxes {
@@ -925,7 +925,7 @@ func TestImageArbitraryUser(t *testing.T) {
 	})
 }
 
-// TestImageRestoreDir: the box image has /data and /restore, empty
+// TestImageRestoreDir: the server image has /data and /restore, empty
 // directories of mode 0700 owned by the image's user 65532, and declares
 // both as volumes (the guide mounts a host folder at /restore). The
 // directories are read from the image archive the release made.
@@ -944,7 +944,7 @@ func TestImageRestoreDir(t *testing.T) {
 	}
 	files, _ := filepath.Glob(filepath.Join(images.dir, "bwf-[0-9]*-linux-"+hostArch()+".docker.tar"))
 	if len(files) != 1 {
-		t.Fatalf("box image archives: %v", files)
+		t.Fatalf("server image archives: %v", files)
 	}
 	found := map[string]string{}
 	forEachLayerEntry(t, files[0], func(h *tar.Header) {
