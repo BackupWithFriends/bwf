@@ -232,10 +232,13 @@ it as the same secret.
 - **A swapped link.** Someone who can change the message can change the
   link and the invite alike. As for a bare invite, the six words expose it.
 - **Prefill only.** Anyone can make a link that opens a server's
-  `/accept#INVITE` with an invite of their choosing. The Accept page only
-  fills the field. Nothing is accepted until the signed-in person
-  chooses the space and **Accept and pair**. The question is who sent the
-  link, as for a bare invite. The sign-in that may come first follows
+  `/accept/link#INVITE` (and so `/accept`) with an invite of their
+  choosing. The Accept page only fills the field; nothing is submitted.
+  But the space field is already filled with the suggested amount, so a
+  signed-in person is **one click** (**Accept and pair**) from pairing with
+  whoever made that invite. The question is who sent the link, as for a
+  bare invite; the six words still show the other side is not the friend
+  they think. The sign-in that may come first follows
   only the fixed path `/accept` afterwards (no open redirect). The
   fragment travels in the browser only, never to the server.
 - **An expired or used invite is harmless.** The page cannot tell. Accepting

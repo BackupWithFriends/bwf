@@ -42,7 +42,9 @@ backup), then 04 and 05 and 07 for each client, and 09 to test a restore.
 
 ## Hard rules
 
-- **Secrets**: invite strings (`bwf1:`), connection codes (`bwfdev1:`), the web
+- **Secrets**: invite strings (`bwf1:`) and invite links
+  (`https://backupwithfriends.com/i#bwf1:...`, and `invite --json`'s `link`
+  and `message`), connection codes (`bwfdev1:`), the web
   setup token, sign-in links, the recovery sheet, the restic password and
   every password. Never log them, write them to a file, a commit or a
   chat other than with the human who needs them. Pass by stdin

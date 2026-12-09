@@ -22763,7 +22763,7 @@ and the old behaviour stays when it is not given.
    process list.
 2. **`--json` for `invite` and `accept`**: one JSON object and nothing else
    on standard output: `InviteInfo` (`invite`, `id`, `expires_at`,
-   `quota_bytes`, `state`) and `Partner` (`name`, `id`,
+   `quota_bytes`, `state`; since §34 also `link` and `message`) and `Partner` (`name`, `id`,
    `verification_phrase`, `connection`, ...). `accept --json` waits for the
    connection check as before and prints the object at the end. `invite
    --json --wait` is a usage error.
@@ -23147,6 +23147,16 @@ server's local zone.
   "Copy message", and "The link alone" (`#invite-link` and a Copy button).
   `#invite-string` is unchanged and comes first. A replace invite's page
   has neither (its text would be wrong).
+- `GET /accept/link` (public, both before and after first run; a 404 on
+  a client) is the first stop of the `/i` page's "Open my server's page".
+  The session cookie is `SameSite=Strict`, so a navigation that comes from
+  another site arrives without it: `/accept` would send even a signed-in
+  person to `/login`, whose anonymous cookie would replace theirs. This
+  page reads no session, sets no cookie, has `Referrer-Policy:
+  no-referrer`, and its `app.js` does `location.replace("/accept" +
+  location.hash)` when the fragment is an invite: a navigation that starts
+  on the server's own page, so the cookie is sent. Without JavaScript it
+  links to `/accept` (`#accept-link-continue`).
 - `GET /accept` and `/login` load `app.js`. On `/accept`, a fragment that
   decodes to an invite of the right form (`bwf1:` + 26 base32 characters +
   `@` + a host of `[a-z0-9.:[]-]`, white space and zero-width characters
@@ -23168,14 +23178,15 @@ server's local zone.
   space and zero-width characters, and checks the form as above. It sets
   only `textContent` and `.value`. It makes no request, uses no storage and
   logs nothing. It does not touch the address bar: a reload or a bookmark
-  still works.
+  still works. A changed fragment (another link pasted into the same tab)
+  reloads the page.
 - With an invite: the invite (read-only, "Copy the invite"), the meeting
   point it names (its host; nobody is named as its operator), "I already
   have a bwf server" (paste it under Friends, Accept an invite, or `bwf
   accept - --quota 500G`, and "Open my server's page": the typed address,
   default `https://localhost:8420`, `http:` or `https:` only, no user
-  info, with the path set to `/accept`, the query cleared and the invite as
-  the fragment), the six words, "I don't have one yet" (links to `/#how`
+  info, with the path set to `/accept/link`, the query cleared and the
+  invite as the fragment), the six words, "I don't have one yet" (links to `/#how`
   and `/#fit`; keep the link; it expires 24 hours after it was made), and
   safety notes linking `/#safe` and `/#faq`.
 - Without an invite: "There is no invite in this link". Without
@@ -23197,8 +23208,9 @@ server's local zone.
 
 `cmd/bwf` `TestInviteMessageText`, `TestInviteMessageOnly`,
 `TestInviteJSONLinkAndMessage`, `TestInviteLinkRoundTrip`; `internal/web`
-`TestInviteCreatedMessage`, `TestAcceptFragmentFill` (markup and the ids
-the script uses; the script itself has no JS test), `TestLoginNextAccept`,
+`TestInviteCreatedMessage`, `TestAcceptFragmentFill` (`/accept/link`
+without a cookie and setting none; markup and the ids the script uses;
+the script itself has no JS test), `TestLoginNextAccept`,
 and in `TestLifecycleWeb` no message on a replace invite;
 `test/packaging` `TestSiteNoExternalResources`, `TestInvitePageScript`,
 `TestSiteNginxInvitePage`.
@@ -23208,6 +23220,10 @@ and in `TestLifecycleWeb` no message on a replace invite;
 - The scripts run in no test (no browser in the normal gate): the fill,
   the sign-in carry and the page were checked by reading and with node on
   the parsing and address code only.
+- The sign-in carry relies on the browser keeping the fragment of the
+  form's action through the 303 that follows the sign-in (the Fetch
+  standard's rule for redirects); not seen in a browser yet. If the field
+  is empty, the person copies the invite from the `/i` page.
 - A server still in first run (`/setup`) does not carry the invite through
   the setup; the person opens the link again afterwards.
 - The web UI's self-signed certificate warning comes first when "Open my
