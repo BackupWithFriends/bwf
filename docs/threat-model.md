@@ -182,7 +182,8 @@ yours? Remove it: bwf client revoke "Alex's laptop"". Your real client's
 attempt fails, which is a second sign. The six words are still shown on
 both screens, for information: the meeting point cannot guess the code,
 so only someone who has the code could stand in the middle. A code made
-to continue an earlier client's set (`--set`) would give that set's whole
+to continue an earlier client's set (`--set`, "Continue an earlier
+client's backups" on the web) would give that set's whole
 history, so the client that uses it gets nothing from the set until you
 confirm it on the server (`bwf client confirm "Alex's laptop"`, or
 Confirm on the web page with the admin password), after checking that it
