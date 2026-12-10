@@ -351,7 +351,8 @@ func TestLateReply(t *testing.T) {
 
 // TestAcceptorConflict: an acceptor whose slot b PUT is refused stores
 // nothing and says why (plan §15.7): 409 when another box answered first,
-// 410 when the inviter deleted the mailbox between our read and our write.
+// 410 when the inviter deleted the mailbox between our read and our write
+// (used, cancelled or expired there: the same answer as a 410 on the read).
 func TestAcceptorConflict(t *testing.T) {
 	t.Parallel()
 	for _, gone := range []bool{false, true} {
@@ -384,7 +385,11 @@ func TestAcceptorConflict(t *testing.T) {
 			}
 			_, err = b.api.Accept(ctx(t), invite, quotaB)
 			ae := apiError(t, err)
-			if ae.Status != 422 || !strings.Contains(ae.Message, "used by another server") {
+			want := "used by another server"
+			if gone {
+				want = "already been used or cancelled, or it has expired"
+			}
+			if ae.Status != 422 || !strings.Contains(ae.Message, want) {
 				t.Fatalf("accept: %+v", ae)
 			}
 			if n := len(b.status().Partners); n != 0 {

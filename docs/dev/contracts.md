@@ -2298,8 +2298,12 @@ for each failure:
    inviter is about to derive. `share_b` itself is not stored.
 9. `PUT mailbox/b`:
    - 200 or 201: `store.Update` sets `setup = null`.
-   - 409 (someone else answered first) or 410: remove the pairing and answer
-     422 "this invite has already been used by another box".
+   - 409 (someone else answered first): remove the pairing and answer
+     422 "this invite has already been used by another server".
+   - 410 (the inviter deleted the mailbox since step 3: the invite was
+     used, cancelled or expired there): remove the pairing and answer 422
+     "this invite has already been used or cancelled, or it has expired",
+     as a 410 in step 3 does.
    - Network error, or 429 or 503: keep the pairing with its `setup`. The
      daemon retries in the background (below). Answer 502 "pairing saved,
      but the rendezvous could not be reached; bwfd will keep trying".

@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"regexp"
 	"strings"
@@ -250,6 +251,19 @@ func TestInviteExpired(t *testing.T) {
 	if s := a.status(); len(s.PendingInvites) != 0 {
 		t.Fatalf("pending invites after expiry: %+v", s.PendingInvites)
 	}
+	// The request that noticed the expiry deletes the mailbox in the
+	// background: wait for it.
+	parsed, err := pairing.ParseInvite(inv.Invite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mailbox, _ := pairing.DeriveInviteKeys(parsed.Secret)
+	waitFor(t, 30*time.Second, "the expired invite's mailbox is deleted", func() string {
+		if _, err := w.rv.GetMailbox(ctx(t), mailbox, rendezvous.SlotA, 0); !errors.Is(err, rendezvous.ErrGone) {
+			return fmt.Sprintf("GET mailbox/a: %v", err)
+		}
+		return ""
+	})
 	_, err = b.api.Accept(ctx(t), inv.Invite, quotaB)
 	if ae := apiError(t, err); ae.Status != 422 || !strings.Contains(ae.Message, "expired") {
 		t.Fatalf("accepting an expired invite: %+v", ae)

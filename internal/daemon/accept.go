@@ -224,9 +224,14 @@ func (d *Daemon) acceptWith(ctx context.Context, req localapi.AcceptRequest) (lo
 		}
 		p.Setup = nil
 	case errors.Is(err, rendezvous.ErrConflict), errors.Is(err, rendezvous.ErrGone):
-		// Someone else answered first, or the inviter cancelled.
+		// 409: someone else answered first. 410: the inviter deleted the
+		// mailbox since our read (the invite was used, cancelled or
+		// expired there), the same answer as a 410 on the read.
 		if rerr := d.removePairing(p.ID); rerr != nil {
 			d.log.Warn("could not remove the unused pairing", "err", rerr)
+		}
+		if errors.Is(err, rendezvous.ErrGone) {
+			return localapi.Partner{}, pairingFailed(msgInviteUsed)
 		}
 		return localapi.Partner{}, pairingFailed(msgInviteTaken)
 	}
