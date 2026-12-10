@@ -99,8 +99,8 @@ Builder's notes: the §23.8.3 fixture recipe used `--udp-port 0`, which cannot c
 
 ## Owner decisions for M8 packaging (2026-12-08)
 
-- **Box or NAS:** `bwfd` runs as a system service under its own account. Its socket is mode 0660, group `bwf`: members use `bwf` and the tray without sudo, and the installer creates the group. This follows the Docker group and Tailscale operator pattern.
-- **Laptop:** `bwfd` runs per user, as the logged-in person: a systemd user service, a LaunchAgent, or a Windows logon task, started together with the tray. The socket stays 0600. It backs up that person's files only; on a shared laptop each person enrolls as a separate device. A system-service mode may come later.
+- **Box or NAS:** `bwfd` runs as a system service under its own account. Its socket is mode 0660, group `bwf`: members use `bwf` and the tray without sudo, and the installer creates the group. This follows the Docker group and Tailscale operator pattern. (Extended 2026-12-10 to Windows and macOS; see "Windows and macOS servers".)
+- **Laptop:** `bwfd` runs per user, as the logged-in person: a systemd user service, a LaunchAgent, or a Windows logon task, started together with the tray. The socket stays 0600. It backs up that person's files only; on a shared laptop each person enrolls as a separate device. A system-service mode may come later. (Amended 2026-12-10: a laptop installed "for all users" runs as a system service; see "Windows and macOS servers".)
 - **Packages:**
   - A Docker image for amd64 and arm64, with restic bundled.
   - Static binaries with checksums.
@@ -217,6 +217,16 @@ The owner asked for a shareable invite link and a ready-to-send invite message (
 - **The fix lives in `internal/netstack`, a copy of wireguard-go's `tun/netstack` with one change:** `Close` closes a separate done channel instead of the channel `WriteNotify` sends on, and `Read` and `WriteNotify` select on it. Backpressure is unchanged. PR #134's approach (read straight from the gVisor endpoint) was also verified, but it changes backpressure (packets past the 1024-entry queue are dropped), so it was not used.
 - **Departure from the proposal:** the owner approved a fork in the BackupWithFriends organization with a `replace` directive. An in-tree copy of the one file was used instead. A `replace` directive makes `go install …@version` fail, a private fork breaks module downloads in CI, and a public fork is a new outward-facing repository. No new dependency: the rest of wireguard-go is still the pinned module, and its MIT licence already covers the copied file, which keeps its upstream header. `gvisor.dev/gvisor` becomes a direct requirement in `go.mod`, at the same pin.
 - **When to drop it:** once upstream ships a fix, import `golang.zx2c4.com/wireguard/tun/netstack` again and delete `internal/netstack`. `TestCloseWhileSending` fails against the unpatched code (8 of 10 runs) and can be pointed at the new upstream to check. The steps, and the upstream links to watch, are in `docs/dev/releasing.md`, "Patched dependencies"; checking upstream is a step before every release tag.
+
+## Owner decision: Windows and macOS servers (2026-12-10)
+
+- **A server may run on Windows and macOS,** not only on Linux: "Not everybody has a linux system, but they may have a windows or mac desktop." This reverses plan §13 ("not release targets for v1", builds there were for recovery) and the contracts §27 out-of-scope item "a box as a system service on macOS or Windows". Both systems are done together.
+- **A server there runs as a system service:** a Windows service, and a macOS LaunchDaemon. It starts with the computer and runs when nobody is logged in.
+- **Service account:** the system account by default (Windows LocalSystem, macOS root), so it can read the folders it backs up, with an override to run it under another account. The data folder is readable only by that account and administrators (plan §15.10).
+- **A client can also run as a system service,** for a laptop shared by several people. The installer's usual choice decides it: installed "for all users", the client runs as a system service and covers the whole computer, as one device with one recovery sheet; installed "just for me", it stays a per-user logon task as before.
+- **A client installed for all users is run by administrators only.** Only administrators change its folders and restore files; other users see its status but cannot restore. Per-user restore may come later.
+- **Known limits, to be stated in the user docs:** on macOS a daemon needs Full Disk Access, granted by hand in System Settings, to read Documents, Desktop and Pictures; a computer that sleeps is offline to its friends while asleep. Installing, starting and stopping the services is tested only by the CI smoke jobs (no Windows or Mac here), and the macOS package still needs a Mac to build.
+- **Before any of this:** the Windows daemon tests must pass. They show two product bugs a Windows server would hit (a friend's delete into the hold fails with 500; restored files differ) besides tests that assume Linux paths.
 
 ## Public deployment (2026-12-04)
 
