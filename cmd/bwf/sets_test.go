@@ -20,6 +20,18 @@ import (
 	"github.com/backupwithfriends/bwf/internal/localapi"
 )
 
+// absJSON is p made absolute as the CLI does (on Windows /a is D:\a on
+// the current drive), as a JSON string.
+func absJSON(t *testing.T, p string) string {
+	t.Helper()
+	a, err := filepath.Abs(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(a)
+	return string(b)
+}
+
 // setRequestOf parses set flags and returns the request as JSON.
 func setRequestOf(t *testing.T, edit bool, args ...string) (string, error) {
 	t.Helper()
@@ -40,16 +52,15 @@ func setRequestOf(t *testing.T, edit bool, args ...string) (string, error) {
 // TestSetFlags: only the flags given are sent; repeated flags make lists;
 // relative sources become absolute; the edit-only switches.
 func TestSetFlags(t *testing.T) {
-	wd, _ := os.Getwd()
 	cases := []struct {
 		edit bool
 		args []string
 		want string
 	}{
 		{false, []string{"--label", "Photos", "--source", "/srv/a", "--source", "b", "--to", "Bob", "--to", "Carol"},
-			`{"label":"Photos","sources":["/srv/a","` + filepath.Join(wd, "b") + `"],"destinations":["Bob","Carol"]}`},
+			`{"label":"Photos","sources":[` + absJSON(t, "/srv/a") + `,` + absJSON(t, "b") + `],"destinations":["Bob","Carol"]}`},
 		{false, []string{"--label", "X", "--source", "/a", "--all-friends", "--every", "6h", "--at", "02:30", "--jitter", "0", "--keep-daily", "3", "--keep-yearly", "0", "--paused"},
-			`{"label":"X","sources":["/a"],"all_friends":true,"schedule":{"interval_s":21600,"at":"02:30","jitter_s":0},"retention":{"keep_daily":3,"keep_yearly":0},"paused":true}`},
+			`{"label":"X","sources":[` + absJSON(t, "/a") + `],"all_friends":true,"schedule":{"interval_s":21600,"at":"02:30","jitter_s":0},"retention":{"keep_daily":3,"keep_yearly":0},"paused":true}`},
 		{true, []string{"--home-only"}, `{"destinations":[],"all_friends":false}`},
 		{true, []string{"--all-friends=false"}, `{"all_friends":false}`},
 		{true, []string{"--no-excludes", "--pause"}, `{"excludes":[],"paused":true}`},

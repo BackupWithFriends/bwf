@@ -2,6 +2,7 @@ package main
 
 import (
 	"io"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -40,13 +41,14 @@ func TestSetCreatePresetAndKeep(t *testing.T) {
 		t.Fatalf("exit %d %q", code, errs)
 	}
 	body := createBody(f)
-	for _, w := range []string{`"sources":["/srv/photos","/srv/more"]`, `"excludes":["@eaDir","*.tmp"]`,
+	more, _ := filepath.Abs("/srv/more") // D:\srv\more on Windows
+	for _, w := range []string{`"sources":["/srv/photos",` + absJSON(t, "/srv/more") + `]`, `"excludes":["@eaDir","*.tmp"]`,
 		`"keep_daily":3`, `"keep_weekly":4`, `"keep_monthly":3`, `"keep_yearly":0`} {
 		if !strings.Contains(body, w) {
 			t.Errorf("body %s lacks %s", body, w)
 		}
 	}
-	if !strings.Contains(out, "Photos: /srv/photos, /srv/more (leaving out @eaDir, *.tmp).") {
+	if !strings.Contains(out, "Photos: /srv/photos, "+more+" (leaving out @eaDir, *.tmp).") {
 		t.Errorf("output %q", out)
 	}
 	for _, c := range []struct {
