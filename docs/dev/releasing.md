@@ -26,6 +26,9 @@ publishes nothing.
    the source "will be published with the first release"; update both.
 4. The working tree is clean (`git status`): the script builds from the git
    tree of HEAD and says `.dirty` otherwise.
+5. Check whether upstream wireguard-go has fixed the netstack shutdown race
+   yet. If it has, go back to upstream before tagging: see "Patched
+   dependencies" below.
 
 ## 2. Tag
 
@@ -155,6 +158,54 @@ against the release directory:
 Delete the sentence about the warnings once the files are signed, and update
 the `#status` list. Another change set may be editing `deploy/site`; merge
 this by hand.
+
+## Patched dependencies
+
+### wireguard-go `tun/netstack` (since 2026-12-10)
+
+`internal/netstack` is a patched copy of wireguard-go's `tun/netstack`
+package. It is a stopgap. Remove it and go back to the upstream package as
+soon as upstream fixes the bug.
+
+**The bug.** Upstream's `netTun.Close` closes the channel that `WriteNotify`
+sends on. A packet sent while a tunnel closes can crash bwfd with "send on
+closed channel". The race detector also reports it. The copy's only change
+is that `Close` signals shutdown on a separate channel. `doc.go` in the
+package explains this, and DECISIONS.md has the entry "WireGuard netstack
+shutdown race is patched in-tree".
+
+**Watch upstream.** Check before every release, and whenever the wireguard-go
+pin is bumped:
+
+- https://github.com/WireGuard/wireguard-go/pull/134 and
+  https://github.com/WireGuard/wireguard-go/pull/85 (both open as of
+  2026-12-10);
+- the history of `tun/netstack/tun.go`:
+  https://git.zx2c4.com/wireguard-go/log/tun/netstack/tun.go
+
+Upstream is fixed when a commit after `b3bc704ef0ee` changes `Close` so that
+it no longer closes a channel that `WriteNotify` (or whatever replaces it)
+can still send on.
+
+**Going back to upstream:**
+
+1. Bump the pin to the fixed commit:
+   `go get golang.zx2c4.com/wireguard@<commit>`, then `go mod tidy`. Keep
+   `gvisor.dev/gvisor` at the version that commit's `go.mod` requires.
+2. Check that the fix works: point `internal/netstack/close_test.go` at the
+   upstream package and run it about 20 times, with and without `-race`.
+   Without the fix it fails in about 8 of 10 runs. Every run must pass.
+3. Change the imports of `github.com/backupwithfriends/bwf/internal/netstack`
+   back to `golang.zx2c4.com/wireguard/tun/netstack`. Today these are
+   `internal/tunnel/tunnel.go`, `internal/tunnel/source_test.go` and
+   `test/e2e/hostile_peer_test.go`; grep for any others. Move
+   `close_test.go` to `internal/tunnel` if you want to keep it, then delete
+   `internal/netstack`.
+4. `go mod tidy`. gVisor may go back to being an indirect requirement.
+5. Run `scripts/test.sh full`, and the e2e suite under `-race` a few times.
+   Grep the logs for `WriteNotify` and `send on closed channel`.
+6. Add a DECISIONS.md entry saying the in-tree copy is gone, with the
+   upstream commit. Remove this section and step 5 of "Before the tag".
 
 ## Open items for the owner
 

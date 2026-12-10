@@ -13,5 +13,6 @@
 // Upstream pull requests #85 and #134 report the same race and are not
 // merged. Drop this copy and import golang.zx2c4.com/wireguard/tun/netstack
 // again once upstream ships a fix; TestCloseWhileSending fails against the
-// unpatched code.
+// unpatched code. The steps are in docs/dev/releasing.md, "Patched
+// dependencies".
 package netstack
