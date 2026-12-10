@@ -1,0 +1,5 @@
+# Every text file is checked out with LF line endings on every system, as
+# committed: the tests compare generated files (shell completions, state
+# fixtures) byte for byte, and a Windows checkout with core.autocrlf would
+# otherwise turn them into CRLF.
+* text=auto eol=lf
