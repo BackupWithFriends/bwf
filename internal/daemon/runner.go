@@ -974,9 +974,12 @@ func (d *Daemon) runView(b state.BackupSet) localapi.SetRun {
 		if l.state == localapi.RunIdle && !b.Paused {
 			v.NextRunAt = l.next
 		}
-	} else if !b.Paused && d.now().Sub(latest(b.Run.LastSuccessAt, b.CreatedAt)) < b.Schedule.Interval {
-		// Not scheduled yet (just created, or bwfd just started): the
-		// scheduler will pick the same time.
+	}
+	// Not scheduled yet (just created, or bwfd just started; a mirror or
+	// a restore may have made the live state first): the scheduler will
+	// pick the same time.
+	if v.State == localapi.RunIdle && v.NextRunAt.IsZero() && !b.Paused &&
+		d.now().Sub(latest(b.Run.LastSuccessAt, b.CreatedAt)) < b.Schedule.Interval {
 		v.NextRunAt = scheduledRun(b, d.now())
 	}
 	d.runner.mu.Unlock()

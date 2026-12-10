@@ -175,6 +175,34 @@ func eventsText(t *testing.T, b *testBox) string {
 	return body
 }
 
+// TestNextRunBeforeTheFirstPass: a set's live state made by something
+// else (a mirror, a restore) before the scheduler's first pass has no
+// next run yet; the view still shows the scheduled time, so that a set
+// reads the same just after bwfd starts as before it stopped.
+func TestNextRunBeforeTheFirstPass(t *testing.T) {
+	t.Parallel()
+	w := newTestWorld(t)
+	a := w.newBox("Alice", func(c *Config) { c.ResticPath = fakeRestic(t, t.TempDir()) })
+	ctx := context.Background()
+	set, err := a.api.CreateSet(ctx, localapi.SetRequest{Label: ptr("Docs"), Sources: &[]string{t.TempDir()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want time.Time
+	pollUntil(t, 5*time.Second, "a next run for the new set", func() bool {
+		s, _ := a.api.Set(ctx, set.ID)
+		want = s.Run.NextRunAt
+		return s.Run.State == localapi.RunIdle && want.After(time.Now())
+	})
+	a.d.runner.mu.Lock()
+	a.d.runner.sets[set.ID] = &setLive{state: localapi.RunIdle, mirrors: map[string]*mirrorLive{}}
+	a.d.runner.mu.Unlock()
+	b, _ := a.d.store.Get().BackupSet(set.ID)
+	if got := a.d.runView(*b); got.State != localapi.RunIdle || !got.NextRunAt.Equal(want) {
+		t.Errorf("before the scheduler's pass: state %s, next run %v, want %v", got.State, got.NextRunAt, want)
+	}
+}
+
 // TestRunnerResticUnavailable: without restic a set says why, POST run is
 // 409, the status warns and an event of kind restic is recorded.
 func TestRunnerResticUnavailable(t *testing.T) {
