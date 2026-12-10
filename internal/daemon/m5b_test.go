@@ -911,7 +911,9 @@ func TestSetStatusAggregation(t *testing.T) {
 	pollUntil(t, 15*time.Second, "Alice sees her sets on Bob's server", func() bool {
 		pa = a.onlyPartner()
 		m := byID(pa.MyData)
-		return m[s1.ID].Initialized && m[s2.ID].Initialized && m[s1.ID].UsedBytes > 0
+		// The config files alone make UsedBytes > 0; wait for the data
+		// file as well (three files in all).
+		return m[s1.ID].Initialized && m[s2.ID].Initialized && pa.MyData.Files == 3
 	})
 	mine = byID(pa.MyData)
 	wantTotal := mine["default"].UsedBytes + mine[s1.ID].UsedBytes + mine[s2.ID].UsedBytes
