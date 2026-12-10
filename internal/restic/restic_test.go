@@ -1,10 +1,13 @@
 package restic
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -109,7 +112,16 @@ func TestCommandHasNoSecret(t *testing.T) {
 			t.Errorf("argv contains the password: %q", cmd.Args)
 		}
 	}
-	want := []string{"PATH=/usr/bin", "HOME=/home/x", "TMPDIR=/tmp/x", "RESTIC_CACHE_DIR=/data/cache/restic"}
+	want := []string{"PATH=/usr/bin", "HOME=/home/x", "TMPDIR=/tmp/x"}
+	if runtime.GOOS == "windows" {
+		// Passed on by design (Env.environ): Go programs need SystemRoot.
+		for _, k := range []string{"SystemRoot", "USERPROFILE", "LOCALAPPDATA", "TEMP", "TMP"} {
+			if v, ok := os.LookupEnv(k); ok {
+				want = append(want, k+"="+v)
+			}
+		}
+	}
+	want = append(want, "RESTIC_CACHE_DIR=/data/cache/restic")
 	if !slices.Equal(cmd.Env, want) {
 		t.Errorf("env = %q, want %q", cmd.Env, want)
 	}
@@ -280,6 +292,34 @@ func realRestic(t *testing.T) *Restic {
 	return r
 }
 
+// readRestored reads the one file named name under a restore target.
+// restic restores a source under the target by its absolute path, and
+// on Windows its drive letter becomes a folder (C: is target\C), so the
+// file is looked for rather than its path built.
+func readRestored(t *testing.T, target, name string) []byte {
+	t.Helper()
+	var found []string
+	err := filepath.WalkDir(target, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && d.Name() == name {
+			found = append(found, p)
+		}
+		return err
+	})
+	if err != nil || len(found) != 1 {
+		t.Fatalf("restored %s: %q %v", name, found, err)
+	}
+	return mustRead(t, found[0])
+}
+
+func mustRead(t *testing.T, p string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
 func writeRandom(t *testing.T, path string, n int) {
 	t.Helper()
 	b := make([]byte, n)
@@ -332,8 +372,8 @@ func TestRealLocal(t *testing.T) {
 	if err := r.Restore(ctx, repo, "latest", target, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(target, src, "a.bin")); err != nil {
-		t.Errorf("restored file: %v", err)
+	if got, want := readRestored(t, target, "a.bin"), mustRead(t, filepath.Join(src, "a.bin")); !bytes.Equal(got, want) {
+		t.Error("restored file differs")
 	}
 	bad := repo
 	bad.Password = "wrong"
@@ -378,24 +418,38 @@ func TestRealStaleLockAfterKill(t *testing.T) {
 	}
 	// Wait for the lock to exist, then kill restic without a chance to
 	// clean up.
-	deadline := time.Now().Add(20 * time.Second)
-	for {
-		if ents, _ := os.ReadDir(filepath.Join(repo.URL, "locks")); len(ents) > 0 {
-			break
+	// Only a finished lock file counts: restic writes each file under a
+	// temporary name first (slowly on macOS, which syncs to the disk), and
+	// a kill before the rename leaves no lock that restic reads.
+	locks := func() []string {
+		ents, _ := os.ReadDir(filepath.Join(repo.URL, "locks"))
+		var names []string
+		for _, e := range ents {
+			names = append(names, e.Name())
 		}
+		return names
+	}
+	isLock := func(names []string) bool {
+		return slices.ContainsFunc(names, func(n string) bool {
+			_, err := hex.DecodeString(n)
+			return err == nil && len(n) == 64
+		})
+	}
+	deadline := time.Now().Add(20 * time.Second)
+	for !isLock(locks()) {
 		if time.Now().After(deadline) {
-			t.Fatal("restic made no lock")
+			t.Fatalf("restic made no lock: %q", locks())
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	cmd.Process.Signal(syscall.SIGKILL)
 	io.Copy(io.Discard, stdout)
 	cmd.Wait()
-	if ents, _ := os.ReadDir(filepath.Join(repo.URL, "locks")); len(ents) == 0 {
-		t.Skip("restic removed its lock before it was killed")
+	if !isLock(locks()) {
+		t.Skipf("restic removed its lock before it was killed: %q", locks())
 	}
 	if err := r.ForgetPrune(ctx, repo, Retention{KeepDaily: 1}); !IsLocked(err) {
-		t.Fatalf("prune after a kill: %v, want locked", err)
+		t.Fatalf("prune after a kill: %v, want locked (locks %q)", err, locks())
 	}
 	if err := r.Unlock(ctx, repo); err != nil {
 		t.Fatal(err)
@@ -490,9 +544,7 @@ func TestRealRESTPasswordOnStdin(t *testing.T) {
 	if w := log.writes(); len(w) > 0 {
 		t.Errorf("reading with --no-lock wrote to the friend: %v", w)
 	}
-	got, _ := os.ReadFile(filepath.Join(target, src, "a.bin"))
-	want, _ := os.ReadFile(filepath.Join(src, "a.bin"))
-	if string(got) != string(want) {
+	if got, want := readRestored(t, target, "a.bin"), mustRead(t, filepath.Join(src, "a.bin")); !bytes.Equal(got, want) {
 		t.Error("restored file differs")
 	}
 }
@@ -550,7 +602,9 @@ func TestLocateBundled(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell-script fakes")
 	}
-	root := t.TempDir()
+	// The temporary folder's own links resolved (/var is /private/var on
+	// macOS): the bundled copy is found next to the real program.
+	root := evalTemp(t)
 	bin := filepath.Join(root, "usr", "bin")
 	libexec := filepath.Join(root, "usr", "libexec", "bwf")
 	for _, d := range []string{bin, libexec} {
@@ -568,7 +622,7 @@ func TestLocateBundled(t *testing.T) {
 	write(bwfd)
 	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
 	exe := func() (string, error) { return bwfd, nil }
-	onPath := filepath.Join(t.TempDir(), "restic")
+	onPath := filepath.Join(evalTemp(t), "restic")
 	write(onPath)
 	lookPath := func(string) (string, error) { return onPath, nil }
 	check := func(name string, exe func() (string, error), e map[string]string, wantPath, wantSrc string) {
@@ -605,7 +659,7 @@ func TestLocateBundled(t *testing.T) {
 	// A link to bwfd elsewhere (as /usr/local/bin/bwfd on a Mac) finds
 	// the copy next to the real program.
 	if runtime.GOOS != "windows" { // os.Symlink needs a privilege on Windows
-		link := filepath.Join(t.TempDir(), "bwfd")
+		link := filepath.Join(evalTemp(t), "bwfd")
 		if err := os.Symlink(bwfd, link); err != nil {
 			t.Fatal(err)
 		}
@@ -614,4 +668,14 @@ func TestLocateBundled(t *testing.T) {
 
 	// A program path that cannot be found falls through to PATH.
 	check("no executable", func() (string, error) { return "", errors.New("unknown") }, nil, onPath, "path")
+}
+
+// evalTemp is a new temporary folder with its links resolved.
+func evalTemp(t *testing.T) string {
+	t.Helper()
+	d, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
 }

@@ -29,6 +29,9 @@ func TestIsProgram(t *testing.T) {
 	txtFI, txt := write("restic.txt", 0o666)
 	runFI, run := write("restic", 0o755)
 	plainFI, plain := write("plain", 0o644)
+	// Windows has no execute bits to write: the Linux cases get the mode
+	// they would have there.
+	runFI, plainFI = withMode{runFI, 0o755}, withMode{plainFI, 0o644}
 	dirFI, err := os.Stat(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -54,3 +57,11 @@ func TestIsProgram(t *testing.T) {
 		}
 	}
 }
+
+// withMode is a FileInfo of a regular file with the given permissions.
+type withMode struct {
+	os.FileInfo
+	perm os.FileMode
+}
+
+func (w withMode) Mode() os.FileMode { return w.perm }
