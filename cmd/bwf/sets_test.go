@@ -298,6 +298,9 @@ func TestCLIImports(t *testing.T) {
 		"github.com/backupwithfriends/bwf/internal/pairing":   true,
 		"github.com/backupwithfriends/bwf/internal/tunnel":    true,
 		"github.com/backupwithfriends/bwf/internal/echo":      true,
+		// tunnel's patched copy of wireguard-go's netstack (DECISIONS.md,
+		// "WireGuard netstack shutdown race is patched in-tree").
+		"github.com/backupwithfriends/bwf/internal/netstack": true,
 		// bwf doctor (contracts §28.7.4) while bwfd does not answer.
 		"github.com/backupwithfriends/bwf/internal/bwfdlog":  true,
 		"github.com/backupwithfriends/bwf/internal/diskfree": true,
