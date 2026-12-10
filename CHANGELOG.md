@@ -21,11 +21,28 @@ minor version may change things that a patch version would not).
   at login for every account. Administrators of the computer use bwf fully;
   other accounts see the status only. Not yet tried by hand on a real
   Windows: a CI job installs it.
+- macOS: a second package, `bwf-VERSION-macos-system.pkg`, for a server or a
+  Mac shared by several people. It runs `bwfd` as the LaunchDaemon
+  `com.backupwithfriends.bwfd` (root, started with the Mac, restarted after
+  a failure, log in `/Library/Logs/bwf/bwfd.log`) from
+  `/Library/PrivilegedHelperTools/com.backupwithfriends.bwf/`, allows `bwfd`
+  in the application firewall, and starts the tray at login for every
+  account. Administrators (the admin group) use bwf fully, the tray's Stop
+  and Start asking for their password; other accounts see the status only.
+  Removed with `sudo sh
+  /Library/PrivilegedHelperTools/com.backupwithfriends.bwf/uninstall.sh`,
+  which keeps the data. Built on a Mac; a CI job installs it on a macOS
+  runner; not yet tried by hand on a real Mac.
+- `bwf service account [NAME]` (macOS system install, with sudo): the account
+  `bwfd` runs as, root by default. Not on Windows yet.
 
 ### Changed
 - The per-user Windows installer is now `bwf-VERSION-windows-amd64-user.msi`
   (the same installer, renamed). Each Windows installer refuses to install
   while it sees the other.
+- The per-user macOS package is now `bwf-VERSION-macos-user.pkg` (the same
+  package, renamed). Each macOS package refuses to install while it sees the
+  other.
 
 ## [0.1.0] - not yet released
 

@@ -70,9 +70,11 @@ Load one image and run `bwfd --version` and `bwf version`; install the
 `dist/0.1.0/macos/bwf-0.1.0-macos-inputs.tar.gz` holds what a Mac needs. On
 the Mac, with the Xcode command line tools and Go 1.27.4: unpack it and run
 `packaging/macos/build-pkg.sh` (docs/building.md section 8). It writes
-`bwf-0.1.0-macos.pkg`. Those scripts have not been run on a Mac yet: expect
-to fix them. The package is unsigned unless section 6 is done. Copy the
-`.pkg` into the release directory before the checksums are made (section 4).
+`bwf-0.1.0-macos-user.pkg` and `bwf-0.1.0-macos-system.pkg`. CI's
+`macos-service` job builds both on a GitHub macOS runner and installs the
+system one there; nobody has run them on a person's Mac yet. The packages
+are unsigned unless section 6 is done. Copy both `.pkg` files into the
+release directory before the checksums are made (section 4).
 
 ### Windows
 
@@ -109,7 +111,7 @@ upload these, and keep the names:
 | Debian, Ubuntu | `bwf_0.1.0_amd64.deb`, `bwf_0.1.0_arm64.deb` |
 | Fedora | the two `.rpm` files |
 | Windows | `bwf-0.1.0-windows-amd64-user.msi` (a laptop, one person), `bwf-0.1.0-windows-amd64-system.msi` (a server, or a computer shared by several people); an ARM64 archive exists as `.zip` |
-| macOS | `bwf-0.1.0-macos.pkg` (built on a Mac) |
+| macOS | `bwf-0.1.0-macos-user.pkg` (a laptop, one person), `bwf-0.1.0-macos-system.pkg` (a server, or a Mac shared by several people); both built on a Mac |
 | Program archives | `bwf-0.1.0-OS-ARCH.tar.gz` and `.zip` |
 | Meeting point | `bwf-rendezvous-0.1.0-linux-ARCH.tar.gz`, the images |
 | Source | `bwf-0.1.0-src.tar.gz` |
@@ -149,7 +151,7 @@ against the release directory:
       <h3>A client</h3>
       <ul>
         <li>Windows: <a href="BASE/bwf-0.1.0-windows-amd64-user.msi">bwf-0.1.0-windows-amd64-user.msi</a> (just for you), or <a href="BASE/bwf-0.1.0-windows-amd64-system.msi">bwf-0.1.0-windows-amd64-system.msi</a> (for all users, a shared computer)</li>
-        <li>macOS: <a href="BASE/bwf-0.1.0-macos.pkg">bwf-0.1.0-macos.pkg</a></li>
+        <li>macOS: <a href="BASE/bwf-0.1.0-macos-user.pkg">bwf-0.1.0-macos-user.pkg</a> (just for you), or <a href="BASE/bwf-0.1.0-macos-system.pkg">bwf-0.1.0-macos-system.pkg</a> (for all users, a shared Mac)</li>
         <li>Linux: the packages on the left; they start the client as a user service.</li>
       </ul>
     </div>

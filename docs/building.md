@@ -262,18 +262,43 @@ are cross-built here as everywhere.
    --install`) and **Go 1.27.4** (the script refuses another version),
    unpack that tarball and run `packaging/macos/build-pkg.sh`. It builds
    `bwf-tray` for arm64 and amd64 with cgo and joins them (`lipo`),
-   makes `bwf.app` (a menu bar app with no Dock icon) holding the tray,
-   `bwfd`, `bwf` and restic, and writes `bwf-VERSION-macos.pkg`.
-3. The installer's postinstall step writes the tray's LaunchAgent for the
-   user who installs, so the tray (and with it `bwfd`) starts at login.
-   On an upgrade it first stops the old tray and the `bwfd` that tray
-   started. `packaging/macos/uninstall.sh` (also in the app, under
+   makes `bwf.app` (a menu bar app with no Dock icon), and writes two
+   packages (contracts §35.1):
+   - `bwf-VERSION-macos-user.pkg`, the per-user install (formerly
+     `bwf-VERSION-macos.pkg`): `bwf.app` holds the tray, `bwfd`, `bwf`
+     and restic; the tray starts the user's own `bwfd`.
+   - `bwf-VERSION-macos-system.pkg`, the system install for a server or
+     a Mac shared by several people: `bwfd` runs as a LaunchDaemon
+     (`/Library/LaunchDaemons/com.backupwithfriends.bwfd.plist`, as root
+     by default) from
+     `/Library/PrivilegedHelperTools/com.backupwithfriends.bwf/`, where
+     restic and the uninstaller are too; `bwf.app` holds the tray and
+     `bwf`, and the tray starts at every account's login
+     (`/Library/LaunchAgents`).
+3. The user package's postinstall step writes the tray's LaunchAgent for
+   the user who installs, so the tray (and with it `bwfd`) starts at
+   login. On an upgrade it first stops the old tray and the `bwfd` that
+   tray started. `packaging/macos/uninstall.sh` (also in the app, under
    `Contents/Resources`) stops the user's tray and `bwfd`, removes the
    app, the symlinks and the agent, and keeps the data in
    `~/Library/Application Support/bwf`.
+4. The system package's preinstall refuses to install over a user
+   install (and the user package's over a system install) and stops an
+   old `bwfd`; postinstall makes the data and log directories, writes
+   and loads the LaunchDaemon (keeping the account `bwf service account`
+   chose), allows `bwfd` in the application firewall and starts the tray
+   for the user at the console. `sudo sh
+   /Library/PrivilegedHelperTools/com.backupwithfriends.bwf/uninstall.sh`
+   removes it all and keeps `/Library/Application Support/bwf` and the
+   logs in `/Library/Logs/bwf`.
 
-Nothing here has been run on a Mac yet; the scripts are written to be
-read. Every step in them is commented.
+Release builds of the macOS packages need a Mac: `scripts/release.sh`
+does not build them. CI's `macos-service` job builds both on a GitHub
+macOS runner from the checkout (`test/macsvc/inputs.sh` lays it out as
+the inputs tarball) and installs and checks the system package there
+(`test/macsvc/macos-service.sh`); it has not been run on a person's
+Mac, and the packages are unsigned. Every step in the scripts is
+commented.
 
 ## 9. Signing and notarisation (for the owner)
 
@@ -294,9 +319,10 @@ system's key store where you can. Sign the *finished* files from
 with placeholders `DEVELOPER_ID_APP`, `DEVELOPER_ID_INSTALLER` and
 `NOTARY_PROFILE`. In order: `codesign --force --options runtime
 --timestamp --sign "$DEVELOPER_ID_APP"` on restic, `bwfd`, `bwf`,
-`bwf-tray` and then the app, inside out and without `--deep`;
+`bwf-tray` and then the app, inside out and without `--deep` (for the
+system package `bwfd` and restic in the helper directory);
 `codesign --verify --strict`; `productsign --sign "$DEVELOPER_ID_INSTALLER"`
-on the package; `xcrun notarytool submit --keychain-profile
+on each package; `xcrun notarytool submit --keychain-profile
 "$NOTARY_PROFILE" --wait`; `xcrun stapler staple`; and
 `spctl -a -vv -t install` to check. The hardened runtime needs no
 entitlements for bwf. Re-signing the bundled restic is allowed by its

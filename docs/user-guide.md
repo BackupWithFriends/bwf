@@ -583,10 +583,12 @@ it to your server again.
 
 ### 4.3 macOS
 
-The release provides the pieces and scripts to build the installer on a
-Mac (`packaging/macos/`, see `building.md`); the installer is unsigned, so
-macOS asks you to confirm opening it (System Settings, Privacy & Security,
-"Open Anyway"). It installs `bwf.app` in `/Applications` and the commands
+The release provides the pieces and scripts to build the installers on a
+Mac (`packaging/macos/`, see `building.md`): `bwf-VERSION-macos-user.pkg`,
+just for you (this section), and `bwf-VERSION-macos-system.pkg`, for a
+server or a Mac shared by several people (4.3.1). The installers are
+unsigned, so macOS asks you to confirm opening them (System Settings,
+Privacy & Security, "Open Anyway"). The user installer installs `bwf.app` in `/Applications` and the commands
 `bwf` and `bwfd` in `/usr/local/bin`, and starts the tray for the user who
 installed it at each login. Other accounts on the Mac tick "Start at
 login" in the tray's menu. As on Windows, **the tray starts `bwfd`**, and
@@ -619,6 +621,66 @@ be allowed again after an update. If backups report "operation not
 permitted", also add `bwfd`
 (`/Applications/bwf.app/Contents/MacOS/bwfd`). Whether the grant to the
 app covers the programs it starts has not been tried on a real Mac.
+
+#### 4.3.1 macOS: a server, or a Mac shared by several people
+
+`bwf-VERSION-macos-system.pkg` installs bwf for all users. It needs an
+administrator's password. `bwfd` runs as a LaunchDaemon
+(`com.backupwithfriends.bwfd`), which starts with the Mac and runs when
+nobody is logged in, as root so that it can read the folders you
+choose. Its program is
+`/Library/PrivilegedHelperTools/com.backupwithfriends.bwf/bwfd` (with
+restic), its data `/Library/Application Support/bwf` (only the service
+can read it) and its log `/Library/Logs/bwf/bwfd.log` (administrators
+can read it). If `bwfd` stops with an error, macOS starts it again
+after 10 seconds. The installer also allows `bwfd` in the application
+firewall; the web page's TCP port stays closed to other computers
+unless you open it. It refuses to install while bwf is installed just
+for you (remove that first), and the user installer refuses while this
+one is installed.
+
+The tray starts at login for every account, as a window onto the
+service. An administrator of the Mac (a member of the admin group) uses
+bwf fully: the tray's "Stop bwf" and "Start bwf" stop and start the
+service after asking for an administrator's password, and `bwf` works
+in any Terminal. Every other account sees the status only: its tray
+shows how backups go and hides the rest, and `bwf` answers "Only an
+administrator of this computer can do this." to anything but `bwf
+status`. From a Terminal an administrator can also stop it with `sudo
+launchctl kill 15 system/com.backupwithfriends.bwfd` and start it with
+`sudo launchctl kickstart system/com.backupwithfriends.bwfd`.
+
+You choose whether this Mac is a server or a client the first time you
+open bwf (an administrator).
+
+**Full Disk Access.** As a LaunchDaemon, `bwfd` cannot read Documents,
+Desktop, Pictures and other protected folders of any account until an
+administrator allows it: System Settings, Privacy & Security, Full Disk
+Access, "+", then Shift-Command-G and
+`/Library/PrivilegedHelperTools/com.backupwithfriends.bwf/bwfd`. No
+installer can do this for you. Not yet tried on a real Mac.
+
+**Another account for bwfd.** `sudo bwf service account NAME` runs
+`bwfd` as the existing account NAME instead of root (it gives that
+account the data and log folders and restarts `bwfd`); `sudo bwf
+service account root` goes back. `bwf service account` prints the
+current one. What that account cannot read, bwf cannot back up:
+`bwf doctor` and each backup's warnings say so. (On Windows this
+command is not available yet.)
+
+**Removing.**
+
+```
+sudo sh /Library/PrivilegedHelperTools/com.backupwithfriends.bwf/uninstall.sh
+```
+
+It stops and removes the LaunchDaemon, the firewall entry, every
+account's tray and its start-at-login entry, `bwf.app` and the
+programs. The data stays in `/Library/Application Support/bwf` and the
+logs in `/Library/Logs/bwf`; delete them yourself if you want them gone.
+To move from the user installer to this one, remove the user install
+first, then install this one and restore your client with the recovery
+sheet (`bwf recovery import`) or connect it to your server again.
 
 ### 4.4 Connecting to your server
 

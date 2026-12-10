@@ -112,8 +112,13 @@ on a loopback address of the test's own from `internal/testnet`.
 127.254.255.255 and holds it until the test ends by listening on it at
 TCP port 30999 (`testnet.LockPort`). Every allocator, in every process,
 must bind that port before it hands the address out, so no two tests,
-and no two test runs, ever hold the same address. Linux routes all of
-127.0.0.0/8 to loopback; elsewhere the tests that need it skip.
+and no two test runs, ever hold the same address. Linux and Windows
+route all of 127.0.0.0/8 to loopback. macOS has only 127.0.0.1 on `lo0`:
+there `Addr` takes a free address of the alias pool 127.100.0.1 to
+127.100.0.200, which `scripts/ci-loopback.sh` adds (`sudo ifconfig lo0
+alias`, until the next boot; CI and os-debug run it), and the tests skip
+when the pool is missing. Test sockets on macOS go under `/tmp`
+(`shortSocketDir`): `$TMPDIR` there is too long for the 104-byte limit.
 
 Where it is used:
 
@@ -186,7 +191,9 @@ is pushed.** Read the first run's failures before you trust it.
   `RACE=1 PARALLEL=4 scripts/test.sh quick`. On macOS it runs `go vet` and
   `go test -race` on the packages with OS-specific code (the "OS list" in
   the workflow's `OS_PKGS`), plus the quick server packages (storage,
-  tunnel, netstack, scrub, retention, browse). On Windows it runs every
+  tunnel, netstack, scrub, retention, browse), then adds the loopback
+  aliases and runs `./internal/daemon/...` without `-race` (about two
+  minutes; since 2026-12-10). On Windows it runs every
   package (`./internal/... ./cmd/...`) without `-race`, required (since
   2026-12-10; the daemon step was informational before).
 - **`os-debug`** (by hand only): `gh workflow run os-debug.yml --ref
@@ -201,6 +208,12 @@ is pushed.** Read the first run's failures before you trust it.
   `bwf web`, then stops it with `bwf-tray --stop-bwfd`. On failure it
   uploads the `bwfd` output and `bwfd.log` (a setup token is in it; no
   password was set, and the machine is thrown away).
+- **`macos-service`** (pushes to main and by hand; informational until
+  it has passed once): builds both macOS packages on a macOS runner and
+  installs and checks the system one (`test/macsvc/macos-service.sh`,
+  contracts §35.10). By hand on a `wip/` branch: `os-debug` with
+  `-f os=macos-latest -f pkgs=./test/macsvc/...` runs the same as
+  `TestMacOSService`, with every log in the test output.
 - **A failed Windows step:** open the step in the run's log. A `go test`
   failure names the test; reproduce what you can on Linux with
   `GOOS=windows CGO_ENABLED=0 go test -c -o /dev/null PKG`, which compiles
