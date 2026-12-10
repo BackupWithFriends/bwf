@@ -1,9 +1,7 @@
 package tray
 
 import (
-	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -39,7 +37,7 @@ const (
 	launcherReset = 10 * time.Minute
 	// logRotateSize: a log this large or larger is renamed to .1 before
 	// a start.
-	logRotateSize = 10 << 20
+	logRotateSize = bwfdlog.RotateSize
 )
 
 // Process is a started bwfd. Wait blocks until it exits and returns its
@@ -256,22 +254,10 @@ func (l *Launcher) Release() {
 	l.starts = 0
 }
 
-// openLauncherLog opens the log for appending: the directory is made
-// 0700 if missing, the file 0600; a file of logRotateSize or more is
-// first renamed to PATH.1 (replacing it).
-func openLauncherLog(path string) (*os.File, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, err
-	}
-	if fi, err := os.Stat(path); err == nil && fi.Size() >= logRotateSize {
-		if err := os.Rename(path, path+".1"); err != nil {
-			return nil, err
-		}
-	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
-	}
-	return os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
-}
+// openLauncherLog opens the log for appending (bwfdlog.OpenAppend: the
+// directory is made 0700 if missing, the file 0600; a file of
+// logRotateSize or more is first renamed to PATH.1, replacing it).
+func openLauncherLog(path string) (*os.File, error) { return bwfdlog.OpenAppend(path) }
 
 // StartDetached is the real StartFunc: the child gets the tray's
 // environment, the null device as standard input, log as standard output

@@ -88,3 +88,34 @@ func TestParse(t *testing.T) {
 		t.Errorf("no block: %q", first)
 	}
 }
+
+// TestOpenAppend: the directory is made, the file appended to, and a
+// file of RotateSize or more renamed to .1 first.
+func TestOpenAppend(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "logs", "bwfd.log")
+	for _, line := range []string{"one\n", "two\n"} {
+		f, err := OpenAppend(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.WriteString(line)
+		f.Close()
+	}
+	if b, _ := os.ReadFile(path); string(b) != "one\ntwo\n" {
+		t.Fatalf("log %q", b)
+	}
+	if err := os.Truncate(path, RotateSize); err != nil {
+		t.Fatal(err)
+	}
+	f, err := OpenAppend(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	if fi, err := os.Stat(path); err != nil || fi.Size() != 0 {
+		t.Errorf("after rotation: %v %v", fi, err)
+	}
+	if fi, err := os.Stat(path + ".1"); err != nil || fi.Size() != RotateSize {
+		t.Errorf("the rotated log: %v %v", fi, err)
+	}
+}

@@ -9,14 +9,39 @@
 package bwfdlog
 
 import (
+	"errors"
 	"io"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
 // ExitRoleMismatch is bwfd's exit status when its data directory belongs
 // to the other role: starting again will not help.
 const ExitRoleMismatch = 3
+
+// RotateSize: a log this large or larger is renamed to PATH.1 when it is
+// opened again (OpenAppend).
+const RotateSize = 10 << 20
+
+// OpenAppend opens bwfd's log at path for appending, as the tray's
+// launcher (contracts §27.4.5) and a Windows service (§35.2.1) do: the
+// directory is made 0700 if missing, the file 0600; a file of RotateSize
+// or more is first renamed to PATH.1, replacing it.
+func OpenAppend(path string) (*os.File, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	if fi, err := os.Stat(path); err == nil && fi.Size() >= RotateSize {
+		if err := os.Rename(path, path+".1"); err != nil {
+			return nil, err
+		}
+	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	return os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+}
 
 // maxRead is the most of the log read.
 const maxRead = 64 << 10
