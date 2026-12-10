@@ -1505,3 +1505,14 @@ In a container, a restore target that is not on a bind mount or volume is refuse
 ### Tab completion (contracts §32.9)
 
 `bwf completion bash|zsh|fish|powershell`, from a maintained table of commands and subcommands plus flags generated from the commands' own flag sets; tests keep both equal to the code. The release builds run no `bwf` binary (a cross-built arm64 one cannot run on the build host), so the scripts are committed in `packaging/completion/` and a test keeps them equal to what `bwf completion` prints. zsh goes to `vendor-completions` in the deb and `site-functions` in the rpm, as each distribution's zsh reads. Names of sets and friends are not completed: that needs a live bwfd.
+
+### CI portability (first CI run, 2026-12-09)
+
+The first CI run failed on all three systems. Each failure was judged product or test; no test was skipped.
+
+- **Product, icongen:** the icons rendered differently on the arm64 Mac (`math.Hypot` is assembly on amd64, Go elsewhere; arm64 fuses multiply-adds). Distances are a square root of rounded products and blending rounds each product, so every architecture renders the committed pixels.
+- **Product, folders:** the suggestion and preset functions take the system (`goos`) but used `path/filepath`, which follows the host. Slash paths now use package `path`; nothing changes when `goos` is the host's.
+- **Repository:** `.gitattributes` `* text=auto eol=lf`, so a Windows checkout (`core.autocrlf`) keeps the committed completion scripts and fixtures byte for byte.
+- **Tests, Windows:** sources must be absolute for the system bwf runs on (product kept: a source is local to the machine that backs it up), so the state tests build them with `osAbs` (drive C:) and rewrite the Linux-written fixtures' paths; `bwf set` tests expect `filepath.Abs` (`/srv/a` is `D:\srv\a`); restic's Windows restore layout (`target\C\...`) is not rebuilt, the restored file is found; the Windows-only restic environment variables are expected; execute bits come from a fake FileInfo; slog's quoted message with doubled backslashes is accepted; a socket on another drive than the checkout is reached from its own folder.
+- **Tests, macOS:** the default data directory is moved through `HOME`/`LocalAppData` as well as `XDG_DATA_HOME`; temporary folders are resolved (`/var` is `/private/var`) where bwfd resolves its own path; the stale-lock test counts only a finished 64-hex lock file (restic writes it under a temporary name and renames it after an fsync).
+- **Tests, ubuntu:** two daemon tests acted right after a restart, before the pairing's storage loop served the area and ran the first-data scan; they now wait for both (reproduced with `taskset -c 0,1` and `-race`).
