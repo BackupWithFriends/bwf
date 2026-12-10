@@ -216,9 +216,10 @@ jobs:
       # folder): the same wixl and checks as a release. Ubuntu's own
       # msitools is an older version than the one verified.
       # The msi step must pass. The release's host-value scan is not
-      # required here: it matches this runner's account name, "runner",
-      # in program symbols (restic's, and bwfd's daemon runner), a false
-      # positive of a CI machine, not a release build.
+      # required here: on a hosted runner it matches values of the runner
+      # in the programs (the account name "runner" is in bwfd's symbols;
+      # another value, not identified, matched restic.exe), and this is
+      # not a release build.
       - name: Build both MSIs with scripts/release.sh
         run: |
           scripts/release.sh --only msi --arch amd64 --out "$RUNNER_TEMP/dist" | tee "$RUNNER_TEMP/release.log" || true

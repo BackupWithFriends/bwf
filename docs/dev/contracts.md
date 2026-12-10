@@ -23818,8 +23818,10 @@ As built (slice 2, Windows):
 - **CI (departure in how msitools is had):** the job
   `windows-service-msi` on ubuntu-latest runs `scripts/release.sh
   --only msi --arch amd64` with the runner's podman; the job requires
-  the msi step, not the release's host-value scan, which matches the
-  account name `runner` in program symbols (a
+  the msi step, not the release's host-value scan, which on a hosted
+  runner matches values of the runner in the programs: the account
+  name `runner` in bwfd's symbols, and a value not identified in
+  `restic.exe` (a
   checkout with the whole history, for VERSION): the release's own
   pinned Go and Fedora images and msitools 0.106.73, with every
   `msi-build.sh` check, instead of Ubuntu's older msitools. It uploads
