@@ -799,9 +799,11 @@ func TestResyncAfterStaleUnpair(t *testing.T) {
 		y, _ := b.api.Partner(ctx, alice)
 		return x.Status == localapi.StatusActive && y.Status == localapi.StatusActive
 	})
-	if ev := eventsText(t, a); !strings.Contains(ev, "resumed it") {
-		t.Errorf("no event about the resync: %s", ev)
-	}
+	// Bob's box is active again as soon as it answers the resume call;
+	// Alice's box records the event once it has that answer, so wait for it.
+	pollUntil(t, 30*time.Second, "an event about the resync", func() bool {
+		return strings.Contains(eventsText(t, a), "resumed it")
+	})
 }
 
 // TestResyncRefused: the partner records that this box ended the
