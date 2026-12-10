@@ -1,75 +1,152 @@
 #!/usr/bin/env bash
-# packaging/build/msi-build.sh: builds the per-user Windows MSI with wixl
-# (contracts §27.10). Runs inside the rpm tool image (msitools) with no
-# network; /w/files holds the files to install, /w/bwf.wxs the source.
+# packaging/build/msi-build.sh: builds one of the two Windows MSIs with
+# wixl (contracts §27.10, §35.1): KIND user (per-user, no elevation,
+# packaging/windows/bwf-user.wxs) or system (per-machine, the bwfd
+# service, packaging/windows/bwf-system.wxs). Runs inside the rpm tool
+# image (msitools) with no network; /w/files holds the files to install,
+# /w/bwf-KIND.wxs the source.
 # Environment: MSITOOLS_VERSION (asserted), MSIVERSION (the
-# ProductVersion, MAJOR.MINOR.BUILD), OUTNAME. Writes /w/OUTNAME and
-# /w/suminfo.txt; fails if the package would ask for elevation, or if its
-# ProductVersion, its upgrade rows or its stop actions are not what
-# upgrades rely on.
+# ProductVersion, MAJOR.MINOR.BUILD), OUTNAME, KIND. Writes /w/OUTNAME
+# and /w/KIND/ (suminfo.txt, wordcount.txt and the tables checked);
+# fails if the package's elevation is not the kind's, or if its
+# ProductVersion, its upgrade rows, its custom actions or (system) its
+# service are not what installs and upgrades rely on.
 set -euo pipefail
 
 v=$(rpm -q --qf '%{VERSION}-%{RELEASE}' msitools)
 [ "$v" = "$MSITOOLS_VERSION" ] || { echo "msitools is $v, pinned $MSITOOLS_VERSION: update the pin in scripts/release.sh and DECISIONS.md" >&2; exit 1; }
+case "${KIND:-}" in user | system) ;; *) echo "KIND must be user or system" >&2; exit 1 ;; esac
+msi="/w/$OUTNAME"
+t="/w/$KIND"
+mkdir -p "$t"
 
 cd /w/files
-wixl -a x64 -D Version="$MSIVERSION" -o "/w/$OUTNAME" /w/bwf.wxs
-msiinfo suminfo "/w/$OUTNAME" | tee /w/suminfo.txt
+wixl -a x64 -D Version="$MSIVERSION" -o "$msi" "/w/bwf-$KIND.wxs"
+msiinfo suminfo "$msi" | tee "$t/suminfo.txt"
 # The summary's Word Count (PID_WORDCOUNT, which msiinfo prints as
 # "Source: N (hex)"), bit 3 (value 8): elevated privileges are not
-# required (a per-user package).
-wc=$(sed -n 's/^Source: \([0-9][0-9]*\) .*/\1/p' /w/suminfo.txt)
+# required. Set for the user MSI (per-user), clear for the system MSI
+# (per-machine: Windows asks for an administrator).
+wc=$(sed -n 's/^Source: \([0-9][0-9]*\) .*/\1/p' "$t/suminfo.txt")
 [ -n "$wc" ] || { echo "msiinfo printed no word count" >&2; exit 1; }
-[ $((wc & 8)) -eq 8 ] || { echo "the MSI would ask for elevation (word count $wc)" >&2; exit 1; }
-echo "$wc" >/w/wordcount.txt
+if [ "$KIND" = user ]; then
+	[ $((wc & 8)) -eq 8 ] || { echo "the user MSI would ask for elevation (word count $wc)" >&2; exit 1; }
+else
+	[ $((wc & 8)) -eq 0 ] || { echo "the system MSI would not ask for elevation (word count $wc)" >&2; exit 1; }
+fi
+echo "$wc" >"$t/wordcount.txt"
+
+# msiinfo export writes CRLF line ends.
+table() { msiinfo export "$msi" "$1" | tr -d '\r' >"$t/$1.txt"; }
+for tb in Property Upgrade CustomAction InstallExecuteSequence LaunchCondition AppSearch RegLocator Registry; do table "$tb"; done
 
 # The ProductVersion is the one asked for, and the Upgrade table has the
 # three rows a major upgrade needs: an older version (attribute 1:
 # migrate features), the same version (0x300: both bounds inclusive, so
 # an installer of the same version replaces the installed one), and the
 # downgrade check.
-# msiinfo export writes CRLF line ends.
-pv=$(msiinfo export "/w/$OUTNAME" Property | tr -d '\r' | awk -F '\t' '$1 == "ProductVersion" {print $2}')
+pv=$(awk -F '\t' '$1 == "ProductVersion" {print $2}' "$t/Property.txt")
 [ "$pv" = "$MSIVERSION" ] || { echo "the MSI's ProductVersion is $pv, want $MSIVERSION" >&2; exit 1; }
-msiinfo export "/w/$OUTNAME" Upgrade | tr -d '\r' >/w/upgrade.txt
 for prop in WIX_UPGRADE_DETECTED WIX_SAME_VERSION_UPGRADE_DETECTED WIX_DOWNGRADE_DETECTED; do
-	grep -q "	$prop\$" /w/upgrade.txt || { echo "the MSI's Upgrade table has no $prop row:" >&2; cat /w/upgrade.txt >&2; exit 1; }
+	grep -q "	$prop\$" "$t/Upgrade.txt" || { echo "the MSI's Upgrade table has no $prop row:" >&2; cat "$t/Upgrade.txt" >&2; exit 1; }
 done
-same=$(awk -F '\t' '$7 == "WIX_SAME_VERSION_UPGRADE_DETECTED" {print $5}' /w/upgrade.txt)
+same=$(awk -F '\t' '$7 == "WIX_SAME_VERSION_UPGRADE_DETECTED" {print $5}' "$t/Upgrade.txt")
 [ $((same & 0x300)) -eq $((0x300)) ] || { echo "the same-version upgrade row has attributes $same" >&2; exit 1; }
 echo "ProductVersion $pv; upgrade rows:"
-cat /w/upgrade.txt
+cat "$t/Upgrade.txt"
 
-# Stopping bwf before an upgrade or a removal (packaging/windows/bwf.wxs):
-# the custom actions are what the source asks for (type 51: set a
-# property; 50 + 64 = 114: run the EXE the property names, exit status
-# ignored), and the five run after CostFinalize, in their order, before
-# InstallValidate and RemoveExistingProducts, only when something is
-# installed.
-msiinfo export "/w/$OUTNAME" CustomAction | tr -d '\r' >/w/customaction.txt
-msiinfo export "/w/$OUTNAME" InstallExecuteSequence | tr -d '\r' >/w/sequence.txt
 want_ca() { # ACTION TYPE SOURCE TARGET
-	awk -F '\t' -v a="$1" -v ty="$2" -v so="$3" -v ta="$4" '$1 == a && $2 == ty && $3 == so && $4 == ta {f = 1} END {exit !f}' /w/customaction.txt ||
-		{ echo "the MSI's CustomAction table lacks $1 ($2, $3, $4):" >&2; cat /w/customaction.txt >&2; exit 1; }
+	awk -F '\t' -v a="$1" -v ty="$2" -v so="$3" -v ta="$4" '$1 == a && $2 == ty && $3 == so && $4 == ta {f = 1} END {exit !f}' "$t/CustomAction.txt" ||
+		{ echo "the MSI's CustomAction table lacks $1 ($2, $3, $4):" >&2; cat "$t/CustomAction.txt" >&2; exit 1; }
 }
+seq() { awk -F '\t' -v a="$1" '$1 == a {print $3}' "$t/InstallExecuteSequence.txt"; }
+cond() { awk -F '\t' -v a="$1" '$1 == a {print $2}' "$t/InstallExecuteSequence.txt"; }
+# in_order A B C...: each action is sequenced, after the one before it.
+in_order() {
+	local prev="" a n
+	for a in "$@"; do
+		n=$(seq "$a")
+		[ -n "$n" ] || { echo "$a is not in the InstallExecuteSequence:" >&2; cat "$t/InstallExecuteSequence.txt" >&2; exit 1; }
+		[ -z "$prev" ] || [ "$n" -gt "$prev" ] || { echo "$a ($n) is not after the action before it ($prev): $*" >&2; cat "$t/InstallExecuteSequence.txt" >&2; exit 1; }
+		prev=$n
+	done
+}
+installed="Installed OR WIX_UPGRADE_DETECTED OR WIX_SAME_VERSION_UPGRADE_DETECTED"
+# want_launch CONDITION: a launch condition, after AppSearch (which sets
+# what it reads).
+want_launch() {
+	awk -F '\t' -v c="$1" '$1 == c {f = 1} END {exit !f}' "$t/LaunchCondition.txt" ||
+		{ echo "the MSI has no launch condition '$1':" >&2; cat "$t/LaunchCondition.txt" >&2; exit 1; }
+	in_order AppSearch LaunchConditions
+}
+
+if [ "$KIND" = user ]; then
+	# Stopping bwf before an upgrade or a removal
+	# (packaging/windows/bwf-user.wxs): the custom actions are what the
+	# source asks for (type 51: set a property; 50 + 64 = 114: run the
+	# EXE the property names, exit status ignored), and the five run
+	# after CostFinalize, in their order, before InstallValidate and
+	# RemoveExistingProducts, only when something is installed.
+	want_ca BwfSetTaskkill 51 BWF_TASKKILL '[System64Folder]taskkill.exe'
+	want_ca BwfSetInstalledTray 51 BWF_INSTALLED_TRAY '[INSTALLDIR]bwf-tray.exe'
+	want_ca BwfEndTrays 114 BWF_TASKKILL '/F /IM bwf-tray.exe'
+	want_ca BwfStopBwfd 114 BWF_INSTALLED_TRAY '--stop-bwfd --data "[LocalAppDataFolder]bwf"'
+	want_ca BwfEndBwfd 114 BWF_TASKKILL '/F /T /IM bwfd.exe'
+	in_order CostFinalize BwfSetTaskkill BwfSetInstalledTray BwfEndTrays BwfStopBwfd BwfEndBwfd InstallValidate RemoveExistingProducts
+	for a in BwfSetTaskkill BwfSetInstalledTray BwfEndTrays BwfStopBwfd BwfEndBwfd; do
+		[ "$(cond "$a")" = "$installed" ] || { echo "$a has the condition '$(cond "$a")'" >&2; exit 1; }
+	done
+	# Not next to a system install (contracts §35.1): the system MSI's
+	# HKLM marker, searched in the 64-bit registry (type 2 raw + 16).
+	want_launch 'Installed OR NOT BWF_SYSTEM_INSTALL'
+	awk -F '\t' '$1 == "BwfSystemInstall" && $2 == 2 && $3 == "Software\\Backup With Friends\\bwf" && $4 == "system" && $5 == 18 {f = 1} END {exit !f}' "$t/RegLocator.txt" ||
+		{ echo "the system install's marker is not searched for:" >&2; cat "$t/RegLocator.txt" >&2; exit 1; }
+	echo "stop actions:"
+	grep '^Bwf' "$t/CustomAction.txt"
+	awk -F '\t' '$1 ~ /^Bwf/ || $1 == "CostFinalize" || $1 == "InstallValidate" || $1 == "RemoveExistingProducts" {print $3 "\t" $1}' "$t/InstallExecuteSequence.txt" | sort -n
+	exit 0
+fi
+
+# The system MSI (packaging/windows/bwf-system.wxs).
+# The service (contracts §35.2.1): own process (16), automatic (2),
+# error control normal (1), LocalSystem, the flag service; and its
+# control: start on install (1), stop on install (2) and uninstall (32),
+# delete on uninstall (128) = 163, waiting.
+table ServiceInstall
+table ServiceControl
+awk -F '\t' '$2 == "bwfd" && $3 == "bwf (Backup With Friends)" && $4 == 16 && $5 == 2 && $6 == 1 && $9 == "LocalSystem" && $11 == "--service" && $12 == "Bwfd" && $13 == "Keeps encrypted backups with your friends'"'"' computers." {f = 1} END {exit !f}' "$t/ServiceInstall.txt" ||
+	{ echo "the MSI's ServiceInstall table is not the service of contracts §35.2.1:" >&2; cat "$t/ServiceInstall.txt" >&2; exit 1; }
+awk -F '\t' '$2 == "bwfd" && $3 == 163 && $5 == 1 && $6 == "Bwfd" {f = 1} END {exit !f}' "$t/ServiceControl.txt" ||
+	{ echo "the MSI's ServiceControl table is not start, stop both, remove on uninstall, wait:" >&2; cat "$t/ServiceControl.txt" >&2; exit 1; }
+# The firewall (contracts §35.6): deferred, no impersonation, the
+# installed bwfd.exe, exit status ignored (18 + 64 + 1024 + 2048 =
+# 3154), add after InstallFiles and before the service starts, remove
+# after the service stopped and before RemoveFiles (wixl misplaces
+# Before="RemoveFiles": the source gives Sequence numbers).
+want_ca BwfFirewallAdd 3154 bwfd.exe 'firewall add'
+want_ca BwfFirewallRemove 3154 bwfd.exe 'firewall remove'
+in_order InstallInitialize StopServices DeleteServices BwfFirewallRemove RemoveFiles InstallFiles BwfFirewallAdd InstallServices StartServices InstallFinalize
+[ "$(cond BwfFirewallAdd)" = 'NOT REMOVE~="ALL"' ] || { echo "BwfFirewallAdd has the condition '$(cond BwfFirewallAdd)'" >&2; exit 1; }
+[ "$(cond BwfFirewallRemove)" = 'REMOVE~="ALL"' ] || { echo "BwfFirewallRemove has the condition '$(cond BwfFirewallRemove)'" >&2; exit 1; }
+# The trays of every account end before an upgrade or a removal.
 want_ca BwfSetTaskkill 51 BWF_TASKKILL '[System64Folder]taskkill.exe'
-want_ca BwfSetInstalledTray 51 BWF_INSTALLED_TRAY '[INSTALLDIR]bwf-tray.exe'
 want_ca BwfEndTrays 114 BWF_TASKKILL '/F /IM bwf-tray.exe'
-want_ca BwfStopBwfd 114 BWF_INSTALLED_TRAY '--stop-bwfd --data "[LocalAppDataFolder]bwf"'
-want_ca BwfEndBwfd 114 BWF_TASKKILL '/F /T /IM bwfd.exe'
-seq() { awk -F '\t' -v a="$1" '$1 == a {print $3}' /w/sequence.txt; }
-cond() { awk -F '\t' -v a="$1" '$1 == a {print $2}' /w/sequence.txt; }
-prev=$(seq CostFinalize)
-for a in BwfSetTaskkill BwfSetInstalledTray BwfEndTrays BwfStopBwfd BwfEndBwfd; do
-	n=$(seq "$a")
-	[ -n "$n" ] && [ "$n" -gt "$prev" ] || { echo "$a is not sequenced after the step before it ($n after $prev):" >&2; cat /w/sequence.txt >&2; exit 1; }
-	[ "$(cond "$a")" = "Installed OR WIX_UPGRADE_DETECTED OR WIX_SAME_VERSION_UPGRADE_DETECTED" ] || { echo "$a has the condition '$(cond "$a")'" >&2; exit 1; }
-	prev=$n
+in_order CostFinalize BwfSetTaskkill BwfEndTrays InstallValidate RemoveExistingProducts
+for a in BwfSetTaskkill BwfEndTrays; do
+	[ "$(cond "$a")" = "$installed" ] || { echo "$a has the condition '$(cond "$a")'" >&2; exit 1; }
 done
-for a in InstallValidate RemoveExistingProducts; do
-	n=$(seq "$a")
-	[ -n "$n" ] && [ "$prev" -lt "$n" ] || { echo "the stop actions do not come before $a ($prev, $n)" >&2; exit 1; }
-done
-echo "stop actions:"
-grep '^Bwf' /w/customaction.txt
-awk -F '\t' '$1 ~ /^Bwf/ || $1 == "CostFinalize" || $1 == "InstallValidate" || $1 == "RemoveExistingProducts" {print $3 "\t" $1}' /w/sequence.txt | sort -n
+# Per-machine; the tray at login for every account with the system
+# socket and without start-bwfd (contracts §35.9).
+[ "$(awk -F '\t' '$1 == "ALLUSERS" {print $2}' "$t/Property.txt")" = 1 ] || { echo "ALLUSERS is not 1" >&2; exit 1; }
+awk -F '\t' '$2 == 2 && $3 == "Software\\Microsoft\\Windows\\CurrentVersion\\Run" && $4 == "bwf-tray" && $5 == "\"[INSTALLDIR]bwf-tray.exe\" --socket \"[CommonAppDataFolder]bwf\\bwfd.sock\"" {f = 1} END {exit !f}' "$t/Registry.txt" ||
+	{ echo "the MSI does not start the tray at login for every account:" >&2; cat "$t/Registry.txt" >&2; exit 1; }
+# Not next to a user install (contracts §35.1): the user MSI's HKCU
+# marker, in the 64-bit registry.
+want_launch 'Installed OR NOT (BWF_USER_INSTALL OR BWF_USER_PRODUCT)'
+awk -F '\t' '$1 == "BwfUserInstall" && $2 == 1 && $3 == "Software\\Backup With Friends\\bwf" && $4 == "programs" && $5 == 18 {f = 1} END {exit !f}' "$t/RegLocator.txt" ||
+	{ echo "the user install's marker is not searched for:" >&2; cat "$t/RegLocator.txt" >&2; exit 1; }
+echo "service:"
+cat "$t/ServiceInstall.txt" "$t/ServiceControl.txt"
+echo "custom actions:"
+grep '^Bwf' "$t/CustomAction.txt"
+awk -F '\t' '$1 ~ /^Bwf/ || $1 ~ /Services$/ || $1 ~ /Files$/ {print $3 "\t" $1}' "$t/InstallExecuteSequence.txt" | sort -n

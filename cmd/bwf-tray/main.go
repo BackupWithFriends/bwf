@@ -423,7 +423,7 @@ func startSocket(o options, getenv func(string) string) (dataDir, socket string,
 // stopOnly is bwf-tray --stop-bwfd: it stops this user's bwfd (the socket
 // that --socket, --data and their variables resolve to, as without the
 // flag) and exits, without a tray or the single-instance lock. The Windows installer runs it before it upgrades
-// or removes bwf (packaging/windows/bwf.wxs). Exit status: 0 stopped or
+// or removes bwf (packaging/windows/bwf-user.wxs). Exit status: 0 stopped or
 // not running, 1 not stopped, 2 a usage error.
 func stopOnly(o options, sys system, logger *slog.Logger) int {
 	if o.startBwfdSet && o.startBwfd {

@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  The Windows installer for bwf (contracts §27.10), built by
-  scripts/release.sh (step "msi") with wixl from msitools, in the pinned
-  Fedora container:
+  The Windows user installer for bwf (contracts §27.10, §35.1: "just for
+  me", no administrator rights), built by scripts/release.sh (step "msi")
+  with wixl from msitools, in the pinned Fedora container:
 
-    wixl -a x64 -D Version=MSIVERSION -o bwf-VERSION-windows-amd64.msi bwf.wxs
+    wixl -a x64 -D Version=MSIVERSION -o bwf-VERSION-windows-amd64-user.msi bwf-user.wxs
 
   run in a directory holding the files below. Only elements and
   attributes that wixl knows are used. (Flags are written without their
@@ -50,6 +50,12 @@
     Windows.
   - %LocalAppData%\bwf (bwfd's data) is never removed by uninstall.
   - No service, no scheduled task. Unsigned.
+  - Not next to a system install (contracts §35.1, best effort): the
+    installer refuses to install while the system installer's marker
+    (HKLM Software\Backup With Friends\bwf, value system, written by
+    bwf-system.wxs) is there. A registry search, not the system MSI's
+    UpgradeCode: the Upgrade table finds only products of the same
+    context (per-user or per-machine), so it cannot see the other.
 
   The GUIDs below are fixed: never change the UpgradeCode (upgrades find
   the old version by it); the component GUIDs stay with their components.
@@ -66,6 +72,12 @@
     <Property Id="ARPNOMODIFY" Value="1"/>
 
     <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of bwf is already installed."/>
+
+    <!-- A system install is there (contracts §35.1): refuse. -->
+    <Property Id="BWF_SYSTEM_INSTALL">
+      <RegistrySearch Id="BwfSystemInstall" Root="HKLM" Key="Software\Backup With Friends\bwf" Name="system" Type="raw"/>
+    </Property>
+    <Condition Message="bwf is already installed for all users; uninstall it first.">Installed OR NOT BWF_SYSTEM_INSTALL</Condition>
 
     <Media Id="1" Cabinet="bwf.cab" EmbedCab="yes"/>
 

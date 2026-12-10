@@ -217,7 +217,7 @@ func windowsQuote(s string) string {
 
 // RunKey and RunValueName are the Windows start-at-login entry: a value
 // in the user's Run key (HKCU). The MSI writes the same value
-// (packaging/windows/bwf.wxs; test/packaging checks that they agree).
+// (packaging/windows/bwf-user.wxs; test/packaging checks that they agree).
 const (
 	RunKey       = `Software\Microsoft\Windows\CurrentVersion\Run`
 	RunValueName = "bwf-tray"

@@ -176,7 +176,8 @@ BASEVER=${VERSION%%+*}          # MAJOR.MINOR.PATCH
 # at most 255.255.65535): BASEVER, except for a build with no tag in its
 # history, which gets 0.0.N (N commits, at most 65535) so that newer
 # development installers upgrade older ones. Equal versions replace each
-# other too (AllowSameVersionUpgrades in packaging/windows/bwf.wxs).
+# other too (AllowSameVersionUpgrades in packaging/windows/bwf-user.wxs
+# and bwf-system.wxs).
 MSIVERSION=$BASEVER
 if [ $NOTAG -eq 1 ]; then
 	MSIVERSION="0.0.$(( N > 65535 ? 65535 : N ))"
@@ -665,12 +666,17 @@ step_msi() {
 	sed 's/$/\r/' "$WORK/src/LICENSE" >"$d/files/LICENSE.txt"
 	sed 's/$/\r/' "$WORK/bin/licenses/windows-amd64/package.txt" >"$d/files/THIRD_PARTY_LICENSES.txt"
 	sed 's/$/\r/' "$WORK/src/README.md" >"$d/files/README.txt"
-	cp "$WORK/src/packaging/windows/bwf.wxs" "$d/"
-	ctr msi --network=none -v "$d:/w$RW" -e MSITOOLS_VERSION="$MSITOOLS_VERSION" -e MSIVERSION="$MSIVERSION" \
-		-e OUTNAME="bwf-$VERSION-windows-amd64.msi" -e SOURCE_DATE_EPOCH \
-		-v "$WORK/src/packaging/build:/build$RO" "$img" bash /build/msi-build.sh
-	cp "$d/bwf-$VERSION-windows-amd64.msi" "$OUT/"
-	note "msi: wixl (msitools $MSITOOLS_VERSION), ProductVersion $MSIVERSION, word count $(cat "$d/wordcount.txt") (8: no elevation)"
+	cp "$WORK/src/packaging/windows/bwf-user.wxs" "$WORK/src/packaging/windows/bwf-system.wxs" "$d/"
+	# The user MSI (per-user, contracts §27.10) and the system MSI (the
+	# bwfd service, §35.1), from the same files.
+	local kind
+	for kind in user system; do
+		ctr "msi-$kind" --network=none -v "$d:/w$RW" -e MSITOOLS_VERSION="$MSITOOLS_VERSION" -e MSIVERSION="$MSIVERSION" \
+			-e KIND="$kind" -e OUTNAME="bwf-$VERSION-windows-amd64-$kind.msi" -e SOURCE_DATE_EPOCH \
+			-v "$WORK/src/packaging/build:/build$RO" "$img" bash /build/msi-build.sh
+		cp "$d/bwf-$VERSION-windows-amd64-$kind.msi" "$OUT/"
+		note "msi ($kind): wixl (msitools $MSITOOLS_VERSION), ProductVersion $MSIVERSION, word count $(cat "$d/$kind/wordcount.txt") (8: no elevation)"
+	done
 }
 
 # ---- step: macos (contracts §27.11): the inputs a Mac needs ----

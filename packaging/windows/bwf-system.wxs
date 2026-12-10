@@ -1,0 +1,155 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The Windows system installer for bwf (contracts §35.1, §35.2.1, §35.6:
+  "for all users", a server or a client shared by several people), built
+  by scripts/release.sh (step "msi") with wixl from msitools, in the
+  pinned Fedora container:
+
+    wixl -a x64 -D Version=MSIVERSION -o bwf-VERSION-windows-amd64-system.msi bwf-system.wxs
+
+  run in a directory holding the files below. Only elements and
+  attributes that wixl knows are used. (Flags are written without their
+  two leading dashes in these comments: an XML comment cannot hold two
+  dashes in a row.)
+
+  - Per-machine, needs an administrator: InstallScope="perMachine" (wixl
+    then writes ALLUSERS=1 itself; a Property of that name too is a
+    duplicate row). The files go to %ProgramFiles%\bwf. The release script
+    checks that the summary's Word Count marks the package as needing
+    elevation.
+  - The service bwfd (contracts §35.2.1): bwfd.exe with the flag service,
+    own process, automatic start, error control normal, LocalSystem;
+    started on install, stopped on install and uninstall, removed on
+    uninstall, waiting for each. bwfd sets its own recovery actions at
+    each start (wixl has no ServiceConfigFailureActions). Its data and
+    log are in %ProgramData%\bwf, which uninstall never removes.
+  - The firewall (contracts §35.6): bwfd.exe firewall add after
+    InstallFiles, bwfd.exe firewall remove before RemoveFiles, deferred
+    custom actions without impersonation that run the installed bwfd.exe
+    (type 3154 = 18 + 64 + 1024 + 2048), exit status ignored. Their
+    Sequence numbers are set here, because wixl places
+    Before="RemoveFiles" at sequence 1: add at 4010 (InstallFiles is
+    4000, InstallServices 5800), remove at 3490 (StopServices is 1900,
+    RemoveFiles 3500). Add runs unless everything is removed; remove
+    only then.
+  - Start at login for every account: HKLM ...\Run, value bwf-tray, the
+    tray with the flag socket set to the system socket
+    (CommonAppDataFolder\bwf\bwfd.sock, written out: a Run value is not
+    expanded) and without start-bwfd: the tray is a client of the
+    service (contracts §35.9).
+  - A Start menu shortcut "bwf" for all users, the same command.
+  - PATH: the install directory is added to the system PATH.
+  - Upgrades: a fixed UpgradeCode of its own (not the user installer's)
+    and a major upgrade, as bwf-user.wxs; an older version is refused.
+  - Before an upgrade, a removal or a repair the trays of every account
+    are ended (taskkill with the flag F, elevated: a tray holds no
+    state), so that their program file can be replaced; ServiceControl
+    stops bwfd. Immediate custom actions of type 50 after CostFinalize,
+    only when something is installed, exit status ignored.
+  - Not next to a user install (contracts §35.1, best effort): the
+    installer refuses to install while the installing account has the
+    user installer's marker (HKCU Software\Backup With Friends\bwf,
+    value programs). The Upgrade row for the user installer's UpgradeCode
+    is kept too, but the Upgrade table finds only products of the same
+    context (per-machine here), so the registry search is what works.
+    Another account's user install cannot be seen.
+  - Unsigned. Not yet installed on a real Windows except by the CI job
+    windows-service.
+
+  The GUIDs below are fixed: never change the UpgradeCode (upgrades find
+  the old version by it); the component GUIDs stay with their components.
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="bwf (all users)" Language="1033" Version="$(var.Version)"
+           Manufacturer="Backup With Friends"
+           UpgradeCode="BB6CFBC7-BA62-4C4E-B366-BA48D70BBFCF">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine"
+             Description="bwf: Backup With Friends, for all users"
+             Comments="Backup With Friends: encrypted backups to a friend's computer"/>
+    <Property Id="ARPNOMODIFY" Value="1"/>
+
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of bwf is already installed."/>
+
+    <!-- A user install of the installing account (contracts §35.1): refuse. -->
+    <Upgrade Id="0606E040-E96B-488F-98FD-D33D732F376E">
+      <UpgradeVersion Minimum="0.0.0" IncludeMinimum="yes" OnlyDetect="yes" Property="BWF_USER_PRODUCT"/>
+    </Upgrade>
+    <Property Id="BWF_USER_INSTALL">
+      <RegistrySearch Id="BwfUserInstall" Root="HKCU" Key="Software\Backup With Friends\bwf" Name="programs" Type="raw"/>
+    </Property>
+    <Condition Message="bwf is already installed for this user; uninstall it first.">Installed OR NOT (BWF_USER_INSTALL OR BWF_USER_PRODUCT)</Condition>
+
+    <Media Id="1" Cabinet="bwf.cab" EmbedCab="yes"/>
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLDIR" Name="bwf">
+          <!-- bwfd.exe and its service (contracts §35.2.1). -->
+          <Component Id="Bwfd" Guid="E323B602-0F74-465F-873E-31288DEBFAA1">
+            <File Id="bwfd.exe" Name="bwfd.exe" Source="bwfd.exe" KeyPath="yes"/>
+            <ServiceInstall Id="BwfdService" Name="bwfd" DisplayName="bwf (Backup With Friends)"
+                            Description="Keeps encrypted backups with your friends' computers."
+                            Type="ownProcess" Start="auto" ErrorControl="normal" Account="LocalSystem"
+                            Arguments="--service" Vital="yes"/>
+            <ServiceControl Id="BwfdControl" Name="bwfd" Start="install" Stop="both" Remove="uninstall" Wait="yes"/>
+          </Component>
+          <Component Id="Programs" Guid="016A1E8E-2C2B-46CD-92E8-16B62A6811EC">
+            <File Id="bwf.exe" Name="bwf.exe" Source="bwf.exe" KeyPath="yes"/>
+            <File Id="bwf_tray.exe" Name="bwf-tray.exe" Source="bwf-tray.exe"/>
+            <!-- The bundled restic: bwfd finds it next to itself
+                 (contracts §27.4.4). -->
+            <File Id="restic.exe" Name="restic.exe" Source="restic.exe"/>
+            <File Id="LICENSE.txt" Name="LICENSE.txt" Source="LICENSE.txt"/>
+            <File Id="THIRD_PARTY_LICENSES.txt" Name="THIRD_PARTY_LICENSES.txt" Source="THIRD_PARTY_LICENSES.txt"/>
+            <File Id="README.txt" Name="README.txt" Source="README.txt"/>
+          </Component>
+          <!-- Start at login for every account (contracts §35.9). -->
+          <Component Id="StartAtLogin" Guid="0138DA7C-1CA8-41C9-A0BA-447C9388FF19">
+            <RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="bwf-tray"
+                           Type="string" Value="&quot;[INSTALLDIR]bwf-tray.exe&quot; --socket &quot;[CommonAppDataFolder]bwf\bwfd.sock&quot;" KeyPath="yes"/>
+          </Component>
+          <!-- PATH, and the marker the user installer looks for. -->
+          <Component Id="SystemPath" Guid="FDE54C82-9676-43EC-A77C-AF032EC633B4">
+            <RegistryValue Root="HKLM" Key="Software\Backup With Friends\bwf" Name="system"
+                           Type="integer" Value="1" KeyPath="yes"/>
+            <Environment Id="PATH" Name="PATH" Value="[INSTALLDIR]" Permanent="no" Part="last"
+                         Action="set" System="yes"/>
+          </Component>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Component Id="StartMenu" Guid="BE18F430-30A5-448D-B089-1CCA4ABCA59B">
+          <Shortcut Id="TrayShortcut" Name="bwf" Description="Backup With Friends in the system tray"
+                    Target="[INSTALLDIR]bwf-tray.exe" Arguments="--socket &quot;[CommonAppDataFolder]bwf\bwfd.sock&quot;"
+                    WorkingDirectory="INSTALLDIR"/>
+          <RegistryValue Root="HKLM" Key="Software\Backup With Friends\bwf" Name="shortcut"
+                         Type="integer" Value="1" KeyPath="yes"/>
+        </Component>
+      </Directory>
+    </Directory>
+
+    <!-- The firewall rule (contracts §35.6) and the trays (see the
+         comment at the top). -->
+    <CustomAction Id="BwfFirewallAdd" FileKey="bwfd.exe" ExeCommand="firewall add"
+                  Execute="deferred" Impersonate="no" Return="ignore"/>
+    <CustomAction Id="BwfFirewallRemove" FileKey="bwfd.exe" ExeCommand="firewall remove"
+                  Execute="deferred" Impersonate="no" Return="ignore"/>
+    <CustomAction Id="BwfSetTaskkill" Property="BWF_TASKKILL" Value="[System64Folder]taskkill.exe"/>
+    <CustomAction Id="BwfEndTrays" Property="BWF_TASKKILL" ExeCommand="/F /IM bwf-tray.exe"
+                  Execute="immediate" Return="ignore"/>
+    <InstallExecuteSequence>
+      <Custom Action="BwfSetTaskkill" After="CostFinalize">Installed OR WIX_UPGRADE_DETECTED OR WIX_SAME_VERSION_UPGRADE_DETECTED</Custom>
+      <Custom Action="BwfEndTrays" After="BwfSetTaskkill">Installed OR WIX_UPGRADE_DETECTED OR WIX_SAME_VERSION_UPGRADE_DETECTED</Custom>
+      <Custom Action="BwfFirewallRemove" Sequence="3490">REMOVE~="ALL"</Custom>
+      <Custom Action="BwfFirewallAdd" Sequence="4010">NOT REMOVE~="ALL"</Custom>
+    </InstallExecuteSequence>
+
+    <Feature Id="Main" Title="bwf" Level="1">
+      <ComponentRef Id="Bwfd"/>
+      <ComponentRef Id="Programs"/>
+      <ComponentRef Id="StartAtLogin"/>
+      <ComponentRef Id="SystemPath"/>
+      <ComponentRef Id="StartMenu"/>
+    </Feature>
+  </Product>
+</Wix>

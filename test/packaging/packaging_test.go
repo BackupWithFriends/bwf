@@ -150,7 +150,7 @@ func TestMSIRunValue(t *testing.T) {
 			Value string `xml:"Value,attr"`
 		} `xml:"Product>Directory>Directory>Directory>Directory>Component>RegistryValue"`
 	}
-	if err := xml.Unmarshal([]byte(read(t, "packaging/windows/bwf.wxs")), &doc); err != nil {
+	if err := xml.Unmarshal([]byte(read(t, "packaging/windows/bwf-user.wxs")), &doc); err != nil {
 		t.Fatal(err)
 	}
 	found := false
@@ -171,7 +171,7 @@ func TestMSIRunValue(t *testing.T) {
 	}
 }
 
-// TestMSIUpgrade: the MSI is a major upgrade that also replaces an
+// TestMSIUpgrade: the user MSI is a major upgrade that also replaces an
 // installed copy of the same version (development builds of one base
 // share a ProductVersion), and refuses a downgrade. msi-build.sh checks
 // the built Upgrade table (contracts §27.10).
@@ -182,7 +182,7 @@ func TestMSIUpgrade(t *testing.T) {
 			Downgrade string `xml:"DowngradeErrorMessage,attr"`
 		} `xml:"Product>MajorUpgrade"`
 	}
-	if err := xml.Unmarshal([]byte(read(t, "packaging/windows/bwf.wxs")), &doc); err != nil {
+	if err := xml.Unmarshal([]byte(read(t, "packaging/windows/bwf-user.wxs")), &doc); err != nil {
 		t.Fatal(err)
 	}
 	if len(doc.Upgrade) != 1 || doc.Upgrade[0].Same != "yes" || doc.Upgrade[0].Downgrade == "" {
@@ -213,7 +213,7 @@ func TestMSIStopActions(t *testing.T) {
 			Cond   string `xml:",chardata"`
 		} `xml:"Product>InstallExecuteSequence>Custom"`
 	}
-	if err := xml.Unmarshal([]byte(read(t, "packaging/windows/bwf.wxs")), &doc); err != nil {
+	if err := xml.Unmarshal([]byte(read(t, "packaging/windows/bwf-user.wxs")), &doc); err != nil {
 		t.Fatal(err)
 	}
 	got := map[string]string{}
@@ -245,6 +245,234 @@ func TestMSIStopActions(t *testing.T) {
 	}
 	if !strings.Contains(read(t, "packaging/build/msi-build.sh"), "want_ca BwfStopBwfd 114") {
 		t.Error("msi-build.sh does not check the stop actions")
+	}
+}
+
+// The two MSIs' UpgradeCodes (contracts §27.10, §35.1): fixed for ever.
+const (
+	userUpgradeCode   = "0606E040-E96B-488F-98FD-D33D732F376E"
+	systemUpgradeCode = "BB6CFBC7-BA62-4C4E-B366-BA48D70BBFCF"
+)
+
+// wxsProduct is what the MSI tests read of a .wxs file.
+type wxsProduct struct {
+	UpgradeCode string `xml:"UpgradeCode,attr"`
+	Package     struct {
+		Scope string `xml:"InstallScope,attr"`
+	} `xml:"Package"`
+	Upgrade []struct {
+		ID       string `xml:"Id,attr"`
+		Versions []struct {
+			Detect   string `xml:"OnlyDetect,attr"`
+			Property string `xml:"Property,attr"`
+		} `xml:"UpgradeVersion"`
+	} `xml:"Upgrade"`
+	Props []struct {
+		ID     string `xml:"Id,attr"`
+		Search []struct {
+			Root string `xml:"Root,attr"`
+			Key  string `xml:"Key,attr"`
+			Name string `xml:"Name,attr"`
+		} `xml:"RegistrySearch"`
+	} `xml:"Property"`
+	Conditions []struct {
+		Message string `xml:"Message,attr"`
+		Text    string `xml:",chardata"`
+	} `xml:"Condition"`
+	Actions []struct {
+		ID          string `xml:"Id,attr"`
+		FileKey     string `xml:"FileKey,attr"`
+		Exe         string `xml:"ExeCommand,attr"`
+		Execute     string `xml:"Execute,attr"`
+		Impersonate string `xml:"Impersonate,attr"`
+		Return      string `xml:"Return,attr"`
+	} `xml:"CustomAction"`
+	Seq []struct {
+		Action   string `xml:"Action,attr"`
+		Sequence string `xml:"Sequence,attr"`
+		Before   string `xml:"Before,attr"`
+		After    string `xml:"After,attr"`
+		Cond     string `xml:",chardata"`
+	} `xml:"InstallExecuteSequence>Custom"`
+}
+
+func readWXS(t *testing.T, path string) wxsProduct {
+	t.Helper()
+	var doc struct {
+		Product wxsProduct `xml:"Product"`
+	}
+	if err := xml.Unmarshal([]byte(read(t, path)), &doc); err != nil {
+		t.Fatal(err)
+	}
+	return doc.Product
+}
+
+// TestSystemMSI: the system MSI (packaging/windows/bwf-system.wxs,
+// contracts §35.1, §35.2.1, §35.6, §35.9) is per-machine with an
+// UpgradeCode of its own, installs and controls the bwfd service, runs
+// bwfd firewall add and remove at fixed sequence numbers, starts the
+// tray for every account on the system socket, and refuses to install
+// next to the installing account's user install (and the user MSI next
+// to a system install). msi-build.sh checks the built tables.
+func TestSystemMSI(t *testing.T) {
+	sys := readWXS(t, "packaging/windows/bwf-system.wxs")
+	user := readWXS(t, "packaging/windows/bwf-user.wxs")
+	if user.UpgradeCode != userUpgradeCode || sys.UpgradeCode != systemUpgradeCode {
+		t.Errorf("UpgradeCodes: user %s, system %s", user.UpgradeCode, sys.UpgradeCode)
+	}
+	if sys.Package.Scope != "perMachine" || user.Package.Scope != "perUser" {
+		t.Errorf("scopes: system %q, user %q", sys.Package.Scope, user.Package.Scope)
+	}
+
+	text := read(t, "packaging/windows/bwf-system.wxs")
+	var svc struct {
+		Install struct {
+			Name, DisplayName, Description, Type, Start, ErrorControl, Account, Arguments string `xml:",attr"`
+		} `xml:"Product>Directory>Directory>Directory>Component>ServiceInstall"`
+		Control struct {
+			Name, Start, Stop, Remove, Wait string `xml:",attr"`
+		} `xml:"Product>Directory>Directory>Directory>Component>ServiceControl"`
+		Files []struct {
+			Name string `xml:"Name,attr"`
+		} `xml:"Product>Directory>Directory>Directory>Component>File"`
+		Values []struct {
+			Root  string `xml:"Root,attr"`
+			Key   string `xml:"Key,attr"`
+			Name  string `xml:"Name,attr"`
+			Value string `xml:"Value,attr"`
+		} `xml:"Product>Directory>Directory>Directory>Component>RegistryValue"`
+		Env []struct {
+			Name   string `xml:"Name,attr"`
+			System string `xml:"System,attr"`
+		} `xml:"Product>Directory>Directory>Directory>Component>Environment"`
+	}
+	if err := xml.Unmarshal([]byte(text), &svc); err != nil {
+		t.Fatal(err)
+	}
+	in := svc.Install
+	if in.Name != "bwfd" || in.DisplayName != "bwf (Backup With Friends)" ||
+		in.Description != "Keeps encrypted backups with your friends' computers." ||
+		in.Type != "ownProcess" || in.Start != "auto" || in.ErrorControl != "normal" ||
+		in.Account != "LocalSystem" || in.Arguments != "--service" {
+		t.Errorf("ServiceInstall %+v", in)
+	}
+	if c := svc.Control; c.Name != "bwfd" || c.Start != "install" || c.Stop != "both" || c.Remove != "uninstall" || c.Wait != "yes" {
+		t.Errorf("ServiceControl %+v", c)
+	}
+	var files []string
+	for _, f := range svc.Files {
+		files = append(files, f.Name)
+	}
+	for _, want := range []string{"bwfd.exe", "bwf.exe", "bwf-tray.exe", "restic.exe"} {
+		if !slices.Contains(files, want) {
+			t.Errorf("the system MSI lacks %s: %v", want, files)
+		}
+	}
+	if !strings.Contains(text, `<Directory Id="ProgramFiles64Folder">`) {
+		t.Error("the programs are not in ProgramFiles64Folder")
+	}
+	run := false
+	for _, v := range svc.Values {
+		if v.Key == tray.RunKey {
+			run = true
+			if v.Root != "HKLM" || v.Name != tray.RunValueName ||
+				v.Value != `"[INSTALLDIR]bwf-tray.exe" --socket "[CommonAppDataFolder]bwf\bwfd.sock"` {
+				t.Errorf("Run value %+v", v)
+			}
+		}
+	}
+	if !run {
+		t.Error("the system MSI does not start the tray at login")
+	}
+	if len(svc.Env) != 1 || svc.Env[0].Name != "PATH" || svc.Env[0].System != "yes" {
+		t.Errorf("PATH %+v", svc.Env)
+	}
+	if strings.Contains(text, "--start-bwfd") {
+		t.Error("the system MSI starts the tray with --start-bwfd")
+	}
+
+	// The firewall actions: the installed bwfd.exe, deferred, not
+	// impersonated, ignored, at explicit sequence numbers (wixl misplaces
+	// Before="RemoveFiles"); bwfd has the subcommand.
+	acts := map[string]string{}
+	for _, a := range sys.Actions {
+		if a.FileKey != "" {
+			acts[a.ID] = a.FileKey + "|" + a.Exe + "|" + a.Execute + "|" + a.Impersonate + "|" + a.Return
+		}
+	}
+	if want := map[string]string{
+		"BwfFirewallAdd":    "bwfd.exe|firewall add|deferred|no|ignore",
+		"BwfFirewallRemove": "bwfd.exe|firewall remove|deferred|no|ignore",
+	}; !maps.Equal(acts, want) {
+		t.Errorf("firewall actions %v, want %v", acts, want)
+	}
+	seq := map[string]string{}
+	for _, s := range sys.Seq {
+		if strings.HasPrefix(s.Action, "BwfFirewall") {
+			if s.Before != "" || s.After != "" {
+				t.Errorf("%s is placed by Before/After, not Sequence", s.Action)
+			}
+			seq[s.Action] = s.Sequence + "|" + s.Cond
+		}
+	}
+	if want := map[string]string{
+		"BwfFirewallAdd":    `4010|NOT REMOVE~="ALL"`,
+		"BwfFirewallRemove": `3490|REMOVE~="ALL"`,
+	}; !maps.Equal(seq, want) {
+		t.Errorf("firewall sequence %v, want %v", seq, want)
+	}
+	bwfd := read(t, "cmd/bwfd/main.go") + read(t, "cmd/bwfd/firewall.go")
+	if !strings.Contains(bwfd, `args[0] == "firewall"`) || !strings.Contains(bwfd, `args[0] != "add" && args[0] != "remove"`) {
+		t.Error("bwfd has no firewall add|remove")
+	}
+
+	// Each installer refuses while it sees the other (best effort).
+	search := func(p wxsProduct, prop string) string {
+		for _, pr := range p.Props {
+			if pr.ID == prop && len(pr.Search) == 1 {
+				s := pr.Search[0]
+				return s.Root + `\` + s.Key + `\` + s.Name
+			}
+		}
+		return ""
+	}
+	if got := search(sys, "BWF_USER_INSTALL"); got != `HKCU\Software\Backup With Friends\bwf\programs` {
+		t.Errorf("the system MSI's search for a user install: %q", got)
+	}
+	if got := search(user, "BWF_SYSTEM_INSTALL"); got != `HKLM\Software\Backup With Friends\bwf\system` {
+		t.Errorf("the user MSI's search for a system install: %q", got)
+	}
+	if !strings.Contains(text, `Name="system"`) || !strings.Contains(read(t, "packaging/windows/bwf-user.wxs"), `Name="programs"`) {
+		t.Error("an installer does not write the marker the other looks for")
+	}
+	cond := func(p wxsProduct, want string) {
+		t.Helper()
+		for _, c := range p.Conditions {
+			if strings.TrimSpace(c.Text) == want && strings.Contains(c.Message, "uninstall it first") {
+				return
+			}
+		}
+		t.Errorf("no launch condition %q: %+v", want, p.Conditions)
+	}
+	cond(sys, "Installed OR NOT (BWF_USER_INSTALL OR BWF_USER_PRODUCT)")
+	cond(user, "Installed OR NOT BWF_SYSTEM_INSTALL")
+	if len(sys.Upgrade) != 1 || sys.Upgrade[0].ID != userUpgradeCode || len(sys.Upgrade[0].Versions) != 1 ||
+		sys.Upgrade[0].Versions[0].Detect != "yes" || sys.Upgrade[0].Versions[0].Property != "BWF_USER_PRODUCT" {
+		t.Errorf("the system MSI's Upgrade row for the user MSI: %+v", sys.Upgrade)
+	}
+
+	// msi-build.sh builds both kinds and checks each; release.sh asks
+	// for both.
+	mb := read(t, "packaging/build/msi-build.sh")
+	for _, want := range []string{"want_ca BwfFirewallAdd 3154", "want_ca BwfFirewallRemove 3154", "ServiceInstall", "ServiceControl",
+		"StopServices DeleteServices BwfFirewallRemove RemoveFiles InstallFiles BwfFirewallAdd InstallServices StartServices"} {
+		if !strings.Contains(mb, want) {
+			t.Errorf("msi-build.sh lacks %q", want)
+		}
+	}
+	rel := read(t, "scripts/release.sh")
+	if !strings.Contains(rel, "for kind in user system") || !strings.Contains(rel, `bwf-$VERSION-windows-amd64-$kind.msi`) {
+		t.Error("release.sh does not build both MSIs")
 	}
 }
 
