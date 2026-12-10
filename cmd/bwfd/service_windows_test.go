@@ -43,7 +43,7 @@ func TestWindowsService(t *testing.T) {
 	defer m.Disconnect()
 	name := fmt.Sprintf("bwfd-test-%d", os.Getpid())
 	s, err := m.CreateService(name, exe, mgr.Config{DisplayName: "bwf test service", StartType: mgr.StartManual},
-		"--service", "--data", data, "--udp-port", "0", "--web", "off", "--rendezvous", "http://127.0.0.1:9")
+		"--service", "--data", data, "--socket", sock, "--udp-port", "0", "--web", "off", "--rendezvous", "http://127.0.0.1:9")
 	if err != nil {
 		t.Fatal(err)
 	}
