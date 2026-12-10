@@ -102,6 +102,11 @@ type Config struct {
 	// cmd/bwfd sets it only on Windows and macOS; tests set it anywhere
 	// (on Linux the protection of §35.5 does nothing).
 	SystemInstall bool
+	// PeerAdmin, in a system install, decides whether the process at the
+	// other end of a local API connection is an administrator of the
+	// computer or the service account; nil means this system's own check
+	// (access_*.go). A test hook: no flag or variable sets it.
+	PeerAdmin func(net.Conn) bool
 	// UDPPort overrides the state setting for this run; nil means the
 	// state setting. 0 means a random port (tests).
 	UDPPort *uint16
@@ -683,10 +688,9 @@ func (d *Daemon) serve(ctx, runCtx context.Context, cancelRun context.CancelFunc
 		Handler:           d.roleGate(d.apiHandler()),
 		ReadHeaderTimeout: 10 * time.Second,
 		ErrorLog:          discardLog,
-		// The caller's account, for a sign-in link bound to it.
-		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
-			return context.WithValue(ctx, peerUIDKey{}, socketPeerUID(c))
-		},
+		// The caller's account, for a sign-in link bound to it, and in a
+		// system install whether it is an administrator.
+		ConnContext: d.apiConnContext,
 	}
 	// The web UI, once the local API's socket listens (contracts §20.3)
 	// and before it answers, so that the first /v1/web call already sees

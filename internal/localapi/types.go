@@ -543,7 +543,14 @@ const (
 	// CodeWrongRole: the route belongs to the other role (contracts
 	// §24.2.3).
 	CodeWrongRole = "wrong_role"
+	// CodeAdminOnly (403): in a system install, the caller is not an
+	// administrator of the computer and the route is not one of the
+	// status routes (contracts §35.4). Its message is AdminOnlyText.
+	CodeAdminOnly = "admin_only"
 )
+
+// AdminOnlyText is the message of a 403 admin_only (contracts §35.4).
+const AdminOnlyText = "Only an administrator of this computer can do this."
 
 // ---- Backup sets and the household key (contracts §19.4)
 

@@ -162,6 +162,13 @@ func deviceOnly(method, path string) bool {
 // wrong_role.
 func (d *Daemon) roleGate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !d.callerAdmin(r) {
+			// A caller limited to the status routes (system install,
+			// contracts §35.4) gets 403 admin_only from apiHandler for
+			// every other route, the other role's included.
+			next.ServeHTTP(w, r)
+			return
+		}
 		dev := d.isDevice()
 		switch {
 		case dev && boxOnly(r.Method, r.URL.Path):

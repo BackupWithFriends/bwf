@@ -61,11 +61,19 @@ func rendezvousError(err error) error {
 	return &apiError{http.StatusBadGateway, localapi.CodeRendezvousError, err.Error()}
 }
 
-// apiHandler returns the local API (contracts §11.3).
+// apiHandler returns the local API (contracts §11.3). In a system
+// install each route's tier (apiTiers, contracts §35.4) is checked here,
+// before its handler runs.
 func (d *Daemon) apiHandler() http.Handler {
 	mux := http.NewServeMux()
 	handle := func(pattern string, fn func(http.ResponseWriter, *http.Request) (any, error)) {
+		tier := apiTiers[pattern] // missing: tierAdmin
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			admin := d.callerAdmin(r)
+			if !admin && tier != tierStatus {
+				d.writeAPIError(w, r, errAdminOnly)
+				return
+			}
 			v, err := fn(w, r)
 			if errors.Is(err, errWritten) {
 				return // the handler wrote its answer itself
@@ -78,9 +86,32 @@ func (d *Daemon) apiHandler() http.Handler {
 				w.WriteHeader(http.StatusNoContent)
 				return
 			}
+			if !admin {
+				v = redactForStatus(v)
+			}
 			writeJSON(w, http.StatusOK, v)
 		})
 	}
+	d.apiRoutes(handle)
+	// Everything else: an unknown path, or a CLI of another version. A
+	// caller limited to the status routes gets 403 here too.
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if !d.callerAdmin(r) {
+			d.writeAPIError(w, r, errAdminOnly)
+			return
+		}
+		writeJSON(w, http.StatusNotFound, localapi.ErrorBody{
+			Error:   localapi.CodeUnknownAPI,
+			Message: "unknown local API path " + r.Method + " " + r.URL.Path + "; bwf and bwfd may be different versions",
+		})
+	})
+	return mux
+}
+
+// apiRoutes registers every local API route with handle. apiHandler is
+// its one caller in production; TestAPITiersComplete lists the routes
+// with it.
+func (d *Daemon) apiRoutes(handle func(string, func(http.ResponseWriter, *http.Request) (any, error))) {
 	handle("GET /v1/status", d.handleStatus)
 	handle("POST /v1/invites", d.handleCreateInvite)
 	handle("GET /v1/invites/{id}", d.handleGetInvite)
@@ -143,14 +174,6 @@ func (d *Daemon) apiHandler() http.Handler {
 	// roleGate answers 409 wrong_role for the other role's.
 	d.deviceBoxRoutes(handle)
 	d.deviceRoutes(handle)
-	// Everything else: an unknown path, or a CLI of another version.
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusNotFound, localapi.ErrorBody{
-			Error:   localapi.CodeUnknownAPI,
-			Message: "unknown local API path " + r.Method + " " + r.URL.Path + "; bwf and bwfd may be different versions",
-		})
-	})
-	return mux
 }
 
 // writeAPIError writes err as a JSON error answer.
