@@ -383,15 +383,24 @@ func setTimeSynced(path string, t time.Time) error {
 	if err := os.Chtimes(path, t, t); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(path, os.O_RDONLY, 0)
+	// Windows flushes a file (FlushFileBuffers) only through a handle
+	// with write access; a read-only handle fails with "Access is
+	// denied", which turned every delete into the hold into a 500. So
+	// open for writing, and fall back to a read-only handle (whose sync
+	// may then be refused) for a file that cannot be opened for writing.
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	readOnly := false
 	if err != nil {
-		return err
+		if f, err = os.OpenFile(path, os.O_RDONLY, 0); err != nil {
+			return err
+		}
+		readOnly = true
 	}
 	err = f.Sync()
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
-	if err != nil && !isSyncUnsupported(err) {
+	if err != nil && !isSyncUnsupported(err) && !(readOnly && errors.Is(err, fs.ErrPermission)) {
 		return err
 	}
 	return nil
