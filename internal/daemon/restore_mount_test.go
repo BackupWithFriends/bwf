@@ -3,6 +3,7 @@ package daemon
 import (
 	"errors"
 	"io"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -13,6 +14,9 @@ import (
 // A restore target inside a container must be on a mounted folder unless
 // forced (contracts §32.8). The mounts are a fake mountinfo.
 func TestRestoreTargetMustBeMounted(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a Linux server or container (mount table, Unix paths); Windows places are tested on their own")
+	}
 	const mountinfo = `22 1 0:21 / / rw,relatime - overlay overlay rw,lowerdir=/x
 23 22 0:22 / /proc rw - proc proc rw
 30 22 8:1 /var/lib/docker/volumes/bwf-data/_data /data rw - ext4 /dev/sda1 rw

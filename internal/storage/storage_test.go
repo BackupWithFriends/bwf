@@ -15,6 +15,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -405,7 +406,7 @@ func TestAddRemove(t *testing.T) {
 		t.Error("Add with no address accepted")
 	}
 	mustAdd(t, s, idA, addrA, Policy{QuotaBytes: 10})
-	if fi, err := os.Stat(filepath.Join(dir, idA)); err != nil || fi.Mode().Perm() != 0o700 {
+	if fi, err := os.Stat(filepath.Join(dir, idA)); err != nil || runtime.GOOS != "windows" && fi.Mode().Perm() != 0o700 {
 		t.Fatalf("repository directory: %v %v", fi, err)
 	}
 	if _, err := s.Add(context.Background(), idA, addrB, Policy{}, HoldRule{}, Hooks{}); err == nil {

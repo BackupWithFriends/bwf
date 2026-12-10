@@ -271,6 +271,9 @@ const mountinfo = `22 1 0:21 / / rw,relatime - overlay overlay rw,lowerdir=/x
 `
 
 func TestParseMountInfo(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a Linux server or container (mount table, Unix paths); Windows places are tested on their own")
+	}
 	var binds []string
 	for _, m := range parseMountInfo(strings.NewReader(mountinfo)) {
 		if m.bind {
@@ -325,6 +328,9 @@ func paths(ps []Place) []string {
 // TestPlacesServer: the NAS places that exist, in order; in a container
 // the mounted folders too, never the data folder.
 func TestPlacesServer(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a Linux server or container (mount table, Unix paths); Windows places are tested on their own")
+	}
 	env := fakeEnv("/volume2", "/volume1", "/mnt/user", "/mnt/tank", "/srv", "/home", "/data", "/srv/photos", "/media/My Music")
 	env.DataDir = "/data"
 	got := paths(Places(env))
@@ -347,6 +353,9 @@ func TestPlacesServer(t *testing.T) {
 
 // TestPlacesClient: home, the known folders and the disk.
 func TestPlacesClient(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a Linux server or container (mount table, Unix paths); Windows places are tested on their own")
+	}
 	env := fakeEnv("/home/alex", "/home/alex/Documents", "/home/alex/Pictures", "/")
 	env.Device, env.Home = true, "/home/alex"
 	got := paths(Places(env))

@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -139,7 +140,7 @@ func TestSetCreatedOnlyByInitOrConfig(t *testing.T) {
 	if w := do(t, s, addrA, "POST", "/sets/"+set+"/config", []byte("cfg"), 0); w.Code != 200 {
 		t.Fatalf("config upload: %d", w.Code)
 	}
-	if fi, err := os.Stat(filepath.Join(area, "sets", set)); err != nil || fi.Mode().Perm() != 0o700 {
+	if fi, err := os.Stat(filepath.Join(area, "sets", set)); err != nil || runtime.GOOS != "windows" && fi.Mode().Perm() != 0o700 {
 		t.Fatalf("set directory: %v", err)
 	}
 	if !slices.Equal(r.SetIDs(), []string{set}) {

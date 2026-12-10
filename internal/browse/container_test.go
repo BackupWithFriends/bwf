@@ -3,12 +3,16 @@ package browse
 import (
 	"io"
 	"io/fs"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 )
 
 func TestNotMounted(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a Linux server or container (mount table, Unix paths); Windows places are tested on their own")
+	}
 	mi := func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(mountinfo)), nil }
 	env := PlaceEnv{GOOS: "linux", DataDir: "/data", MountInfo: mi, InContainer: true}
 	// /mnt/tank is the writable mount; /srv/photos and /media/My Music are

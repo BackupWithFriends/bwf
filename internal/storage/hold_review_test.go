@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -150,6 +151,9 @@ func TestPutBackFailedRenameKeepsHoldTime(t *testing.T) {
 	held := filepath.Join(area, HoldDir, DefaultRepoID, "snapshots", x)
 	r.SetHoldRule(HoldRule{Hold: 30 * day, NotBefore: floor, Frozen: true})
 	sdir := filepath.Join(area, "snapshots")
+	if runtime.GOOS == "windows" {
+		t.Skip("a read-only directory does not stop a rename into it on Windows")
+	}
 	if err := os.Chmod(sdir, 0o500); err != nil {
 		t.Fatal(err)
 	}

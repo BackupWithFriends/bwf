@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -115,6 +116,11 @@ func TestPlanAgainstRestic(t *testing.T) {
 	loc, err := time.LoadLocation(zone)
 	if err != nil {
 		t.Skipf("no time zone data: %v", err)
+	}
+	if runtime.GOOS == "windows" {
+		// Go on Windows ignores TZ: restic uses the system zone, as bwfd
+		// does (time.Local), so compare in that.
+		loc = time.Local
 	}
 	layouts := map[string][]string{
 		"boundaries": {

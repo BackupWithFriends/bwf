@@ -19,6 +19,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -240,7 +241,7 @@ func TestInterruptedConfigUpload(t *testing.T) {
 	if w := do(t, s, addrA, "GET", "/config", nil, 0); w.Code != 200 || w.Body.String() != string(cfg) {
 		t.Fatalf("GET /config: %d %q", w.Code, w.Body)
 	}
-	if fi, err := os.Stat(filepath.Join(dir, idA, "config")); err != nil || fi.Mode().Perm() != 0o600 {
+	if fi, err := os.Stat(filepath.Join(dir, idA, "config")); err != nil || runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
 		t.Fatalf("config file: %v, %v", fi, err)
 	}
 	// It is never replaced, as in rest-server.

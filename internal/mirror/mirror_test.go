@@ -319,7 +319,7 @@ func TestRoundAddOnly(t *testing.T) {
 	ents, _ := os.ReadDir(b.src)
 	for _, e := range ents {
 		want, _ := os.ReadFile(filepath.Join(b.src, e.Name()))
-		got, err := os.ReadFile(filepath.Join(target, b.src, e.Name()))
+		got, err := os.ReadFile(filepath.Join(restoredAt(target, b.src), e.Name()))
 		if err != nil || string(got) != string(want) {
 			t.Errorf("restored %s differs: %v", e.Name(), err)
 		}
@@ -680,4 +680,14 @@ func TestNoLocalRepo(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 	_ = time.Second
+}
+
+// restoredAt is where a restore into target puts the absolute path src:
+// restic keeps the whole path under the target, and on Windows it turns
+// the volume "C:" into a directory "C" (target\C\Users\...).
+func restoredAt(target, src string) string {
+	if vol := filepath.VolumeName(src); vol != "" {
+		return filepath.Join(target, strings.TrimSuffix(vol, ":"), src[len(vol):])
+	}
+	return filepath.Join(target, src)
 }

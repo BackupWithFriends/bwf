@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -88,6 +89,9 @@ func TestPassFindsFlippedAndTruncated(t *testing.T) {
 func TestPassUnreadableIsCorrupt(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root reads everything")
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("chmod 0 only sets the read-only attribute on Windows")
 	}
 	dir := t.TempDir()
 	rel := putObject(t, dir, "snapshots", random(100))
