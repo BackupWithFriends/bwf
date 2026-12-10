@@ -23329,14 +23329,17 @@ system service on macOS or Windows", and, for the system install only,
 | Roles | client | server or client (first run, §35.7) |
 | Who administers it | the user | administrators (§35.4) |
 
-- The two installs of one system exclude each other: each installer
-  refuses to install while the other is installed ("bwf is already
+- The two installs of one system exclude each other, best effort: each
+  installer refuses to install while it can see the other ("bwf is already
   installed for this user / for all users; uninstall it first"). The
   MSI checks the other's UpgradeCode (a new, fixed UpgradeCode for the
   system MSI); the macOS system pkg checks for
   `/Library/LaunchDaemons/com.backupwithfriends.bwfd.plist` versus a
-  user's LaunchAgent in its preinstall script (best effort: it can see
-  only the installing user's).
+  user's LaunchAgent in its preinstall script. Best effort on both: an
+  installer sees only the installing account's per-user install, so
+  another account's user install can remain; `ResolveSocket` then picks
+  that account's own bwfd for it (§35.9), and `bwf doctor` warns when a
+  per-user bwfd runs next to the system service.
 - Moving a per-user client to a system install is not automated in this
   section: documented as uninstall, install, and `bwf recovery import`
   (the household key from the recovery sheet) or re-enrolling. Known gap.
@@ -23379,8 +23382,15 @@ system service on macOS or Windows", and, for the system install only,
 
 #### 35.2.2 macOS
 
+- **The daemon's program is not run from `/Applications`.** Members of
+  `admin` can replace an app bundle there without a password, and a root
+  daemon must not run a program an account can swap without
+  authenticating. The system pkg installs `bwfd` and `restic` into
+  `/Library/PrivilegedHelperTools/com.backupwithfriends.bwf/` (root:wheel,
+  0755, files 0755; replacing them needs sudo), and the daemon runs that
+  copy. The app bundle (tray, `bwf`) stays in `/Applications`.
 - **LaunchDaemon** `/Library/LaunchDaemons/com.backupwithfriends.bwfd.plist`:
-  `ProgramArguments` `[/Applications/bwf.app/Contents/MacOS/bwfd,
+  `ProgramArguments` `[/Library/PrivilegedHelperTools/com.backupwithfriends.bwf/bwfd,
   --service]`, `RunAtLoad` true, `KeepAlive` `{SuccessfulExit: false}`
   (a stop asked for over the local API, exit 0, is not restarted until
   the next boot or `launchctl kickstart`), `ThrottleInterval` 10,
@@ -23404,14 +23414,12 @@ system service on macOS or Windows", and, for the system install only,
 - **Override:** `bwf service account NAME` (administrators only, run
   elevated on Windows / with sudo on macOS; it talks to the service
   manager, not to bwfd):
-  - Windows: `NAME` is `LocalSystem`, `LocalService`, `NT SERVICE\bwfd`
-    (the virtual account, no password), or `DOMAIN\user` / `.\user`
-    with the password read from standard input (`--password-stdin`;
-    never an argument). It stops the service, sets the account
-    (`mgr` `UpdateConfig`), grants the account full control of the data
-    directory (§35.5), and starts the service. For a real user account
-    it also grants "Log on as a service" (`LsaAddAccountRights`
-    `SeServiceLogonRight`).
+  - Windows, first step: `NAME` is `LocalSystem` or `NT SERVICE\bwfd`
+    (the virtual account; no password). It stops the service, sets the
+    account (`mgr` `UpdateConfig`), grants the account full control of
+    the data directory (§35.5), and starts the service. Accounts with a
+    password (`DOMAIN\user`, with "Log on as a service") come later,
+    because CI cannot test them; documented with `services.msc` for now.
   - macOS: `NAME` is `root` or an existing user name; it sets
     `UserName` in the plist, chowns the data directory to that user
     (mode 0700), and boots the daemon out and in again.
@@ -23429,21 +23437,44 @@ system service on macOS or Windows", and, for the system install only,
   needs no "Run as administrator" to use bwf. Plus the service account
   itself.
 - **Everyone else** (an interactive account that is not an
-  administrator): **status only**. The local API answers these, and only
-  these, to such a caller: `GET /v1/status`, `GET /v1/alerts`, `GET
-  /v1/sets` (labels, states and times; not sources), `GET /v1/version`.
-  Every other request answers 403 `{"error":"admin_only","message":"Only
-  an administrator of this computer can do this."}`. The web UI's
-  sign-in link is minted only for administrators (403 otherwise), so the
-  web UI is administrators only.
+  administrator): **status only**. The local API answers exactly two
+  routes to such a caller, the two the tray polls: `GET /v1/status` and
+  `GET /v1/alerts`, with every `repo_url` emptied (it carries the
+  forwarder token, below). Every other route, `GET /v1/web` and the
+  device routes included, answers 403 `{"error":"admin_only",
+  "message":"Only an administrator of this computer can do this."}`. So
+  the sign-in link is minted only for administrators, and the web UI is
+  theirs alone (its password login is unchanged: whoever knows the
+  password).
+- **Enforced in one place:** `apiHandler`'s `handle` wrapper takes each
+  route's tier from one table (`admin` or `status`); a route missing from
+  the table is `admin`. A test lists every pattern registered on the mux
+  (the box and device routes) and checks it has an entry, so a new route
+  is a deliberate choice.
 - **How bwfd knows the caller** (the socket alone no longer decides):
   - Windows: the socket file's DACL (§35.5) lets `Authenticated Users`
     connect. On each accepted connection bwfd asks for the peer's process
-    id (`SIO_AF_UNIX_GETPEERPID`), opens the process
-    (`PROCESS_QUERY_LIMITED_INFORMATION`) and its token, and checks the
-    Administrators SID in the token's groups (enabled or deny-only) or
-    the token's user equal to the service account. Any failure: status
-    only.
+    id (`WSAIoctl` `SIO_AF_UNIX_GETPEERPID`, 0x58000100), opens the
+    process at once (`PROCESS_QUERY_LIMITED_INFORMATION`) and its token,
+    and checks the Administrators SID among the token's groups (any
+    attributes: enabled, or deny-only under UAC) or the token's user
+    equal to the service account. Any failure: status only. **Verified
+    on a GitHub windows-latest runner (2026-12-10, a spike on a wip
+    branch):** a standard account made with `net user` connected to a
+    socket inside a directory whose protected DACL admits only SYSTEM and
+    Administrators (it could not list the directory: "Access is
+    denied"), and bwfd saw its PID, its account and no Administrators
+    group; the runner's elevated administrator was seen with the group
+    (attributes 0xf). Not yet checked: a UAC-filtered token (a
+    deny-only group), which the code accepts by construction.
+  - The PID is checked while the connection is open and the process
+    handle is held during the check, so the PID cannot be reused during
+    it. What remains: a caller that connects, passes its socket handle
+    to another of its processes, and exits before bwfd's `OpenProcess`;
+    if an administrator's new process got that PID in that moment, the
+    caller would be taken for an administrator. Accepted and named in
+    `docs/threat-model.md` ("another account on this computer"). Named
+    pipes with `ImpersonateNamedPipeClient` would close it; not now.
   - macOS: socket mode 0666 in `/var/run/bwf` (0755). bwfd reads the
     peer's uid with `getpeereid` (`unix.GetsockoptXucred`,
     `LOCAL_PEERCRED`) and checks uid 0, the service account, or
@@ -23457,7 +23488,20 @@ system service on macOS or Windows", and, for the system install only,
     access, others cannot connect).
   - A per-user install: unchanged (the socket is the owner's alone).
 - The decision is made once per connection and carried in the request
-  context (as `peerUIDKey` is, §26.8). `bwf` prints the 403 message and
+  context (as `peerUIDKey` is, §26.8).
+- **The restic forwarders need a token in a system install.** On a box
+  the per-friend forwarders (§19) listen on loopback without a token, so
+  any account on the computer could use them to read and append to this
+  box's repositories at its friends (encrypted; deleting stays under the
+  friend's hold, §21). In a system install they take the client
+  forwarder's token rule (§24, `forwarder.Config.Token`, HTTP Basic
+  `bwf:TOKEN`): a 32-byte random token per forwarder, made at each start,
+  held in memory only. bwfd's own restic gets it in the repository URL
+  (`rest:http://bwf:TOKEN@ADDR/...`, passed in the environment as
+  `RESTIC_REPOSITORY`, never as an argument), and `repo_url` in the API
+  carries it for administrators. Linux and per-user installs: unchanged
+  (a known gap on a Linux box with other local accounts; listed in
+  §35.12). `bwf` prints the 403 message and
   exits 1; the tray shows status only and hides the menu items that
   need an administrator.
 
@@ -23584,4 +23628,7 @@ jobs of §35.10 are the only end-to-end checks.
 - No automatic move from a user install to a system install.
 - Sleep is not prevented: a sleeping server is offline (doctor warns).
 - Per-user restore on a shared client: administrators only (owner).
+- The box forwarders' token is for system installs only; a Linux box
+  with other local accounts still has token-less forwarders.
+- The Windows PID-reuse window of §35.4.
 - Unsigned packages: SmartScreen and Gatekeeper warnings as today.
