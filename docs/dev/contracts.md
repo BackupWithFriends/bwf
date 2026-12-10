@@ -21797,7 +21797,9 @@ this work, so the workflow has not run** (§28.11).
 
 #### 28.8.1 `.github/workflows/ci.yml`
 
-- **Triggers:** `push` and `pull_request`, plus `workflow_dispatch`.
+- **Triggers:** `push` and `pull_request`, plus `workflow_dispatch`. (Split
+  in three workflows since 2026-12-10, each with its own triggers:
+  §28.8.6.)
 - **Permissions:** `contents: read` only.
 - **Concurrency:** one run per ref (`cancel-in-progress: true`).
 - **Secrets:** none used.
@@ -21927,7 +21929,8 @@ It exits 1 if any check failed. Output is ASCII only.
 
 #### 28.8.4 Tests (definition of done)
 
-- `test/packaging` `TestCIWorkflow`. It reads `ci.yml` as text: the
+- `test/packaging` `TestCIWorkflow` (since 2026-12-10 `TestCIWorkflows`,
+  over the three workflows of §28.8.6). It reads `ci.yml` as text: the
   three runners; `permissions` with `contents: read`; no `secrets.`;
   `ci-restic.sh` used; `-race` absent on the Windows test step; the
   smoke job's steps, in order (build, restic, start, status, doctor,
@@ -21966,6 +21969,38 @@ It exits 1 if any check failed. Output is ASCII only.
   list and `./internal/daemon` compile for Windows; none was run there.
 - The workflow's `windows-smoke` does not print `bwf web`'s output (it may
   hold a sign-in link); it only checks the exit code and the address.
+- **Split by operating system (2026-12-10, DECISIONS.md "Owner decision:
+  CI only for the work being tested (2026-12-10)").** GitHub's `paths`
+  filters apply to a whole workflow, so the matrix became three
+  workflows, each with `contents: read`, pinned actions and its own
+  concurrency group:
+  - `ci.yml`: `ubuntu-latest` only (gofmt, `go mod tidy -diff`, `go vet
+    ./...`, `RACE=1 PARALLEL=4 scripts/test.sh quick`). Push (not
+    `wip/**`), pull request, `v*` tags and by hand, with `paths-ignore`
+    `docs/**` and `**/*.md`: no test that CI runs reads them
+    (`test/container` reads the guides but is not in CI).
+  - `windows.yml`: the Windows test job (`go vet` on the OS list, every
+    package without `-race`), `windows-smoke`, `windows-service-msi`
+    and `windows-service`. Push and pull request only when a `paths`
+    entry matches (`*_windows.go`, the files constrained `!unix`,
+    `internal/tray`, `cmd/bwf-tray`, bwfd's service, scm and firewall
+    files, `packaging/windows`, the MSI build files, `scripts/release.sh`,
+    `test/winsvc`, `scripts/ci-restic.sh`, `packaging/restic`, `go.mod`,
+    `go.sum`, the workflow itself); every `v*` tag; by hand.
+  - `macos.yml`: the macOS test job (as in §28.8.1 plus
+    `internal/launchd` and the daemon step) and `macos-service`; `paths`
+    for `*_darwin.go`, the `unix`-constrained files outside the tray,
+    `internal/tray`, `cmd/bwf-tray`, `cmd/bwfd/launchdlog*`,
+    `internal/launchd`, `packaging/macos`, `test/macsvc`, the loopback
+    and restic scripts, `go.mod`, `go.sum`, the workflow itself; every
+    `v*` tag; by hand.
+  GitHub does not evaluate path filters for tag pushes, so a `v*` tag
+  runs all three; the triggers name `tags: ['v*']` beside
+  `branches-ignore`, since a filter with branches alone runs for no tag.
+  A change to shared code runs only `ci.yml`: Windows and macOS are run
+  by hand (`gh workflow run windows.yml --ref BRANCH`) when it is risky
+  for them, and on the release commit before the tag
+  (docs/dev/releasing.md).
 
 ### 28.9 Interface changes in one place
 
@@ -24029,6 +24064,17 @@ As built (slice 2, Windows):
   before and after) and then `msi-sort.py --check`, which fails the
   build on a table out of key order. Fixed upstream in msitools after
   0.106 (DECISIONS.md "MSI tables sorted by key").
+
+As built (CI split, 2026-12-10; DECISIONS.md "Owner decision: CI only
+for the work being tested (2026-12-10)"):
+- `windows-service-msi` and `windows-service` are in
+  `.github/workflows/windows.yml`, `macos-service` in
+  `.github/workflows/macos.yml` (§28.8.6). Their steps are unchanged and
+  they stay informational (`continue-on-error`). Their condition is now
+  `github.event_name != 'pull_request'`: they run whenever their
+  workflow runs (a push that changes Windows or macOS code, a `v*` tag,
+  by hand) but for a pull request, whose branch push has run them. They
+  no longer run on every push to main.
 
 ### 35.11 Tests
 
