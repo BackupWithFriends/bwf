@@ -179,38 +179,66 @@ operating system can be tested on this one), `TestFree` in
 
 ## CI (GitHub Actions)
 
-`.github/workflows/ci.yml` (contracts §28.8). **It has not run: nothing is
-pushed from this work, so the workflow is unverified until the repository
-is pushed.** Read the first run's failures before you trust it.
+Three workflows (contracts §28.8), each run only for the work it tests
+(DECISIONS.md, "Owner decision: CI only for the work being tested
+(2026-12-10)"): Windows minutes count 2x and macOS minutes 10x on a
+private repository.
 
-- **`test`**, on `ubuntu-latest`, `windows-latest` and `macos-latest`
-  (`fail-fast: false`). It fetches the pinned restic with
+| Workflow | Runs on | When |
+|---|---|---|
+| `ci.yml` | `ubuntu-latest` | every push (but `wip/` branches) and pull request that changes more than documentation (`docs/**`, `**/*.md`); a `v*` tag; by hand |
+| `windows.yml` | `windows-latest` (the MSIs built on `ubuntu-latest`) | a push or pull request that changes Windows code (the `paths` list in the file: `*_windows.go`, `internal/tray`, `cmd/bwf-tray`, bwfd's service and firewall files, `packaging/windows`, the MSI build, `test/winsvc`, `go.mod`, ...); a `v*` tag; by hand |
+| `macos.yml` | `macos-latest` | a push or pull request that changes macOS code (`*_darwin.go`, the `unix`-constrained files, `internal/tray`, `cmd/bwf-tray`, `internal/launchd`, `packaging/macos`, `test/macsvc`, `go.mod`, ...); a `v*` tag; by hand |
+
+GitHub does not apply path filters to tag pushes, so a `v*` tag runs all
+three. **A change to shared code (`internal/daemon`, `internal/storage`,
+`cmd/bwf`, ...) does not run Windows or macOS**: a regression there shows
+at the next Windows or macOS change, a run by hand, or the release. When a
+change is risky for those systems (files, paths, processes, sockets,
+anything `runtime.GOOS` decides), run them by hand on the branch:
+
+```sh
+gh workflow run windows.yml --ref BRANCH
+gh workflow run macos.yml --ref BRANCH
+```
+
+(`gh workflow run` needs the workflow file on the default branch.) The
+release checklist runs both on the release commit (docs/dev/releasing.md).
+
+- **`ci.yml` `test`**: fetches the pinned restic with
   `scripts/ci-restic.sh OS ARCH DIR` (checksum from
-  `packaging/restic/restic-0.18.1.sha256`) and sets `BWF_RESTIC`. On Linux
-  it checks `gofmt` and `go mod tidy -diff`, runs `go vet ./...` and
-  `RACE=1 PARALLEL=4 scripts/test.sh quick`. On macOS it runs `go vet` and
-  `go test -race` on the packages with OS-specific code (the "OS list" in
-  the workflow's `OS_PKGS`), plus the quick server packages (storage,
-  tunnel, netstack, scrub, retention, browse), then adds the loopback
-  aliases and runs `./internal/daemon/...` without `-race` (about two
-  minutes; since 2026-12-10). On Windows it runs every
-  package (`./internal/... ./cmd/...`) without `-race`, required (since
+  `packaging/restic/restic-0.18.1.sha256`) and sets `BWF_RESTIC` (as do
+  the other two); checks `gofmt` and `go mod tidy -diff`, runs
+  `go vet ./...` and `RACE=1 PARALLEL=4 scripts/test.sh quick`.
+- **`macos.yml` `test`**: `go vet` and `go test -race` on the packages
+  with OS-specific code (the "OS list" in the workflow's `OS_PKGS`), plus
+  the quick server packages (storage, tunnel, netstack, scrub, retention,
+  browse) and `internal/launchd`, then adds the loopback aliases and runs
+  `./internal/daemon/...` without `-race` (about two minutes; since
+  2026-12-10).
+- **`windows.yml` `test`**: `go vet` on the OS list, then every package
+  (`./internal/... ./cmd/...`) without `-race`, required (since
   2026-12-10; the daemon step was informational before).
 - **`os-debug`** (by hand only): `gh workflow run os-debug.yml --ref
   BRANCH -f os=windows-latest -f pkgs=... -f run=REGEX` runs chosen
   tests on one system and uploads the log. Push work in progress to a
-  `wip/` branch: those branches do not start the full matrix.
-- **`windows-smoke`** (after `test`): builds `bwfd.exe`, `bwf.exe` and
-  `bwf-tray.exe` with `CGO_ENABLED=0`, puts `restic.exe` next to them,
+  `wip/` branch: those branches start none of the three workflows.
+- **`windows-smoke`** (`windows.yml`, after `test`): builds `bwfd.exe`,
+  `bwf.exe` and `bwf-tray.exe` with `CGO_ENABLED=0`, puts `restic.exe` next to them,
   starts `bwfd --mode client` in a temporary data directory, waits for
   `bwf status`, checks `bwf doctor --json` (role `device`, the API's name
   for a client; `restic` ok and bundled, `link` todo, no FAIL) and
   `bwf web`, then stops it with `bwf-tray --stop-bwfd`. On failure it
   uploads the `bwfd` output and `bwfd.log` (a setup token is in it; no
   password was set, and the machine is thrown away).
-- **`macos-service`** (pushes to main and by hand; informational until
-  it has passed once): builds both macOS packages on a macOS runner and
-  installs and checks the system one (`test/macsvc/macos-service.sh`,
+- **`windows-service`** (`windows.yml`, whenever it runs but for a pull
+  request, whose branch push has run it; informational): builds both
+  MSIs with `scripts/release.sh` and installs, upgrades and removes them
+  on a Windows runner (`test/winsvc/windows-service.ps1`, contracts
+  §35.10).
+- **`macos-service`** (`macos.yml`, whenever it runs but for a pull
+  request; informational until it has passed once): builds both macOS
+  packages on a macOS runner and installs and checks the system one (`test/macsvc/macos-service.sh`,
   contracts §35.10). By hand on a `wip/` branch: `os-debug` with
   `-f os=macos-latest -f pkgs=./test/macsvc/...` runs the same as
   `TestMacOSService`, with every log in the test output.
@@ -226,9 +254,12 @@ is pushed.** Read the first run's failures before you trust it.
   `//go:build !windows` line only for a file that does not compile there.
 - **Local compile check:** for each OS-list package and `./internal/daemon`,
   `GOOS=windows CGO_ENABLED=0 go test -c -o /dev/null ./PKG`.
-- **Tests of the files:** `TestCIWorkflow`, `TestCIResticScript` and
-  `TestWindowsSmokeScript` in `test/packaging` read the workflow and the
-  scripts as text.
+- **Tests of the files:** `TestCIWorkflows`, `TestWindowsServiceJob`,
+  `TestMacOSServiceJob`, `TestMacOSTestStep`, `TestCIResticScript` and
+  `TestWindowsSmokeScript` in `test/packaging` read the workflows and the
+  scripts as text. When a file moves or a new Windows or macOS file is
+  named neither `*_windows.go` nor `*_darwin.go`, add it to the `paths`
+  of `windows.yml` or `macos.yml` (push and pull_request alike).
 
 ## After installing the MSI
 
