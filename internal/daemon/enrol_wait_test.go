@@ -406,9 +406,11 @@ func TestReattachUnconfirmedRevoked(t *testing.T) {
 		_, ok := box.d.store.Get().DeviceByID(dv.ID)
 		return !ok
 	})
-	if !hasEvent(t, box, "laptop-a was not confirmed within 7 days and was removed. The set laptop-a is unchanged") {
-		t.Error("no event")
-	}
+	// The event follows the removal (after the tunnel to the client is
+	// stopped), so it is waited for too.
+	waitFor(t, 20*time.Second, "the revocation event", func() bool {
+		return hasEvent(t, box, "laptop-a was not confirmed within 7 days and was removed. The set laptop-a is unchanged")
+	})
 	b, ok := box.d.store.Get().BackupSet(setID)
 	if !ok || b.DeviceID != "" {
 		t.Fatalf("set %+v %v", b, ok)
