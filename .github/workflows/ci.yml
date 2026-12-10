@@ -117,21 +117,22 @@ jobs:
         shell: bash
         run: bash scripts/ci-restic.sh windows amd64 out
 
-      - name: Start bwfd
+      # One step from start to stop: the runner ends the processes a step
+      # started when the step ends, so a bwfd started in a step of its own
+      # was gone (its socket file left behind) when the next step ran.
+      - name: Start bwfd, check bwf status, doctor and web, stop it with bwf-tray
         shell: pwsh
         run: |
+          # Start bwfd
           $data = Join-Path $env:RUNNER_TEMP 'bwfdata'
           $p = Start-Process -FilePath (Resolve-Path out\bwfd.exe) `
             -ArgumentList '--mode', 'client', '--data', $data `
             -PassThru -NoNewWindow `
             -RedirectStandardOutput (Join-Path $env:RUNNER_TEMP 'bwfd.out.txt') `
             -RedirectStandardError (Join-Path $env:RUNNER_TEMP 'bwfd.err.txt')
-          "BWFD_PID=$($p.Id)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "BWF_SMOKE_DATA=$data" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $env:BWF_SMOKE_DATA = $data
 
-      - name: bwf status
-        shell: pwsh
-        run: |
+          # bwf status
           $ok = $false
           for ($i = 0; $i -lt 30; $i++) {
             & out\bwf.exe --data $env:BWF_SMOKE_DATA status | Out-Null
@@ -142,9 +143,7 @@ jobs:
           & out\bwf.exe --data $env:BWF_SMOKE_DATA status
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
-      - name: bwf doctor
-        shell: pwsh
-        run: |
+          # bwf doctor
           $text = (& out\bwf.exe --data $env:BWF_SMOKE_DATA doctor --json) -join "`n"
           $code = $LASTEXITCODE
           $text
@@ -165,22 +164,18 @@ jobs:
           foreach ($c in $d.checks) { if ($c.status -eq 'fail') { $bad += "$($c.id) failed: $($c.message)" } }
           if ($bad.Count -gt 0) { $bad | ForEach-Object { Write-Host "FAIL: $_" }; exit 1 }
 
-      - name: bwf web
-        shell: pwsh
-        run: |
+          # bwf web
           $text = (& out\bwf.exe --data $env:BWF_SMOKE_DATA web) -join "`n"
           $code = $LASTEXITCODE
           # The output may hold a sign-in link (a secret): only say whether it names the address.
           if ($code -ne 0) { Write-Error "bwf web exited $code"; exit 1 }
           if ($text -notmatch '127\.0\.0\.1') { Write-Error 'bwf web names no 127.0.0.1 address'; exit 1 }
 
-      - name: Stop bwfd with bwf-tray --stop-bwfd
-        shell: pwsh
-        run: |
+          # Stop bwfd with bwf-tray --stop-bwfd
           $t = Start-Process -FilePath (Resolve-Path out\bwf-tray.exe) `
             -ArgumentList '--stop-bwfd', '--data', $env:BWF_SMOKE_DATA -Wait -PassThru
           if ($t.ExitCode -ne 0) { Write-Error "bwf-tray --stop-bwfd exited $($t.ExitCode)"; exit 1 }
-          $p = Get-Process -Id $env:BWFD_PID -ErrorAction SilentlyContinue
+          $p = Get-Process -Id $p.Id -ErrorAction SilentlyContinue
           if ($p -and -not $p.WaitForExit(40000)) { Write-Error 'bwfd still running after 40 s'; exit 1 }
 
       # The data directory's log holds a setup token (no password was set),
