@@ -23889,6 +23889,9 @@ jobs of §35.10 are the only end-to-end checks.
 
 - Not tried on a real Windows or Mac by us: the owner's Windows machine
   is for the WiX work and a hands-on pass; the macOS pkg needs a Mac.
+  (The CI job `windows-service` installs, upgrades and removes both
+  MSIs on windows-latest, unattended (`/qn`) as an elevated
+  administrator; no UI, repair or non-elevated install.)
 - No Windows event log entries; the log file only.
 - No automatic move from a user install to a system install.
 - Sleep is not prevented: a sleeping server is offline (doctor warns).

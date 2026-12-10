@@ -53,7 +53,7 @@
     is kept too, but the Upgrade table finds only products of the same
     context (per-machine here), so the registry search is what works.
     Another account's user install cannot be seen.
-  - Unsigned. Not yet installed on a real Windows except by the CI job
+  - Unsigned. Installed, upgraded and removed on a real Windows only by the CI job
     windows-service.
 
   The GUIDs below are fixed: never change the UpgradeCode (upgrades find
