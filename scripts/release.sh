@@ -522,7 +522,7 @@ FROM $RPM_IMAGE
 RUN dnf install -y --setopt=install_weak_deps=False rpm-build-$RPMBUILD_VERSION rpmlint-$RPMLINT_VERSION systemd-rpm-macros-$RPM_MACROS_VERSION msitools-$MSITOOLS_VERSION && dnf clean all
 EOF
 		fi
-		"$ENGINE" build --quiet -t "$ref" "$dir" >/dev/null ||
+		"$ENGINE" build --quiet -t "$ref" -f "$dir/Containerfile" "$dir" >/dev/null ||
 			{ echo "release.sh: cannot build the $kind tool image; a pinned package version may be gone: update the pin in scripts/release.sh and DECISIONS.md after a lint run" >&2; return 1; }
 	fi
 	echo "$ref"
