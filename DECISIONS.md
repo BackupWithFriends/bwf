@@ -231,6 +231,13 @@ The owner asked for a shareable invite link and a ready-to-send invite message (
 - **Firewall:** the system installer opens bwf's UDP port for bwfd only (Windows: an inbound rule for `bwfd.exe`; macOS: bwfd allowed in the application firewall), and removes it on uninstall.
 - **Before any of this:** the Windows daemon tests must pass. They show two product bugs a Windows server would hit (a friend's delete into the hold fails with 500; restored files differ) besides tests that assume Linux paths.
 
+## Owner decision: CI only for the work being tested (2026-12-10)
+
+- **"Trim CI. Only run jobs for the work that is actually being tested, or on release."** GitHub Actions minutes on the private repository are limited, and macOS minutes count 10x, Windows 2x; the matrix ran Windows and macOS for every push.
+- **Three workflows** (contracts §28.8.6), because GitHub's `paths` filters apply to a whole workflow (no third-party paths-filter action): `ci.yml` on Linux for every push and pull request but those that change only documentation (`docs/**`, `**/*.md`; no test that CI runs reads them); `windows.yml` and `macos.yml` only when a push or pull request changes that system's code (a `paths` list in each: the `_windows`/`_darwin` files, the files whose build constraint alone selects the system, the tray, the service and packaging files, the installer tests, `go.mod`, `go.sum`, the workflow), on every `v*` tag (GitHub does not apply path filters to tags), and by hand (`gh workflow run windows.yml --ref BRANCH`). `os-debug.yml` is unchanged.
+- **The service jobs** (`windows-service`, `macos-service`) run whenever their workflow runs, except for a pull request (its branch push has run them), and stay informational.
+- **The trade-off:** a Windows or macOS regression in shared code (the daemon, storage, the CLI, anything `runtime.GOOS` decides) is found at the next Windows- or macOS-specific change, at a run by hand, or at the release, not at the push that caused it. To narrow that, a change that is risky for those systems is run by hand on its branch, and the release checklist runs both workflows on the release commit and requires them green before the tag (`docs/dev/releasing.md`).
+
 ## Public deployment (2026-12-04)
 
 - **Host:** the owner's server at `backupwithfriends.com` (Ubuntu 24.04, 1 vCPU, 1 GB RAM), which already runs nginx and certbot for other sites. The website (apex, `www` redirect) and the rendezvous (`rv`) share it. Files and steps are in `deploy/`.
