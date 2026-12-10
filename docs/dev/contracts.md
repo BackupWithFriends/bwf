@@ -19014,7 +19014,12 @@ systemd unit).
   `WIX_SAME_VERSION_UPGRADE_DETECTED`), so an installer of the same
   version replaces the installed one; an older version is refused
   (`WIX_DOWNGRADE_DETECTED` launch condition). `msi-build.sh` checks
-  the built ProductVersion and the three Upgrade rows.
+  the built ProductVersion and the three Upgrade rows. As built (slice
+  2 of §35): wixl writes the Upgrade rows out of primary-key order,
+  which Windows refuses (msiexec 1603, error 2229); `msi-build.sh` sorts
+  every table with `msi-sort.py` and checks the order (§35.10 "MSI
+  tables sorted by key"). Install, upgrade and removal are run on
+  Windows by the CI job `windows-service`.
 - **Version:** ProductVersion `MAJOR.MINOR.PATCH` of VERSION; a
   development build (§27.13.1) uses `MAJOR.MINOR.PATCH` of its base, and
   a build with no tag in its history (base `0.0.0`) uses `0.0.N` (`N`
@@ -23826,22 +23831,45 @@ As built (slice 2, Windows):
   checkout with the whole history, for VERSION): the release's own
   pinned Go and Fedora images and msitools 0.106.73, with every
   `msi-build.sh` check, instead of Ubuntu's older msitools. It uploads
-  the system MSI. The job `windows-service` (windows-latest, after it)
-  builds the helper `test/winsvc/runas` (`CreateProcessWithLogonW`; the
-  output goes through `cmd /c` into a folder the account may write) and
-  runs `test/winsvc/windows-service.ps1`: install with `msiexec /i ...
-  /qn /l*v`; the service Running, Auto, LocalSystem, `--service`; the
+  both MSIs and, made by `test/winsvc/msi-variants.sh` from their files
+  with `msi-build.sh` in the same image, each again with the same
+  version (another ProductCode) and as 0.0.1. The job `windows-service`
+  (windows-latest, after it) builds the helper `test/winsvc/runas`
+  (`CreateProcessWithLogonW`; the output goes through `cmd /c` into a
+  folder the account may write) and runs
+  `test/winsvc/windows-service.ps1`. First the user MSI: 0.0.1, the
+  release over it, the same version over that, a downgrade refused, the
+  system MSI refused next to it, `msiexec /x`. Then the system MSI: 0.0.1,
+  the release over it and the same version over that, each with
+  `msiexec /i ... /qn /l*v` (after each, exactly the expected product of
+  the UpgradeCode is installed, and an upgrade's log has
+  `WIX_UPGRADE_DETECTED` or `WIX_SAME_VERSION_UPGRADE_DETECTED` and
+  RemoveExistingProducts); the service Running, Auto, LocalSystem, `--service`; the
   HKLM Run value and the machine PATH; `bwf status` by its full path as
   the runner's administrator; a standard account made with `net user`
   (a 12-character password) gets the status ("This server:") and exit 1
   with the `admin_only` message for `bwf invite --quota 1G` (a change
   that needs nothing else, instead of `bwf sets add`, which needs a
   folder); the rule `bwf (bwfd)` with the installed `bwfd.exe` and UDP;
-  `sc stop bwfd` stopped within 30 s with exit codes 0; `msiexec /x`:
-  the service and the rule gone, `%ProgramData%\bwf\state.json` kept.
+  `sc stop bwfd` stopped within 30 s with exit codes 0; a downgrade and
+  the user MSI refused; `msiexec /x`: the service and the rule gone,
+  nothing of the UpgradeCode installed, `%ProgramData%\bwf\state.json`
+  kept.
   The MSI logs, the outputs and `bwfd.log` are uploaded. Both jobs have
   `continue-on-error: true` and run only on pushes to main and on
   `workflow_dispatch`.
+- **MSI tables sorted by key (fix after the first Windows run):**
+  Windows Installer loads a table only if its rows are stored in
+  primary-key order; wixl 0.106.73 wrote both MSIs' Upgrade tables out
+  of order (MajorUpgrade rows with a NULL key column; the system MSI's
+  row for the user MSI's UpgradeCode first), and the first install
+  failed with 1603 (notes 2211, 2229 "Could not load table 'Upgrade'"
+  at FindRelatedProducts). `msi-build.sh` now runs
+  `packaging/build/msi-sort.py` right after wixl (the rows of every
+  table reordered in place; every table must export the same rows
+  before and after) and then `msi-sort.py --check`, which fails the
+  build on a table out of key order. Fixed upstream in msitools after
+  0.106 (DECISIONS.md "MSI tables sorted by key").
 
 ### 35.11 Tests
 
