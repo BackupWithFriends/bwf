@@ -263,7 +263,9 @@ func TestSetsAPI(t *testing.T) {
 	a.cfg.UDPPort = &port
 	a.start()
 	got := a.mustAPI(http.MethodGet, "/v1/sets/"+setID(t, keep), nil)
-	if dump(got) != dump(keep) {
+	// A mirror's next round is when its last attempt was plus the
+	// interval: it moves on its own, restart or not.
+	if dump(withoutKey(got, "next_round_at")) != dump(withoutKey(keep, "next_round_at")) {
 		t.Errorf("set changed across a restart:\n before %s\n after  %s", dump(keep), dump(got))
 	}
 }
