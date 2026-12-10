@@ -717,6 +717,14 @@ func (d *Daemon) partnerInfo(st *state.State, p state.Pairing) localapi.Partner 
 	// State validation guarantees an IP literal bind; a zero AddrPort
 	// would only print as "invalid AddrPort".
 	fwd, _ := forwarderAddr(st, p)
+	// In a system install the URL carries the forwarder's token
+	// (contracts §35.4); apiHandler empties it for a caller who is not an
+	// administrator.
+	m := d.managerFor(p.ID)
+	var token string
+	if m != nil {
+		token = m.fwdToken
+	}
 	info := localapi.Partner{
 		ID:                 p.ID,
 		Name:               name,
@@ -729,7 +737,7 @@ func (d *Daemon) partnerInfo(st *state.State, p state.Pairing) localapi.Partner 
 		QuotaOfferedBytes:  p.QuotaOfferedBytes,
 		QuotaReceivedBytes: p.QuotaReceivedBytes,
 		Forwarder:          fwd.String(),
-		RepoURL:            repoURL(fwd),
+		RepoURL:            repoURLToken(fwd, token),
 		StorageAppendOnly:  false, // deletes go to the hold (contracts §21.10.1)
 		Connection:         localapi.Disconnected,
 		FirstConnectedAt:   p.FirstConnectedAt,
@@ -741,7 +749,6 @@ func (d *Daemon) partnerInfo(st *state.State, p state.Pairing) localapi.Partner 
 	// Live state from the tunnel and the manager. Whether the tunnel is up
 	// is the manager's judgement (monotonic, see handshake.go); without a
 	// manager the partner is shown as disconnected anyway.
-	m := d.managerFor(p.ID)
 	var up bool
 	if m != nil {
 		up, _ = m.tunnelUp()

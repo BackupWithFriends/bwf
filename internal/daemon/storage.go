@@ -2,11 +2,14 @@ package daemon
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"fmt"
 	"net"
 	"net/netip"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/backupwithfriends/bwf/internal/forwarder"
@@ -198,6 +201,40 @@ func repoURL(ap netip.AddrPort) string {
 	return "rest:http://" + net.JoinHostPort(ip.String(), strconv.Itoa(int(ap.Port()))) + "/"
 }
 
+// repoURLToken is repoURL with the forwarder's token, if any, as the
+// URL's user information (rest:http://bwf:TOKEN@ADDR/, contracts
+// §35.4). Only the API's repo_url fields and restic's environment carry
+// it: messages use withoutToken.
+func repoURLToken(ap netip.AddrPort, token string) string {
+	u := repoURL(ap)
+	if token == "" {
+		return u
+	}
+	return "rest:http://bwf:" + token + "@" + strings.TrimPrefix(u, "rest:http://")
+}
+
+// withoutToken removes the user information repoURLToken adds, for a
+// URL shown in a message.
+func withoutToken(u string) string {
+	rest, ok := strings.CutPrefix(u, "rest:http://")
+	if !ok {
+		return u
+	}
+	host, _, _ := strings.Cut(rest, "/")
+	if at := strings.LastIndex(host, "@"); at >= 0 {
+		return "rest:http://" + rest[at+1:]
+	}
+	return u
+}
+
+// newForwarderToken makes a forwarder token: 32 random bytes, base64url
+// without padding (as a device's session token, contracts §24.5.2).
+func newForwarderToken() string {
+	var b [32]byte
+	rand.Read(b[:]) // never fails (crypto/rand)
+	return base64.RawURLEncoding.EncodeToString(b[:])
+}
+
 // forwardLoop runs the pairing's forwarder until ctx ends. It listens on
 // the current bind setting and the pairing's port; when that fails it
 // records the error (Partner.ForwarderError, a Warn and one event) and
@@ -226,6 +263,9 @@ func (m *manager) forwardLoop(ctx context.Context) {
 					Listen: addr,
 					Dial:   m.dialStorage,
 					Ready:  m.storageReady,
+					// A system install's forwarders need a token
+					// (contracts §35.4); "" elsewhere.
+					Token:  m.fwdToken,
 					Logger: m.d.log.With("partner_id", m.id),
 				})
 			}

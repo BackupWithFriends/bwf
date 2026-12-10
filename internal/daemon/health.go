@@ -471,7 +471,7 @@ func warningsFor(side, partner string, v localapi.DataView, hasSets bool, percen
 			// orphan is no longer sent there.
 		case r.ID == defaultRepo && hasSets:
 		case side == localapi.SideMyData && r.ID == defaultRepo:
-			add(localapi.WarnNotInitialized, r.ID, "Your repository on %s is not initialised yet: run restic -r %s init.", partner, r.RepoURL)
+			add(localapi.WarnNotInitialized, r.ID, "Your repository on %s is not initialised yet: run restic -r %s init.", partner, withoutToken(r.RepoURL))
 		case side == localapi.SideMyData:
 			add(localapi.WarnNotInitialized, r.ID, "Your backup set %s is not initialised on %s yet.", setName(r.Label, r.ID), partner)
 		case r.ID == defaultRepo:

@@ -129,6 +129,12 @@ type manager struct {
 	// while it does not), and fwdErr why it cannot listen (storage.go).
 	fwdAddr netip.AddrPort
 	fwdErr  string
+	// fwdToken, in a system install, is the token the forwarder requires
+	// (HTTP Basic bwf:TOKEN, contracts §35.4): 32 random bytes made when
+	// the manager starts, in memory only. "" outside a system install
+	// (no token). Set before the manager's goroutines start; never
+	// changed.
+	fwdToken string
 	// storageErr is why the partner's repository on this box cannot be
 	// served; "" while it is (storage.go).
 	storageErr string
@@ -220,6 +226,9 @@ func (d *Daemon) startManager(p state.Pairing) {
 
 		liveDownCh:      make(chan struct{}, 1),
 		partnerSoftware: p.PartnerSoftware,
+	}
+	if d.cfg.SystemInstall {
+		m.fwdToken = newForwarderToken()
 	}
 
 	d.mu.Lock()

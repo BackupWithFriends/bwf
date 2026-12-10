@@ -86,9 +86,13 @@ func (d *Daemon) friendRepoWith(p *state.Pairing, id string, key household.Key) 
 	if err != nil {
 		return restic.Repo{}, err
 	}
+	// In a system install the forwarder needs its token: in the URL,
+	// which then goes to restic in its environment, never in argv, where
+	// another account could read it (contracts §35.4).
 	return restic.Repo{
-		URL: setRepoURL(repoURL(ap), id), Password: pw,
+		URL: setRepoURL(repoURLToken(ap, m.fwdToken), id), Password: pw,
 		NoLock: true, NoCache: true, KeyHint: d.localKeyID(id),
+		URLInEnv: m.fwdToken != "",
 	}, nil
 }
 
