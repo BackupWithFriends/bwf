@@ -40,9 +40,12 @@ publishes nothing.
    gh workflow run macos.yml --ref main
    gh run list --workflow windows.yml --limit 1
    gh run list --workflow macos.yml --limit 1
+   gh run view RUN_ID
    ```
 
-   Check that the runs' commit is the one to release. The tag starts all
+   Read each job's result with `gh run view`, not the run's: the service
+   jobs have `continue-on-error`, so a run whose service job failed still
+   ends "success". Check that the runs' commit is the one to release. The tag starts all
    three workflows again when it is pushed (path filters do not apply to
    tags); those runs must pass too.
 
