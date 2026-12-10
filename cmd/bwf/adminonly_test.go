@@ -27,4 +27,20 @@ func TestAdminOnly(t *testing.T) {
 			t.Errorf("%v: %d %q", args, code, errs)
 		}
 	}
+
+	// A client installed for all users: the status too.
+	socket, _ = startDaemonWith(t, func(c *daemon.Config) {
+		c.Mode = "device"
+		c.SystemInstall = true
+		c.PeerAdmin = func(net.Conn) bool { return false }
+	})
+	env = map[string]string{"BWF_SOCKET": socket}
+	code, out, errs = runCLI(t, env, "", "status")
+	if code != 0 || !strings.Contains(out, "This client:") {
+		t.Errorf("client status: %d %q %q", code, out, errs)
+	}
+	code, _, errs = runCLI(t, env, "", "backup")
+	if code != 1 || errs != "bwf: Only an administrator of this computer can do this.\n" {
+		t.Errorf("client backup: %d %q", code, errs)
+	}
 }

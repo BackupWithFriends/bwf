@@ -164,12 +164,18 @@ func TestSystemPaths(t *testing.T) {
 	}
 }
 
-// TestResolveSocketEverySystem: step 4 of ResolveSocket uses the system
-// socket of every system (contracts §35.9): the per-user socket wins
-// when it exists, else the system socket when it exists.
+// TestResolveSocketEverySystem: step 4 of ResolveSocket applies on
+// every system (contracts §35.9): each has a system socket
+// (TestSystemPaths checks the paths), ResolveSocket passes
+// SystemSocket() to resolveSocket, and there the per-user socket wins
+// when it exists, else the system socket when it exists. The system
+// path is rooted in a temporary directory so that the test can make it.
 func TestResolveSocketEverySystem(t *testing.T) {
 	none := func(string) string { return "" }
 	for _, goos := range []string{"linux", "windows", "darwin"} {
+		if systemSocket(goos, func(string) string { return `C:\ProgramData` }) == "" {
+			t.Errorf("%s: no system socket", goos)
+		}
 		user := t.TempDir()
 		home := func() (string, error) { return user, nil }
 		// The system path of that system, rooted in a temporary
