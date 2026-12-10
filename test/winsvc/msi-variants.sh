@@ -18,8 +18,10 @@
 set -euo pipefail
 [ $# -eq 2 ] || { echo "usage: $0 DIST OUT" >&2; exit 2; }
 dist=$1 out=$2
-img=$(podman images --format '{{.Repository}}:{{.Tag}}' | grep -m1 '^localhost/bwf-rel-tools-rpm:') ||
-	{ echo "no release tool image: run scripts/release.sh --only msi first" >&2; exit 1; }
+# (awk reads all its input: an early exit, as grep -m1 does, can fail
+# the pipeline with SIGPIPE under pipefail.)
+img=$(podman images --format '{{.Repository}}:{{.Tag}}' | awk '/^localhost\/bwf-rel-tools-rpm:/ && !f {print; f = 1}')
+[ -n "$img" ] || { echo "no release tool image: run scripts/release.sh --only msi first" >&2; exit 1; }
 msitools=$(sed -n 's/^MSITOOLS_VERSION=//p' scripts/release.sh)
 z="" ro=":ro"
 if command -v selinuxenabled >/dev/null && selinuxenabled; then z=":Z" ro=":ro,Z"; fi
@@ -27,7 +29,7 @@ w=$(mktemp -d)
 trap 'rm -rf "$w"' EXIT
 mkdir -p "$out"
 for kind in user system; do
-	src=$(find "$dist" -name "bwf-*-windows-amd64-$kind.msi" | head -n 1)
+	src=$(find "$dist" -name "bwf-*-windows-amd64-$kind.msi" | awk 'NR == 1')
 	[ -n "$src" ] || { echo "no $kind MSI in $dist" >&2; exit 1; }
 	cp "$src" "$out/$kind.msi"
 	d="$w/$kind"
