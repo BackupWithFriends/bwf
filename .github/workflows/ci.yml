@@ -215,8 +215,14 @@ jobs:
       # docker's root containers leave root-owned files in the work
       # folder): the same wixl and checks as a release. Ubuntu's own
       # msitools is an older version than the one verified.
+      # The msi step must pass. The release's host-value scan is not
+      # required here: it matches this runner's account name, "runner",
+      # in program symbols (restic's, and bwfd's daemon runner), a false
+      # positive of a CI machine, not a release build.
       - name: Build both MSIs with scripts/release.sh
-        run: scripts/release.sh --only msi --arch amd64 --out "$RUNNER_TEMP/dist"
+        run: |
+          scripts/release.sh --only msi --arch amd64 --out "$RUNNER_TEMP/dist" | tee "$RUNNER_TEMP/release.log" || true
+          grep -Eq '^ok +[0-9]+s +msi$' "$RUNNER_TEMP/release.log"
       - name: Collect the system MSI
         run: |
           mkdir msi

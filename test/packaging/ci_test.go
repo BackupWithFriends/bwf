@@ -144,7 +144,7 @@ func TestWindowsServiceJob(t *testing.T) {
 	build, run := ci[i:j], ci[j:]
 	cond := "if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')"
 	for _, want := range []string{"runs-on: ubuntu-latest", cond, "continue-on-error: true", "fetch-depth: 0",
-		"scripts/release.sh --only msi --arch amd64", "windows-amd64-system.msi", "name: windows-system-msi"} {
+		"scripts/release.sh --only msi --arch amd64", `grep -Eq '^ok +[0-9]+s +msi$'`, "windows-amd64-system.msi", "name: windows-system-msi"} {
 		if !strings.Contains(build, want) {
 			t.Errorf("windows-service-msi lacks %q", want)
 		}
