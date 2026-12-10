@@ -129,3 +129,46 @@ func TestWindowsSmokeScript(t *testing.T) {
 		}
 	}
 }
+
+// TestWindowsServiceJob: the system MSI on a real Windows (contracts
+// §35.10): built by the release script on ubuntu, installed on
+// windows-latest, informational, never on pull requests; the script's
+// checks in their order.
+func TestWindowsServiceJob(t *testing.T) {
+	ci := read(t, ".github/workflows/ci.yml")
+	i := strings.Index(ci, "\n  windows-service-msi:")
+	j := strings.Index(ci, "\n  windows-service:")
+	if i < 0 || j < i {
+		t.Fatal("no windows-service-msi job before windows-service")
+	}
+	build, run := ci[i:j], ci[j:]
+	cond := "if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')"
+	for _, want := range []string{"runs-on: ubuntu-latest", cond, "continue-on-error: true", "fetch-depth: 0",
+		"BWF_CONTAINER_ENGINE: docker", "scripts/release.sh --only msi --arch amd64", "windows-amd64-system.msi", "name: windows-system-msi"} {
+		if !strings.Contains(build, want) {
+			t.Errorf("windows-service-msi lacks %q", want)
+		}
+	}
+	for _, want := range []string{"needs: windows-service-msi", "runs-on: windows-latest", "continue-on-error: true",
+		"actions/download-artifact", "./test/winsvc/runas", "test/winsvc/windows-service.ps1", "if: always()", "windows-service-logs"} {
+		if !strings.Contains(run, want) {
+			t.Errorf("windows-service lacks %q", want)
+		}
+	}
+	ps := read(t, "test/winsvc/windows-service.ps1")
+	last := -1
+	for _, s := range []string{"/i `\"$Msi`\" /qn /l*v", "LocalSystem", "Win32_Service", "& $bwf status", "net user $user $pw /add",
+		"$Runas -user $user -password $pw -dir $dir $bwf status", "Only an administrator of this computer can do this",
+		"firewall show rule $rule", "sc.exe stop bwfd", "TotalSeconds -lt 30", "/x `\"$Msi`\" /qn", "the service is still there",
+		"the firewall rule is still there", "state.json"} {
+		k := strings.Index(ps, s)
+		if k < 0 || k < last {
+			t.Errorf("windows-service.ps1: %q missing or out of order", s)
+			continue
+		}
+		last = k
+	}
+	if !strings.Contains(ps, `$rule = 'name="bwf (bwfd)"'`) {
+		t.Error("windows-service.ps1 checks another rule name")
+	}
+}

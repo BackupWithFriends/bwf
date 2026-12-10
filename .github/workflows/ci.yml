@@ -195,3 +195,76 @@ jobs:
             ${{ runner.temp }}/bwfd.err.txt
             ${{ runner.temp }}/bwfdata/bwfd.log
           if-no-files-found: ignore
+
+  # The system MSI on a real Windows (contracts §35.10). Informational
+  # (continue-on-error) until it has passed once; then the owner makes it
+  # required. Not on pull requests: only on pushes to main and by hand.
+  windows-service-msi:
+    name: windows-service (build the system MSI)
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          # VERSION and the MSI's ProductVersion count the commits.
+          fetch-depth: 0
+      # The release script's own pinned images (Go, Fedora with msitools
+      # 0.106.73), with docker: the same wixl and checks as a release.
+      # Ubuntu's own msitools is an older version than the one verified.
+      - name: Build both MSIs with scripts/release.sh
+        env:
+          BWF_CONTAINER_ENGINE: docker
+        run: scripts/release.sh --only msi --arch amd64 --out "$RUNNER_TEMP/dist"
+      - name: Collect the system MSI
+        run: |
+          mkdir msi
+          cp "$RUNNER_TEMP"/dist/*/bwf-*-windows-amd64-system.msi msi/bwf-system.msi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-system-msi
+          path: msi/bwf-system.msi
+          if-no-files-found: error
+
+  windows-service:
+    name: windows-service
+    needs: windows-service-msi
+    runs-on: windows-latest
+    timeout-minutes: 20
+    continue-on-error: true
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: windows-system-msi
+          path: msi
+      - name: Build the runas helper
+        shell: pwsh
+        run: |
+          go build -o out\runas.exe ./test/winsvc/runas
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      # Install, the service as LocalSystem, bwf status as the runner's
+      # administrator and as a standard account (admin_only for a change),
+      # the firewall rule, sc stop within 30 s, uninstall.
+      - name: Install the system MSI and check the bwfd service
+        shell: pwsh
+        run: >-
+          & ./test/winsvc/windows-service.ps1
+          -Msi (Resolve-Path msi\bwf-system.msi).Path -Runas (Resolve-Path out\runas.exe).Path
+          -Logs (Join-Path $env:RUNNER_TEMP 'winsvc')
+      # The logs hold no secret but a setup token of a computer that is
+      # gone with the job.
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-service-logs
+          path: ${{ runner.temp }}/winsvc
+          if-no-files-found: ignore
