@@ -94,6 +94,14 @@ type Config struct {
 	// account only. Never stored. cmd/bwfd checks it (the group exists,
 	// the socket is outside the data directory, not Windows).
 	SocketGroup *SocketGroup
+	// SystemInstall is a system install (bwfd --service on Windows or
+	// macOS, contracts §35): only administrators of the computer and the
+	// service account may use more than the status routes of the local
+	// API (§35.4), the friends' restic forwarders need a token (§35.4),
+	// and the data directory and socket are protected at start (§35.5).
+	// cmd/bwfd sets it only on Windows and macOS; tests set it anywhere
+	// (on Linux the protection of §35.5 does nothing).
+	SystemInstall bool
 	// UDPPort overrides the state setting for this run; nil means the
 	// state setting. 0 means a random port (tests).
 	UDPPort *uint16

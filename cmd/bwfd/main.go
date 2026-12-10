@@ -7,6 +7,9 @@
 // over the built-in default. Flags and variables never change state.json;
 // use "bwf settings" for that.
 //
+//	--service                     the system service of a system install, Windows and macOS only
+//	                              (contracts §35.2): the system data directory and socket
+//	                              (§35.1) unless --data/BWF_DATA or --socket/BWF_SOCKET is given
 //	--data        BWF_DATA        data directory (state.json, socket)
 //	--mode        BWF_MODE        server or client (only for a new data directory, or to turn an
 //	                              empty box into a device; default box)
@@ -131,6 +134,13 @@ func run(args []string, getenv func(string) string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "bwfd:", err)
 		return 1
 	}
+	// TODO(svc slice 2): on Windows under --service, run d.Run inside
+	// svc.Run("bwfd", handler) (contracts §35.2.1: StartPending, Running
+	// once the local API listens, Stop and Shutdown cancel the context,
+	// StopPending with a 30 s wait hint, Stopped with exit code 0 or 1),
+	// set the recovery actions, and log to %ProgramData%\bwf\logs. Until
+	// then a service start runs bwfd as below, and the service manager
+	// gives up on it when no Running status arrives.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := d.Run(ctx); err != nil {
@@ -151,11 +161,56 @@ func printFatal(w io.Writer, err error) {
 	}
 }
 
+// host is what parseConfig needs to know about the system it runs on,
+// so that the --service rules can be tested on any system.
+type host struct {
+	goos string
+	// isService reports whether the Windows service control manager
+	// started this process (svc.IsWindowsService; false elsewhere).
+	isService     func() (bool, error)
+	systemDataDir func() (string, error)
+	systemSocket  func() string
+}
+
+// thisHost is the system bwfd runs on.
+var thisHost = host{
+	goos:          runtime.GOOS,
+	isService:     isWindowsService,
+	systemDataDir: localapi.SystemDataDir,
+	systemSocket:  localapi.SystemSocket,
+}
+
+// checkService applies the --service rules of contracts §35.2.1: Windows
+// and macOS only, and on Windows only when the service control manager
+// started bwfd.
+func checkService(h host) error {
+	switch h.goos {
+	case "darwin":
+		return nil
+	case "windows":
+		ok, err := h.isService()
+		if err != nil {
+			return fmt.Errorf("--service: cannot tell whether the service manager started bwfd: %v", err)
+		}
+		if !ok {
+			return errors.New("--service is started by the service manager; use: sc start bwfd")
+		}
+		return nil
+	}
+	return errors.New("--service is for Windows and macOS; on Linux use the bwfd.service unit")
+}
+
 // parseConfig reads flags and environment variables into a daemon config.
 func parseConfig(args []string, getenv func(string) string, stderr io.Writer) (daemon.Config, slog.Level, error) {
+	return parseConfigOn(thisHost, args, getenv, stderr)
+}
+
+// parseConfigOn is parseConfig on a given host.
+func parseConfigOn(h host, args []string, getenv func(string) string, stderr io.Writer) (daemon.Config, slog.Level, error) {
 	fs := flag.NewFlagSet("bwfd", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var (
+		service    = fs.Bool("service", false, "run as the system service of a system install, Windows and macOS only: the system data directory and socket unless --data or --socket is given (contracts §35.2)")
 		dataDir    = fs.String("data", "", "data directory (env BWF_DATA)")
 		mode       = fs.String("mode", "", "server or client: the role of a new data directory; a client backs up to its home server (env BWF_MODE; default: the data directory's role, else server)")
 		udpPort    = fs.String("udp-port", "", "UDP port for WireGuard and probes; 0 = random (env BWF_UDP_PORT; default: the stored setting, 41820)")
@@ -205,9 +260,22 @@ func parseConfig(args []string, getenv func(string) string, stderr io.Writer) (d
 	}
 
 	var cfg daemon.Config
+	// --service (contracts §35.2): a system install. The system data
+	// directory and socket replace the per-user defaults; a flag or its
+	// variable still wins.
+	if *service {
+		if err := checkService(h); err != nil {
+			return cfg, 0, err
+		}
+		cfg.SystemInstall = true
+	}
 	cfg.DataDir, _ = pick("data", "BWF_DATA", *dataDir)
 	if cfg.DataDir == "" {
-		d, err := localapi.DefaultDataDir()
+		defaultDir := localapi.DefaultDataDir
+		if cfg.SystemInstall {
+			defaultDir = h.systemDataDir
+		}
+		d, err := defaultDir()
 		if err != nil {
 			return cfg, 0, err
 		}
@@ -226,9 +294,17 @@ func parseConfig(args []string, getenv func(string) string, stderr io.Writer) (d
 		cfg.Mode, cfg.ModeSource = m, src
 	}
 	cfg.SocketPath, _ = pick("socket", "BWF_SOCKET", *socket)
+	if cfg.SocketPath == "" && cfg.SystemInstall {
+		cfg.SocketPath = h.systemSocket()
+	}
 	// The socket group (contracts §27.4.1): checked here, before the
 	// daemon locks the data directory; a bad value is a usage error.
 	if g, src := pick("socket-group", "BWF_SOCKET_GROUP", *sockGroup); strings.TrimSpace(g) != "" {
+		if cfg.SystemInstall {
+			// A system install decides who may do what by the caller's
+			// account (contracts §35.4), not by a group on the socket.
+			return cfg, 0, errors.New("--socket-group is not used with --service")
+		}
 		sg, err := parseSocketGroup(runtime.GOOS, strings.TrimSpace(g), src, cfg.DataDir, cfg.SocketPath, osGroups{})
 		if err != nil {
 			return cfg, 0, err
