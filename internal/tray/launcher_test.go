@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -210,7 +211,9 @@ func TestLauncherBackoff(t *testing.T) {
 
 	out := logs.String()
 	for _, s := range []string{"tray: starting bwfd", "program=" + bwfd, "bwfd exited with status 1; see " + logPath} {
-		if !strings.Contains(out, s) {
+		// The text handler quotes a message, doubling the backslashes of
+		// a Windows path.
+		if q := strconv.Quote(s); !strings.Contains(out, s) && !strings.Contains(out, q[1:len(q)-1]) {
 			t.Errorf("log lacks %q:\n%s", s, out)
 		}
 	}

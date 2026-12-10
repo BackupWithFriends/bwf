@@ -113,7 +113,10 @@ func TestRun(t *testing.T) {
 	wd, _ := os.Getwd()
 	rel, err := filepath.Rel(wd, api.Socket)
 	if err != nil {
-		t.Fatal(err)
+		// On another Windows drive than the checkout: from the socket's
+		// own folder.
+		t.Chdir(filepath.Dir(api.Socket))
+		rel = filepath.Base(api.Socket)
 	}
 	be := &quitBackend{clicks: make(chan tray.ItemID), quit: make(chan struct{})}
 	sys, _, errb := testSystem(t, map[string]string{"BWF_SOCKET": rel}, be)
@@ -218,11 +221,9 @@ func TestVersionCommit(t *testing.T) {
 // §27.4.5): refused with another socket (exit 2, before anything else);
 // accepted with none given or one that resolves to the default; the
 // variable's values; the start-at-login entry gets --start-bwfd. Serial:
-// it sets XDG_DATA_HOME for the default data directory.
+// it moves the default data directory.
 func TestStartBwfd(t *testing.T) {
-	xdg := t.TempDir()
-	t.Setenv("XDG_DATA_HOME", xdg)
-	def := filepath.Join(xdg, "bwf")
+	def := tempDefaultData(t)
 	const refusal = "--start-bwfd starts the per-user bwfd and needs the default socket: do not combine it with --socket, --data, BWF_SOCKET or BWF_DATA"
 	for _, c := range []struct {
 		args []string
@@ -260,9 +261,9 @@ func TestStartBwfd(t *testing.T) {
 // TestStopBwfdFlag: bwf-tray --stop-bwfd stops the bwfd its socket
 // options name and exits without a tray: 0 when nothing runs, 0 after a
 // stop, 1 when bwfd refuses (a box); refused (2) with --start-bwfd.
-// Serial: it sets XDG_DATA_HOME for the default data directory.
+// Serial: it moves the default data directory.
 func TestStopBwfdFlag(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	tempDefaultData(t)
 	for _, c := range []struct {
 		args []string
 		env  map[string]string
@@ -314,4 +315,19 @@ func deadPID(t *testing.T) int {
 		t.Fatal(err)
 	}
 	return cmd.Process.Pid
+}
+
+// tempDefaultData moves the per-user default data directory into a new
+// temporary folder, through the variable each system takes it from, and
+// returns it.
+func tempDefaultData(t *testing.T) string {
+	t.Helper()
+	t.Setenv("XDG_DATA_HOME", t.TempDir()) // Linux and the BSDs
+	t.Setenv("HOME", t.TempDir())          // macOS
+	t.Setenv("LocalAppData", t.TempDir())  // Windows
+	def, err := localapi.DefaultDataDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return def
 }
