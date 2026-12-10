@@ -354,7 +354,7 @@ func TestPerFriendCap(t *testing.T) {
 	ctx := context.Background()
 	src := t.TempDir()
 	bob := a.status().Partners[0]
-	m := a.d.managerFor(bob.ID)
+	m := a.manager(t, bob.ID)
 	setReport := func(r *control.StatusResponse) {
 		m.mu.Lock()
 		m.report, m.reportAt = r, time.Now()
@@ -949,7 +949,7 @@ func TestSetStatusAggregation(t *testing.T) {
 
 	// A partner whose report has no max_sets (an older bwf) gets the
 	// sets_unsupported warning.
-	m := a.d.managerFor(pa.ID)
+	m := a.manager(t, pa.ID)
 	m.mu.Lock()
 	r2 := *m.report
 	r2.MaxSets, r2.Total = 0, nil

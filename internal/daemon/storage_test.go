@@ -265,7 +265,7 @@ func TestStorageThroughForwarder(t *testing.T) {
 	b.stop()
 	a.d.upWindowNow.Store(int64(time.Second)) // the next handshake check sees it down
 	waitFor(t, 15*time.Second, "Alice to see the tunnel down", func() bool {
-		up, _ := a.d.managerFor(pa.ID).tunnelUp()
+		up, _ := a.manager(t, pa.ID).tunnelUp()
 		return !up
 	})
 	start := time.Now()

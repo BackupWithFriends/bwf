@@ -830,7 +830,7 @@ func TestResyncRefused(t *testing.T) {
 	if x, _ := a.api.Partner(ctx, bob); x.Status != localapi.StatusActive {
 		t.Errorf("Alice's pairing is %s, want active (only the friend ended it)", x.Status)
 	}
-	a.d.managerFor(bob).kickLifecycle()
+	a.manager(t, bob).kickLifecycle()
 	time.Sleep(time.Second)
 	if n := strings.Count(eventsText(t, a), "cannot resume it"); n != 1 {
 		t.Errorf("the refusal was reported %d times, want once", n)

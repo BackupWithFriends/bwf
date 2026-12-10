@@ -431,3 +431,16 @@ func waitFor(t *testing.T, budget time.Duration, what string, cond func() bool) 
 		time.Sleep(100 * time.Millisecond)
 	}
 }
+
+// manager is the box's manager of a friend, waiting for it to start: the
+// daemon starts a friend's manager just after the pairing is saved, so a
+// test that reads it right after pairing can be early (seen on Windows CI).
+func (b *testBox) manager(t *testing.T, id string) *manager {
+	t.Helper()
+	var m *manager
+	waitFor(t, 10*time.Second, "the friend's manager", func() bool {
+		m = b.d.managerFor(id)
+		return m != nil
+	})
+	return m
+}

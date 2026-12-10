@@ -33,7 +33,7 @@ func TestLivenessSurvivesBusyStore(t *testing.T) {
 	pairBoxes(t, a, b)
 	a.waitConnected(30 * time.Second)
 	b.waitConnected(30 * time.Second)
-	m := a.d.managerFor(a.onlyPartner().ID)
+	m := a.manager(t, a.onlyPartner().ID)
 	before := len(eventsOf(t, a, evDisconnected))
 
 	// Hold Bob's store for 4 s: 3 misses at 0.5 s + 0.3 s would declare
@@ -109,7 +109,7 @@ func TestApplyKeepsWorkingPathAfterLivenessDown(t *testing.T) {
 	// Bob stays up, so Alice's liveness pings are answered and do not
 	// touch the mark; only the connectivity check's hello clears it, and
 	// that check has finished.
-	m := a.d.managerFor(a.onlyPartner().ID)
+	m := a.manager(t, a.onlyPartner().ID)
 	// Let Alice's fetch loop settle first. It parks for UpPoll (an hour
 	// here) only once it sees the tunnel up; a FetchChecking timer armed
 	// while the tunnel was still coming up fires once more, and if the

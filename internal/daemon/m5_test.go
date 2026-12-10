@@ -936,7 +936,7 @@ func TestLivenessVersionKeepsTunnel(t *testing.T) {
 	a.waitConnected(30 * time.Second)
 	b.waitConnected(30 * time.Second)
 	fwd := a.onlyPartner().Forwarder
-	m := a.d.managerFor(a.onlyPartner().ID)
+	m := a.manager(t, a.onlyPartner().ID)
 	if m == nil {
 		t.Fatal("no manager")
 	}
