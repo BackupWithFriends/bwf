@@ -185,9 +185,14 @@ is pushed.** Read the first run's failures before you trust it.
   it checks `gofmt` and `go mod tidy -diff`, runs `go vet ./...` and
   `RACE=1 PARALLEL=4 scripts/test.sh quick`. On macOS it runs `go vet` and
   `go test -race` on the packages with OS-specific code (the "OS list" in
-  the workflow's `OS_PKGS`). On Windows it runs the same list without
-  `-race`, then `./internal/daemon/...` with `continue-on-error: true`
-  (informational until it has passed once; then remove it).
+  the workflow's `OS_PKGS`), plus the quick server packages (storage,
+  tunnel, netstack, scrub, retention, browse). On Windows it runs every
+  package (`./internal/... ./cmd/...`) without `-race`, required (since
+  2026-12-10; the daemon step was informational before).
+- **`os-debug`** (by hand only): `gh workflow run os-debug.yml --ref
+  BRANCH -f os=windows-latest -f pkgs=... -f run=REGEX` runs chosen
+  tests on one system and uploads the log. Push work in progress to a
+  `wip/` branch: those branches do not start the full matrix.
 - **`windows-smoke`** (after `test`): builds `bwfd.exe`, `bwf.exe` and
   `bwf-tray.exe` with `CGO_ENABLED=0`, puts `restic.exe` next to them,
   starts `bwfd --mode client` in a temporary data directory, waits for

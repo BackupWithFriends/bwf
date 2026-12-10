@@ -21817,7 +21817,8 @@ this work, so the workflow has not run** (§28.11).
 6. **Windows, one more step:** `go test -count=1 ./internal/daemon/...`
    with `continue-on-error: true`, named "internal/daemon on Windows
    (informational until it has passed once)". When it has passed on a
-   pushed run, the owner removes `continue-on-error` (§28.11).
+   pushed run, the owner removes `continue-on-error` (§28.11). (Done 2026-12-10: the step is gone; the Windows step runs every
+   package, required.)
 
 **The OS list** (the packages with OS-specific code):
 `./internal/localapi/... ./internal/restic/... ./internal/tray/...

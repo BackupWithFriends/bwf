@@ -43,11 +43,13 @@ func TestCIWorkflow(t *testing.T) {
 	if strings.Contains(step, "-race") {
 		t.Errorf("-race on the Windows step:\n%s", step)
 	}
-	if !strings.Contains(ci, "internal/daemon on Windows (informational until it has passed once)") {
-		t.Error("the informational internal/daemon step is missing")
+	// Every package on Windows, required (DECISIONS.md, "CI": the daemon
+	// step is no longer informational).
+	if !strings.Contains(step, "go test -count=1 ./internal/... ./cmd/...") {
+		t.Errorf("the Windows step does not test every package:\n%s", step)
 	}
-	if !strings.Contains(ci, "continue-on-error: true") {
-		t.Error("continue-on-error is missing")
+	if strings.Contains(ci, "internal/daemon on Windows (informational") {
+		t.Error("the informational internal/daemon step is back")
 	}
 
 	// The smoke job's steps, in order.
