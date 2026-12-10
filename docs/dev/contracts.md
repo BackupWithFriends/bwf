@@ -23393,10 +23393,53 @@ As built (slice 1, the parts that build and test on Linux):
   and caller check (§35.4), the forwarder token (§35.4) and the
   protection of §35.5. Tests set it on Linux, where the protection does
   nothing and the socket stays 0600.
-- Not yet built (slice 2): `svc.Run` and its handler, the recovery
-  actions and the log file. Until then a service start runs `bwfd`
-  without reporting to the service manager (a `TODO(svc slice 2)` in
-  `cmd/bwfd`).
+- (Slice 1 left `svc.Run`, the recovery actions and the log file to
+  slice 2: built, below.)
+
+As built (slice 2, Windows):
+- The handler's logic is `serveSCM` (`cmd/bwfd/scm.go`), written with
+  its own small types and tested on every system with a fake request
+  channel; `service_windows.go` only converts the `svc` types. It
+  reports `StartPending` with a wait hint of 30 s at once, and `Running`
+  (accepting Stop and Shutdown) when `daemon.Config.Ready` is called,
+  which `Run` does once the local API's socket is listening, protected
+  (§35.5) and served. Stop and Shutdown cancel the context and report
+  `StopPending` (30 s); an Interrogate gets the current status. A stop
+  before Running is honoured (no Running is reported after it).
+- **Exit code (departure):** bwfd's exit status is reported as the
+  service-specific exit code (`Win32ExitCode`
+  `ERROR_SERVICE_SPECIFIC_ERROR`, `ServiceSpecificExitCode` 1, or 3 for
+  a data directory of the other role, §28.1.2); 0 is no error. A Win32
+  exit code of 1 would read as "Incorrect function"; this way `sc query`
+  shows bwfd's own status.
+- **Recovery (addition):** besides `SetRecoveryActions` (10 s, 10 s,
+  60 s; reset after 86400 s) bwfd sets
+  `SetRecoveryActionsOnNonCrashFailures(true)`. bwfd reports its own
+  failures as Stopped with an exit code, which Windows would otherwise
+  not count as a failure, so nothing would restart it. A data directory
+  of the other role (exit 3) is then started again every minute, each
+  time logged. The service is opened with `SC_MANAGER_CONNECT` and
+  `SERVICE_CHANGE_CONFIG | SERVICE_START | SERVICE_QUERY_CONFIG`; its
+  name is the one the service manager passes (`args[0]`), so that a test
+  can install a service of another name. Done after StartPending is
+  reported; a failure is logged at Warn.
+- **Log:** `DATA\logs\bwfd.log`, which is
+  `%ProgramData%\bwf\logs\bwfd.log` unless `--data` names another data
+  directory (a departure only in that case). Before opening it bwfd
+  protects the data directory (`daemon.ProtectDataDir`, the call
+  `daemon.New` makes too), so the log never has `ProgramData`'s DACL.
+  Opened and rotated by `bwfdlog.OpenAppend` (moved there from the
+  tray's launcher: 10 MiB, then `.1`); every line bwfd writes goes
+  there, including the `bwfd: ` fatal block `bwfdlog.LastFatal` reads.
+- **Verified on a GitHub windows-latest runner (2026-12-10, os-debug
+  runs on `wip/svc-slice2`):** `TestWindowsService` installs a service
+  of its own name running a freshly built `bwfd.exe --service --data
+  TMP --socket ...`, and sees Running with the local API answering, the
+  recovery actions and the non-crash flag read back, the log's DACL
+  `D:AI(A;ID;FA;;;SY)(A;ID;FA;;;BA)` (inherited from the data
+  directory), and a stop in about 0.2 s with exit codes 0. An earlier
+  run, whose socket directory did not exist, showed the recovery
+  actions restarting a failed start twice within a minute.
 
 #### 35.2.2 macOS
 
@@ -23609,6 +23652,18 @@ As built (slice 1):
   name="bwf (bwfd)"`). UDP only: the web UI's TCP port stays closed
   unless the administrator opens it (documented). `bwfd firewall` exits
   2 on other systems.
+- As built (slice 2): `bwfd firewall add|remove` is dispatched before
+  the flags (`cmd/bwfd/firewall.go`). "add" first deletes any rule of
+  that name, so that there is exactly one; "remove" succeeds when the
+  delete succeeds, or when `netsh ... show rule` then finds none
+  (netsh's own message depends on the language). netsh is run with its
+  command line written out exactly (`SysProcAttr.CmdLine`), because Go's
+  quoting would turn `name="bwf (bwfd)"` into one quoted argument with
+  escaped quotes; the program is `os.Executable` with links resolved.
+  The command lines are tested on every system with a fake runner;
+  `TestFirewallNetsh` adds a rule of its own name twice on a real runner
+  (one rule: UDP, In, Allow, the program), removes it twice and finds
+  none.
 - macOS: the system pkg's postinstall runs
   `/usr/libexec/ApplicationFirewall/socketfilterfw --add BWFD` and
   `--unblockapp BWFD`; the uninstall script removes it. Without a
@@ -23659,6 +23714,44 @@ not 0), "while asleep, your friends cannot reach it".
   `launchctl kill`/`kickstart` with an authorisation prompt through
   `osascript ... with administrator privileges`). Not verified here.
 
+As built (slice 2, Windows):
+- `bwf-tray` recognises the system socket (`localapi.SystemSocket`,
+  compared without case) when it runs without `--start-bwfd`, whether it
+  came from `--socket` or from `ResolveSocket`'s fallback.
+- **Who is an administrator, for the tray:** the tray reads its own
+  token at start with bwfd's rule (the Administrators SID among the
+  groups, any attributes), so that it knows also while bwfd is stopped.
+  An administrator gets "Stop bwf"/"Start bwf" through the service
+  (`tray.ServiceUnit`, a `Unit` as the systemd user unit is); another
+  account gets `Config.StatusOnly`. Any action answered 403
+  `admin_only` also turns the tray to the status only (its notice is
+  the 403's message).
+- **Status only** hides Connect, Choose folders, Back up now, Pause,
+  Restore, Open bwf (`GET /v1/web` is for administrators) and Stop/Start
+  bwf; the help line says "Status only: an administrator of this
+  computer manages bwf". Notifications, Start at login and Quit stay.
+- **The service unit** opens the service manager with the least rights
+  each call needs (`SC_MANAGER_CONNECT`; `SERVICE_STOP`,
+  `SERVICE_START` or `SERVICE_QUERY_STATUS`), because `mgr.Connect` and
+  `mgr.OpenService` ask for every right, which a tray without elevation
+  does not have. When access is denied (an administrator under UAC) it
+  runs `sc.exe stop|start bwfd` through `ShellExecute` with the verb
+  `runas` (the UAC consent prompt; no window), then waits up to 2 min
+  for the service's state; a start that ends at once reports bwfd's
+  exit status. Why bwfd is not running: a stopped service's exit code 3
+  is "cannot start", and the log's last fatal line when the tray may
+  read the log. Its menu lines name `%ProgramData%\bwf\logs\bwfd.log`
+  and "it is not the bwfd service" instead of journalctl and systemctl.
+  **Not verified:** the UAC prompt (CI runners are elevated, so only
+  the direct path runs there).
+- **"Start at login" in a system install:** shown ticked (the
+  installer's HKLM entry starts the tray for every account); unticking
+  says that the installer starts it and an administrator can change
+  that. The tray does not write its HKCU entry there.
+- `internal/tray` now imports `golang.org/x/sys/windows/svc` and
+  `svc/mgr` (the import table of §26.3, `TestImportRules`).
+- macOS: not built (a later slice).
+
 ### 35.10 Packaging and CI
 
 - `scripts/release.sh` builds both MSIs (`packaging/windows/bwf.wxs`
@@ -23681,6 +23774,69 @@ not 0), "while asleep, your friends cannot reach it".
   (status only, 403 for a change), then runs the uninstall script.
 - Both jobs are informational (`continue-on-error`) until they have
   passed once, then required.
+
+As built (slice 2, Windows):
+- `packaging/windows/bwf.wxs` is now `bwf-user.wxs` (§27.10 still names
+  the old path). `msi-build.sh` builds either (`KIND` user or system),
+  and `release.sh` step `msi` builds both from the same files:
+  `bwf-VERSION-windows-amd64-user.msi` and `-system.msi`. Checked per
+  kind: the Word Count's "no elevation" bit set (user) or clear
+  (system); the ProductVersion and the three upgrade rows (both); the
+  user MSI's stop actions as before; the system MSI's `ServiceInstall`
+  and `ServiceControl` rows (event 163, wait), the firewall actions
+  (type 3154) in the order StopServices, DeleteServices,
+  BwfFirewallRemove, RemoveFiles, InstallFiles, BwfFirewallAdd,
+  InstallServices, StartServices, `ALLUSERS` 1 and the HKLM Run value;
+  and each kind's launch condition after AppSearch.
+- **The system MSI** (`bwf-system.wxs`): its own UpgradeCode
+  `BB6CFBC7-BA62-4C4E-B366-BA48D70BBFCF` (fixed); ProductName "bwf (all
+  users)"; `ProgramFiles64Folder\bwf`. `ALLUSERS` is written by wixl for
+  `InstallScope="perMachine"` (a Property of that name as well fails
+  the build as a duplicate row). The firewall actions are at Sequence
+  4010 (`NOT REMOVE~="ALL"`) and 3490 (`REMOVE~="ALL"`). Before an
+  upgrade, a removal or a repair it also ends every account's tray
+  (`taskkill /F /IM bwf-tray.exe`, elevated; type 50 after
+  CostFinalize, as in the user MSI), so that `bwf-tray.exe` can be
+  replaced. The HKLM Run value and the Start menu shortcut start the
+  tray with `--socket "[CommonAppDataFolder]bwf\bwfd.sock"`. (Observed
+  while building: with this source wixl 0.106.73 put a
+  `Before="RemoveFiles"` action at 3301, a valid place; the explicit
+  Sequence stays.)
+- **The two installs exclude each other by registry markers
+  (departure):** the Upgrade table finds only related products of the
+  installing context (per-user or per-machine), so the other MSI's
+  UpgradeCode is never seen. Each MSI writes a marker that the other
+  searches for in the 64-bit registry: the user MSI's existing HKCU
+  `Software\Backup With Friends\bwf` value `programs`, and the system
+  MSI's new HKLM `Software\Backup With Friends\bwf` value `system`.
+  Launch conditions: system `Installed OR NOT (BWF_USER_INSTALL OR
+  BWF_USER_PRODUCT)` ("bwf is already installed for this user;
+  uninstall it first."), user `Installed OR NOT BWF_SYSTEM_INSTALL`
+  ("bwf is already installed for all users; uninstall it first."). The
+  system MSI keeps an OnlyDetect Upgrade row for the user MSI's
+  UpgradeCode (`BWF_USER_PRODUCT`) as well.
+- **CI (departure in how msitools is had):** the job
+  `windows-service-msi` on ubuntu-latest runs `scripts/release.sh
+  --only msi --arch amd64` with `BWF_CONTAINER_ENGINE=docker` (a
+  checkout with the whole history, for VERSION): the release's own
+  pinned Go and Fedora images and msitools 0.106.73, with every
+  `msi-build.sh` check, instead of Ubuntu's older msitools. It uploads
+  the system MSI. The job `windows-service` (windows-latest, after it)
+  builds the helper `test/winsvc/runas` (`CreateProcessWithLogonW`; the
+  output goes through `cmd /c` into a folder the account may write) and
+  runs `test/winsvc/windows-service.ps1`: install with `msiexec /i ...
+  /qn /l*v`; the service Running, Auto, LocalSystem, `--service`; the
+  HKLM Run value and the machine PATH; `bwf status` by its full path as
+  the runner's administrator; a standard account made with `net user`
+  (a 12-character password) gets the status ("This server:") and exit 1
+  with the `admin_only` message for `bwf invite --quota 1G` (a change
+  that needs nothing else, instead of `bwf sets add`, which needs a
+  folder); the rule `bwf (bwfd)` with the installed `bwfd.exe` and UDP;
+  `sc stop bwfd` stopped within 30 s with exit codes 0; `msiexec /x`:
+  the service and the rule gone, `%ProgramData%\bwf\state.json` kept.
+  The MSI logs, the outputs and `bwfd.log` are uploaded. Both jobs have
+  `continue-on-error: true` and run only on pushes to main and on
+  `workflow_dispatch`.
 
 ### 35.11 Tests
 

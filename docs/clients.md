@@ -54,12 +54,15 @@ you need not install restic.
   not also enable the server service (`sudo systemctl enable bwfd`) on a
   client. Start the tray from the menu ("bwf"); its "Start at login"
   starts the tray only, the user service starts `bwfd`.
-- **Windows (`.msi`):** installs for your account only, without
+- **Windows (`-user.msi`):** installs for your account only, without
   administrator rights, into `%LocalAppData%\Programs\bwf`, adds that
   folder to your `PATH` and starts the tray at login. The tray starts
   `bwfd` when none is running (its output goes to
   `%LocalAppData%\bwf\bwfd.log`). The installer is not signed:
   Windows SmartScreen warns; choose "More info", then "Run anyway".
+  For a computer that several people share, the `-system.msi` makes one
+  client for the whole computer, run by a Windows service (user guide,
+  section 4.2.1).
 - **macOS (`.pkg`):** installs `bwf.app` in Applications and the
   commands `bwf` and `bwfd` in `/usr/local/bin`, and starts the tray now
   and at your login. The tray starts `bwfd` when none is running (its

@@ -21,7 +21,7 @@ it suggests.
 
 ### 1. Install bwf
 
-**Windows.** Run `bwf-VERSION-windows-amd64.msi`. It installs for your
+**Windows.** Run `bwf-VERSION-windows-amd64-user.msi`. It installs for your
 account only and needs no administrator rights. The installer is not
 signed, so Windows SmartScreen warns: choose "More info", then "Run
 anyway". Then open **bwf** from the Start menu.

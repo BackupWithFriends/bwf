@@ -497,7 +497,13 @@ client folder (see Troubleshooting).
 
 ### 4.2 Windows
 
-Run `bwf-VERSION-windows-amd64.msi`. It installs for your account only,
+There are two installers. `bwf-VERSION-windows-amd64-user.msi` is the one
+for a laptop that one person uses: it is described here. For a server, or
+a client that covers every account of a shared computer, use
+`bwf-VERSION-windows-amd64-system.msi` (section 4.2.1). Install one or the
+other, not both: each refuses while it sees the other.
+
+Run `bwf-VERSION-windows-amd64-user.msi`. It installs for your account only,
 without administrator rights, into `%LocalAppData%\Programs\bwf\`
 (`bwf.exe`, `bwfd.exe`, `bwf-tray.exe` and restic). The installer is
 unsigned, so Windows SmartScreen says it is from an unknown publisher:
@@ -542,6 +548,38 @@ stays in
 `%LocalAppData%\bwf`; delete that folder yourself if you want it gone,
 after removing the client on your server (`bwf client revoke "Alex's laptop"`,
 see `clients.md`).
+
+#### 4.2.1 Windows: a server, or a computer shared by several people
+
+`bwf-VERSION-windows-amd64-system.msi` installs bwf for all users. It
+needs an administrator (Windows asks). It installs the programs into
+`%ProgramFiles%\bwf\`, adds that folder to the system `PATH`, and runs
+`bwfd` as the Windows service **bwfd** ("bwf (Backup With Friends)"),
+which starts with the computer and runs when nobody is logged in, as the
+LocalSystem account so that it can read the folders you choose. Its data
+is `%ProgramData%\bwf` (only administrators and the service can read it)
+and its log `%ProgramData%\bwf\logs\bwfd.log`. If `bwfd` stops with an
+error, Windows starts it again after 10 seconds (twice), then every
+minute. The installer also lets `bwfd.exe` receive UDP through the
+Windows firewall (a rule named "bwf (bwfd)"); the web page's TCP port
+stays closed to other computers unless you open it.
+
+The tray starts at login for every account, as a window onto the
+service. An administrator of the computer uses bwf fully, also without
+"Run as administrator": the tray's "Stop bwf" and "Start bwf" stop and
+start the service (Windows asks for an administrator's consent when the
+tray runs without it), and `bwf` works in any terminal. Every other
+account sees the status only: its tray shows how backups go and hides
+the rest, and `bwf` answers "Only an administrator of this computer can
+do this." to anything but `bwf status`.
+
+You choose whether this computer is a server or a client the first time
+you open bwf (an administrator). Removing "bwf (all users)" in Settings,
+Apps, Installed apps stops and removes the service and the firewall rule
+and keeps `%ProgramData%\bwf`. To move from the user installer to this
+one, remove the user install first, then install this one and restore
+your client with the recovery sheet (`bwf recovery import`) or connect
+it to your server again.
 
 ### 4.3 macOS
 

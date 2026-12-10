@@ -12,6 +12,20 @@ minor version may change things that a patch version would not).
   terminal, for people who work over SSH. Name, folders (with the presets and
   their sizes), the recovery sheet's words, a friend; each step can be
   skipped and a second run shows what is done.
+- Windows: a second installer, `bwf-VERSION-windows-amd64-system.msi`, for a
+  server or a computer shared by several people. It installs bwf for all
+  users and runs `bwfd` as the Windows service `bwfd` (LocalSystem, started
+  with the computer, restarted after a failure, log in
+  `%ProgramData%\bwf\logs\bwfd.log`), opens bwf's UDP port for `bwfd.exe`
+  in the Windows firewall (`bwfd firewall add|remove`), and starts the tray
+  at login for every account. Administrators of the computer use bwf fully;
+  other accounts see the status only. Not yet tried by hand on a real
+  Windows: a CI job installs it.
+
+### Changed
+- The per-user Windows installer is now `bwf-VERSION-windows-amd64-user.msi`
+  (the same installer, renamed). Each Windows installer refuses to install
+  while it sees the other.
 
 ## [0.1.0] - not yet released
 

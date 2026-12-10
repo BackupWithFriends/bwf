@@ -76,8 +76,10 @@ to fix them. The package is unsigned unless section 6 is done. Copy the
 
 ### Windows
 
-The MSI is built on Linux and is unsigned. Test it on a real Windows
-computer (the site says testing on more Windows computers is part of 0.1.0).
+The two MSIs (the user installer and the system installer, contracts
+§35.1) are built on Linux and are unsigned. Test them on a real Windows
+computer (the site says testing on more Windows computers is part of 0.1.0);
+the CI job windows-service installs the system MSI on a runner.
 
 ## 4. Checksums
 
@@ -106,7 +108,7 @@ upload these, and keep the names:
 | Docker image | `images/bwf-0.1.0-linux-amd64.docker.tar`, `images/bwf-0.1.0-linux-arm64.docker.tar`, `images/bwf-0.1.0.oci.tar`; the same three for `bwf-rendezvous` |
 | Debian, Ubuntu | `bwf_0.1.0_amd64.deb`, `bwf_0.1.0_arm64.deb` |
 | Fedora | the two `.rpm` files |
-| Windows | `bwf-0.1.0-windows-amd64.msi` (an ARM64 archive exists as `.zip`) |
+| Windows | `bwf-0.1.0-windows-amd64-user.msi` (a laptop, one person), `bwf-0.1.0-windows-amd64-system.msi` (a server, or a computer shared by several people); an ARM64 archive exists as `.zip` |
 | macOS | `bwf-0.1.0-macos.pkg` (built on a Mac) |
 | Program archives | `bwf-0.1.0-OS-ARCH.tar.gz` and `.zip` |
 | Meeting point | `bwf-rendezvous-0.1.0-linux-ARCH.tar.gz`, the images |
@@ -139,13 +141,14 @@ against the release directory:
         <li>Docker (amd64, arm64): <a href="BASE/bwf-0.1.0.oci.tar">bwf-0.1.0.oci.tar</a></li>
         <li>Debian and Ubuntu: <a href="BASE/bwf_0.1.0_amd64.deb">amd64</a>, <a href="BASE/bwf_0.1.0_arm64.deb">arm64</a></li>
         <li>Fedora: the <code>.rpm</code> for <a href="BASE/RPM-AMD64">amd64</a>, <a href="BASE/RPM-ARM64">arm64</a></li>
+        <li>Windows: <a href="BASE/bwf-0.1.0-windows-amd64-system.msi">bwf-0.1.0-windows-amd64-system.msi</a> (a Windows service)</li>
         <li>A single program: <a href="BASE/bwf-0.1.0-linux-amd64.tar.gz">Linux amd64</a>, <a href="BASE/bwf-0.1.0-linux-arm64.tar.gz">Linux arm64</a></li>
       </ul>
     </div>
     <div>
       <h3>A client</h3>
       <ul>
-        <li>Windows: <a href="BASE/bwf-0.1.0-windows-amd64.msi">bwf-0.1.0-windows-amd64.msi</a></li>
+        <li>Windows: <a href="BASE/bwf-0.1.0-windows-amd64-user.msi">bwf-0.1.0-windows-amd64-user.msi</a> (just for you), or <a href="BASE/bwf-0.1.0-windows-amd64-system.msi">bwf-0.1.0-windows-amd64-system.msi</a> (for all users, a shared computer)</li>
         <li>macOS: <a href="BASE/bwf-0.1.0-macos.pkg">bwf-0.1.0-macos.pkg</a></li>
         <li>Linux: the packages on the left; they start the client as a user service.</li>
       </ul>

@@ -108,7 +108,8 @@ All files below are in `dist/VERSION/`, with `OS-ARCH` in Go's names.
 | `images/bwf-VERSION-linux-ARCH.docker.tar`, `images/bwf-VERSION.oci.tar` | the server image, per architecture and as one multi-architecture index |
 | `images/bwf-rendezvous-...` | the same for the meeting point image |
 | `bwf_DEBVERSION_ARCH.deb`, `bwf-RPMVERSION-1.ARCH.rpm` | one package per format and architecture, holding the server's system service, the client's user unit, the CLI, the tray and restic |
-| `bwf-VERSION-windows-amd64.msi` | per-user Windows installer (unsigned) |
+| `bwf-VERSION-windows-amd64-user.msi` | the Windows user installer: per-user, no administrator rights, the tray starts `bwfd` (unsigned; `packaging/windows/bwf-user.wxs`) |
+| `bwf-VERSION-windows-amd64-system.msi` | the Windows system installer: for all users, needs an administrator, runs `bwfd` as the Windows service `bwfd` and opens its UDP port in the firewall (unsigned; `packaging/windows/bwf-system.wxs`, contracts §35) |
 | `macos/bwf-VERSION-macos-inputs.tar.gz` | everything a Mac needs to build the macOS package, except the tray |
 | `SHA256SUMS` | `sha256sum` format, over every file above |
 | `BUILDINFO.txt` | VERSION, commit, `SOURCE_DATE_EPOCH`, each base image with its digest, each tool's version as reported inside its container, the restic version and checksums, and the result of the reproducibility check |
