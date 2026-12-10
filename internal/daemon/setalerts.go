@@ -257,7 +257,11 @@ func (d *Daemon) setWarnings(st *state.State, b state.BackupSet, v localapi.Set)
 		case alert.LocalCorrupt:
 			code = localapi.WarnLocalCorrupt
 		case alert.SourceMissing:
-			code = localapi.WarnSourceMissing
+			// The alert is read from the run record; until the next alert
+			// evaluation it can outlive a run that found every source.
+			if len(b.Run.MissingSources) > 0 {
+				code = localapi.WarnSourceMissing
+			}
 		case alert.CheckFailed:
 			code = localapi.WarnCheckFailed
 		case alert.DeviceBackupOld:

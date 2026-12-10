@@ -989,11 +989,27 @@ func TestSetLabelPrivacy(t *testing.T) {
 		t.Fatal(err)
 	}
 	fwd := a.onlyPartner().Forwarder
-	if code, st := call(t, fwd, "POST", "/sets/"+s1.ID+"/?create=true", nil); code != 200 {
-		t.Fatalf("create: %s", st)
-	}
-	if code, st := call(t, fwd, "POST", "/sets/"+s1.ID+"/config", []byte("cfg")); code != 200 {
-		t.Fatalf("config: %s", st)
+	// m5Config's 300 ms liveness timeout can call the tunnel down for a
+	// moment on a loaded machine (-race on CI); the forwarder then answers
+	// 503. This test is about the label, so wait such a moment out.
+	for _, c := range []struct{ name, path, body string }{
+		{"create", "/sets/" + s1.ID + "/?create=true", ""},
+		{"config", "/sets/" + s1.ID + "/config", "cfg"},
+	} {
+		pollUntil(t, 15*time.Second, c.name+" through the forwarder", func() bool {
+			var body []byte
+			if c.body != "" {
+				body = []byte(c.body)
+			}
+			code, st := call(t, fwd, "POST", c.path, body)
+			if code == 503 {
+				return false
+			}
+			if code != 200 {
+				t.Fatalf("%s: %s", c.name, st)
+			}
+			return true
+		})
 	}
 	// Let status polls run both ways.
 	pollUntil(t, 15*time.Second, "Alice sees the set on Bob's server", func() bool {
