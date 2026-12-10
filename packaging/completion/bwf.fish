@@ -2,7 +2,7 @@
 complete -c bwf -f
 complete -c bwf -l data -r
 complete -c bwf -l socket -r
-complete -c bwf -n __fish_use_subcommand -a 'status setup invite accept friend partner unpair replace block unblock hold freeze unfreeze settings alerts set sets snapshots restore recovery web client device clients devices connect enrol enroll backup ls doctor diagnose version help completion'
+complete -c bwf -n __fish_use_subcommand -a 'status setup invite accept friend partner unpair replace block unblock hold freeze unfreeze settings alerts set sets snapshots restore recovery web client device clients devices connect enrol enroll backup ls doctor diagnose service version help completion'
 complete -c bwf -n '__fish_seen_subcommand_from status' -l json
 complete -c bwf -n '__fish_seen_subcommand_from invite' -l cancel
 complete -c bwf -n '__fish_seen_subcommand_from invite' -l json
@@ -198,4 +198,5 @@ complete -c bwf -n '__fish_seen_subcommand_from doctor' -l fix
 complete -c bwf -n '__fish_seen_subcommand_from doctor' -l json
 complete -c bwf -n '__fish_seen_subcommand_from doctor' -l yes
 complete -c bwf -n '__fish_seen_subcommand_from diagnose' -l json
+complete -c bwf -n '__fish_seen_subcommand_from service; and not __fish_seen_subcommand_from account' -a 'account'
 complete -c bwf -n '__fish_seen_subcommand_from completion; and not __fish_seen_subcommand_from bash zsh fish powershell' -a 'bash zsh fish powershell'

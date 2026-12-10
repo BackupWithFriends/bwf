@@ -1,6 +1,6 @@
 # PowerShell completion for bwf. Add it to your profile ($PROFILE):
 #   bwf completion powershell | Out-String | Invoke-Expression
-$script:bwfCommands = @('status', 'setup', 'invite', 'accept', 'friend', 'partner', 'unpair', 'replace', 'block', 'unblock', 'hold', 'freeze', 'unfreeze', 'settings', 'alerts', 'set', 'sets', 'snapshots', 'restore', 'recovery', 'web', 'client', 'device', 'clients', 'devices', 'connect', 'enrol', 'enroll', 'backup', 'ls', 'doctor', 'diagnose', 'version', 'help', 'completion')
+$script:bwfCommands = @('status', 'setup', 'invite', 'accept', 'friend', 'partner', 'unpair', 'replace', 'block', 'unblock', 'hold', 'freeze', 'unfreeze', 'settings', 'alerts', 'set', 'sets', 'snapshots', 'restore', 'recovery', 'web', 'client', 'device', 'clients', 'devices', 'connect', 'enrol', 'enroll', 'backup', 'ls', 'doctor', 'diagnose', 'service', 'version', 'help', 'completion')
 $script:bwfAliases = @{
     'partner' = 'friend'
     'sets' = 'set'
@@ -18,6 +18,7 @@ $script:bwfSubs = @{
     'client' = @('add', 'confirm', 'cancel', 'dismiss', 'list', 'show', 'rename', 'edit', 'revoke')
     'connect' = @('status')
     'backup' = @('now', 'edit', 'history')
+    'service' = @('account')
     'completion' = @('bash', 'zsh', 'fish', 'powershell')
 }
 $script:bwfFlags = @{

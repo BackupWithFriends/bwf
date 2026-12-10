@@ -246,6 +246,9 @@ On a client (bwfd --mode client):
   diagnose [--json]                  check the meeting point and this computer's
                                      network, explain friends that are not connected,
                                      and list recent connection events
+  service account [NAME]             a system install on macOS: the account bwfd runs
+                                     as (root by default); with NAME, run it as NAME
+                                     (with sudo; it restarts bwfd). Not on Windows yet
   completion bash|zsh|fish|powershell
                                      print a script that completes commands,
                                      subcommands and flags (see docs/user-guide.md)
@@ -311,6 +314,8 @@ type cli struct {
 	// onFlagSet, when set, sees every flag set a command makes (the
 	// completion test reads the flags from them).
 	onFlagSet func(name string, fs *flag.FlagSet)
+	// svc replaces bwf service account's system in tests (nil: this one).
+	svc *svcHost
 }
 
 // globals are the flags every command accepts.
@@ -558,6 +563,8 @@ func (c *cli) dispatch(args []string) error {
 		return flag.ErrHelp
 	case "completion":
 		return c.completion(g, rest)
+	case "service":
+		return c.service(g, rest)
 	default:
 		return usagef("unknown command %q", cmd)
 	}

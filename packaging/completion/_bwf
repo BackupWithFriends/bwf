@@ -143,6 +143,10 @@ _bwf() {
         subs=""
         flags="--data --socket --json"
         ;;
+    service)
+        subs="account"
+        flags="--data --socket"
+        ;;
     completion)
         subs="bash zsh fish powershell"
         flags="--data --socket"
@@ -150,7 +154,7 @@ _bwf() {
     esac
 
     if [[ -z "$cmd" && "$cur" != -* ]]; then
-        candidates=(status setup invite accept friend partner unpair replace block unblock hold freeze unfreeze settings alerts set sets snapshots restore recovery web client device clients devices connect enrol enroll backup ls doctor diagnose version help completion)
+        candidates=(status setup invite accept friend partner unpair replace block unblock hold freeze unfreeze settings alerts set sets snapshots restore recovery web client device clients devices connect enrol enroll backup ls doctor diagnose service version help completion)
     elif [[ "$cur" == -* ]]; then
         candidates=(${=flags})
     elif [[ -n "$subs" && -z "$sub" ]]; then
