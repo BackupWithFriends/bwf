@@ -9,11 +9,13 @@ import (
 	"github.com/backupwithfriends/bwf/internal/bwfdlog"
 )
 
-// ServiceUnit is the Windows service of a system install (contracts
-// §35.9): "Stop bwf" and "Start bwf" ask the service manager, as "sc stop
-// bwfd" and "sc start bwfd" do. The tray runs without elevation: when
-// its own rights are not enough (an administrator under UAC), it asks for
-// an administrator's consent (the UAC prompt) and runs sc.exe elevated.
+// ServiceUnit is the bwfd service of a system install (contracts §35.9):
+// "Stop bwf" and "Start bwf" ask the service manager. On Windows, as "sc
+// stop bwfd" and "sc start bwfd" do; the tray runs without elevation:
+// when its own rights are not enough (an administrator under UAC), it
+// asks for an administrator's consent (the UAC prompt) and runs sc.exe
+// elevated. On macOS through launchctl, which needs root: always with an
+// administrator's password (NewLaunchdService).
 type ServiceUnit struct {
 	ctl     ServiceControl
 	logPath string
@@ -22,7 +24,9 @@ type ServiceUnit struct {
 }
 
 // ServiceControl is the service manager's side of a ServiceUnit; the
-// real one is NewWindowsService's, tests use a fake.
+// real ones are NewWindowsService's and NewLaunchdService's, tests use a
+// fake. One whose Elevated returns only after the service manager has
+// the request may say so with a method ElevatedSync() bool.
 type ServiceControl interface {
 	// Control starts (start true) or stops the service with the tray's
 	// own rights. ErrAccessDenied (errors.Is) when they are not enough.
@@ -81,9 +85,11 @@ func (u *ServiceUnit) change(ctx context.Context, start bool) error {
 	ctx, cancel := context.WithTimeout(ctx, u.wait)
 	defer cancel()
 	// A start through the service manager is pending when Control
-	// returns; an elevated one may not have reached it yet, so a stopped
-	// service counts as failed only once it was seen pending.
-	pending := !elevated
+	// returns; an elevated one may not have reached it yet (unless the
+	// control says it has), so a stopped service counts as failed only
+	// once it was seen pending.
+	sync, _ := u.ctl.(interface{ ElevatedSync() bool })
+	pending := !elevated || (sync != nil && sync.ElevatedSync())
 	for {
 		st, err := u.ctl.Query()
 		switch {
