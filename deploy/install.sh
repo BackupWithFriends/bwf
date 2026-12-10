@@ -106,14 +106,26 @@ sudo rsync -a --delete --chown=root:root --chmod=D0755,F0644 "$STAGE/site/" "/va
 
 # nginx: bootstrap until the certificate exists, then the full site.
 install_site() {
-  sudo install -m 0644 -o root -g root "$1" "/etc/nginx/sites-available/$DOMAIN.conf"
-  sudo ln -sfn "/etc/nginx/sites-available/$DOMAIN.conf" "/etc/nginx/sites-enabled/$DOMAIN.conf"
+  conf=/etc/nginx/sites-available/$DOMAIN.conf
+  had_old=0
+  if sudo test -f "$conf"; then
+    sudo cp -p "$conf" "$conf.previous"
+    had_old=1
+  fi
+  sudo install -m 0644 -o root -g root "$1" "$conf"
+  sudo ln -sfn "$conf" "/etc/nginx/sites-enabled/$DOMAIN.conf"
   if ! sudo nginx -t -q; then
-    say "nginx -t failed; removing $DOMAIN.conf so the other sites keep working"
-    sudo rm -f "/etc/nginx/sites-enabled/$DOMAIN.conf"
+    if [ $had_old = 1 ]; then
+      say "nginx -t failed; putting the previous $DOMAIN.conf back (nginx was not reloaded)"
+      sudo mv -f "$conf.previous" "$conf"
+    else
+      say "nginx -t failed; removing $DOMAIN.conf so the other sites keep working"
+      sudo rm -f "/etc/nginx/sites-enabled/$DOMAIN.conf"
+    fi
     sudo nginx -t -q && sudo systemctl reload nginx
     exit 1
   fi
+  sudo rm -f "$conf.previous"
   sudo systemctl reload nginx
 }
 CERT=/etc/letsencrypt/live/$DOMAIN/fullchain.pem
