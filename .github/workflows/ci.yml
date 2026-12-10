@@ -218,8 +218,8 @@ jobs:
       # The msi step must pass. The release's host-value scan is not
       # required here: on a hosted runner it matches values of the runner
       # in the programs (the account name "runner" is in bwfd's symbols;
-      # another value, not identified, matched restic.exe), and this is
-      # not a release build.
+      # the domain label "cloudapp", of *.internal.cloudapp.net, is in
+      # restic.exe's public suffix list), and this is not a release build.
       - name: Build both MSIs with scripts/release.sh
         run: |
           scripts/release.sh --only msi --arch amd64 --out "$RUNNER_TEMP/dist" | tee "$RUNNER_TEMP/release.log" || true

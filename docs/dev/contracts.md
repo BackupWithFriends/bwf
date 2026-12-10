@@ -23820,8 +23820,9 @@ As built (slice 2, Windows):
   --only msi --arch amd64` with the runner's podman; the job requires
   the msi step, not the release's host-value scan, which on a hosted
   runner matches values of the runner in the programs: the account
-  name `runner` in bwfd's symbols, and a value not identified in
-  `restic.exe` (a
+  name `runner` in bwfd's symbols, and the label `cloudapp` of the
+  runner's domain (`*.internal.cloudapp.net`) in `restic.exe`, whose
+  embedded public suffix list contains it (a
   checkout with the whole history, for VERSION): the release's own
   pinned Go and Fedora images and msitools 0.106.73, with every
   `msi-build.sh` check, instead of Ubuntu's older msitools. It uploads
