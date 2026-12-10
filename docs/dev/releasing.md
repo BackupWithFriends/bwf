@@ -29,6 +29,22 @@ publishes nothing.
 5. Check whether upstream wireguard-go has fixed the netstack shutdown race
    yet. If it has, go back to upstream before tagging: see "Patched
    dependencies" below.
+6. Windows and macOS CI pass on the commit to release. A change to shared
+   code does not start them (DECISIONS.md, "Owner decision: CI only for
+   the work being tested (2026-12-10)"), so start both by hand on the
+   branch that holds the commit, and wait for both to be green, the
+   informational `windows-service` and `macos-service` jobs included:
+
+   ```sh
+   gh workflow run windows.yml --ref main
+   gh workflow run macos.yml --ref main
+   gh run list --workflow windows.yml --limit 1
+   gh run list --workflow macos.yml --limit 1
+   ```
+
+   Check that the runs' commit is the one to release. The tag starts all
+   three workflows again when it is pushed (path filters do not apply to
+   tags); those runs must pass too.
 
 ## 2. Tag
 
@@ -71,17 +87,19 @@ Load one image and run `bwfd --version` and `bwf version`; install the
 the Mac, with the Xcode command line tools and Go 1.27.4: unpack it and run
 `packaging/macos/build-pkg.sh` (docs/building.md section 8). It writes
 `bwf-0.1.0-macos-user.pkg` and `bwf-0.1.0-macos-system.pkg`. CI's
-`macos-service` job builds both on a GitHub macOS runner and installs the
-system one there; nobody has run them on a person's Mac yet. The packages
-are unsigned unless section 6 is done. Copy both `.pkg` files into the
-release directory before the checksums are made (section 4).
+`macos-service` job (`macos.yml`) builds both on a GitHub macOS runner
+and installs the system one there; nobody has run them on a person's Mac
+yet. The packages are unsigned unless section 6 is done. Copy both `.pkg`
+files into the release directory before the checksums are made (section
+4).
 
 ### Windows
 
 The two MSIs (the user installer and the system installer, contracts
 §35.1) are built on Linux and are unsigned. Test them on a real Windows
 computer (the site says testing on more Windows computers is part of 0.1.0);
-the CI job windows-service installs the system MSI on a runner.
+the CI job windows-service (`windows.yml`) installs both MSIs on a
+runner.
 
 ## 4. Checksums
 
