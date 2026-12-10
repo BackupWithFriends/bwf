@@ -31,8 +31,10 @@ func TestMacOSServiceJob(t *testing.T) {
 	for _, s := range []string{`sudo installer -pkg "$SYSPKG" -target /`, `"755 root:wheel"`, "wait_state running running", `[ "$who" = root ]`,
 		"status_ok admin", "sysadminctl -addUser", "status_ok standard sudo -H -u", `"$BWF" invite --quota 1G`,
 		"Only an administrator of this computer can do this", "--listapps", `service account "$USER_NAME"`, "rm -rf /var/run/bwf",
-		"service account root", `launchctl kill 15 "system/$LABEL"`, "last exit code = 0", `launchctl kickstart "system/$LABEL"`,
-		`sudo installer -pkg "$USERPKG"`, `pass "bootout"`, `sudo sh "$HELPER/uninstall.sh"`, "state.json"} {
+		"an upgrade keeps the account", "service account root", `launchctl kill 15 "system/$LABEL"`, "last exit code = 0",
+		`launchctl kickstart "system/$LABEL"`, "the log rotated at the start", `sudo installer -pkg "$USERPKG"`,
+		"bwf is already installed for all users", `pass "bootout"`, `sudo sh "$HELPER/uninstall.sh"`, "state.json",
+		"bwf is already installed for a user", "Resources/uninstall.sh"} {
 		k := strings.Index(sh, s)
 		if k < 0 || k < last {
 			t.Errorf("macos-service.sh: %q missing or out of order", s)

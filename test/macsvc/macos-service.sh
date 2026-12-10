@@ -179,6 +179,21 @@ if id "$USER_NAME" >/dev/null 2>&1; then
 			fail "bwfd as $USER_NAME does not come back without /var/run/bwf"
 		fi
 		ls -la /var/run/bwf "$DATA" /Library/Logs/bwf >"$LOGS/account-files.txt" 2>&1
+		# An upgrade (the same package again) keeps the account.
+		if sudo installer -pkg "$SYSPKG" -target / >"$LOGS/installer-upgrade.txt" 2>&1 && wait_state upgrade running 60; then
+			pid=$(sed -n 's/^	pid = //p' "$LOGS/print-upgrade.txt")
+			who=$(ps -o user= -p "$pid")
+			got=$(mode_owner "$PLIST")
+			if [ "$who" = "$USER_NAME" ] && [ "$(sudo "$BWF" service account)" = "$USER_NAME" ] && [ "$got" = "644 root:wheel" ] && plutil -lint "$PLIST" >/dev/null; then
+				pass "an upgrade keeps the account $USER_NAME"
+			else
+				fail "after an upgrade: bwfd runs as $who, the plist is $got"
+			fi
+			status_ok upgrade || fail "bwf status after an upgrade"
+		else
+			cat "$LOGS/installer-upgrade.txt"
+			fail "the upgrade with bwfd as $USER_NAME"
+		fi
 	else
 		cat "$LOGS/account-set.txt"
 		fail "bwf service account $USER_NAME"
@@ -208,11 +223,33 @@ fi
 sudo launchctl kickstart "system/$LABEL"
 if wait_state started running 30 && status_ok started; then pass "started again"; else fail "kickstart"; fi
 
+# launchd's log, rotated by bwfd at a start once it has 10 MiB.
+sudo launchctl kill 15 "system/$LABEL"
+wait_state rotate-stop "not running" 30 || fail "bwfd did not stop for the rotation"
+sudo sh -c "head -c 10485760 /dev/zero >>/Library/Logs/bwf/bwfd.log"
+sudo launchctl kickstart "system/$LABEL"
+if wait_state rotate running 30 && status_ok rotate; then
+	big=$(sudo stat -f %z /Library/Logs/bwf/bwfd.log.1 2>/dev/null || echo 0)
+	small=$(sudo stat -f %z /Library/Logs/bwf/bwfd.log)
+	if [ "$big" -ge 10485760 ] && [ "$small" -lt 1048576 ] && sudo grep -q 'bwfd started' /Library/Logs/bwf/bwfd.log; then
+		pass "the log rotated at the start ($small bytes, .1 $big)"
+	else
+		fail "the log did not rotate: bwfd.log $small bytes, bwfd.log.1 $big"
+	fi
+	sudo ls -l /Library/Logs/bwf >"$LOGS/rotate-files.txt" 2>&1
+else
+	fail "bwfd did not start again for the rotation"
+fi
+# What launchd's own default exit timeout is (informational: the plist sets 30).
+sudo launchctl print system/com.apple.cfprefsd.xpc.daemon 2>/dev/null | grep 'exit timeout' | head -n 1 | tee "$LOGS/launchd-default-exit-timeout.txt"
+
 # 9. The user package refuses to install next to the system install.
 if sudo installer -pkg "$USERPKG" -target / >"$LOGS/installer-user.txt" 2>&1; then
 	fail "the user package installed next to the system install"
-else
+elif sudo grep -q 'bwf is already installed for all users' /var/log/install.log; then
 	pass "the user package refused"
+else
+	fail "the user package failed, but not with the refusal"
 fi
 [ -e /Applications/bwf.app/Contents/MacOS/bwfd ] && fail "the user package changed the app"
 
@@ -241,5 +278,31 @@ if [ -s "$LOGS/firewall-apps.txt" ]; then
 	grep -q "$HELPER/bwfd" "$LOGS/firewall-apps-after.txt" && fail "the firewall entry is still there"
 fi
 pgrep -fl bwf-tray && fail "a tray still runs"
+
+# 12. The other direction: a user install, then the system package
+#     refused, then the user install's uninstaller.
+if sudo installer -pkg "$USERPKG" -target / >"$LOGS/installer-user-alone.txt" 2>&1; then
+	pass "the user package installed"
+	if sudo installer -pkg "$SYSPKG" -target / >"$LOGS/installer-system-refused.txt" 2>&1; then
+		fail "the system package installed next to a user install"
+	elif sudo grep -q 'bwf is already installed for a user' /var/log/install.log; then
+		pass "the system package refused"
+	else
+		fail "the system package failed, but not with the refusal"
+	fi
+	[ -e "$PLIST" ] && fail "the refused system package left its LaunchDaemon"
+	[ -e /Applications/bwf.app/Contents/MacOS/bwfd ] || fail "the user install's app lost bwfd"
+	if sudo sh /Applications/bwf.app/Contents/Resources/uninstall.sh >"$LOGS/uninstall-user.txt" 2>&1; then
+		pass "the user install's uninstaller"
+	else
+		cat "$LOGS/uninstall-user.txt"
+		fail "the user install's uninstaller failed"
+	fi
+	[ -e /Applications/bwf.app ] && fail "the user install's app is still there"
+	pkgutil --pkg-info com.backupwithfriends.bwf >/dev/null 2>&1 && fail "the user package's receipt is still there"
+else
+	cat "$LOGS/installer-user-alone.txt"
+	fail "the user package did not install alone"
+fi
 
 finish
