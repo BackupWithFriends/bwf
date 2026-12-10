@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -540,12 +541,22 @@ func TestAdoptFetchMerge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A friend's copy is up to date when its newest snapshot is the newest
+	// local one. The round's own counters are not enough: just after a
+	// backup, the last round (or one that listed the repository before
+	// the snapshot was written) still shows idle, complete and nothing
+	// behind until the next round starts.
 	mirrored := func(friend string, snaps int) func() bool {
 		return func() bool {
+			l, err := a.api.Snapshots(ctx, set.ID, "local")
+			if err != nil || len(l.Snapshots) != snaps {
+				return false
+			}
+			newest := slices.MaxFunc(l.Snapshots, func(x, y localapi.SnapshotInfo) int { return x.Time.Compare(y.Time) })
 			s, _ := a.api.Set(ctx, set.ID)
 			for _, d := range s.Destinations {
-				if d.Partner == friend && d.Mirror.State == localapi.MirrorIdle && !d.Mirror.LastCompleteAt.IsZero() &&
-					d.Mirror.FilesBehind == 0 && s.Run.Snapshots == snaps {
+				if d.Partner == friend && d.Mirror.State == localapi.MirrorIdle && d.Mirror.FilesBehind == 0 &&
+					d.Mirror.NewestSnapshotMirrored == newest.ID {
 					return true
 				}
 			}
