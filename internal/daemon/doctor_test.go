@@ -158,9 +158,10 @@ func TestDoctorWebTaken(t *testing.T) {
 	w := newEchoWorld(t)
 	dev := w.newBox("laptop-w", func(c *Config) { deviceConfig(c); withWeb(ln.Addr().String())(c) })
 	plentyOfDisk(dev)
+	// "not listening yet" is a fail too, until the server has tried.
 	waitFor(t, 20*time.Second, "the web server's failure", func() bool {
 		by, _, _ := doctorChecks(t, dev)
-		return by["web"].Status == "fail"
+		return by["web"].Status == "fail" && strings.HasPrefix(by["web"].Message, "The web pages are not listening: ")
 	})
 	by, _, _ := doctorChecks(t, dev)
 	c := by["web"]
