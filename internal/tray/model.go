@@ -88,6 +88,10 @@ type Input struct {
 	// Notifier: the tray can show notifications, so a device's menu has
 	// "Notifications" (contracts §28.6.3); NotifyOn is whether they are on.
 	Notifier, NotifyOn bool
+	// StatusOnly: bwfd answers this account the status only (a system
+	// install, not an administrator, contracts §35.4): the items that
+	// need an administrator are hidden.
+	StatusOnly bool
 }
 
 // Control is what the menu shows of the bwfd the tray manages (owner
@@ -135,6 +139,7 @@ const (
 	titleStopping  = "Stopping bwf…"
 	titleStarting  = "Starting bwf…"
 	headStopped    = "bwf is stopped: no backups run"
+	helpStatusOnly = "Status only: an administrator of this computer manages bwf"
 	titleNotify    = "Notifications"
 	titleAutostart = "Start at login"
 	titleQuit      = "Quit tray"
@@ -212,6 +217,16 @@ func Derive(in Input) Model {
 	}
 	if in.Notifier && device {
 		m.Items[ItemNotify] = Item{Title: titleNotify, Visible: true, Enabled: true, Checked: in.NotifyOn}
+	}
+	if in.StatusOnly {
+		// What needs an administrator (contracts §35.4, §35.9): every
+		// action but the tray's own settings.
+		for _, id := range []ItemID{ItemConnect, ItemFolders, ItemBackupNow, ItemPause, ItemRestore, ItemOpen, ItemStartStop} {
+			m.Items[id] = Item{}
+		}
+		if reachable {
+			m.Items[ItemHelp] = label(helpStatusOnly)
+		}
 	}
 	m.Items[ItemAutostart] = Item{Title: titleAutostart, Visible: true, Enabled: true, Checked: in.Autostart}
 	m.Items[ItemQuit] = Item{Title: titleQuit, Visible: true, Enabled: true}

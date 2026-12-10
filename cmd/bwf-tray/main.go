@@ -35,6 +35,7 @@ func main() {
 		executable: executable,
 		newBackend: newBackend,
 		userUnit:   userUnit,
+		systemSvc:  systemService,
 		notifier:   newNotifier,
 		signals:    true,
 	}))
@@ -70,6 +71,11 @@ type system struct {
 	// (Linux: the systemd user unit), for "Stop bwf"; nil, or nil
 	// returned: none.
 	userUnit func() tray.Unit
+	// systemSvc, for socket, tells whether it is the socket of a
+	// system install's service (Windows, contracts §35.9) and then the
+	// service's unit for "Stop bwf" (nil: none) and whether this account
+	// sees the status only (not an administrator); nil: never.
+	systemSvc func(socket string) (unit tray.Unit, statusOnly, ok bool)
 	// notifier makes the desktop notifier (contracts §28.6.2); nil, or
 	// nil returned: no notifications.
 	notifier func(*slog.Logger) tray.Notifier
@@ -286,6 +292,18 @@ func run(args []string, sys system) int {
 	if unit != nil {
 		logger.Info("bwf-tray: Stop bwf uses the systemd user unit", "unit", tray.UserUnitName)
 	}
+	// The system install's service (contracts §35.9): "Stop bwf" through
+	// the service manager for an administrator; the status only for
+	// another account. The installer's entry starts the tray at login
+	// for every account.
+	auto := autostart(sys, socket, o.logFile, start, logger)
+	statusOnly := false
+	if !start && sys.systemSvc != nil {
+		if u, so, ok := sys.systemSvc(socket); ok {
+			unit, statusOnly, auto = u, so, installerAutostart{}
+			logger.Info("bwf-tray: the system install's bwfd service", "stop_by_service", u != nil, "status_only", so)
+		}
+	}
 	var notifier tray.Notifier
 	if sys.notifier != nil {
 		notifier = sys.notifier(logger)
@@ -293,12 +311,13 @@ func run(args []string, sys system) int {
 	app := tray.NewApp(tray.Config{
 		API:          localapi.NewClient(socket),
 		Backend:      be,
-		Autostart:    autostart(sys, socket, o.logFile, start, logger),
+		Autostart:    auto,
 		Logger:       logger,
 		Launcher:     launcher,
 		Unit:         unit,
 		Notifier:     notifier,
 		SettingsPath: settingsPath(sys, socket, logger),
+		StatusOnly:   statusOnly,
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

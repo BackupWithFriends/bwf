@@ -138,12 +138,12 @@ func TestStopBwfdStuck(t *testing.T) {
 	}
 	ended := false
 	r := stopBwfd(context.Background(), nil, func(context.Context) (StopResult, error) { return 0, err }, api.Client(),
-		func() error { ended = true; return nil })
+		func() error { ended = true; return nil }, noticeNotByUnit)
 	if !ended || r.stopFailed || r.notice != noticeEnded {
 		t.Errorf("stopBwfd: %+v, ended %v", r, ended)
 	}
 	// Without a child of the launcher it is a failed stop.
-	r = stopBwfd(context.Background(), nil, func(context.Context) (StopResult, error) { return 0, err }, api.Client(), nil)
+	r = stopBwfd(context.Background(), nil, func(context.Context) (StopResult, error) { return 0, err }, api.Client(), nil, noticeNotByUnit)
 	if !r.stopFailed || !strings.HasPrefix(r.notice, stopFailedPrefix) {
 		t.Errorf("no child: %+v", r)
 	}

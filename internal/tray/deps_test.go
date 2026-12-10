@@ -57,8 +57,9 @@ func TestImportRules(t *testing.T) {
 	}
 	const m = "github.com/backupwithfriends/bwf/"
 	allowed := map[string][]string{
-		"internal/browser":               {"golang.org/x/sys/windows"},
-		"internal/tray":                  {m + "internal/localapi", m + "internal/browser", m + "internal/tray/icons", m + "internal/bwfdlog", "golang.org/x/sys/windows/registry", "golang.org/x/sys/windows"},
+		"internal/browser": {"golang.org/x/sys/windows"},
+		"internal/tray": {m + "internal/localapi", m + "internal/browser", m + "internal/tray/icons", m + "internal/bwfdlog", "golang.org/x/sys/windows/registry", "golang.org/x/sys/windows",
+			"golang.org/x/sys/windows/svc", "golang.org/x/sys/windows/svc/mgr"}, // the bwfd service (contracts §35.9)
 		"internal/bwfdlog":               nil,
 		"internal/tray/icons":            nil,
 		"internal/tray/icongen":          nil,

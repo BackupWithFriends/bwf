@@ -145,6 +145,21 @@ func TestRun(t *testing.T) {
 		t.Errorf("log:\n%s", logs)
 	}
 
+	// The system install's socket for an account that is not an
+	// administrator (contracts §35.9): the status only, and "Start at
+	// login" is the installer's.
+	be = &quitBackend{clicks: make(chan tray.ItemID), quit: make(chan struct{})}
+	sys.newBackend = func(*slog.Logger) (tray.Backend, error) { return be, nil }
+	sys.systemSvc = func(socket string) (tray.Unit, bool, bool) { return nil, true, socket == api.Socket }
+	if code := run(nil, sys); code != 0 {
+		t.Fatalf("system socket: exit %d: %s", code, errb)
+	}
+	m := be.models[0]
+	if m.Items[tray.ItemOpen].Visible || !strings.HasPrefix(m.Items[tray.ItemHelp].Title, "Status only") || !m.Items[tray.ItemAutostart].Checked {
+		t.Errorf("system socket, status only: %+v", m)
+	}
+	sys.systemSvc = nil
+
 	// While the lock is held, a second tray exits 0 at once.
 	cache, _ := sys.cacheDir()
 	release, err := tray.Lock(tray.LockPath(cache, api.Socket))

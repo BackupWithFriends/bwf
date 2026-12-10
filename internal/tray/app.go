@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/backupwithfriends/bwf/internal/browser"
@@ -77,6 +78,18 @@ type Config struct {
 	// SettingsPath is the tray's settings file (SettingsPath, §28.6.4);
 	// "": the settings live in memory only. Used only with a Notifier.
 	SettingsPath string
+	// StatusOnly: the tray's user is not an administrator of a system
+	// install, so bwfd answers it the status only (contracts §35.4): the
+	// menu hides what needs an administrator. Also turned on when an
+	// action is answered 403 admin_only.
+	StatusOnly bool
+}
+
+// unitTexts is a Unit that words the menu's lines about itself (the
+// Windows service); a Unit without it is the systemd user unit.
+type unitTexts interface {
+	LogHint() string
+	NotByUnit() string
 }
 
 // Values of Control.Busy.
@@ -133,6 +146,8 @@ type App struct {
 	unitAsking bool
 	unitDone   chan UnitFailure
 	logHint    string
+	notByUnit  string // the notice when bwfd answers after the unit stopped
+	statusOnly bool   // Config.StatusOnly, or an action was answered admin_only
 
 	status   *localapi.Status    // nil after a failed poll
 	alerts   *localapi.AlertList // a box's; nil when unknown
@@ -158,7 +173,8 @@ func NewApp(cfg Config) *App {
 	a := &App{api: cfg.API, be: cfg.Backend, auto: cfg.Autostart, open: cfg.Open,
 		clock: cfg.Clock, loc: cfg.Location, log: cfg.Logger, launch: cfg.Launcher,
 		unit: cfg.Unit, ctlDone: make(chan ctlResult, 1), unitDone: make(chan UnitFailure, 1),
-		notifier: cfg.Notifier, notifyCh: make(chan Notification, notifyQueue)}
+		notifier: cfg.Notifier, notifyCh: make(chan Notification, notifyQueue),
+		statusOnly: cfg.StatusOnly, notByUnit: noticeNotByUnit}
 	if a.launch != nil {
 		a.unit = nil // the tray starts bwfd itself
 	}
@@ -182,6 +198,9 @@ func NewApp(cfg Config) *App {
 		a.logHint = "Log: " + a.launch.LogPath()
 	case a.unit != nil:
 		a.logHint = "Log: journalctl --user -u bwfd"
+		if t, ok := a.unit.(unitTexts); ok {
+			a.logHint, a.notByUnit = t.LogHint(), t.NotByUnit()
+		}
 	default:
 		a.logHint = "Details: run bwf doctor in a terminal"
 	}
@@ -196,7 +215,7 @@ func NewApp(cfg Config) *App {
 
 // manages: the tray starts and stops bwfd (a launcher or a unit), so the
 // menu has "Stop bwf" / "Start bwf".
-func (a *App) manages() bool { return a.launch != nil || a.unit != nil }
+func (a *App) manages() bool { return (a.launch != nil || a.unit != nil) && !a.statusOnly }
 
 // Loop runs until Quit is chosen or ctx ends; then it calls
 // Backend.Quit. One goroutine, one timer, one request at a time
@@ -289,7 +308,7 @@ func (a *App) input(now time.Time) Input {
 		Control: Control{Shown: a.manages(), Busy: a.ctlBusy, Stopped: a.userStopped, ByUnit: byUnit,
 			CanEnd: byUnit || (a.launch != nil && a.launch.Running())},
 		Launch: a.launchState(), LogHint: a.logHint,
-		Notifier: a.notifier != nil, NotifyOn: a.settings.cur.Notify.On}
+		Notifier: a.notifier != nil, NotifyOn: a.settings.cur.Notify.On, StatusOnly: a.statusOnly}
 }
 
 // apply derives the model and gives it to the backend if it changed.
@@ -430,6 +449,16 @@ func (a *App) act(ctx context.Context, id ItemID) {
 		return
 	}
 	a.log.Info("tray: action", "item", itemName(id), "result", notice)
+	if strings.HasSuffix(notice, localapi.AdminOnlyText) {
+		// 403 admin_only (its fixed message, contracts §35.4): this
+		// account sees the status only; the items that need an
+		// administrator go with the next model.
+		if !a.statusOnly {
+			a.log.Info("tray: bwfd answers this account the status only: it is not an administrator of this computer")
+		}
+		a.statusOnly = true
+		notice = localapi.AdminOnlyText
+	}
 	a.notice, a.noticeAt = notice, a.clock.Now()
 }
 
@@ -507,8 +536,8 @@ func (a *App) startStop(ctx context.Context) string {
 		a.launch.Hold()
 		end = a.launch.Ender()
 	}
-	unit, stop, api := a.unit, a.stop, a.api
-	go func() { a.ctlDone <- stopBwfd(ctx, unit, stop, api, end) }()
+	unit, stop, api, notByUnit := a.unit, a.stop, a.api, a.notByUnit
+	go func() { a.ctlDone <- stopBwfd(ctx, unit, stop, api, end, notByUnit) }()
 	return ""
 }
 
@@ -530,7 +559,7 @@ const (
 // stopBwfd stops bwfd (through unit when there is one) and says how it
 // went. Without a unit, a bwfd that does not answer is ended with end
 // (the launcher's child; nil: none). Run off the loop's goroutine.
-func stopBwfd(ctx context.Context, unit Unit, stop func(context.Context) (StopResult, error), api *localapi.Client, end func() error) ctlResult {
+func stopBwfd(ctx context.Context, unit Unit, stop func(context.Context) (StopResult, error), api *localapi.Client, end func() error, notByUnit string) ctlResult {
 	if unit != nil {
 		if err := unit.Stop(ctx); err != nil {
 			return ctlResult{stopFailedPrefix + err.Error(), true}
@@ -541,7 +570,7 @@ func stopBwfd(ctx context.Context, unit Unit, stop func(context.Context) (StopRe
 		_, err := api.Status(cx)
 		cancel()
 		if err == nil || Classify(err) == NotAnswering {
-			return ctlResult{noticeNotByUnit, true}
+			return ctlResult{notByUnit, true}
 		}
 		return ctlResult{notice: noticeStopped}
 	}
