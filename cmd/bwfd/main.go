@@ -7,7 +7,11 @@
 // over the built-in default. Flags and variables never change state.json;
 // use "bwf settings" for that.
 //
-//	--service                     the system service of a system install, Windows and macOS only
+// "bwfd firewall add" and "bwfd firewall remove" (Windows only, run
+// elevated by the system MSI, contracts §35.6) add and remove the
+// inbound UDP firewall rule "bwf (bwfd)" for this bwfd.exe, then exit.
+//
+//	--service                    the system service of a system install, Windows and macOS only
 //	                              (contracts §35.2): the system data directory and socket
 //	                              (§35.1) unless --data/BWF_DATA or --socket/BWF_SOCKET is given
 //	--data        BWF_DATA        data directory (state.json, socket)
@@ -105,6 +109,10 @@ func main() {
 
 // run is main without the process exit, for tests.
 func run(args []string, getenv func(string) string, stderr io.Writer) int {
+	// "bwfd firewall add|remove" (contracts §35.6), for the system MSI.
+	if len(args) > 0 && args[0] == "firewall" {
+		return firewallMain(runtime.GOOS, args[1:], stderr, thisFirewall)
+	}
 	cfg, level, err := parseConfig(args, getenv, stderr)
 	if errors.Is(err, flag.ErrHelp) {
 		return 0
