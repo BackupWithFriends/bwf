@@ -83,7 +83,7 @@ Builder's notes: the §23.8.3 fixture recipe used `--udp-port 0`, which cannot c
 - **The 7-day "laptop has not backed up" alert is confirmed.**
 - **Hold changes take effect at once until the friend has stored the pairing's first data.** After that, the shortening delay applies.
 - **No `--confirm-burst` flag.** While a burst alert is on, a person must type the friend's name at the prompt.
-- **The WireGuard netstack shutdown race is not patched.** It stays documented as a known gap. No fork or `replace` directive.
+- **The WireGuard netstack shutdown race is not patched.** It stays documented as a known gap. No fork or `replace` directive. (Superseded 2026-12-10: see "WireGuard netstack shutdown race is patched in-tree".)
 
 ## Owner decisions after the laptop follow-ups (2026-12-07)
 
@@ -210,6 +210,13 @@ The owner asked for a shareable invite link and a ready-to-send invite message (
 - **`history.replaceState`: on the server's Accept page, not on `/i`.** `/i` keeps the fragment so a reload or a bookmark works; the owner's wording asks the friend to keep the link until their server is running, and the link is in the chat anyway. The server's Accept page drops it once the field is filled, so a reload after accepting does not refill a used invite. Neither removes what browser history has already written, and the threat model says so.
 - **Signing in keeps the invite.** Not signed in, `/accept#INVITE` sends the browser to `/login#INVITE`; `app.js` there adds `next=/accept` and puts the fragment on the form's address, and the sign-in follows `next` only when it is exactly `/accept` (no open redirect), so the browser carries the fragment on to `/accept`. No storage (sessionStorage) is used for the invite. First run (`/setup`) does not carry it.
 - **Plan §15 holds.** §15.1: nothing new sends the invite to the meeting point or the website; the remaining exposure (the site's operator, who also runs the default meeting point, could serve a malicious script) is named in the threat model, together with the six words that expose a swapped or stolen invite. §15.7: the invite is unchanged, single use and expiring.
+
+## Owner decision: WireGuard netstack shutdown race is patched in-tree (2026-12-10)
+
+- **Reverses "The WireGuard netstack shutdown race is not patched"** (2026-12-06). The race panicked a Linux CI run with "send on closed channel", not just a race report. Upstream master is still the commit we pin (`b3bc704ef0ee`), and a reproduction built against it still panics. Upstream PRs #85 and #134 are unmerged.
+- **The fix lives in `internal/netstack`, a copy of wireguard-go's `tun/netstack` with one change:** `Close` closes a separate done channel instead of the channel `WriteNotify` sends on, and `Read` and `WriteNotify` select on it. Backpressure is unchanged. PR #134's approach (read straight from the gVisor endpoint) was also verified, but it changes backpressure (packets past the 1024-entry queue are dropped), so it was not used.
+- **Departure from the proposal:** the owner approved a fork in the BackupWithFriends organization with a `replace` directive. An in-tree copy of the one file was used instead. A `replace` directive makes `go install …@version` fail, a private fork breaks module downloads in CI, and a public fork is a new outward-facing repository. No new dependency: the rest of wireguard-go is still the pinned module, and its MIT licence already covers the copied file, which keeps its upstream header. `gvisor.dev/gvisor` becomes a direct requirement in `go.mod`, at the same pin.
+- **When to drop it:** once upstream ships a fix, import `golang.zx2c4.com/wireguard/tun/netstack` again and delete `internal/netstack`. `TestCloseWhileSending` fails against the unpatched code (8 of 10 runs) and can be pointed at the new upstream to check.
 
 ## Public deployment (2026-12-04)
 

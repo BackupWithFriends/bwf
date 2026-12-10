@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/backupwithfriends/bwf/internal/netstack"
 	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/device"
-	"golang.zx2c4.com/wireguard/tun/netstack"
 )
 
 // TestSourceAddressBoundToPeer proves, at the receiver, the property the

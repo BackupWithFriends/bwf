@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/backupwithfriends/bwf/internal/netstack"
 	"golang.zx2c4.com/wireguard/device"
-	"golang.zx2c4.com/wireguard/tun/netstack"
 )
 
 // DefaultMTU is the tunnel MTU used when Config.MTU is 0. 1280 is the IPv6
