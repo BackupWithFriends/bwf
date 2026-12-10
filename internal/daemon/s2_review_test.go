@@ -370,7 +370,7 @@ func TestRetentionPostponedWarning(t *testing.T) {
 // process. Serial tests run before the parallel ones start.
 func TestNewMakesDataDirAbsolute(t *testing.T) {
 	t.Chdir(t.TempDir())
-	d, err := New(Config{DataDir: "data", SocketPath: filepath.Join(t.TempDir(), "s.sock")})
+	d, err := New(Config{DataDir: "data", SocketPath: filepath.Join(shortSocketDir(t), "s.sock")})
 	if err != nil {
 		t.Fatal(err)
 	}

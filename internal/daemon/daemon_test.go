@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"net/http/httptest"
 	"net/netip"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -178,11 +177,7 @@ type testBox struct {
 
 func (w *testWorld) newBox(name string, mod func(*Config)) *testBox {
 	w.t.Helper()
-	sockDir, err := os.MkdirTemp("", "bwf")
-	if err != nil {
-		w.t.Fatal(err)
-	}
-	w.t.Cleanup(func() { os.RemoveAll(sockDir) })
+	sockDir := shortSocketDir(w.t)
 	zero := uint16(0)
 	dataDir := w.t.TempDir()
 	// Registered after TempDir's own cleanup, so it runs first: once the

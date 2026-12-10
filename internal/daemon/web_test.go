@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -218,7 +219,7 @@ func TestWebListenPrecedence(t *testing.T) {
 			t.Errorf("checkWebAddr(%q): %v", good, err)
 		}
 	}
-	if _, err := New(Config{DataDir: t.TempDir(), WebAddr: "nonsense"}); err == nil {
+	if _, err := New(Config{DataDir: t.TempDir(), SocketPath: filepath.Join(shortSocketDir(t), "s.sock"), WebAddr: "nonsense"}); err == nil {
 		t.Error("New accepted a bad web address")
 	}
 }

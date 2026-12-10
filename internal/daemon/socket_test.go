@@ -18,10 +18,15 @@ import (
 )
 
 // shortSocketDir is a directory with a short path for test sockets (the
-// kernel limits socket paths to about 100 bytes).
-func shortSocketDir(t *testing.T) string {
+// kernel limits socket paths to about 100 bytes). On macOS it is under
+// /tmp: $TMPDIR there (/var/folders/...) is already about 50 bytes.
+func shortSocketDir(t testing.TB) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "bwf")
+	base := ""
+	if runtime.GOOS == "darwin" {
+		base = "/tmp"
+	}
+	dir, err := os.MkdirTemp(base, "bwf")
 	if err != nil {
 		t.Fatal(err)
 	}

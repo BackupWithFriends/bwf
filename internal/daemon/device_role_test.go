@@ -19,7 +19,7 @@ import (
 )
 
 func roleConfig(t *testing.T, dir, mode string) Config {
-	return Config{DataDir: dir, Mode: mode, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	return Config{DataDir: dir, SocketPath: filepath.Join(shortSocketDir(t), "bwfd.sock"), Mode: mode, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 }
 
 // newRoleDaemon makes a daemon (New only) and releases its lock.

@@ -244,7 +244,7 @@ func TestDeviceWebAddrRules(t *testing.T) {
 		mode, addr string
 		remote     bool
 	}{{state.RoleDevice, "0.0.0.0:0", false}, {state.RoleBox, "", true}} {
-		_, err := New(Config{DataDir: t.TempDir(), SocketPath: filepath.Join(t.TempDir(), "s.sock"), Mode: c.mode,
+		_, err := New(Config{DataDir: t.TempDir(), SocketPath: filepath.Join(shortSocketDir(t), "s.sock"), Mode: c.mode,
 			WebAddr: c.addr, WebAllowRemote: c.remote, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 		if err == nil {
 			t.Errorf("New with mode %s, --web %q, allow remote %v started", c.mode, c.addr, c.remote)

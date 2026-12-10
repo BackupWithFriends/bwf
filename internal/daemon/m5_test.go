@@ -590,7 +590,7 @@ func newBareDaemon(t *testing.T, dir string, logs io.Writer) *Daemon {
 	tm.AlertRetryMax = 200 * time.Millisecond
 	tm.AlertCheck = 100 * time.Millisecond
 	d, err := New(Config{
-		DataDir: dir, SocketPath: filepath.Join(t.TempDir(), "s.sock"), Timing: &tm,
+		DataDir: dir, SocketPath: filepath.Join(shortSocketDir(t), "s.sock"), Timing: &tm,
 		Logger: slog.New(slog.NewTextHandler(logs, nil)),
 	})
 	if err != nil {
