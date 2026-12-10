@@ -319,6 +319,84 @@ any other web server on `localhost` the same browser visits (§25.1.3).
 Sign out when done, and do not use the same browser for local web
 servers you do not trust.
 
+## Another account on this computer
+
+What a second account on the same computer (a family member's login, a
+guest, a program running under another account) can and cannot do
+depends on how bwf is installed (contracts §35).
+
+**A per-user install** (the Windows and macOS user packages, a client
+started by the tray, `bwfd` run by hand): the socket is the owner's
+alone and the data directory is private to the owner, as above ("On a
+client"). Another account cannot use `bwfd`, cannot read the state file,
+and sees neither status nor settings. It can see that `bwfd` runs and
+reach its loopback ports: the web UI needs the admin password, and on a
+server the friends' restic forwarders (below) answer anyone on the
+computer.
+
+**A Linux server from the packages**: as in "Another account on the
+server" above. The group `bwf` decides: a member is an administrator, a
+non-member cannot open the socket. **Residual:** the per-friend restic
+forwarders listen on loopback **without a token** (§19, §35.12), so any
+account on the computer can use them to read and add to this server's
+copies at its friends. What it reads is encrypted with the household key
+it does not have; it can append, and it can ask for deletes, which go to
+the friend's delete hold (§21), not away at once. A server with other
+local accounts you do not trust should not be a Linux server with
+token-less forwarders; this gap is known and listed.
+
+**A system install on Windows or macOS** (bwf installed for all users,
+`bwfd --service`, contracts §35): the service runs as LocalSystem or
+root by default (§35.3). Its data directory is readable only by the
+service account and administrators: on Windows a protected access list
+(SYSTEM, Administrators, the service account), on macOS mode 0700
+(§35.5). Every account may connect to the socket, and `bwfd` decides per
+connection who is calling (§35.4):
+
+- **Administrators of the computer** (the Windows Administrators group,
+  also from an ordinary, not elevated window; the macOS `admin` group)
+  and the service account may do everything, as the group `bwf` on
+  Linux.
+- **Every other account** gets the status and the alerts, the two
+  things the tray shows, and nothing else: every other request,
+  including the web UI's sign-in link, restores, folder browsing and
+  settings, answers "Only an administrator of this computer can do
+  this." The status it sees has no restic repository URLs. It can see
+  your friends' names, the sets' names and their state, and the data
+  directory's path; not their contents.
+- If `bwfd` cannot tell who is calling, the caller gets the status only.
+- **The forwarder token.** In a system install each friend's restic
+  forwarder needs a token (HTTP Basic `bwf:TOKEN`, 32 random bytes per
+  forwarder, made at each start of `bwfd`, kept in memory only). So
+  another account cannot use the forwarders, unlike on a Linux server.
+  `bwfd`'s own restic gets the token in its environment, never in its
+  command line, which other accounts can read. Administrators see it in
+  the repository URL (`bwf friend NAME`); a restic command of yours that
+  uses that URL stops working when `bwfd` restarts, because the token
+  changes.
+- **Windows: the process-id window.** On Windows `bwfd` learns the
+  caller from the connection's process id: it opens that process at
+  once and reads its account while the connection is open, holding the
+  process so that its id cannot be reused during the check. What
+  remains: a caller that connects, hands its connection to another
+  process of its own and exits before `bwfd` opens it; if, in that
+  moment, a new process of an administrator got the same process id,
+  the caller would be taken for an administrator. This needs precise
+  timing and luck with process ids; it is accepted for now (§35.4). A
+  named pipe, whose server can ask Windows who the client is, would
+  close it.
+- **The sign-in link** ("Open bwf") is made only for administrators in a
+  system install. Its binding to the caller's account (the browser's
+  connection must belong to the same account) exists on Linux only
+  (§26.8): on Windows and macOS an administrator's link could be used by
+  another account's browser that got the link within its 60 seconds,
+  from the program arguments of the browser it was given to. The web UI's
+  password login is unchanged: whoever knows the password.
+
+**What no install protects against:** an administrator of the computer,
+or anyone who can act as the service account, controls bwf and can
+read what it reads (every folder, as backup software usually can).
+
 ## Someone on the home network (LAN)
 
 A server's web UI listens on every address, on TCP 8420, with HTTPS (a
