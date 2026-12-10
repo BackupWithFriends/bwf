@@ -249,21 +249,27 @@ func (d *Daemon) setWarnings(st *state.State, b state.BackupSet, v localapi.Set)
 	if v.Run.State == localapi.RunUnavailable {
 		out = append(out, localapi.Warning{Code: localapi.WarnResticUnavailable, Repository: b.ID, Message: v.Run.LastError})
 	}
+	// LocalCorrupt, SourceMissing and CheckFailed are read from the run
+	// record alone (setObservations). Until the next alert evaluation a
+	// stored alert can outlive a run that cleared it, so it is shown only
+	// while the run record still says so.
 	for _, a := range b.Run.ActiveAlerts {
 		code := ""
 		switch a.Condition {
 		case alert.BackupOld:
 			code = localapi.WarnBackupOld
 		case alert.LocalCorrupt:
-			code = localapi.WarnLocalCorrupt
+			if b.Run.LocalCorrupt > 0 {
+				code = localapi.WarnLocalCorrupt
+			}
 		case alert.SourceMissing:
-			// The alert is read from the run record; until the next alert
-			// evaluation it can outlive a run that found every source.
 			if len(b.Run.MissingSources) > 0 {
 				code = localapi.WarnSourceMissing
 			}
 		case alert.CheckFailed:
-			code = localapi.WarnCheckFailed
+			if checkProblem(b.Run) != "" {
+				code = localapi.WarnCheckFailed
+			}
 		case alert.DeviceBackupOld:
 			code = localapi.WarnDeviceBackupOld
 		}
