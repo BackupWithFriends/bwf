@@ -77,7 +77,9 @@
 //
 // Logs go to stderr; under the Windows service manager (--service) to
 // DATA\logs\bwfd.log, %ProgramData%\bwf\logs\bwfd.log by default
-// (contracts §35.2.1). bwfd stops cleanly on SIGINT or SIGTERM, and as a
+// (contracts §35.2.1); as the macOS LaunchDaemon (--service) to the file
+// launchd names, /Library/Logs/bwf/bwfd.log, rotated at each start
+// (§35.2.2). bwfd stops cleanly on SIGINT or SIGTERM, and as a
 // Windows service on the service manager's Stop or Shutdown.
 package main
 
@@ -125,6 +127,15 @@ func run(args []string, getenv func(string) string, stderr io.Writer) int {
 		// Under the service control manager (contracts §35.2.1): its
 		// status reports, the recovery actions and the log file.
 		return runService(cfg, level, stderr)
+	}
+	if cfg.SystemInstall && runtime.GOOS == "darwin" {
+		// Under launchd (contracts §35.2.2): no service protocol; it runs
+		// in the foreground, its output in launchd's log, rotated here at
+		// each start. SIGTERM (launchctl kill, bootout) stops it with exit
+		// status 0, which KeepAlive does not restart.
+		if err := rotateServiceLog(); err != nil {
+			fmt.Fprintln(stderr, "bwfd: warning: cannot rotate the log:", err)
+		}
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
