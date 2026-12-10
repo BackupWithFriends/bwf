@@ -15,12 +15,15 @@ var darwinAdmins = newAdminMembership()
 // systemPeerAdmin decides a macOS caller (contracts §35.4): its user id
 // from LOCAL_PEERCRED (getpeereid), then root, bwfd's own account (the
 // service account) or a member of the admin group. Any failure is no.
-func (d *Daemon) systemPeerAdmin(c net.Conn) bool {
+// The user id is read at once; the membership, which may run
+// dsmemberutil, when the connection's first request needs it, so that a
+// slow answer does not hold up the accept loop.
+func (d *Daemon) systemPeerAdmin(c net.Conn) func() bool {
 	uid := darwinPeerUID(c)
 	if uid < 0 {
 		d.log.Debug("local API caller: cannot read its user id; status only")
 	}
-	return darwinAdmins.uidIsAdmin(uid, os.Geteuid())
+	return func() bool { return darwinAdmins.uidIsAdmin(uid, os.Geteuid()) }
 }
 
 // darwinPeerUID returns the user id of the process at the other end of

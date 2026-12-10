@@ -28,14 +28,15 @@ var serviceSID = sync.OnceValues(func() (string, error) {
 // systemPeerAdmin decides a Windows caller (contracts §35.4): the peer's
 // process id from the socket, the process opened at once and held during
 // the check (so that its id cannot be reused meanwhile), its token's
-// user and groups (tokenIsAdmin). Any failure is no.
-func (d *Daemon) systemPeerAdmin(c net.Conn) bool {
+// user and groups (tokenIsAdmin). Any failure is no. All of it is done
+// at once, on the accept loop: the process id must be used while the
+// connection is fresh.
+func (d *Daemon) systemPeerAdmin(c net.Conn) func() bool {
 	admin, err := windowsPeerAdmin(c)
 	if err != nil {
 		d.log.Debug("local API caller: cannot check its account; status only", "err", err)
-		return false
 	}
-	return admin
+	return func() bool { return err == nil && admin }
 }
 
 // windowsPeerAdmin is systemPeerAdmin with its error.

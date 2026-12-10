@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"net/http"
+	"sync"
 
 	"github.com/backupwithfriends/bwf/internal/localapi"
 )
@@ -123,8 +124,9 @@ var apiTiers = map[string]apiTier{
 var errAdminOnly = &apiError{http.StatusForbidden, localapi.CodeAdminOnly, localapi.AdminOnlyText}
 
 // callerAdminKey is the request context key of whether the local API
-// caller is an administrator of the computer (a bool), set once per
-// connection by the API server's ConnContext in a system install.
+// caller is an administrator of the computer, set once per connection by
+// the API server's ConnContext in a system install: a func() bool that
+// decides at most once (a bool in tests).
 type callerAdminKey struct{}
 
 // callerAdmin reports whether the request's caller may use every route:
@@ -135,14 +137,21 @@ func (d *Daemon) callerAdmin(r *http.Request) bool {
 	if !d.cfg.SystemInstall {
 		return true
 	}
-	admin, ok := r.Context().Value(callerAdminKey{}).(bool)
-	return ok && admin
+	switch v := r.Context().Value(callerAdminKey{}).(type) {
+	case func() bool:
+		return v()
+	case bool:
+		return v
+	}
+	return false
 }
 
 // apiConnContext is the local API server's ConnContext: the caller's
 // user id for a sign-in link bound to it (§26.8), and in a system
 // install whether the caller is an administrator (§35.4). Both are
-// decided once per connection.
+// decided once per connection. ConnContext runs on the accept loop, so
+// what may be slow (macOS asks dsmemberutil) is decided at the
+// connection's first request instead, still once.
 func (d *Daemon) apiConnContext(ctx context.Context, c net.Conn) context.Context {
 	ctx = context.WithValue(ctx, peerUIDKey{}, socketPeerUID(c))
 	if d.cfg.SystemInstall {
@@ -154,12 +163,16 @@ func (d *Daemon) apiConnContext(ctx context.Context, c net.Conn) context.Context
 // peerIsAdmin decides whether the process at the other end of a local
 // API connection is an administrator of the computer or runs as the
 // service account (contracts §35.4): Config.PeerAdmin when set (tests),
-// else this system's check (access_*.go). Any failure is false.
-func (d *Daemon) peerIsAdmin(c net.Conn) bool {
+// else this system's check (access_*.go). Any failure is false. What
+// must be read while the connection is fresh (the peer's process or
+// user id) is read now; the returned function finishes the decision
+// once.
+func (d *Daemon) peerIsAdmin(c net.Conn) func() bool {
 	if d.cfg.PeerAdmin != nil {
-		return d.cfg.PeerAdmin(c)
+		v := d.cfg.PeerAdmin(c)
+		return func() bool { return v }
 	}
-	return d.systemPeerAdmin(c)
+	return sync.OnceValue(d.systemPeerAdmin(c))
 }
 
 // redactForStatus empties every repo_url of an answer given to a caller
