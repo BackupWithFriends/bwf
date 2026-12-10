@@ -107,6 +107,10 @@ type Config struct {
 	// computer or the service account; nil means this system's own check
 	// (access_*.go). A test hook: no flag or variable sets it.
 	PeerAdmin func(net.Conn) bool
+	// Ready, when set, is called once by Run when the local API listens
+	// (its socket protected, contracts §35.5) and answers: a Windows
+	// service reports Running then (§35.2.1). It must not block.
+	Ready func()
 	// UDPPort overrides the state setting for this run; nil means the
 	// state setting. 0 means a random port (tests).
 	UDPPort *uint16
@@ -727,6 +731,9 @@ func (d *Daemon) serve(ctx, runCtx context.Context, cancelRun context.CancelFunc
 		"role", roleName(st))
 
 	d.event(evStarted, "", "", "bwfd started on UDP port %d.", tun.LocalPort())
+	if d.cfg.Ready != nil {
+		d.cfg.Ready()
+	}
 	d.spawn(func() { d.discoveryLoop(runCtx) })
 	if device {
 		d.startDeviceRole(runCtx)

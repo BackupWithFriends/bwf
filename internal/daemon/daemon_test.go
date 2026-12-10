@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -437,6 +438,35 @@ func TestPartnerActions(t *testing.T) {
 	var ae *localapi.APIError
 	if !errors.As(err, &ae) || ae.Status != 400 {
 		t.Errorf("unknown action: %v", err)
+	}
+}
+
+// TestReady: Config.Ready is called once, when the local API answers
+// (a Windows service then reports Running, contracts §35.2.1).
+func TestReady(t *testing.T) {
+	t.Parallel()
+	w := newTestWorld(t)
+	var calls atomic.Int32
+	answered := make(chan error, 1)
+	var b *testBox
+	b = w.newBox("ready", func(c *Config) {
+		c.Ready = func() {
+			if calls.Add(1) == 1 {
+				// The socket answers now, from another goroutine: Ready
+				// must not wait for it.
+				go func() {
+					_, err := localapi.NewClient(c.SocketPath).Status(context.Background())
+					answered <- err
+				}()
+			}
+		}
+	})
+	if err := <-answered; err != nil {
+		t.Errorf("status after Ready: %v", err)
+	}
+	b.stop()
+	if n := calls.Load(); n != 1 {
+		t.Errorf("Ready called %d times", n)
 	}
 }
 
