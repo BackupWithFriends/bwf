@@ -23,6 +23,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -342,8 +343,19 @@ func TestACMENeverBlocks(t *testing.T) {
 func TestACMEFailure(t *testing.T) {
 	fake := newFakeACME(t)
 	fake.setMode("refuse")
+	// From the third failure on the next attempt is an hour away, so the
+	// state stays failed while the checks below run (with the short retry
+	// a loaded runner could be in the fourth attempt, state obtaining).
+	var hold atomic.Bool
+	hold.Store(true)
+	var failures atomic.Int32
 	old := jitter
-	jitter = func(d time.Duration) time.Duration { return d }
+	jitter = func(d time.Duration) time.Duration {
+		if failures.Add(1) >= 3 && hold.Load() {
+			return time.Hour
+		}
+		return d
+	}
 	t.Cleanup(func() { jitter = old })
 	a := newACMEEnv(t, fake, envOpts{}, func(c *Config) {
 		c.ACMERetry, c.ACMERetryMax = 50*time.Millisecond, 200*time.Millisecond
@@ -385,6 +397,8 @@ func TestACMEFailure(t *testing.T) {
 	// A different error is logged once more.
 	fake.setMode("ok")
 	fake.setTarget("") // the validation now fails differently
+	hold.Store(false)
+	a.srv.SetACME(a.cfg(ACMEChallengeTLSALPN)) // wakes the obtainer
 	waitFor(t, 20*time.Second, "a second distinct error", func() bool {
 		return strings.Count(a.logs.String(), "could not get a Let's Encrypt certificate") == 2
 	})
