@@ -57,20 +57,69 @@ func DefaultSocketPath(dataDir string) string {
 // §27.4.2): the packages' bwfd.service listens here, mode 0660, group bwf.
 const SystemSocketPath = "/run/bwf/bwfd.sock"
 
-// ResolveSocket finds the local API socket the way every client does
-// (contracts §11.4, §26.4, §27.4.2): socketFlag, else BWF_SOCKET, else
-// <dir>/bwfd.sock where dir is dataFlag, else BWF_DATA. With none of
-// those given: the per-user default <DefaultDataDir()>/bwfd.sock if a
-// file exists there; else, on Linux, SystemSocketPath if a file exists
-// there; else the per-user default (so that error messages name it).
-// getenv reads the environment (os.Getenv, or a test's map). The path is
-// returned as found: a relative one stays relative.
-func ResolveSocket(socketFlag, dataFlag string, getenv func(string) string) (string, error) {
-	system := ""
-	if runtime.GOOS == "linux" {
-		system = SystemSocketPath
+// macOS system install paths (contracts §35.1).
+const (
+	darwinSystemDataDir = "/Library/Application Support/bwf"
+	darwinSystemSocket  = "/var/run/bwf/bwfd.sock"
+)
+
+// SystemDataDir is the data directory of a system install (bwfd
+// --service, contracts §35.1): %ProgramData%\bwf on Windows,
+// /Library/Application Support/bwf on macOS. Other systems have none
+// (Linux runs the packages' bwfd.service with its own --data).
+func SystemDataDir() (string, error) {
+	return systemDataDir(runtime.GOOS, os.Getenv)
+}
+
+// systemDataDir is SystemDataDir for a given system and environment.
+func systemDataDir(goos string, getenv func(string) string) (string, error) {
+	switch goos {
+	case "windows":
+		if d := getenv("ProgramData"); d != "" {
+			return filepath.Join(d, "bwf"), nil
+		}
+		return "", errors.New("cannot find the system data directory: ProgramData is not set; use --data")
+	case "darwin":
+		return darwinSystemDataDir, nil
 	}
-	return resolveSocket(socketFlag, dataFlag, getenv, DefaultDataDir, system)
+	return "", errors.New("there is no system install on " + goos)
+}
+
+// SystemSocket is the system service's socket (contracts §27.4.2,
+// §35.9): SystemSocketPath on Linux, %ProgramData%\bwf\bwfd.sock on
+// Windows, /var/run/bwf/bwfd.sock on macOS; "" elsewhere (and on Windows
+// without ProgramData).
+func SystemSocket() string {
+	return systemSocket(runtime.GOOS, os.Getenv)
+}
+
+// systemSocket is SystemSocket for a given system and environment.
+func systemSocket(goos string, getenv func(string) string) string {
+	switch goos {
+	case "linux":
+		return SystemSocketPath
+	case "windows":
+		d, err := systemDataDir(goos, getenv)
+		if err != nil {
+			return ""
+		}
+		return DefaultSocketPath(d)
+	case "darwin":
+		return darwinSystemSocket
+	}
+	return ""
+}
+
+// ResolveSocket finds the local API socket the way every client does
+// (contracts §11.4, §26.4, §27.4.2, §35.9): socketFlag, else BWF_SOCKET,
+// else <dir>/bwfd.sock where dir is dataFlag, else BWF_DATA. With none
+// of those given: the per-user default <DefaultDataDir()>/bwfd.sock if a
+// file exists there; else SystemSocket() if a file exists there; else
+// the per-user default (so that error messages name it). getenv reads
+// the environment (os.Getenv, or a test's map). The path is returned as
+// found: a relative one stays relative.
+func ResolveSocket(socketFlag, dataFlag string, getenv func(string) string) (string, error) {
+	return resolveSocket(socketFlag, dataFlag, getenv, DefaultDataDir, SystemSocket())
 }
 
 // resolveSocket is ResolveSocket with the default data directory and the

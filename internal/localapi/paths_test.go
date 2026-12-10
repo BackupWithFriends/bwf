@@ -134,3 +134,61 @@ func TestPermissionError(t *testing.T) {
 		t.Errorf("text:\n%s\nwant\n%s", err, want)
 	}
 }
+
+// TestSystemPaths: the system install's data directory and socket on each
+// system (contracts §35.1, §35.9), with GOOS and the environment given.
+func TestSystemPaths(t *testing.T) {
+	env := func(m map[string]string) func(string) string {
+		return func(k string) string { return m[k] }
+	}
+	pd := map[string]string{"ProgramData": `C:\ProgramData`}
+	for _, tc := range []struct {
+		goos       string
+		env        map[string]string
+		data, sock string
+		dataErr    bool
+	}{
+		{"linux", pd, "", SystemSocketPath, true},
+		{"windows", pd, filepath.Join(`C:\ProgramData`, "bwf"), filepath.Join(`C:\ProgramData`, "bwf", SocketName), false},
+		{"windows", nil, "", "", true},
+		{"darwin", nil, "/Library/Application Support/bwf", "/var/run/bwf/bwfd.sock", false},
+		{"freebsd", nil, "", "", true},
+	} {
+		d, err := systemDataDir(tc.goos, env(tc.env))
+		if d != tc.data || (err != nil) != tc.dataErr {
+			t.Errorf("%s %v: systemDataDir = %q, %v; want %q (error %v)", tc.goos, tc.env, d, err, tc.data, tc.dataErr)
+		}
+		if s := systemSocket(tc.goos, env(tc.env)); s != tc.sock {
+			t.Errorf("%s %v: systemSocket = %q, want %q", tc.goos, tc.env, s, tc.sock)
+		}
+	}
+}
+
+// TestResolveSocketEverySystem: step 4 of ResolveSocket uses the system
+// socket of every system (contracts §35.9): the per-user socket wins
+// when it exists, else the system socket when it exists.
+func TestResolveSocketEverySystem(t *testing.T) {
+	none := func(string) string { return "" }
+	for _, goos := range []string{"linux", "windows", "darwin"} {
+		user := t.TempDir()
+		home := func() (string, error) { return user, nil }
+		// The system path of that system, rooted in a temporary
+		// directory so that the test can make the file.
+		sys := filepath.Join(t.TempDir(), filepath.Base(systemSocket(goos, func(string) string { return `C:\ProgramData` })))
+		if got, _ := resolveSocket("", "", none, home, sys); got != DefaultSocketPath(user) {
+			t.Errorf("%s, nothing there: %q", goos, got)
+		}
+		if err := os.WriteFile(sys, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := resolveSocket("", "", none, home, sys); got != sys {
+			t.Errorf("%s, system socket there: %q, want %q", goos, got, sys)
+		}
+		if err := os.WriteFile(DefaultSocketPath(user), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := resolveSocket("", "", none, home, sys); got != DefaultSocketPath(user) {
+			t.Errorf("%s, both there: %q, want the per-user socket", goos, got)
+		}
+	}
+}
