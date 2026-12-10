@@ -266,6 +266,7 @@ func TestHoldFirstDataFromDisk(t *testing.T) {
 	// A restart over the same data keeps the recorded time (set once).
 	time.Sleep(10 * time.Millisecond)
 	b.start()
+	pollUntil(t, 30*time.Second, "Bob's server serves Alice's area", func() bool { return b.d.storage.Repo(alice) != nil })
 	if q, _ := b.d.store.Get().Pairing(alice); first.IsZero() || !q.Hold.FirstDataAt.Equal(first) {
 		t.Fatalf("first_data_at after a restart: %v, want %v", q.Hold.FirstDataAt, first)
 	}
@@ -283,10 +284,12 @@ func TestHoldFirstDataFromDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.start()
-	q, _ := b.d.store.Get().Pairing(alice)
-	if q.Hold.FirstDataAt.IsZero() {
-		t.Fatal("the start scan did not find the data on disk")
-	}
+	// The scan runs when the pairing's storage loop adds the area, after
+	// start returns.
+	pollUntil(t, 30*time.Second, "the start scan finds the data on disk", func() bool {
+		q, _ := b.d.store.Get().Pairing(alice)
+		return !q.Hold.FirstDataAt.IsZero()
+	})
 }
 
 // TestReplaceKeepsFirstData: a replace (the partner's new box) keeps the

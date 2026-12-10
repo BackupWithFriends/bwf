@@ -531,6 +531,9 @@ func TestFirstHoldValue(t *testing.T) {
 			}
 			b.cfg.M7Wire = m7
 			b.start()
+			// start returns once the local API answers; the area is
+			// served a moment later, by the pairing's storage loop.
+			pollUntil(t, 30*time.Second, "Bob's server serves Alice's area", func() bool { return b.d.storage.Repo(alice) != nil })
 			first := control.HoldValue{Days: 14}
 			if _, err := b.d.controlHold(alice, control.HoldRequest{Setting: &first, Freeze: new(bool)}); err != nil {
 				t.Fatal(err)
