@@ -23,7 +23,7 @@ import (
 // B's hold for A set to 14 days (pending on A), an alert webhook on
 // example.invalid, an SMTP password and a web admin password.
 func TestV7StateFileMigrates(t *testing.T) {
-	fixture, err := os.ReadFile(filepath.Join("testdata", "state-v7-followups.json"))
+	fixture, err := readFixture("state-v7-followups.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +205,7 @@ func deviceState(t *testing.T) *State {
 		ConfirmedEndpoint: "192.168.1.10:41820",
 	}
 	s.Device = &DeviceConfig{
-		Sources: []string{"/home/bwf/Documents"}, Excludes: []string{"*.tmp"},
+		Sources: []string{osAbs("/home/bwf/Documents")}, Excludes: []string{"*.tmp"},
 		Schedule: Schedule{Interval: 24 * time.Hour, At: "11:23", Jitter: time.Hour},
 		Run:      DeviceRunState{LastRunAt: ts, LastSuccessAt: ts, MissingSources: []string{"/home/bwf/gone"}},
 		History: []DeviceHistoryEntry{{ID: strings.Repeat("a1", 16), Kind: HistoryScheduled, StartedAt: ts, EndedAt: ts,
@@ -366,7 +366,7 @@ func TestDeviceValidate(t *testing.T) {
 		"bad box candidate source": func(s *State) { s.DeviceLink.BoxCandidates[0].Source = "lan" },
 		"bad box candidate addr":   func(s *State) { s.DeviceLink.BoxCandidates[0].Addr = "nope" },
 		"relative source":          func(s *State) { s.Device.Sources = []string{"docs"} },
-		"source twice":             func(s *State) { s.Device.Sources = []string{"/a", "/a"} },
+		"source twice":             func(s *State) { s.Device.Sources = []string{osAbs("/a"), osAbs("/a")} },
 		"bad schedule":             func(s *State) { s.Device.Schedule.Interval = 5 * time.Hour },
 		"history kind":             func(s *State) { s.Device.History[0].Kind = "backup" },
 		"history too long":         func(s *State) { s.Device.History = make([]DeviceHistoryEntry, MaxDeviceHistory+1) },

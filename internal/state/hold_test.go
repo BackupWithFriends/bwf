@@ -413,7 +413,7 @@ func TestHoldRoundTrip(t *testing.T) {
 // backed up and mirrored, alert secrets, a web admin password and an
 // allowed host set.
 func TestV4StateFileMigrates(t *testing.T) {
-	fixture, err := os.ReadFile(filepath.Join("testdata", "state-v4-m6.json"))
+	fixture, err := readFixture("state-v4-m6.json")
 	if err != nil {
 		t.Fatal(err)
 	}

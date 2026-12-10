@@ -28,7 +28,7 @@ import (
 // password on A (both read from standard input), then stopping both and
 // copying A's state.json. Its keys are throwaway test keys.
 func TestV2StateFileMigrates(t *testing.T) {
-	fixture, err := os.ReadFile(filepath.Join("testdata", "state-v2-m5.json"))
+	fixture, err := readFixture("state-v2-m5.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +134,7 @@ func TestV2StateFileMigrates(t *testing.T) {
 // the identical backup and logs a warning that names what the restore
 // lost (contracts §9.4, §19.3.3).
 func TestMigrationBackupKept(t *testing.T) {
-	fixture, err := os.ReadFile(filepath.Join("testdata", "state-v2-m5.json"))
+	fixture, err := readFixture("state-v2-m5.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +281,7 @@ func testSet(n byte, label string, dests ...string) BackupSet {
 	ts := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 	b := BackupSet{
 		ID: strings.Repeat(string("0123456789abcdef"[n%16]), 30) + string("0123456789abcdef"[n/16]) + "0", Label: label,
-		Sources: []string{"/srv/" + label}, Source: SetSourceBox,
+		Sources: []string{osAbs("/srv/" + label)}, Source: SetSourceBox,
 		Schedule:  Schedule{Interval: 24 * time.Hour, At: "03:17", Jitter: 30 * time.Minute},
 		Retention: DefaultRetention(), CreatedAt: ts,
 	}
@@ -316,12 +316,12 @@ func TestValidateSets(t *testing.T) {
 		"dup label any case":   func(s *State) { s.Sets[1].Label = "PHOTOS" },
 		"no sources":           func(s *State) { s.Sets[0].Sources = nil },
 		"relative source":      func(s *State) { s.Sets[0].Sources = []string{"srv/photos"} },
-		"unclean source":       func(s *State) { s.Sets[0].Sources = []string{"/srv/photos/"} },
-		"dotdot source":        func(s *State) { s.Sets[0].Sources = []string{"/srv/../etc"} },
-		"control in source":    func(s *State) { s.Sets[0].Sources = []string{"/srv/a\x01b"} },
-		"invalid utf8 source":  func(s *State) { s.Sets[0].Sources = []string{"/srv/\xff"} },
-		"long source":          func(s *State) { s.Sets[0].Sources = []string{"/" + strings.Repeat("a", MaxSourceBytes)} },
-		"dup source":           func(s *State) { s.Sets[0].Sources = []string{"/a", "/a"} },
+		"unclean source":       func(s *State) { s.Sets[0].Sources = []string{osAbs("/srv/photos/")} },
+		"dotdot source":        func(s *State) { s.Sets[0].Sources = []string{osAbs("/srv/../etc")} },
+		"control in source":    func(s *State) { s.Sets[0].Sources = []string{osAbs("/srv/a\x01b")} },
+		"invalid utf8 source":  func(s *State) { s.Sets[0].Sources = []string{osAbs("/srv/\xff")} },
+		"long source":          func(s *State) { s.Sets[0].Sources = []string{osAbs("/" + strings.Repeat("a", MaxSourceBytes))} },
+		"dup source":           func(s *State) { s.Sets[0].Sources = []string{osAbs("/a"), osAbs("/a")} },
 		"too many sources":     func(s *State) { s.Sets[0].Sources = manyPaths(MaxSetSources + 1) },
 		"empty exclude":        func(s *State) { s.Sets[0].Excludes = []string{""} },
 		"control in exclude":   func(s *State) { s.Sets[0].Excludes = []string{"*.tmp\n/etc"} },
@@ -431,7 +431,7 @@ func TestValidateSets(t *testing.T) {
 func manyPaths(n int) []string {
 	out := make([]string, n)
 	for i := range out {
-		out[i] = "/p" + strings.Repeat("x", i)
+		out[i] = osAbs("/p" + strings.Repeat("x", i))
 	}
 	return out
 }

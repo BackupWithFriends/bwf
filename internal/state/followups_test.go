@@ -292,7 +292,7 @@ func TestMigrateV6toV7BurstOff(t *testing.T) {
 func TestV6StateFileMigrates(t *testing.T) {
 	for _, name := range []string{"state-v6-m7.json", "state-v6-m7-storer.json"} {
 		t.Run(name, func(t *testing.T) {
-			fixture, err := os.ReadFile(filepath.Join("testdata", name))
+			fixture, err := readFixture(name)
 			if err != nil {
 				t.Fatal(err)
 			}

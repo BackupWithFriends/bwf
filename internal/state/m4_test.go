@@ -18,7 +18,7 @@ import (
 // was at the end of M3 (identical at the end of M4); its keys are
 // throwaway test keys.
 func TestV1StateFileMigrates(t *testing.T) {
-	fixture, err := os.ReadFile(filepath.Join("testdata", "state-v1-m3.json"))
+	fixture, err := readFixture("state-v1-m3.json")
 	if err != nil {
 		t.Fatal(err)
 	}

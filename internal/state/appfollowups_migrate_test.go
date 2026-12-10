@@ -23,7 +23,7 @@ import (
 func TestV8StateFileMigrates(t *testing.T) {
 	for _, name := range []string{"state-v8-laptop.json", "state-v8-laptop-friend.json", "state-v8-device.json"} {
 		t.Run(name, func(t *testing.T) {
-			fixture, err := os.ReadFile(filepath.Join("testdata", name))
+			fixture, err := readFixture(name)
 			if err != nil {
 				t.Fatal(err)
 			}

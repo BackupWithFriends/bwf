@@ -87,7 +87,7 @@ func populate(t *testing.T, s *State) {
 	s.Recovery = Recovery{HouseholdKey: testHouseholdKey, CreatedAt: ts, SheetShownAt: ts.Add(time.Second)}
 	sid, _ := NewID()
 	s.Sets = append(s.Sets, BackupSet{
-		ID: sid, Label: "Photos", Source: SetSourceBox, Sources: []string{"/srv/photos", "/mnt/family"}, Excludes: []string{"*.tmp"},
+		ID: sid, Label: "Photos", Source: SetSourceBox, Sources: []string{osAbs("/srv/photos"), osAbs("/mnt/family")}, Excludes: []string{"*.tmp"},
 		Destinations: []SetDestination{{PairingID: id, AddedAt: ts}},
 		Schedule:     Schedule{Interval: 24 * time.Hour, At: "03:17", Jitter: 30 * time.Minute},
 		Retention:    DefaultRetention(), CreatedAt: ts,
