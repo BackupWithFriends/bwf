@@ -22,6 +22,26 @@ mkdir -p "$t"
 
 cd /w/files
 wixl -a x64 -D Version="$MSIVERSION" -o "$msi" "/w/bwf-$KIND.wxs"
+
+# Windows Installer loads a table only if its rows are in primary-key
+# order (else notes 2211 and 2229 and msiexec 1603); this msitools
+# writes the Upgrade table of a MajorUpgrade out of order (DECISIONS.md,
+# "MSI tables sorted by key"). msi-sort.py reorders the rows in place;
+# every table still exports the same rows, and then none is out of order.
+sorter="$(dirname "$0")/msi-sort.py"
+msiinfo tables "$msi" | tr -d '\r' >"$t/tables.txt"
+exports() { # DIR: every table, its rows sorted, one file each
+	mkdir -p "$1"
+	local tb
+	for tb in _Tables _Columns $(cat "$t/tables.txt"); do msiinfo export "$msi" "$tb" | tr -d '\r' | LC_ALL=C sort >"$1/$tb"; done
+}
+exports "$t/rows-wixl"
+python3 "$sorter" "$msi"
+exports "$t/rows-sorted"
+diff -r "$t/rows-wixl" "$t/rows-sorted" >&2 || { echo "msi-sort.py changed a table's rows" >&2; exit 1; }
+python3 "$sorter" --check "$msi" || { echo "the MSI has a table whose rows are not in key order: Windows Installer cannot load it" >&2; exit 1; }
+rm -r "$t/rows-wixl" "$t/rows-sorted"
+
 msiinfo suminfo "$msi" | tee "$t/suminfo.txt"
 # The summary's Word Count (PID_WORDCOUNT, which msiinfo prints as
 # "Source: N (hex)"), bit 3 (value 8): elevated privileges are not
