@@ -46,6 +46,9 @@ jobs:
           esac
           path=$(bash scripts/ci-restic.sh "$os" "$arch" "$RUNNER_TEMP/restic")
           echo "BWF_RESTIC=$path" >> "$GITHUB_ENV"
+      - name: loopback aliases (macOS)
+        if: runner.os == 'macOS'
+        run: sh scripts/ci-loopback.sh
       - name: go test
         env:
           PKGS: ${{ inputs.pkgs }}

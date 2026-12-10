@@ -37,25 +37,58 @@ import (
 // forwarder, web UI or outgoing connection on a claimed address uses it.
 const LockPort = 30999
 
+// AliasPool is how many addresses, 127.100.0.1 and up, Addr tries where
+// the random ones cannot be bound: macOS has only 127.0.0.1 on lo0 until
+// aliases are added (scripts/ci-loopback.sh adds these, as CI does).
+const AliasPool = 200
+
 // Addr returns an IPv4 loopback address of t's own (127.a.b.c), held
-// until t and its subtests end. It skips t where such addresses cannot be
-// bound (only Linux routes all of 127.0.0.0/8 to loopback by default).
+// until t and its subtests end. Where the random addresses cannot be
+// bound (only Linux routes all of 127.0.0.0/8 to loopback by default) it
+// takes a free one of the alias pool, and skips t when none of those can
+// be bound either.
 func Addr(t testing.TB) string {
 	t.Helper()
 	var last error
 	for range 200 {
 		ip := fmt.Sprintf("127.%d.%d.%d", 100+rand.IntN(155), rand.IntN(256), 1+rand.IntN(254))
-		ln, err := net.Listen("tcp", net.JoinHostPort(ip, fmt.Sprint(LockPort)))
+		ln, err := claim(ip)
 		if err == nil {
 			t.Cleanup(func() { ln.Close() })
 			return ip
 		}
 		if errors.Is(err, syscall.EADDRNOTAVAIL) {
-			t.Skipf("loopback address %s is not usable here: %v", ip, err)
+			return aliasAddr(t, ip, err)
 		}
 		last = err // in use: another test holds it; draw again
 	}
 	t.Fatalf("testnet: no free loopback address after 200 draws: %v", last)
+	return ""
+}
+
+// claim listens on ip at LockPort.
+func claim(ip string) (net.Listener, error) {
+	return net.Listen("tcp", net.JoinHostPort(ip, fmt.Sprint(LockPort)))
+}
+
+// aliasAddr is Addr from the alias pool, in a random order. drawn and
+// why are the random address that could not be bound, for the skip.
+func aliasAddr(t testing.TB, drawn string, why error) string {
+	t.Helper()
+	usable := false
+	for _, i := range rand.Perm(AliasPool) {
+		ip := fmt.Sprintf("127.100.0.%d", i+1)
+		ln, err := claim(ip)
+		if err == nil {
+			t.Cleanup(func() { ln.Close() })
+			return ip
+		}
+		usable = usable || !errors.Is(err, syscall.EADDRNOTAVAIL)
+	}
+	if usable {
+		t.Fatalf("testnet: every address of the alias pool is in use")
+	}
+	t.Skipf("loopback address %s is not usable here, nor the alias pool 127.100.0.1-%d (scripts/ci-loopback.sh adds it): %v", drawn, AliasPool, why)
 	return ""
 }
 
