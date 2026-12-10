@@ -121,11 +121,13 @@ func TestServeSCMStopsWhileStarting(t *testing.T) {
 	f := newFakeSCM()
 	readyNow := make(chan func())
 	result := make(chan int, 1)
+	finish := make(chan struct{}) // run returns only then, so the requests below are read
 	go func() {
 		result <- serveSCM(f.reqs, f.report, func(ctx context.Context, ready func()) int {
 			readyNow <- ready
 			<-ctx.Done()
 			ready()
+			<-finish
 			return 0
 		})
 	}()
@@ -140,6 +142,7 @@ func TestServeSCMStopsWhileStarting(t *testing.T) {
 		t.Errorf("a second stop: %+v", s)
 	}
 	close(f.reqs)
+	close(finish)
 	if got := <-result; got != 0 {
 		t.Errorf("exit status %d", got)
 	}
