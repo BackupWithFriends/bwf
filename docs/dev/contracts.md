@@ -23817,7 +23817,7 @@ As built (slice 2, Windows):
   UpgradeCode (`BWF_USER_PRODUCT`) as well.
 - **CI (departure in how msitools is had):** the job
   `windows-service-msi` on ubuntu-latest runs `scripts/release.sh
-  --only msi --arch amd64` with `BWF_CONTAINER_ENGINE=docker` (a
+  --only msi --arch amd64` with the runner's podman (a
   checkout with the whole history, for VERSION): the release's own
   pinned Go and Fedora images and msitools 0.106.73, with every
   `msi-build.sh` check, instead of Ubuntu's older msitools. It uploads

@@ -211,11 +211,11 @@ jobs:
           # VERSION and the MSI's ProductVersion count the commits.
           fetch-depth: 0
       # The release script's own pinned images (Go, Fedora with msitools
-      # 0.106.73), with docker: the same wixl and checks as a release.
-      # Ubuntu's own msitools is an older version than the one verified.
+      # 0.106.73), with the runner's rootless podman (release.sh's default;
+      # docker's root containers leave root-owned files in the work
+      # folder): the same wixl and checks as a release. Ubuntu's own
+      # msitools is an older version than the one verified.
       - name: Build both MSIs with scripts/release.sh
-        env:
-          BWF_CONTAINER_ENGINE: docker
         run: scripts/release.sh --only msi --arch amd64 --out "$RUNNER_TEMP/dist"
       - name: Collect the system MSI
         run: |
