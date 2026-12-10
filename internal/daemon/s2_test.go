@@ -130,7 +130,13 @@ func TestRunnerFakeRestic(t *testing.T) {
 			sawBackup = true
 			want := []string{"-r", repo, "backup", "--json", "--host", "bwf", "--tag", "bwf-set", "--tag", labelTag("Docs"),
 				"--exclude-if-present=" + dataMarkerName + ":" + dataMarkerHeader,
-				"--exclude=" + restic.EscapePattern(a.cfg.DataDir), "--exclude=*.tmp", "--", src}
+				"--exclude=" + restic.EscapePattern(a.cfg.DataDir)}
+			// The data directory with links resolved too, where that
+			// differs (macOS: /var is /private/var).
+			if real, err := filepath.EvalSymlinks(a.cfg.DataDir); err == nil && real != a.cfg.DataDir {
+				want = append(want, "--exclude="+restic.EscapePattern(real))
+			}
+			want = append(want, "--exclude=*.tmp", "--", src)
 			if strings.Join(args, " ") != strings.Join(want, " ") {
 				t.Errorf("backup argv\n got %v\nwant %v", args, want)
 			}

@@ -149,7 +149,14 @@ func TestListenSocketGroupFailure(t *testing.T) {
 	}
 	groups, _ := os.Getgroups()
 	foreign := -1
-	for _, g := range []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 65534} {
+	candidates := []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 65534}
+	if runtime.GOOS == "darwin" {
+		// macOS decides membership through Directory Services, which
+		// knows more groups than getgroups lists (an administrator may
+		// give files to wheel): a group id no group has.
+		candidates = []int{4194301}
+	}
+	for _, g := range candidates {
 		if g != os.Getgid() && !slices.Contains(groups, g) {
 			foreign = g
 			break
