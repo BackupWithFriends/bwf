@@ -491,19 +491,34 @@ func waitPartnersConnected(t *testing.T, b *testBox, n int, budget time.Duration
 func TestAdoptFetchMerge(t *testing.T) {
 	t.Parallel()
 	bin := restictest.Find(t)
-	cfg := func(c *Config) {
-		m5Config(nil)(c)
-		c.ResticPath = bin
-		c.Timing.MirrorInterval = time.Second
-		c.Timing.MirrorRetry = time.Second
-		c.Timing.StatusPoll = 2 * time.Second
+	// Each box's log, printed when the test fails.
+	names := []string{"Alice", "Bob", "Carol", "Alice2"}
+	logs := map[string]*syncBuffer{}
+	for _, n := range names {
+		logs[n] = &syncBuffer{}
+	}
+	t.Cleanup(func() {
+		if t.Failed() {
+			for _, n := range names {
+				t.Logf("%s's log:\n%s", n, logs[n].String())
+			}
+		}
+	})
+	cfg := func(name string) func(*Config) {
+		return func(c *Config) {
+			m5Config(logs[name])(c)
+			c.ResticPath = bin
+			c.Timing.MirrorInterval = time.Second
+			c.Timing.MirrorRetry = time.Second
+			c.Timing.StatusPoll = 2 * time.Second
+		}
 	}
 	ctx := context.Background()
 	w := newEchoWorld(t)
-	a := w.newBox("Alice", cfg)
-	b := w.newBox("Bob", cfg)
-	c := w.newBox("Carol", cfg)
-	a2 := w.newBox("Alice2", cfg)
+	a := w.newBox("Alice", cfg("Alice"))
+	b := w.newBox("Bob", cfg("Bob"))
+	c := w.newBox("Carol", cfg("Carol"))
+	a2 := w.newBox("Alice2", cfg("Alice2"))
 	for _, f := range []*testBox{b, c} {
 		inv, err := a.api.CreateInvite(ctx, 200_000_000)
 		if err != nil {
