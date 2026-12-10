@@ -1,6 +1,7 @@
 package tunnel
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -208,7 +209,8 @@ const socketBufferSize = 7 << 20
 
 // listenUDP listens on all addresses of one family ("udp4" or "udp6").
 func listenUDP(network string, port uint16) (*net.UDPConn, error) {
-	pc, err := net.ListenPacket(network, ":"+strconv.Itoa(int(port)))
+	lc := net.ListenConfig{Control: listenControl}
+	pc, err := lc.ListenPacket(context.Background(), network, ":"+strconv.Itoa(int(port)))
 	if err != nil {
 		return nil, err
 	}
