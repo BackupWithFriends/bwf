@@ -193,6 +193,30 @@ func TestMSIUpgrade(t *testing.T) {
 	}
 }
 
+// TestMSITablesSorted: Windows Installer cannot load a table whose rows
+// are not in primary-key order (error 2211/2229, msiexec 1603), and the
+// pinned wixl writes the Upgrade table of a MajorUpgrade out of order.
+// msi-build.sh sorts every table with msi-sort.py right after wixl,
+// checks that no table's rows changed but for their order, and fails if
+// a table is still out of order (DECISIONS.md, contracts §35.10).
+func TestMSITablesSorted(t *testing.T) {
+	mb := read(t, "packaging/build/msi-build.sh")
+	w := strings.Index(mb, "wixl -a x64")
+	s := strings.Index(mb, `python3 "$sorter" "$msi"`)
+	d := strings.Index(mb, `diff -r "$t/rows-wixl" "$t/rows-sorted"`)
+	c := strings.Index(mb, `python3 "$sorter" --check "$msi" ||`)
+	e := strings.Index(mb, "msiinfo export \"$msi\" \"$1\"")
+	if w < 0 || s < w || d < s || c < d || e < c {
+		t.Error("msi-build.sh does not sort the tables after wixl, compare their rows and check the order before its other checks")
+	}
+	py := read(t, "packaging/build/msi-sort.py")
+	for _, want := range []string{"--check", "MSITYPE_KEY", "sorted(range(rows), key=key)", "two rows with one key"} {
+		if !strings.Contains(py, want) {
+			t.Errorf("msi-sort.py lacks %q", want)
+		}
+	}
+}
+
 // TestMSIStopActions: before an upgrade or a removal the MSI ends the
 // trays, then runs the installed tray with --stop-bwfd (a flag bwf-tray
 // has), then ends what is left of bwfd, in that order, only when
