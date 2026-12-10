@@ -19,8 +19,8 @@ on:
       # macOS code by file name.
       - '**/*_darwin.go'
       - '**/*_darwin_test.go'
-      # macOS code by build constraint alone (//go:build unix, or a list
-      # naming darwin). Those under internal/tray and cmd/bwf-tray
+      # macOS code by build constraint alone (//go:build unix, !linux,
+      # or a list naming darwin). Those under internal/tray and cmd/bwf-tray
       # (lock_unix.go, launcher_unix.go, stop_unix.go, systray.go) are
       # covered by their directories. The files constrained !darwin are
       # not listed: they do not compile on macOS.
@@ -28,6 +28,8 @@ on:
       - 'internal/state/lock_unix_test.go'
       - 'internal/daemon/socketgid_unix.go'
       - 'internal/diskfree/diskfree_unix.go'
+      - 'internal/web/peer_other.go'
+      - 'internal/daemon/peercred_other.go'
       - 'internal/tray/**'
       - 'cmd/bwf-tray/**'
       # bwfd's log under launchd, and the LaunchDaemon's property list.
@@ -52,6 +54,8 @@ on:
       - 'internal/state/lock_unix_test.go'
       - 'internal/daemon/socketgid_unix.go'
       - 'internal/diskfree/diskfree_unix.go'
+      - 'internal/web/peer_other.go'
+      - 'internal/daemon/peercred_other.go'
       - 'internal/tray/**'
       - 'cmd/bwf-tray/**'
       - 'cmd/bwfd/launchdlog*.go'

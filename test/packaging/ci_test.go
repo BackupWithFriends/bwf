@@ -142,12 +142,13 @@ func TestCIWorkflows(t *testing.T) {
 		want         []string
 	}{
 		{".github/workflows/windows.yml", "windows-latest", []string{"**/*_windows.go", "**/*_windows_test.go",
-			"internal/daemon/socketgid_other.go", "internal/tray/**", "cmd/bwf-tray/**",
+			"internal/daemon/socketgid_other.go", "internal/web/peer_other.go", "internal/daemon/peercred_other.go", "internal/tray/**", "cmd/bwf-tray/**",
 			"cmd/bwfd/service*.go", "cmd/bwfd/scm*.go", "cmd/bwfd/firewall*.go",
 			"packaging/windows/**", "packaging/build/msi-*", "scripts/release.sh", "test/winsvc/**",
 			"scripts/ci-restic.sh", "go.mod", "go.sum", ".github/workflows/windows.yml"}},
 		{".github/workflows/macos.yml", "macos-latest", []string{"**/*_darwin.go", "**/*_darwin_test.go",
 			"internal/state/lock_unix.go", "internal/daemon/socketgid_unix.go", "internal/diskfree/diskfree_unix.go",
+			"internal/web/peer_other.go", "internal/daemon/peercred_other.go",
 			"internal/tray/**", "cmd/bwf-tray/**", "cmd/bwfd/launchdlog*.go", "internal/launchd/**",
 			"packaging/macos/**", "test/macsvc/**", "scripts/ci-loopback.sh", "scripts/ci-restic.sh",
 			"go.mod", "go.sum", ".github/workflows/macos.yml"}},

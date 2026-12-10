@@ -21,10 +21,13 @@ on:
       # cmd/bwf-tray/** below.
       - '**/*_windows.go'
       - '**/*_windows_test.go'
-      # Windows code by build constraint alone (//go:build !unix). The
-      # files constrained !windows are not listed: they do not compile
-      # on Windows.
+      # Windows code by build constraint alone (//go:build !unix, or
+      # !linux: these two compile on Windows and macOS only). The files
+      # constrained !windows are not listed: they do not compile on
+      # Windows.
       - 'internal/daemon/socketgid_other.go'
+      - 'internal/web/peer_other.go'
+      - 'internal/daemon/peercred_other.go'
       - 'internal/tray/**'
       - 'cmd/bwf-tray/**'
       # bwfd's service, its control manager glue and its firewall rule.
@@ -51,6 +54,8 @@ on:
       - '**/*_windows.go'
       - '**/*_windows_test.go'
       - 'internal/daemon/socketgid_other.go'
+      - 'internal/web/peer_other.go'
+      - 'internal/daemon/peercred_other.go'
       - 'internal/tray/**'
       - 'cmd/bwf-tray/**'
       - 'cmd/bwfd/service*.go'
