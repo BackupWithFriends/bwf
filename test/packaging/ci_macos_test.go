@@ -1,25 +1,21 @@
 package packaging
 
 import (
-	"regexp"
 	"strings"
 	"testing"
 )
 
-// TestMacOSServiceJob: the CI job macos-service (contracts §35.10) and
-// the order of its script's checks.
+// TestMacOSServiceJob: the job macos-service of macos.yml (contracts
+// §35.10), its steps and the order of its script's checks.
 func TestMacOSServiceJob(t *testing.T) {
-	ci := read(t, ".github/workflows/ci.yml")
-	i := strings.Index(ci, "\n  macos-service:")
-	if i < 0 {
-		t.Fatal("no macos-service job")
+	mac := read(t, ".github/workflows/macos.yml")
+	job := jobBlock(t, mac, "macos-service")
+	cond := "if: github.event_name != 'pull_request'\n"
+	if strings.Count(mac, "if: github.event_name") != 1 {
+		t.Error("macos.yml: another condition on the event")
 	}
-	// To the next job (a line indented by two spaces).
-	job := ci[i+1:]
-	if loc := regexp.MustCompile(`\n  [a-z#]`).FindStringIndex(job); loc != nil {
-		job = job[:loc[0]]
-	}
-	cond := "if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')"
+	inOrder(t, "macos-service", job, "actions/checkout@", "actions/setup-go@", "name: Build both macOS packages",
+		"name: Install the system package and check the bwfd LaunchDaemon", "name: Upload logs")
 	for _, want := range []string{"runs-on: macos-latest", cond, "continue-on-error: true", "test/macsvc/inputs.sh",
 		"packaging/macos/build-pkg.sh", "test/macsvc/macos-service.sh", "-macos-system.pkg", "-macos-user.pkg", "if: always()", "macos-service-logs"} {
 		if !strings.Contains(job, want) {
@@ -47,12 +43,11 @@ func TestMacOSServiceJob(t *testing.T) {
 // TestMacOSTestStep: the macOS test step adds the loopback aliases the
 // daemon tests use (internal/testnet) before it runs them.
 func TestMacOSTestStep(t *testing.T) {
-	ci := read(t, ".github/workflows/ci.yml")
-	a := strings.Index(ci, "scripts/ci-loopback.sh")
-	d := strings.Index(ci, "./internal/daemon/...")
-	if a < 0 || d < a {
-		t.Errorf("ci.yml: no loopback aliases before the macOS daemon tests (%d, %d)", a, d)
-	}
+	mac := read(t, ".github/workflows/macos.yml")
+	test := jobBlock(t, mac, "test")
+	inOrder(t, "macos.yml test", test, "runs-on: macos-latest", "scripts/ci-restic.sh darwin arm64", "go vet $OS_PKGS",
+		"go test -count=1 -race $OS_PKGS", "./internal/launchd/...", "sh scripts/ci-loopback.sh",
+		"go test -count=1 ./internal/daemon/... ./internal/testnet/...")
 	if !strings.Contains(read(t, ".github/workflows/os-debug.yml"), "scripts/ci-loopback.sh") {
 		t.Error("os-debug.yml does not add the loopback aliases")
 	}

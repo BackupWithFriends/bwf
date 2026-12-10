@@ -1,15 +1,34 @@
-# CI for bwf (docs/dev/contracts.md §28.8, docs/dev/testing.md "CI").
-#
-# UNVERIFIED: this workflow was written without being run. No job has run
-# until the repository is pushed (DECISIONS.md, "Device user experience,
-# slice 8"). Read the first run's failures before trusting it.
+# CI for bwf on Linux (docs/dev/contracts.md §28.8, docs/dev/testing.md "CI").
+# Windows and macOS have workflows of their own (windows.yml, macos.yml)
+# that run only for changes to their own code, on release tags and by
+# hand (DECISIONS.md, "Owner decision: CI only for the work being tested
+# (2026-12-10)").
 name: ci
 
 on:
   push:
-    # wip/ branches are for os-debug.yml runs by hand, not the full matrix.
+    # wip/ branches are for os-debug.yml runs by hand, not CI.
     branches-ignore: ['wip/**']
+    # With only branches-ignore, a tag push would not run this workflow
+    # at all (GitHub: a push filter that names only branches runs for no
+    # tag); the release tags are named here.
+    tags: ['v*']
+    # A change to documentation alone runs nothing. Only what no job reads
+    # is ignored: no test in scripts/test.sh quick (internal, cmd,
+    # test/packaging, test/e2e) reads a Markdown file or anything under
+    # docs/ (test/packaging reads the workflows, packaging/, scripts/ and
+    # deploy/site; the docs it names are in comments). test/container
+    # reads docs/user-guide.md and docs/self-hosting.md, but CI does not
+    # run it. Images are not ignored: internal/tray/icons tests its PNGs.
+    # GitHub does not evaluate path filters for tag pushes, so a v* tag
+    # always runs this workflow.
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
   pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
   workflow_dispatch:
 
 permissions:
@@ -19,23 +38,11 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  # The packages with OS-specific code (contracts §28.8.1).
-  OS_PKGS: >-
-    ./internal/localapi/... ./internal/restic/... ./internal/tray/...
-    ./internal/state/... ./internal/browser/... ./internal/folders/...
-    ./internal/diskfree/... ./internal/bwfdlog/... ./internal/web/...
-    ./cmd/bwf/... ./cmd/bwfd/... ./cmd/bwf-tray/...
-
 jobs:
   test:
-    name: test (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    name: test (ubuntu-latest)
+    runs-on: ubuntu-latest
     timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
     defaults:
       run:
         shell: bash
@@ -48,290 +55,20 @@ jobs:
 
       - name: restic for the tests
         run: |
-          case "$RUNNER_OS" in
-            Linux) os=linux; arch=amd64 ;;
-            Windows) os=windows; arch=amd64 ;;
-            macOS) os=darwin; arch=arm64 ;;
-          esac
-          path=$(bash scripts/ci-restic.sh "$os" "$arch" "$RUNNER_TEMP/restic")
+          path=$(bash scripts/ci-restic.sh linux amd64 "$RUNNER_TEMP/restic")
           echo "BWF_RESTIC=$path" >> "$GITHUB_ENV"
 
       - name: gofmt and go mod tidy
-        if: matrix.os == 'ubuntu-latest'
         run: |
           out=$(gofmt -l .)
           if [ -n "$out" ]; then echo "gofmt: $out"; exit 1; fi
           go mod tidy -diff
 
-      - name: go vet
-        if: matrix.os != 'ubuntu-latest'
-        run: go vet $OS_PKGS
       - name: go vet (all packages)
-        if: matrix.os == 'ubuntu-latest'
         run: go vet ./...
 
       - name: go test (ubuntu, -race)
-        if: matrix.os == 'ubuntu-latest'
         env:
           RACE: "1"
           PARALLEL: "4"
         run: bash scripts/test.sh quick
-
-      - name: go test (macOS, -race)
-        if: matrix.os == 'macos-latest'
-        # The OS-specific packages and the quick server ones; the mirror
-        # tests stay on Linux and Windows (macOS minutes count 10x on a
-        # private repository).
-        run: >-
-          go test -count=1 -race $OS_PKGS
-          ./internal/storage/... ./internal/tunnel/... ./internal/netstack/...
-          ./internal/scrub/... ./internal/retention/... ./internal/browse/...
-          ./internal/launchd/...
-
-      # The daemon on macOS, which a macOS server runs (DECISIONS.md,
-      # "Windows and macOS servers"): about two minutes without the race
-      # detector (Linux runs it with -race). Its tests give every box a
-      # loopback address of its own (internal/testnet); macOS has only
-      # 127.0.0.1 until the aliases are added.
-      - name: loopback aliases (macOS)
-        if: matrix.os == 'macos-latest'
-        run: sh scripts/ci-loopback.sh
-      - name: go test internal/daemon (macOS, without the race detector)
-        if: matrix.os == 'macos-latest'
-        run: go test -count=1 ./internal/daemon/... ./internal/testnet/...
-
-      - name: go test (Windows, without the race detector)
-        if: matrix.os == 'windows-latest'
-        # Every package: a Windows server runs them all (DECISIONS.md,
-        # "Windows and macOS servers").
-        run: go test -count=1 ./internal/... ./cmd/...
-
-  windows-smoke:
-    name: windows-smoke
-    needs: test
-    runs-on: windows-latest
-    timeout-minutes: 20
-    env:
-      CGO_ENABLED: "0"
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - name: Build bwfd, bwf and bwf-tray
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force out | Out-Null
-          go build -o out\bwfd.exe ./cmd/bwfd
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          go build -o out\bwf.exe ./cmd/bwf
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          go build -ldflags '-H=windowsgui' -o out\bwf-tray.exe ./cmd/bwf-tray
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-
-      - name: restic.exe next to them
-        shell: bash
-        run: bash scripts/ci-restic.sh windows amd64 out
-
-      # One step from start to stop: the runner ends the processes a step
-      # started when the step ends, so a bwfd started in a step of its own
-      # was gone (its socket file left behind) when the next step ran.
-      - name: Start bwfd, check bwf status, doctor and web, stop it with bwf-tray
-        shell: pwsh
-        run: |
-          # Start bwfd
-          $data = Join-Path $env:RUNNER_TEMP 'bwfdata'
-          $p = Start-Process -FilePath (Resolve-Path out\bwfd.exe) `
-            -ArgumentList '--mode', 'client', '--data', $data `
-            -PassThru -NoNewWindow `
-            -RedirectStandardOutput (Join-Path $env:RUNNER_TEMP 'bwfd.out.txt') `
-            -RedirectStandardError (Join-Path $env:RUNNER_TEMP 'bwfd.err.txt')
-          $env:BWF_SMOKE_DATA = $data
-
-          # bwf status
-          $ok = $false
-          for ($i = 0; $i -lt 30; $i++) {
-            & out\bwf.exe --data $env:BWF_SMOKE_DATA status | Out-Null
-            if ($LASTEXITCODE -eq 0) { $ok = $true; break }
-            Start-Sleep -Seconds 1
-          }
-          if (-not $ok) { Write-Error 'bwf status did not succeed within 30 s'; exit 1 }
-          & out\bwf.exe --data $env:BWF_SMOKE_DATA status
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-
-          # bwf doctor
-          $text = (& out\bwf.exe --data $env:BWF_SMOKE_DATA doctor --json) -join "`n"
-          $code = $LASTEXITCODE
-          $text
-          if ($code -ne 0) { Write-Error "bwf doctor exited $code"; exit 1 }
-          $d = $text | ConvertFrom-Json
-          $bad = @()
-          if ($d.role -ne 'device') { $bad += "role is $($d.role)" }
-          $by = @{}
-          foreach ($c in $d.checks) { $by[$c.id] = $c }
-          $r = $by['restic']
-          if (-not $r -or $r.status -ne 'ok' -or $r.message -notmatch 'restic\.exe' -or $r.message -notmatch 'bundled') {
-            $bad += "restic check: $($r.status) $($r.message)"
-          }
-          if (-not $by['link'] -or $by['link'].status -ne 'todo') { $bad += 'link is not todo' }
-          foreach ($id in 'box', 'rendezvous', 'last_backup') {
-            if (-not $by[$id] -or $by[$id].status -ne 'skip') { $bad += "$id is not skip" }
-          }
-          foreach ($c in $d.checks) { if ($c.status -eq 'fail') { $bad += "$($c.id) failed: $($c.message)" } }
-          if ($bad.Count -gt 0) { $bad | ForEach-Object { Write-Host "FAIL: $_" }; exit 1 }
-
-          # bwf web
-          $text = (& out\bwf.exe --data $env:BWF_SMOKE_DATA web) -join "`n"
-          $code = $LASTEXITCODE
-          # The output may hold a sign-in link (a secret): only say whether it names the address.
-          if ($code -ne 0) { Write-Error "bwf web exited $code"; exit 1 }
-          if ($text -notmatch '127\.0\.0\.1') { Write-Error 'bwf web names no 127.0.0.1 address'; exit 1 }
-
-          # Stop bwfd with bwf-tray --stop-bwfd
-          $t = Start-Process -FilePath (Resolve-Path out\bwf-tray.exe) `
-            -ArgumentList '--stop-bwfd', '--data', $env:BWF_SMOKE_DATA -Wait -PassThru
-          if ($t.ExitCode -ne 0) { Write-Error "bwf-tray --stop-bwfd exited $($t.ExitCode)"; exit 1 }
-          $p = Get-Process -Id $p.Id -ErrorAction SilentlyContinue
-          if ($p -and -not $p.WaitForExit(40000)) { Write-Error 'bwfd still running after 40 s'; exit 1 }
-
-      # The data directory's log holds a setup token (no password was set),
-      # which is worthless once the job's machine is gone.
-      - name: Upload logs
-        if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: windows-smoke-logs
-          path: |
-            ${{ runner.temp }}/bwfd.out.txt
-            ${{ runner.temp }}/bwfd.err.txt
-            ${{ runner.temp }}/bwfdata/bwfd.log
-          if-no-files-found: ignore
-
-  # The macOS system package on a real Mac (contracts §35.10): both
-  # packages built from this checkout with packaging/macos/build-pkg.sh
-  # (test/macsvc/inputs.sh lays the checkout out as the release's macOS
-  # inputs), the system package installed and checked, then uninstalled.
-  # Informational (continue-on-error) until it has passed once; then the
-  # owner makes it required. Not on pull requests: only on pushes to main
-  # and by hand.
-  macos-service:
-    name: macos-service
-    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
-    runs-on: macos-latest
-    timeout-minutes: 30
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
-        with:
-          go-version-file: go.mod
-          cache: true
-      - name: Build both macOS packages
-        run: |
-          sh test/macsvc/inputs.sh "$RUNNER_TEMP/inputs"
-          cd "$RUNNER_TEMP/inputs" && sh packaging/macos/build-pkg.sh
-      # Install; the LaunchDaemon running bwfd --service as root from the
-      # helper directory; bwf status as the runner's administrator and as
-      # a standard account made with sysadminctl (admin_only for a
-      # change); the firewall entry; bwf service account; a stop and a
-      # start as the tray does them; the user package refused next to it;
-      # launchctl bootout; the uninstall script, keeping the data.
-      - name: Install the system package and check the bwfd LaunchDaemon
-        run: >-
-          bash test/macsvc/macos-service.sh
-          "$RUNNER_TEMP"/inputs/out/bwf-*-macos-system.pkg "$RUNNER_TEMP"/inputs/out/bwf-*-macos-user.pkg
-          "$RUNNER_TEMP/macsvc"
-      # The logs hold no secret but a setup token of a computer that is
-      # gone with the job.
-      - name: Upload logs
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: macos-service-logs
-          path: ${{ runner.temp }}/macsvc
-          if-no-files-found: ignore
-
-  # Both MSIs on a real Windows (contracts §35.10). Informational
-  # (continue-on-error) until it has passed once; then the owner makes it
-  # required. Not on pull requests: only on pushes to main and by hand.
-  windows-service-msi:
-    name: windows-service (build the MSIs)
-    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          # VERSION and the MSI's ProductVersion count the commits.
-          fetch-depth: 0
-      # The release script's own pinned images (Go, Fedora with msitools
-      # 0.106.73), with the runner's rootless podman (release.sh's default;
-      # docker's root containers leave root-owned files in the work
-      # folder): the same wixl and checks as a release. Ubuntu's own
-      # msitools is an older version than the one verified.
-      # The msi step must pass. The release's host-value scan is not
-      # required here: on a hosted runner it matches values of the runner
-      # in the programs (the account name "runner" is in bwfd's symbols;
-      # the domain label "cloudapp", of *.internal.cloudapp.net, is in
-      # restic.exe's public suffix list), and this is not a release build.
-      - name: Build both MSIs with scripts/release.sh
-        run: |
-          scripts/release.sh --only msi --arch amd64 --out "$RUNNER_TEMP/dist" | tee "$RUNNER_TEMP/release.log" || true
-          grep -Eq '^ok +[0-9]+s +msi$' "$RUNNER_TEMP/release.log"
-      # Both MSIs (windows-amd64-user.msi, windows-amd64-system.msi), and
-      # of each the same version again (another ProductCode) and 0.0.1,
-      # for the upgrades.
-      - name: Collect the MSIs and build their variants
-        run: test/winsvc/msi-variants.sh "$RUNNER_TEMP/dist" msi
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: windows-msis
-          path: msi/*.msi
-          if-no-files-found: error
-
-  windows-service:
-    name: windows-service
-    needs: windows-service-msi
-    runs-on: windows-latest
-    timeout-minutes: 20
-    continue-on-error: true
-    env:
-      CGO_ENABLED: "0"
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
-        with:
-          go-version-file: go.mod
-          cache: true
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: windows-msis
-          path: msi
-      - name: Build the runas helper
-        shell: pwsh
-        run: |
-          go build -o out\runas.exe ./test/winsvc/runas
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-      # The user MSI: install, upgrades, a refused downgrade, uninstall.
-      # The system MSI: install, upgrades, the service as LocalSystem, bwf
-      # status as the runner's administrator and as a standard account
-      # (admin_only for a change), the firewall rule, sc stop within 30 s,
-      # a refused downgrade, uninstall.
-      - name: Install the MSIs and check the bwfd service
-        shell: pwsh
-        run: >-
-          & ./test/winsvc/windows-service.ps1
-          -Msis (Resolve-Path msi).Path -Runas (Resolve-Path out\runas.exe).Path
-          -Logs (Join-Path $env:RUNNER_TEMP 'winsvc')
-      # The logs hold no secret but a setup token of a computer that is
-      # gone with the job.
-      - name: Upload logs
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: windows-service-logs
-          path: ${{ runner.temp }}/winsvc
-          if-no-files-found: ignore

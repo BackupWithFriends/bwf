@@ -1,0 +1,173 @@
+# CI for bwf on macOS (docs/dev/contracts.md §28.8, docs/dev/testing.md
+# "CI"). macOS minutes count 10x on a private repository, so this runs
+# only for a change to macOS code, on a release tag and by hand
+# (DECISIONS.md, "Owner decision: CI only for the work being tested
+# (2026-12-10)"). A change to shared code does not run it: run it by hand
+# (gh workflow run macos.yml --ref BRANCH) when such a change is risky
+# for macOS; the release checklist runs it on the release commit.
+name: macos
+
+on:
+  push:
+    # wip/ branches are for os-debug.yml runs by hand.
+    branches-ignore: ['wip/**']
+    # GitHub does not evaluate path filters for tag pushes: a v* tag
+    # always runs this workflow. (Without tags here, a filter naming only
+    # branches would run it for no tag.)
+    tags: ['v*']
+    paths:
+      # macOS code by file name.
+      - '**/*_darwin.go'
+      - '**/*_darwin_test.go'
+      # macOS code by build constraint alone (//go:build unix, or a list
+      # naming darwin). Those under internal/tray and cmd/bwf-tray
+      # (lock_unix.go, launcher_unix.go, stop_unix.go, systray.go) are
+      # covered by their directories. The files constrained !darwin are
+      # not listed: they do not compile on macOS.
+      - 'internal/state/lock_unix.go'
+      - 'internal/state/lock_unix_test.go'
+      - 'internal/daemon/socketgid_unix.go'
+      - 'internal/diskfree/diskfree_unix.go'
+      - 'internal/tray/**'
+      - 'cmd/bwf-tray/**'
+      # bwfd's log under launchd, and the LaunchDaemon's property list.
+      - 'cmd/bwfd/launchdlog*.go'
+      - 'internal/launchd/**'
+      # The packages.
+      - 'packaging/macos/**'
+      - 'test/macsvc/**'
+      # The loopback aliases of the daemon tests, restic for the tests.
+      - 'scripts/ci-loopback.sh'
+      - 'scripts/ci-restic.sh'
+      - 'packaging/restic/**'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/macos.yml'
+  pull_request:
+    # The same paths as push (test/packaging checks it).
+    paths:
+      - '**/*_darwin.go'
+      - '**/*_darwin_test.go'
+      - 'internal/state/lock_unix.go'
+      - 'internal/state/lock_unix_test.go'
+      - 'internal/daemon/socketgid_unix.go'
+      - 'internal/diskfree/diskfree_unix.go'
+      - 'internal/tray/**'
+      - 'cmd/bwf-tray/**'
+      - 'cmd/bwfd/launchdlog*.go'
+      - 'internal/launchd/**'
+      - 'packaging/macos/**'
+      - 'test/macsvc/**'
+      - 'scripts/ci-loopback.sh'
+      - 'scripts/ci-restic.sh'
+      - 'packaging/restic/**'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/macos.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The packages with OS-specific code (contracts §28.8.1).
+  OS_PKGS: >-
+    ./internal/localapi/... ./internal/restic/... ./internal/tray/...
+    ./internal/state/... ./internal/browser/... ./internal/folders/...
+    ./internal/diskfree/... ./internal/bwfdlog/... ./internal/web/...
+    ./cmd/bwf/... ./cmd/bwfd/... ./cmd/bwf-tray/...
+
+jobs:
+  test:
+    name: test (macos-latest)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: restic for the tests
+        run: |
+          path=$(bash scripts/ci-restic.sh darwin arm64 "$RUNNER_TEMP/restic")
+          echo "BWF_RESTIC=$path" >> "$GITHUB_ENV"
+
+      - name: go vet
+        run: go vet $OS_PKGS
+
+      - name: go test (macOS, -race)
+        # The OS-specific packages and the quick server ones; the mirror
+        # tests stay on Linux and Windows (macOS minutes count 10x on a
+        # private repository).
+        run: >-
+          go test -count=1 -race $OS_PKGS
+          ./internal/storage/... ./internal/tunnel/... ./internal/netstack/...
+          ./internal/scrub/... ./internal/retention/... ./internal/browse/...
+          ./internal/launchd/...
+
+      # The daemon on macOS, which a macOS server runs (DECISIONS.md,
+      # "Windows and macOS servers"): about two minutes without the race
+      # detector (Linux runs it with -race). Its tests give every box a
+      # loopback address of its own (internal/testnet); macOS has only
+      # 127.0.0.1 until the aliases are added.
+      - name: loopback aliases (macOS)
+        run: sh scripts/ci-loopback.sh
+      - name: go test internal/daemon (macOS, without the race detector)
+        run: go test -count=1 ./internal/daemon/... ./internal/testnet/...
+
+  # The macOS system package on a real Mac (contracts §35.10): both
+  # packages built from this checkout with packaging/macos/build-pkg.sh
+  # (test/macsvc/inputs.sh lays the checkout out as the release's macOS
+  # inputs), the system package installed and checked, then uninstalled.
+  # Informational (continue-on-error) until it has passed once; then the
+  # owner makes it required. Whenever this workflow runs (a macOS change
+  # pushed, a tag, by hand) but not for a pull request: a pull request's
+  # branch is a branch of this private repository, pushed, and its push
+  # run has this job already; a second run would only spend minutes (push
+  # and pull request runs have different refs, so the concurrency group
+  # does not cancel one for the other).
+  macos-service:
+    name: macos-service
+    if: github.event_name != 'pull_request'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build both macOS packages
+        run: |
+          sh test/macsvc/inputs.sh "$RUNNER_TEMP/inputs"
+          cd "$RUNNER_TEMP/inputs" && sh packaging/macos/build-pkg.sh
+      # Install; the LaunchDaemon running bwfd --service as root from the
+      # helper directory; bwf status as the runner's administrator and as
+      # a standard account made with sysadminctl (admin_only for a
+      # change); the firewall entry; bwf service account; a stop and a
+      # start as the tray does them; the user package refused next to it;
+      # launchctl bootout; the uninstall script, keeping the data.
+      - name: Install the system package and check the bwfd LaunchDaemon
+        run: >-
+          bash test/macsvc/macos-service.sh
+          "$RUNNER_TEMP"/inputs/out/bwf-*-macos-system.pkg "$RUNNER_TEMP"/inputs/out/bwf-*-macos-user.pkg
+          "$RUNNER_TEMP/macsvc"
+      # The logs hold no secret but a setup token of a computer that is
+      # gone with the job.
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: macos-service-logs
+          path: ${{ runner.temp }}/macsvc
+          if-no-files-found: ignore
