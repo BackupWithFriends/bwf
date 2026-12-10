@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http/httptest"
 	"net/netip"
@@ -169,6 +170,9 @@ type testBox struct {
 	api    *localapi.Client
 	cancel context.CancelFunc
 	done   chan error
+	// stoppedAt is set when the last start's Run returns (for the data
+	// directory check in newBox).
+	stoppedAt *time.Time
 }
 
 func (w *testWorld) newBox(name string, mod func(*Config)) *testBox {
@@ -179,8 +183,30 @@ func (w *testWorld) newBox(name string, mod func(*Config)) *testBox {
 	}
 	w.t.Cleanup(func() { os.RemoveAll(sockDir) })
 	zero := uint16(0)
-	b := &testBox{t: w.t, cfg: Config{
-		DataDir:    w.t.TempDir(),
+	dataDir := w.t.TempDir()
+	// Registered after TempDir's own cleanup, so it runs first: once the
+	// daemon has stopped (its cleanup runs before this one), nothing
+	// should still be writing here. When TempDir's RemoveAll later fails
+	// with "directory not empty" (seen once on CI), this names what was
+	// still being written, by listing what changed after the stop.
+	var stoppedAt time.Time
+	w.t.Cleanup(func() {
+		if stoppedAt.IsZero() {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+		filepath.WalkDir(dataDir, func(path string, e fs.DirEntry, err error) error {
+			if err != nil || path == dataDir {
+				return nil
+			}
+			if fi, err := e.Info(); err == nil && fi.ModTime().After(stoppedAt) {
+				w.t.Logf("%s: written after its daemon stopped: %s (%s)", name, path, fi.ModTime().Format(time.RFC3339Nano))
+			}
+			return nil
+		})
+	})
+	b := &testBox{t: w.t, stoppedAt: &stoppedAt, cfg: Config{
+		DataDir:    dataDir,
 		SocketPath: filepath.Join(sockDir, "s.sock"),
 		UDPPort:    &zero,
 		Rendezvous: w.rvAddr,
@@ -237,6 +263,9 @@ func (b *testBox) stop() {
 	b.cancel = nil
 	if err := <-b.done; err != nil {
 		b.t.Errorf("Run: %v", err)
+	}
+	if b.stoppedAt != nil {
+		*b.stoppedAt = time.Now()
 	}
 }
 

@@ -211,7 +211,9 @@ func m5Config(logs io.Writer) func(*Config) {
 	return func(c *Config) {
 		fastConfig(c)
 		c.Timing.LivenessInterval = 500 * time.Millisecond
-		c.Timing.LivenessTimeout = 300 * time.Millisecond
+		// 1 s, not less: a -race runner on CI can take over 300 ms to
+		// answer, and three misses call the tunnel down (forwarder 503s).
+		c.Timing.LivenessTimeout = time.Second
 		c.Timing.StatusPoll = 500 * time.Millisecond
 		c.Timing.StatusStale = 2 * time.Second
 		c.Timing.AlertCheck = 200 * time.Millisecond
