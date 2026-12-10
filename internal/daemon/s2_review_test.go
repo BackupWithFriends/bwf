@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -373,6 +374,9 @@ func TestNewMakesDataDirAbsolute(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// New takes the data directory's lock and Run releases it; this
+	// daemon never runs, and Windows cannot remove a locked file.
+	t.Cleanup(func() { d.lock.Unlock() })
 	if !filepath.IsAbs(d.cfg.DataDir) || filepath.Base(d.cfg.DataDir) != "data" {
 		t.Errorf("data dir = %q", d.cfg.DataDir)
 	}
@@ -424,7 +428,8 @@ func TestDataDirNeverBackedUp(t *testing.T) {
 			if s.Run.LastError != "" {
 				t.Fatalf("run = %+v", s.Run)
 			}
-			if fi, err := os.Stat(filepath.Join(dataDir, dataMarkerName)); err != nil || fi.Mode().Perm() != 0o600 {
+			// Windows has no Unix permission bits: only check that it exists.
+			if fi, err := os.Stat(filepath.Join(dataDir, dataMarkerName)); err != nil || runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
 				t.Errorf("marker: %v %v", fi, err)
 			}
 			target := filepath.Join(t.TempDir(), "out")
@@ -558,7 +563,7 @@ func TestS2RealResticReview(t *testing.T) {
 	for _, from := range []string{"local", "Bob"} {
 		for _, c := range []struct{ id, src, name string }{{family.ID, srcF, "family.bin"}, {other.ID, srcO, "other.bin"}} {
 			job, target := restoreFrom(c.id, from, "latest")
-			if job.State != localapi.RestoreDone || !same(t, filepath.Join(c.src, c.name), filepath.Join(target, c.src, c.name)) {
+			if job.State != localapi.RestoreDone || !same(t, filepath.Join(c.src, c.name), filepath.Join(restoredAt(target, c.src), c.name)) {
 				t.Errorf("restore of %s from %s: %+v", c.name, from, job)
 			}
 		}
@@ -602,7 +607,7 @@ func TestS2RealResticReview(t *testing.T) {
 	os.Chmod(bobLocks, 0o700)
 	if job.State != localapi.RestoreDone {
 		t.Errorf("restoring the forgotten snapshot from Bob: %+v", job)
-	} else if got, _ := os.ReadFile(filepath.Join(target, srcF, "family.bin")); string(got) != string(v1) {
+	} else if got, _ := os.ReadFile(filepath.Join(restoredAt(target, srcF), "family.bin")); string(got) != string(v1) {
 		t.Error("the snapshot restored from Bob is not the first one")
 	}
 

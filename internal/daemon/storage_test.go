@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -381,6 +382,9 @@ func TestStorageEarlyAnswerReachesClient(t *testing.T) {
 func TestStorageAddRetried(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root can read a mode-0 directory")
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no mode-0 directory (chmod sets only the read-only attribute)")
 	}
 	oldMin := storageRetryMin
 	storageRetryMin = 200 * time.Millisecond

@@ -149,6 +149,7 @@ func TestSetCRUD(t *testing.T) {
 	if err := os.Symlink(dataDir, link); err != nil {
 		t.Fatal(err)
 	}
+	missingSrc := filepath.Join(t.TempDir(), "foto-does-not-exist")
 	cases := []struct {
 		name string
 		req  localapi.SetRequest
@@ -159,7 +160,7 @@ func TestSetCRUD(t *testing.T) {
 		{"no sources", localapi.SetRequest{Label: ptr("X")}, 400, "sources"},
 		{"empty sources", localapi.SetRequest{Label: ptr("X"), Sources: &[]string{}}, 400, "sources"},
 		{"relative source", localapi.SetRequest{Label: ptr("X"), Sources: &[]string{"photos"}}, 400, "absolute"},
-		{"missing source", localapi.SetRequest{Label: ptr("X"), Sources: &[]string{"/srv/foto-does-not-exist"}}, 400, "/srv/foto-does-not-exist does not exist on this server"},
+		{"missing source", localapi.SetRequest{Label: ptr("X"), Sources: &[]string{missingSrc}}, 400, missingSrc + " does not exist on this server"},
 		{"data dir", localapi.SetRequest{Label: ptr("X"), Sources: &[]string{dataDir}}, 400, "data directory"},
 		{"inside data dir", localapi.SetRequest{Label: ptr("X"), Sources: &[]string{filepath.Join(dataDir, "repos")}}, 400, "data directory"},
 		{"symlink to data dir", localapi.SetRequest{Label: ptr("X"), Sources: &[]string{link}}, 400, "data directory"},
@@ -185,8 +186,8 @@ func TestSetCRUD(t *testing.T) {
 	}
 	// Unknown keys are refused, also inside schedule.
 	for _, body := range []string{
-		`{"label":"X","sources":["` + src + `"],"destinatons":["Bob"]}`,
-		`{"label":"X","sources":["` + src + `"],"schedule":{"every":3600}}`,
+		`{"label":"X","sources":[` + jsonString(src) + `],"destinatons":["Bob"]}`,
+		`{"label":"X","sources":[` + jsonString(src) + `],"schedule":{"every":3600}}`,
 	} {
 		if code, out := a.rawCall("POST", "/v1/sets", body); code != 400 || !strings.Contains(out, "unknown field") {
 			t.Errorf("unknown key: %d %s", code, out)

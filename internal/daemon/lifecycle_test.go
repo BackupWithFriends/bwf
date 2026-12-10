@@ -234,7 +234,7 @@ func swapState(t *testing.T, now time.Time) (*state.State, tunnel.PublicKey) {
 	carol := state.Pairing{ID: carolID, Kind: state.KindPair, Slot: state.SlotA, Rendezvous: "https://rv.example",
 		PartnerPublicKey: keyOf(), PartnerDisplayName: "Carol", PairSecret: state.PairSecret(secret), ProtoVersion: 1,
 		ForwarderPort: 41002, Status: state.StatusActive, CreatedAt: created, Hold: state.NewHold(created)}
-	set := state.BackupSet{ID: strings.Repeat("5", 32), Label: "Photos", CreatedAt: created, Sources: []string{"/srv/photos"}, Excludes: []string{},
+	set := state.BackupSet{ID: strings.Repeat("5", 32), Label: "Photos", CreatedAt: created, Sources: []string{filepath.Join(t.TempDir(), "photos")}, Excludes: []string{},
 		Schedule: state.Schedule{Interval: 24 * time.Hour, At: "02:00"}, Retention: state.DefaultRetention(),
 		Destinations: []state.SetDestination{{PairingID: aliceID, AddedAt: created}, {PairingID: carolID, AddedAt: created}}}
 	set.Run.Mirrors = []state.SetMirror{{PairingID: aliceID, LastMirroredAt: now}, {PairingID: carolID, LastMirroredAt: now}}

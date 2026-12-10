@@ -174,6 +174,9 @@ func TestListenSocketGroupFailure(t *testing.T) {
 // not is refused before anything starts.
 func TestSocketTemporaryNameLength(t *testing.T) {
 	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("no temporary socket name on Windows")
+	}
 	// A final path well under the limit whose directory is too long for
 	// the temporary name.
 	dir := "/tmp/" + strings.Repeat("d", 99-len("/tmp/")-len("/s")-4)

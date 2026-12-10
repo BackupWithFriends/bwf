@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -247,7 +248,7 @@ func TestNoNewKeyOverRepositories(t *testing.T) {
 	repo := filepath.Join(a.cfg.DataDir, "sets", "0123456789abcdef0123456789abcdef", "repo")
 	os.MkdirAll(repo, 0o700)
 	os.WriteFile(filepath.Join(repo, "config"), []byte("cfg"), 0o600)
-	code, body := a.rawCall("POST", "/v1/sets", `{"label":"Fresh","sources":["`+t.TempDir()+`"]}`)
+	code, body := a.rawCall("POST", "/v1/sets", `{"label":"Fresh","sources":[`+jsonString(t.TempDir())+`]}`)
 	if code != http.StatusConflict || !strings.Contains(body, "recovery import") {
 		t.Errorf("create = %d %s", code, body)
 	}
@@ -398,7 +399,7 @@ func TestS2RealResticMirrorRestore(t *testing.T) {
 		}
 		for _, n := range []string{"a.bin", "b.bin"} {
 			want, _ := os.ReadFile(filepath.Join(src, n))
-			got, _ := os.ReadFile(filepath.Join(target, src, n))
+			got, _ := os.ReadFile(filepath.Join(restoredAt(target, src), n))
 			if string(got) != string(want) {
 				t.Errorf("restored %s from %s differs", n, from)
 			}
@@ -587,4 +588,21 @@ func TestRunnerRetentionAndChecks(t *testing.T) {
 			}
 		})
 	}
+}
+
+// restoredAt is where a restore into target puts the absolute path src:
+// restic keeps the whole path under the target, and on Windows it turns
+// the volume "C:" into a directory "C" (target\C\Users\...).
+func restoredAt(target, src string) string {
+	if vol := filepath.VolumeName(src); vol != "" {
+		return filepath.Join(target, strings.TrimSuffix(vol, ":"), src[len(vol):])
+	}
+	return filepath.Join(target, src)
+}
+
+// jsonString is s as a JSON string literal (a Windows path has
+// backslashes, which must be escaped).
+func jsonString(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
 }
