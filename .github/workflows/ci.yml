@@ -7,6 +7,8 @@ name: ci
 
 on:
   push:
+    # wip/ branches are for os-debug.yml runs by hand, not the full matrix.
+    branches-ignore: ['wip/**']
   pull_request:
   workflow_dispatch:
 
