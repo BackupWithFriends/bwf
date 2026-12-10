@@ -130,10 +130,10 @@ func TestWindowsSmokeScript(t *testing.T) {
 	}
 }
 
-// TestWindowsServiceJob: the system MSI on a real Windows (contracts
-// §35.10): built by the release script on ubuntu, installed on
-// windows-latest, informational, never on pull requests; the script's
-// checks in their order.
+// TestWindowsServiceJob: both MSIs on a real Windows (contracts §35.10):
+// built by the release script on ubuntu, installed, upgraded and removed
+// on windows-latest, informational, never on pull requests; the
+// script's checks in their order.
 func TestWindowsServiceJob(t *testing.T) {
 	ci := read(t, ".github/workflows/ci.yml")
 	i := strings.Index(ci, "\n  windows-service-msi:")
@@ -144,7 +144,7 @@ func TestWindowsServiceJob(t *testing.T) {
 	build, run := ci[i:j], ci[j:]
 	cond := "if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')"
 	for _, want := range []string{"runs-on: ubuntu-latest", cond, "continue-on-error: true", "fetch-depth: 0",
-		"scripts/release.sh --only msi --arch amd64", `grep -Eq '^ok +[0-9]+s +msi$'`, "windows-amd64-system.msi", "name: windows-system-msi"} {
+		"scripts/release.sh --only msi --arch amd64", `grep -Eq '^ok +[0-9]+s +msi$'`, "test/winsvc/msi-variants.sh", "name: windows-msis"} {
 		if !strings.Contains(build, want) {
 			t.Errorf("windows-service-msi lacks %q", want)
 		}
@@ -155,11 +155,22 @@ func TestWindowsServiceJob(t *testing.T) {
 			t.Errorf("windows-service lacks %q", want)
 		}
 	}
+	// The variants: the release's MSIs, the same version again and 0.0.1,
+	// each built by msi-build.sh.
+	mv := read(t, "test/winsvc/msi-variants.sh")
+	for _, want := range []string{"for kind in user system", `"again:$ver" "old:0.0.1"`, "bash /build/msi-build.sh", `"$out/$kind-$name.msi"`} {
+		if !strings.Contains(mv, want) {
+			t.Errorf("msi-variants.sh lacks %q", want)
+		}
+	}
 	ps := read(t, "test/winsvc/windows-service.ps1")
 	last := -1
-	for _, s := range []string{"/i `\"$Msi`\" /qn /l*v", "LocalSystem", "Win32_Service", "& $bwf status", "net user $user $pw /add",
+	for _, s := range []string{"$userOld 'user-install-old'", "$userMsi 'user-install'", "'user-install' 'WIX_UPGRADE_DETECTED'",
+		"'user-install-again' 'WIX_SAME_VERSION_UPGRADE_DETECTED'", "'user-downgrade'", "'system-next-to-user'", "'user-uninstall'",
+		"ExpectNone $userAgain", "$msiOld 'msi-install-old'", "$Msi 'msi-install'", "'msi-install' 'WIX_UPGRADE_DETECTED'",
+		"'msi-install-again' 'WIX_SAME_VERSION_UPGRADE_DETECTED'", "LocalSystem", "Win32_Service", "& $bwf status", "net user $user $pw /add",
 		"$Runas -user $user -password $pw -dir $dir $bwf status", "Only an administrator of this computer can do this",
-		"firewall show rule $rule", "sc.exe stop bwfd", "TotalSeconds -lt 30", "/x `\"$Msi`\" /qn", "the service is still there",
+		"firewall show rule $rule", "sc.exe stop bwfd", "TotalSeconds -lt 30", "'msi-downgrade'", "'user-next-to-system'", "'msi-uninstall'", "the service is still there",
 		"the firewall rule is still there", "state.json"} {
 		k := strings.Index(ps, s)
 		if k < 0 || k < last {
