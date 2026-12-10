@@ -341,9 +341,8 @@ forwarders listen on loopback **without a token** (§19, §35.12), so any
 account on the computer can use them to read and add to this server's
 copies at its friends. What it reads is encrypted with the household key
 it does not have; it can append, and it can ask for deletes, which go to
-the friend's delete hold (§21), not away at once. A server with other
-local accounts you do not trust should not be a Linux server with
-token-less forwarders; this gap is known and listed.
+the friend's delete hold (§21), not away at once. This gap is known and
+listed (contracts §35.12).
 
 **A system install on Windows or macOS** (bwf installed for all users,
 `bwfd --service`, contracts §35): the service runs as LocalSystem or

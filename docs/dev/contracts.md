@@ -23540,6 +23540,10 @@ As built (slice 1):
   uid; `dsmemberutil` runs with a 5 s timeout, its output must be
   exactly "user is a member of the group" (trimmed), and a failure is
   "no" and not cached. `Config.PeerAdmin` replaces the check in tests.
+  `ConnContext` runs on the server's accept loop, so only what must be
+  read while the connection is fresh is done there (the Windows process
+  and token check, the macOS peer uid); the macOS membership question is
+  asked at the connection's first request, still once per connection.
   The sign-in link's account binding (`peerUIDKey`, §26.8) stays
   Linux-only.
 - The token is made once per friend per start of `bwfd` (when the
@@ -23590,7 +23594,8 @@ As built (slice 1):
   socket's directory (0755) and sets 0755 only when it is
   `/var/run/bwf` (a `--socket` elsewhere is not changed). The socket
   is 0666. `/Library/Logs/bwf` is left to the system pkg (launchd opens
-  the log file before `bwfd` runs).
+  the log file before `bwfd` runs). A failure of any of these stops the
+  start, as on Windows.
 
 ### 35.6 Firewall
 
