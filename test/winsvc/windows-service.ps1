@@ -47,7 +47,10 @@ function MsiLog([string] $name) { return [string](Get-Content "$Logs\$name.log" 
 # properties take arguments).
 $installer = New-Object -ComObject WindowsInstaller.Installer
 function Com($obj, [string] $member, [string] $kind, [object[]] $a) {
-  return $obj.GetType().InvokeMember($member, [Reflection.BindingFlags]$kind, $null, $obj, $a)
+  # The arguments as plain .NET values: a value from a pipeline is
+  # wrapped in a PSObject, which IDispatch rejects (type mismatch).
+  $plain = [object[]]@($a | ForEach-Object { if ($_ -is [psobject]) { $_.psobject.BaseObject } else { $_ } })
+  return $obj.GetType().InvokeMember($member, [Reflection.BindingFlags]$kind, $null, $obj, $plain)
 }
 # The ProductCodes installed (for this account or the machine) of an
 # UpgradeCode.
