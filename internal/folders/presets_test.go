@@ -1,7 +1,7 @@
 package folders
 
 import (
-	"path/filepath"
+	"path"
 	"reflect"
 	"slices"
 	"testing"
@@ -11,7 +11,7 @@ func globOf(dirs []string) func(string) ([]string, error) {
 	return func(pat string) ([]string, error) {
 		var out []string
 		for _, d := range dirs {
-			if ok, _ := filepath.Match(pat, d); ok {
+			if ok, _ := path.Match(pat, d); ok {
 				out = append(out, d)
 			}
 		}

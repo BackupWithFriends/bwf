@@ -131,8 +131,8 @@ func Presets(goos string, device bool, env PresetEnv) []Preset {
 	} else {
 		for _, pl := range env.Places {
 			for _, pat := range []string{"", "*", "*/*", "homes/*/*"} {
-				for _, p := range globDirs(filepath.Join(pl, pat)) {
-					switch n := strings.ToLower(filepath.Base(p)); {
+				for _, p := range globDirs(join(goos, pl, pat)) {
+					switch n := strings.ToLower(base(goos, p)); {
 					case slices.Contains(photoNames, n):
 						photos = append(photos, p)
 					case slices.Contains(documentNames, n):

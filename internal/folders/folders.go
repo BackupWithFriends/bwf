@@ -6,7 +6,7 @@ package folders
 import (
 	"io/fs"
 	"os"
-	"path/filepath"
+	"path"
 	"runtime"
 	"strings"
 )
@@ -108,7 +108,7 @@ func suggest(goos string, env Env) Suggestion {
 	}
 	var existing []string
 	for _, p := range cands {
-		if !filepath.IsAbs(p) && goos != "windows" {
+		if goos != "windows" && !path.IsAbs(p) {
 			continue
 		}
 		if fi, err := stat(p); err == nil && fi.IsDir() {
@@ -145,13 +145,28 @@ func getenv(env Env, k string) string {
 	return env.Getenv(k)
 }
 
-// join joins with the separator of goos, so a Windows path can be built
-// and tested on any system.
+// join joins with the separator of goos, so that a path of any system
+// can be built and tested on any other (path/filepath follows the system
+// the program runs on).
 func join(goos string, elem ...string) string {
 	if goos != "windows" {
-		return filepath.Join(elem...)
+		return path.Join(elem...)
 	}
-	return strings.Join(elem, `\`)
+	var parts []string
+	for _, e := range elem {
+		if e != "" {
+			parts = append(parts, e)
+		}
+	}
+	return strings.Join(parts, `\`)
+}
+
+// base is the last element of p as goos reads it.
+func base(goos, p string) string {
+	if goos != "windows" {
+		return path.Base(p)
+	}
+	return p[strings.LastIndexAny(p, `\/`)+1:]
 }
 
 // key is a path as compared: slashes, no trailing slash, and lower case on
