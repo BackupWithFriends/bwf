@@ -52,9 +52,8 @@ function Com($obj, [string] $member, [string] $kind, [object[]] $a) {
 # The ProductCodes installed (for this account or the machine) of an
 # UpgradeCode.
 function Related([string] $upgradeCode) {
-  $list = Com $installer 'RelatedProducts' 'GetProperty' @($upgradeCode)
-  $out = @()
-  for ($i = 0; $i -lt (Com $list 'Count' 'GetProperty' @()); $i++) { $out += [string](Com $list 'Item' 'GetProperty' @($i)) }
+  # (PowerShell enumerates the StringList returned.)
+  $out = @(Com $installer 'RelatedProducts' 'GetProperty' @($upgradeCode) | ForEach-Object { [string]$_ })
   return ,$out
 }
 # A property of an MSI file.
