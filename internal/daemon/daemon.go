@@ -429,6 +429,17 @@ func New(cfg Config) (*Daemon, error) {
 	if err := checkWebAddr(cfg.WebAddr); err != nil {
 		return nil, err
 	}
+	// A system install's data directory and socket directory are made
+	// and protected before anything is written there (contracts §35.5);
+	// a failure stops the start (plan §15.10).
+	if cfg.SystemInstall {
+		if err := protectDataDir(cfg.DataDir); err != nil {
+			return nil, fmt.Errorf("cannot protect the data directory %s: %w", cfg.DataDir, err)
+		}
+		if err := prepareSocketDir(d.socketPath); err != nil {
+			return nil, fmt.Errorf("cannot make the socket's directory for %s: %w", d.socketPath, err)
+		}
+	}
 	if err := checkSocket(d.socketPath); err != nil {
 		return nil, err
 	}
@@ -617,11 +628,11 @@ func (d *Daemon) Run(ctx context.Context) (err error) {
 		defer ctrlSrv.Close()
 	}
 
-	apiLn, err := listenSocket(d.socketPath, d.cfg.SocketGroup)
+	apiLn, err := listenSocketFor(d.socketPath, d.cfg.SocketGroup, d.cfg.SystemInstall)
 	if err != nil {
 		return err
 	}
-	d.log.Info("local API socket " + d.socketPath + " (" + socketModeText(d.cfg.SocketGroup) + ")")
+	d.log.Info("local API socket " + d.socketPath + " (" + socketModeTextFor(d.cfg.SocketGroup, d.cfg.SystemInstall) + ")")
 	return d.serve(ctx, runCtx, cancelRun, apiLn, st, rv, rvSource, device)
 }
 

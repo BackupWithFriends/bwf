@@ -27,6 +27,20 @@ func socketModeText(g *SocketGroup) string {
 	return "mode 0660, group " + g.Name
 }
 
+// socketModeTextFor is socketModeText, for a system install when system
+// is set (listenSocketFor).
+func socketModeTextFor(g *SocketGroup, system bool) string {
+	if system {
+		switch runtime.GOOS {
+		case "windows":
+			return "system install: any signed-in account may connect; administrators may change things"
+		case "darwin":
+			return "system install: mode 0666; administrators may change things"
+		}
+	}
+	return socketModeText(g)
+}
+
 // tempSocketDirPrefix and tempSocketDirRandom make the name of the
 // private directory the socket is made in: "." and 6 random characters
 // from tempSocketDirChars (30 bits; made with os.Mkdir, a new name on a
@@ -106,10 +120,25 @@ func mkTempSocketDir(dir string) (string, error) {
 // there, the directory's ACL protects it, and --socket-group is refused
 // at start.
 func listenSocket(path string, g *SocketGroup) (net.Listener, error) {
+	return listenSocketFor(path, g, false)
+}
+
+// listenSocketFor is listenSocket, for a system install when system is
+// set (contracts §35.5): on Windows the socket file then gets its own
+// DACL, which lets Authenticated Users connect (a failure stops the
+// start); on macOS its mode is 0666 (systemSocketMode). Elsewhere a
+// system install changes nothing.
+func listenSocketFor(path string, g *SocketGroup, system bool) (net.Listener, error) {
 	if runtime.GOOS == "windows" {
 		ln, err := net.Listen("unix", path)
 		if err != nil {
 			return nil, fmt.Errorf("cannot listen on the socket %s: %w", path, err)
+		}
+		if system {
+			if err := protectSocket(path); err != nil {
+				ln.Close()
+				return nil, fmt.Errorf("cannot protect the socket %s: %w", path, err)
+			}
 		}
 		return ln, nil
 	}
@@ -134,6 +163,9 @@ func listenSocket(path string, g *SocketGroup) (net.Listener, error) {
 		return nil, err
 	}
 	mode := os.FileMode(0o600)
+	if system {
+		mode = systemSocketMode
+	}
 	if g != nil {
 		mode = 0o660
 		fi, err := os.Lstat(tmp)
