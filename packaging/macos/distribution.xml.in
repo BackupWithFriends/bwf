@@ -1,22 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  The product archive's distribution file (contracts §27.11.1, step 4):
-  one component package, bwf.pkg, installed to the system volume.
-  build-pkg.sh replaces @SHORTVERSION@.
+  The product archive's distribution file (contracts §27.11.1, step 4;
+  §35.1): one component package, bwf.pkg, installed to the system volume.
+  build-pkg.sh replaces @SHORTVERSION@, @TITLE@ ("bwf" for the user
+  package, "bwf (all users)" for the system package) and @PKGID@
+  (com.backupwithfriends.bwf, or com.backupwithfriends.bwf.system).
 -->
 <installer-gui-script minSpecVersion="2">
-    <title>bwf</title>
+    <title>@TITLE@</title>
     <options customize="never" require-scripts="false" hostArchitectures="arm64,x86_64"/>
     <domains enable_localSystem="true"/>
     <os-version min="12.0"/>
     <choices-outline>
         <line choice="default">
-            <line choice="com.backupwithfriends.bwf"/>
+            <line choice="@PKGID@"/>
         </line>
     </choices-outline>
     <choice id="default"/>
-    <choice id="com.backupwithfriends.bwf" visible="false">
-        <pkg-ref id="com.backupwithfriends.bwf"/>
+    <choice id="@PKGID@" visible="false">
+        <pkg-ref id="@PKGID@"/>
     </choice>
-    <pkg-ref id="com.backupwithfriends.bwf" version="@SHORTVERSION@" onConclusion="none">bwf.pkg</pkg-ref>
+    <pkg-ref id="@PKGID@" version="@SHORTVERSION@" onConclusion="none">bwf.pkg</pkg-ref>
 </installer-gui-script>

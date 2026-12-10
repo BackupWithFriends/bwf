@@ -1,0 +1,42 @@
+#!/bin/sh
+# preinstall of the system package (contracts §35.1, §35.2.2), installed
+# as the package's preinstall script: run by the macOS installer as root
+# before the files are copied.
+#
+# 1. It refuses to install over a user install (best effort: the user
+#    package's receipt, and the LaunchAgent of the user at the console;
+#    another account's user install cannot be seen).
+# 2. An upgrade: it stops the running bwfd (launchctl bootout waits for it
+#    to exit) and the tray of the user at the console, so that their
+#    programs can be replaced; postinstall starts them again.
+set -eu
+
+LABEL=com.backupwithfriends.bwfd
+TRAY_LABEL=com.backupwithfriends.bwf-tray
+
+refuse() {
+	echo "bwf is already installed for $1; uninstall it first:" >&2
+	echo "  sudo sh /Applications/bwf.app/Contents/Resources/uninstall.sh" >&2
+	exit 1
+}
+
+if pkgutil --pkg-info com.backupwithfriends.bwf >/dev/null 2>&1; then
+	refuse "a user (the package com.backupwithfriends.bwf)"
+fi
+user=$(stat -f %Su /dev/console 2>/dev/null || true)
+uid=""
+if [ -n "$user" ] && [ "$user" != root ] && [ "$user" != loginwindow ]; then
+	uid=$(id -u "$user")
+	home=$(dscacheutil -q user -a name "$user" | sed -n 's/^dir: //p')
+	if [ -n "$home" ] && [ -e "$home/Library/LaunchAgents/$TRAY_LABEL.plist" ]; then
+		refuse "$user"
+	fi
+fi
+
+# An upgrade (or a reinstall): stop the old daemon and the console
+# user's tray.
+launchctl bootout "system/$LABEL" 2>/dev/null || true
+if [ -n "$uid" ]; then
+	launchctl bootout "gui/$uid/$TRAY_LABEL" 2>/dev/null || true
+fi
+exit 0

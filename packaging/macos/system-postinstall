@@ -1,0 +1,71 @@
+#!/bin/sh
+# postinstall of the system package (contracts §35.2.2, §35.6, §35.9),
+# installed as the package's postinstall script: run by the macOS
+# installer as root after the files are in place.
+#
+# 1. The data and log directories, when missing.
+# 2. bwfd's LaunchDaemon from the template next to this script, keeping
+#    the account "bwf service account" chose (§35.3) across an upgrade,
+#    then launchctl bootstrap: bwfd starts now and at every boot.
+# 3. bwfd allowed in the application firewall.
+# 4. The tray of the user at the console, from the LaunchAgent the
+#    package put in /Library/LaunchAgents (every account's at login).
+set -eu
+
+LABEL=com.backupwithfriends.bwfd
+PLIST=/Library/LaunchDaemons/$LABEL.plist
+BWFD=/Library/PrivilegedHelperTools/com.backupwithfriends.bwf/bwfd
+TRAY_LABEL=com.backupwithfriends.bwf-tray
+TRAY_PLIST=/Library/LaunchAgents/$TRAY_LABEL.plist
+DATA="/Library/Application Support/bwf"
+LOGS=/Library/Logs/bwf
+TEMPLATE="$(dirname "$0")/$LABEL.plist"
+
+# 1. bwfd makes the data directory itself and sets its owner and mode at
+#    each start; the logs must exist before launchd opens bwfd.log.
+if [ ! -d "$DATA" ]; then
+	install -d -o root -g wheel -m 0700 "$DATA"
+fi
+if [ ! -d "$LOGS" ]; then
+	install -d -o root -g admin -m 0750 "$LOGS"
+fi
+
+# 2. The account: what the old property list named, root by default.
+account=""
+if [ -f "$PLIST" ]; then
+	account=$(/usr/libexec/PlistBuddy -c 'Print :UserName' "$PLIST" 2>/dev/null || true)
+fi
+install -m 0644 -o root -g wheel "$TEMPLATE" "$PLIST"
+if [ -n "$account" ] && [ "$account" != root ]; then
+	plutil -insert UserName -string "$account" "$PLIST"
+fi
+# preinstall booted the old one out; launchd may need a moment to let go.
+launchctl bootout "system/$LABEL" 2>/dev/null || true
+i=0
+until launchctl bootstrap system "$PLIST"; do
+	i=$((i + 1))
+	if [ $i -ge 10 ]; then
+		echo "bwf: launchctl bootstrap system $PLIST failed" >&2
+		exit 1
+	fi
+	sleep 1
+done
+
+# 3. The application firewall: bwfd may receive (its UDP port). The
+#    command's answer does not matter: the firewall may be off.
+FW=/usr/libexec/ApplicationFirewall/socketfilterfw
+if [ -x "$FW" ]; then
+	"$FW" --add "$BWFD" || true
+	"$FW" --unblockapp "$BWFD" || true
+fi
+
+# 4. The tray, now, for the user at the console.
+user=$(stat -f %Su /dev/console 2>/dev/null || true)
+if [ -z "$user" ] || [ "$user" = root ] || [ "$user" = loginwindow ]; then
+	echo "bwf: nobody is logged in at the console; the tray starts at the next login."
+	exit 0
+fi
+uid=$(id -u "$user")
+launchctl bootout "gui/$uid/$TRAY_LABEL" 2>/dev/null || true
+launchctl bootstrap "gui/$uid" "$TRAY_PLIST" || echo "bwf: could not start the tray now; it starts at the next login."
+exit 0

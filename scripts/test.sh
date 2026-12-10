@@ -155,7 +155,8 @@ shellcheck_all() {
 		echo "shellcheck is not installed: skipped"
 		return 0
 	fi
-	shellcheck scripts/*.sh packaging/build/*.sh packaging/macos/*.sh packaging/macos/postinstall \
+	shellcheck scripts/*.sh packaging/build/*.sh packaging/macos/*.sh packaging/macos/postinstall packaging/macos/preinstall \
+		packaging/macos/system-preinstall packaging/macos/system-postinstall test/macsvc/*.sh \
 		packaging/deb/postinst packaging/deb/prerm packaging/deb/postrm
 }
 

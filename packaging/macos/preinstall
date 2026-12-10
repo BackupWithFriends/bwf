@@ -1,0 +1,15 @@
+#!/bin/sh
+# preinstall of the user package (contracts §35.1): run by the macOS
+# installer as root before bwf.app is copied. It refuses to install over
+# a system install (the bwfd LaunchDaemon for all users): the two exclude
+# each other. Best effort: the system package's files and receipt are
+# what it can see.
+set -eu
+
+if [ -e /Library/LaunchDaemons/com.backupwithfriends.bwfd.plist ] ||
+	pkgutil --pkg-info com.backupwithfriends.bwf.system >/dev/null 2>&1; then
+	echo "bwf is already installed for all users; uninstall it first:" >&2
+	echo "  sudo sh /Library/PrivilegedHelperTools/com.backupwithfriends.bwf/uninstall.sh" >&2
+	exit 1
+fi
+exit 0
