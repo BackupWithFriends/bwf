@@ -81,8 +81,10 @@ func TestOnHelloRecordsSoftware(t *testing.T) {
 	pairBoxes(t, a, b)
 	a.waitConnected(30 * time.Second)
 	id := a.onlyPartner().ID
-	a.d.onHello(id, control.HelloRequest{Software: "bwf/9.9.9", ControlVersions: []int{1}}, 1)
-	pollUntil(t, 5*time.Second, "the new software string stored", func() bool {
+	// Bob's own hellos keep arriving with the real string and can write
+	// it back between this hello and the check: send it again each time.
+	pollUntil(t, 15*time.Second, "the new software string stored", func() bool {
+		a.d.onHello(id, control.HelloRequest{Software: "bwf/9.9.9", ControlVersions: []int{1}}, 1)
 		return pairingOf(t, a).PartnerSoftware == "bwf/9.9.9"
 	})
 }
