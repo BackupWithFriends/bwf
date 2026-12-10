@@ -198,10 +198,10 @@ func parseShape(el string, a map[string]string) ([]shape, error) {
 			return nil, err
 		}
 		if hasFill {
-			out = append(out, shape{func(x, y float64) bool { return math.Hypot(x-cx, y-cy) <= r }, fill})
+			out = append(out, shape{func(x, y float64) bool { return dist(x-cx, y-cy) <= r }, fill})
 		}
 		if hasStroke {
-			out = append(out, shape{func(x, y float64) bool { return math.Abs(math.Hypot(x-cx, y-cy)-r) <= sw/2 }, stroke})
+			out = append(out, shape{func(x, y float64) bool { return math.Abs(dist(x-cx, y-cy)-r) <= sw/2 }, stroke})
 		}
 	case "rect":
 		x0, err1 := num(el, a, "x")
@@ -254,7 +254,7 @@ func winding(pts [][2]float64, x, y float64) int {
 	w := 0
 	for i := range pts {
 		a, b := pts[i], pts[(i+1)%len(pts)]
-		cross := (b[0]-a[0])*(y-a[1]) - (x-a[0])*(b[1]-a[1])
+		cross := float64((b[0]-a[0])*(y-a[1])) - float64((x-a[0])*(b[1]-a[1]))
 		if a[1] <= y {
 			if b[1] > y && cross > 0 {
 				w++
@@ -280,11 +280,18 @@ func nearPolyline(pts [][2]float64, x, y, half float64) bool {
 func segDist(a, b [2]float64, x, y float64) float64 {
 	dx, dy := b[0]-a[0], b[1]-a[1]
 	t := 0.0
-	if l := dx*dx + dy*dy; l > 0 {
-		t = math.Max(0, math.Min(1, ((x-a[0])*dx+(y-a[1])*dy)/l))
+	if l := float64(dx*dx) + float64(dy*dy); l > 0 {
+		t = math.Max(0, math.Min(1, (float64((x-a[0])*dx)+float64((y-a[1])*dy))/l))
 	}
-	return math.Hypot(x-(a[0]+t*dx), y-(a[1]+t*dy))
+	return dist(x-(a[0]+float64(t*dx)), y-(a[1]+float64(t*dy)))
 }
+
+// dist is the length of (dx, dy), computed the same way on every
+// architecture: math.Hypot is assembly on amd64 and Go elsewhere, and
+// the compiler may fuse a multiply and an add into one instruction (FMA)
+// on arm64 unless a conversion rounds the product. Either changed an
+// edge pixel of the committed icons on an arm64 Mac.
+func dist(dx, dy float64) float64 { return math.Sqrt(float64(dx*dx) + float64(dy*dy)) }
 
 // Render draws d into a size × size image, 16 × 16 samples per pixel,
 // each shape painted over the earlier ones by its coverage.
@@ -299,10 +306,11 @@ func Render(d *Drawing, size int) *image.NRGBA {
 				if cov == 0 {
 					continue
 				}
-				r = float64(s.col.R)/255*cov + r*(1-cov)
-				g = float64(s.col.G)/255*cov + g*(1-cov)
-				b = float64(s.col.B)/255*cov + b*(1-cov)
-				a = cov + a*(1-cov)
+				// Each product is rounded before the sum (no FMA; see dist).
+				r = float64(float64(s.col.R)/255*cov) + float64(r*(1-cov))
+				g = float64(float64(s.col.G)/255*cov) + float64(g*(1-cov))
+				b = float64(float64(s.col.B)/255*cov) + float64(b*(1-cov))
+				a = cov + float64(a*(1-cov))
 			}
 			if a > 0 {
 				img.SetNRGBA(px, py, color.NRGBA{R: to8(r / a), G: to8(g / a), B: to8(b / a), A: to8(a)})
