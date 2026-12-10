@@ -71,7 +71,10 @@
 // directory URL and BWF_TEST_ACME_ROOTS names a PEM file of the roots its
 // HTTPS is trusted with (a test's fake ACME directory, contracts §21.13).
 //
-// Logs go to stderr. bwfd stops cleanly on SIGINT or SIGTERM.
+// Logs go to stderr; under the Windows service manager (--service) to
+// DATA\logs\bwfd.log, %ProgramData%\bwf\logs\bwfd.log by default
+// (contracts §35.2.1). bwfd stops cleanly on SIGINT or SIGTERM, and as a
+// Windows service on the service manager's Stop or Shutdown.
 package main
 
 import (
@@ -110,7 +113,21 @@ func run(args []string, getenv func(string) string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "bwfd:", err)
 		return 2
 	}
-	cfg.Logger = slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: level}))
+	if cfg.SystemInstall && runtime.GOOS == "windows" {
+		// Under the service control manager (contracts §35.2.1): its
+		// status reports, the recovery actions and the log file.
+		return runService(cfg, level, stderr)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return runDaemon(ctx, cfg, level, stderr)
+}
+
+// runDaemon runs bwfd until ctx ends, logging to w, and returns its exit
+// status. An error that ends it is written to w in the form
+// internal/bwfdlog reads ("bwfd: ...").
+func runDaemon(ctx context.Context, cfg daemon.Config, level slog.Level, w io.Writer) int {
+	cfg.Logger = slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: level}))
 	// The storage service's rest-server logs through the standard log
 	// package (repository creation, internal errors); send those lines to
 	// the same handler, at Info (contracts §17.2).
@@ -128,23 +145,14 @@ func run(args []string, getenv func(string) string, stderr io.Writer) int {
 	if err != nil {
 		var rm *daemon.RoleMismatchError
 		if errors.As(err, &rm) {
-			printFatal(stderr, err)
+			printFatal(w, err)
 			return daemon.ExitStatusRoleMismatch
 		}
-		fmt.Fprintln(stderr, "bwfd:", err)
+		fmt.Fprintln(w, "bwfd:", err)
 		return 1
 	}
-	// TODO(svc slice 2): on Windows under --service, run d.Run inside
-	// svc.Run("bwfd", handler) (contracts §35.2.1: StartPending, Running
-	// once the local API listens, Stop and Shutdown cancel the context,
-	// StopPending with a 30 s wait hint, Stopped with exit code 0 or 1),
-	// set the recovery actions, and log to %ProgramData%\bwf\logs. Until
-	// then a service start runs bwfd as below, and the service manager
-	// gives up on it when no Running status arrives.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	if err := d.Run(ctx); err != nil {
-		fmt.Fprintln(stderr, "bwfd:", err)
+		fmt.Fprintln(w, "bwfd:", err)
 		return 1
 	}
 	return 0

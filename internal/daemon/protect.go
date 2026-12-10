@@ -6,6 +6,13 @@ import "strings"
 // (contracts §35.5). The Windows security descriptors are built here, on
 // every system, and tested as strings; protect_windows.go applies them.
 
+// ProtectDataDir makes a system install's data directory if it is
+// missing and protects it, as New does with SystemInstall (contracts
+// §35.5): a Windows service calls it before it opens its log inside
+// (§35.2.1), so that the log never has the looser DACL of ProgramData.
+// Linux: nothing.
+func ProtectDataDir(dir string) error { return protectDataDir(dir) }
+
 // dataDirSDDL is the data directory's DACL in SDDL: protected (no
 // inheritance from ProgramData, which lets Users read and create),
 // SYSTEM and Administrators full control, and the service account when
