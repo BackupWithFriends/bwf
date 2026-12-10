@@ -21982,14 +21982,14 @@ It exits 1 if any check failed. Output is ASCII only.
   - `windows.yml`: the Windows test job (`go vet` on the OS list, every
     package without `-race`), `windows-smoke`, `windows-service-msi`
     and `windows-service`. Push and pull request only when a `paths`
-    entry matches (`*_windows.go`, the files constrained `!unix`,
+    entry matches (`*_windows.go`, the files constrained `!unix` or `!linux`,
     `internal/tray`, `cmd/bwf-tray`, bwfd's service, scm and firewall
     files, `packaging/windows`, the MSI build files, `scripts/release.sh`,
     `test/winsvc`, `scripts/ci-restic.sh`, `packaging/restic`, `go.mod`,
     `go.sum`, the workflow itself); every `v*` tag; by hand.
   - `macos.yml`: the macOS test job (as in §28.8.1 plus
     `internal/launchd` and the daemon step) and `macos-service`; `paths`
-    for `*_darwin.go`, the `unix`-constrained files outside the tray,
+    for `*_darwin.go`, the files constrained `unix` or `!linux` outside the tray,
     `internal/tray`, `cmd/bwf-tray`, `cmd/bwfd/launchdlog*`,
     `internal/launchd`, `packaging/macos`, `test/macsvc`, the loopback
     and restic scripts, `go.mod`, `go.sum`, the workflow itself; every
