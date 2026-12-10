@@ -23304,3 +23304,284 @@ and in `TestLifecycleWeb` no message on a replace invite;
   trust yet. Whether the fragment survives that warning was not checked
   in every browser; if the field is empty, the person copies the invite
   from the `/i` page ("Copy the invite") and pastes it.
+
+## 35. Windows and macOS servers, and all-users clients
+
+Owner decisions of 2026-12-10 (`DECISIONS.md`, "Owner decision: Windows
+and macOS servers"). A server, or a client shared by several people, runs
+`bwfd` as a **system service** on Windows and macOS. Nothing in the wire
+protocol, the invite or the state schema changes. Supersedes plan §13
+("not release targets for v1"), the §27 out-of-scope item "a box as a
+system service on macOS or Windows", and, for the system install only,
+§27.4.5 (the tray does not start `bwfd`).
+
+### 35.1 Two installs
+
+| | User install (unchanged) | System install (new) |
+|---|---|---|
+| Windows package | `bwf-VERSION-windows-amd64-user.msi` (today's MSI, renamed) | `bwf-VERSION-windows-amd64-system.msi` |
+| macOS package | `bwf-VERSION-macos-user.pkg` (today's pkg, renamed) | `bwf-VERSION-macos-system.pkg` |
+| Needs admin rights | no | yes |
+| Programs | `%LocalAppData%\Programs\bwf`; `/Applications/bwf.app` | `%ProgramFiles%\bwf`; `/Applications/bwf.app` |
+| `bwfd` | per user, started by the tray (§27.4.5) | a system service (§35.2), started with the computer |
+| Data | `%LocalAppData%\bwf`; `~/Library/Application Support/bwf` | `%ProgramData%\bwf`; `/Library/Application Support/bwf` |
+| Socket | `<data>\bwfd.sock` | `%ProgramData%\bwf\bwfd.sock`; `/var/run/bwf/bwfd.sock` |
+| Roles | client | server or client (first run, §35.7) |
+| Who administers it | the user | administrators (§35.4) |
+
+- The two installs of one system exclude each other: each installer
+  refuses to install while the other is installed ("bwf is already
+  installed for this user / for all users; uninstall it first"). The
+  MSI checks the other's UpgradeCode (a new, fixed UpgradeCode for the
+  system MSI); the macOS system pkg checks for
+  `/Library/LaunchDaemons/com.backupwithfriends.bwfd.plist` versus a
+  user's LaunchAgent in its preinstall script (best effort: it can see
+  only the installing user's).
+- Moving a per-user client to a system install is not automated in this
+  section: documented as uninstall, install, and `bwf recovery import`
+  (the household key from the recovery sheet) or re-enrolling. Known gap.
+- Later (owner): the MSI moves to WiX, which has the install-scope dialog,
+  and the two MSIs may become one. Built with the owner's Windows machine.
+
+### 35.2 `bwfd` as a service
+
+#### 35.2.1 Windows
+
+- **Service:** name `bwfd`, display name "bwf (Backup With Friends)",
+  description "Keeps encrypted backups with your friends' computers.",
+  own process, start type automatic (delayed start: no), error control
+  normal, account `LocalSystem` by default (§35.3). Command line:
+  `"%ProgramFiles%\bwf\bwfd.exe" --service` (no other flag: the data
+  directory, socket and ports come from §35.1 and the state).
+- **`--service`** (bool, Windows and macOS; Linux: exit 2 "--service is
+  for Windows and macOS; on Linux use the bwfd.service unit"): selects the
+  system data directory and socket of §35.1 unless `--data`/`--socket`
+  are given, and on Windows runs under the service control manager:
+  `golang.org/x/sys/windows/svc.Run("bwfd", handler)`. The handler
+  reports `StartPending` then `Running` once the local API listens;
+  `Stop` and `Shutdown` cancel `Run`'s context, report `StopPending` with
+  a wait hint of 30 s (bwfd's shutdown, §11.2, is bounded below that),
+  and `Stopped` with exit code 0, or 1 with the error. `--service` when
+  not started by the SCM (`svc.IsWindowsService()` false): exit 2
+  "--service is started by the service manager; use: sc start bwfd".
+- **Recovery:** restart after 10 s on the first two failures, then after
+  60 s; the failure count resets after a day. Set by `bwfd` itself at
+  each start under `--service` (`mgr` `SetRecoveryActions`; LocalSystem
+  may change its own service), because `wixl` has no
+  `ServiceConfigFailureActions`. A failure to set it is logged at Warn.
+- **Log:** `%ProgramData%\bwf\logs\bwfd.log` through `bwfdlog`
+  (rotation as today); the file only (known gap: no Windows event log
+  entries).
+- **Installed by the system MSI** (`ServiceInstall`, `ServiceControl`
+  start on install, stop on install and uninstall, remove on uninstall,
+  `Wait=yes`; verified to build with `wixl` 0.106, not yet installed on
+  a real Windows).
+
+#### 35.2.2 macOS
+
+- **LaunchDaemon** `/Library/LaunchDaemons/com.backupwithfriends.bwfd.plist`:
+  `ProgramArguments` `[/Applications/bwf.app/Contents/MacOS/bwfd,
+  --service]`, `RunAtLoad` true, `KeepAlive` `{SuccessfulExit: false}`
+  (a stop asked for over the local API, exit 0, is not restarted until
+  the next boot or `launchctl kickstart`), `ThrottleInterval` 10,
+  `UserName` absent (root) unless §35.3 sets it, `ProcessType`
+  `Standard`, `StandardOutPath`/`StandardErrorPath`
+  `/Library/Logs/bwf/bwfd.log`. `SIGTERM` stops bwfd as today.
+- The system pkg's postinstall makes the data directory, writes the
+  plist (mode 0644, root:wheel), and runs `launchctl bootstrap system
+  PLIST`; an upgrade first runs `launchctl bootout system/com.backupwithfriends.bwfd`.
+- **Full Disk Access:** a LaunchDaemon cannot read Documents, Desktop,
+  Pictures and other protected folders of any account until an
+  administrator adds `bwfd` under System Settings, Privacy & Security,
+  Full Disk Access. No installer can grant it. `bwf doctor` checks it
+  (§35.8) and the user guide shows how. Not verified here (no Mac):
+  whether the grant must name the app bundle or the `bwfd` binary.
+
+### 35.3 The service account
+
+- **Default:** Windows `LocalSystem`; macOS root. They can read every
+  folder a person chooses, as backup software usually does.
+- **Override:** `bwf service account NAME` (administrators only, run
+  elevated on Windows / with sudo on macOS; it talks to the service
+  manager, not to bwfd):
+  - Windows: `NAME` is `LocalSystem`, `LocalService`, `NT SERVICE\bwfd`
+    (the virtual account, no password), or `DOMAIN\user` / `.\user`
+    with the password read from standard input (`--password-stdin`;
+    never an argument). It stops the service, sets the account
+    (`mgr` `UpdateConfig`), grants the account full control of the data
+    directory (§35.5), and starts the service. For a real user account
+    it also grants "Log on as a service" (`LsaAddAccountRights`
+    `SeServiceLogonRight`).
+  - macOS: `NAME` is `root` or an existing user name; it sets
+    `UserName` in the plist, chowns the data directory to that user
+    (mode 0700), and boots the daemon out and in again.
+  - `bwf service account` with no argument prints the current account.
+- What the account may read is then the account's business: `bwf doctor`
+  and each backup's unreadable-file warnings (§19) say what it could not
+  read. Documented.
+
+### 35.4 Who may use a system install
+
+- **Administrators:** members of the Windows `Administrators` group
+  (SID `S-1-5-32-544`) or the macOS `admin` group (gid 80). On Windows
+  membership counts also when the caller's token is UAC-filtered (the
+  group is present with `SE_GROUP_USE_FOR_DENY_ONLY`): an administrator
+  needs no "Run as administrator" to use bwf. Plus the service account
+  itself.
+- **Everyone else** (an interactive account that is not an
+  administrator): **status only**. The local API answers these, and only
+  these, to such a caller: `GET /v1/status`, `GET /v1/alerts`, `GET
+  /v1/sets` (labels, states and times; not sources), `GET /v1/version`.
+  Every other request answers 403 `{"error":"admin_only","message":"Only
+  an administrator of this computer can do this."}`. The web UI's
+  sign-in link is minted only for administrators (403 otherwise), so the
+  web UI is administrators only.
+- **How bwfd knows the caller** (the socket alone no longer decides):
+  - Windows: the socket file's DACL (§35.5) lets `Authenticated Users`
+    connect. On each accepted connection bwfd asks for the peer's process
+    id (`SIO_AF_UNIX_GETPEERPID`), opens the process
+    (`PROCESS_QUERY_LIMITED_INFORMATION`) and its token, and checks the
+    Administrators SID in the token's groups (enabled or deny-only) or
+    the token's user equal to the service account. Any failure: status
+    only.
+  - macOS: socket mode 0666 in `/var/run/bwf` (0755). bwfd reads the
+    peer's uid with `getpeereid` (`unix.GetsockoptXucred`,
+    `LOCAL_PEERCRED`) and checks uid 0, the service account, or
+    membership of gid 80. `os/user` cannot answer this with
+    `CGO_ENABLED=0` (it reads `/etc/passwd` and `/etc/group` only, and
+    macOS keeps accounts and the `admin` members in Directory Services),
+    so the check runs `/usr/bin/dsmemberutil checkmembership -u UID -g
+    80` ("user is a member of the group" is yes, anything else no) and
+    caches the answer per uid for 60 s. Any failure: status only.
+  - Linux system service: unchanged (§27.4.1: group `bwf` is full
+    access, others cannot connect).
+  - A per-user install: unchanged (the socket is the owner's alone).
+- The decision is made once per connection and carried in the request
+  context (as `peerUIDKey` is, §26.8). `bwf` prints the 403 message and
+  exits 1; the tray shows status only and hides the menu items that
+  need an administrator.
+
+### 35.5 Files and permissions
+
+- Windows: `%ProgramData%\bwf` gets a protected DACL (no inheritance from
+  `ProgramData`, which lets Users read and create): `SYSTEM` and
+  `Administrators` full control, and the service account if it is
+  neither. Set by `bwfd --service` at each start (`SetNamedSecurityInfo`
+  with `PROTECTED_DACL_SECURITY_INFORMATION`); a failure stops the
+  start (plan §15.10). The socket file then gets its own DACL: the same
+  plus `Authenticated Users` with write (connect) access, no read of the
+  directory. Logs (`logs\`) inherit the directory's DACL.
+- macOS: `/Library/Application Support/bwf` 0700 owned by the service
+  account; `/var/run/bwf` 0755 root (made by bwfd at start: `/var/run`
+  is cleared at boot); `/Library/Logs/bwf` 0750 root:admin.
+- `state.json` keeps its existing checks (§20.10); on Windows the check
+  is the directory DACL above instead of mode bits.
+
+### 35.6 Firewall
+
+- Windows: the system MSI runs `bwfd.exe firewall add` after
+  InstallFiles and `bwfd.exe firewall remove` before RemoveFiles, as
+  deferred custom actions without impersonation (type 3154; their
+  `Sequence` numbers are set explicitly, because `wixl` misplaces
+  `Before="RemoveFiles"`), return ignored. The subcommands call `netsh
+  advfirewall firewall add rule name="bwf (bwfd)" dir=in action=allow
+  program="PATH\bwfd.exe" protocol=UDP profile=any` (and `delete rule
+  name="bwf (bwfd)"`). UDP only: the web UI's TCP port stays closed
+  unless the administrator opens it (documented). `bwfd firewall` exits
+  2 on other systems.
+- macOS: the system pkg's postinstall runs
+  `/usr/libexec/ApplicationFirewall/socketfilterfw --add BWFD` and
+  `--unblockapp BWFD`; the uninstall script removes it. Without a
+  signature macOS may still ask once (not verified here).
+- The user installs do not touch the firewall (no admin rights).
+
+### 35.7 First run and roles
+
+- A system install starts with no role, as a new data directory does
+  today: the web UI's first-run wizard (or `bwf setup`) chooses **server**
+  or **client**. Opening it needs an administrator (§35.4). The tray of
+  each logged-in user connects to the system socket (§35.9) and, for an
+  administrator, offers "Set up bwf" that opens the web UI.
+- A **client** in a system install is one device for the whole computer
+  (one recovery sheet). Its suggested folders (§32, "Suggested
+  folders") become each account's Documents, Desktop and Pictures under
+  `C:\Users\*` or `/Users/*` (accounts with a profile, not `Public`,
+  `Default` or `Shared`), for the administrator to edit.
+- A **server's** folder picker (§32.1) lists, on Windows, each fixed
+  drive's root (`C:\`, `D:\`) and `C:\Users`; on macOS `/Users` and each
+  volume under `/Volumes` (not the system volume's own entry).
+
+### 35.8 `bwf doctor` additions
+
+On a system install: the service is installed and running (Windows
+`mgr` query; macOS `launchctl print system/com.backupwithfriends.bwfd`);
+the account (§35.3); the data directory's protection (§35.5); the
+firewall rule present (§35.6); on macOS, Full Disk Access (bwfd tries to
+list `/Library/Application Support/com.apple.TCC`, readable only with
+it; FAIL with how to grant it when a set's source is under `/Users`);
+sleep: WARN when the computer sleeps on AC power (Windows `powercfg
+/query SCHEME_CURRENT SUB_SLEEP STANDBYIDLE`, macOS `pmset -g` `sleep`
+not 0), "while asleep, your friends cannot reach it".
+
+### 35.9 Socket resolution and the tray
+
+- `localapi.ResolveSocket` (§27.4.2) step 4 applies on every system:
+  `SystemSocketPath` is `/run/bwf/bwfd.sock` (Linux),
+  `%ProgramData%\bwf\bwfd.sock` (Windows), `/var/run/bwf/bwfd.sock`
+  (macOS). The per-user socket still wins when it exists (the two
+  installs exclude each other, §35.1).
+- The tray in a system install: started at login for every account
+  (Windows `HKLM\...\Run` value `bwf-tray`, written by the system MSI;
+  macOS a LaunchAgent in `/Library/LaunchAgents`), with `--socket`
+  set to the system socket and without `--start-bwfd`. "Stop bwf" and
+  "Start bwf" (§27.19.2) are shown to administrators only and use the
+  service manager (`sc stop`/`sc start` equivalents through `mgr`;
+  `launchctl kill`/`kickstart` with an authorisation prompt through
+  `osascript ... with administrator privileges`). Not verified here.
+
+### 35.10 Packaging and CI
+
+- `scripts/release.sh` builds both MSIs (`packaging/windows/bwf.wxs`
+  renamed `bwf-user.wxs`, new `bwf-system.wxs`) and both macOS pkgs
+  (still needs a Mac, §27.11). Release notes and `docs/building.md` name
+  the four files.
+- CI (new job `windows-service`): the ubuntu job builds the system MSI in
+  the pinned Fedora image (`msitools`), uploads it; a windows-latest job
+  installs it with `msiexec /i ... /qn`, then checks: the service runs as
+  LocalSystem; `bwf status` from the runner's (administrator) account
+  works; `bwf status` as a new standard local account (made with `net
+  user`, run with `runas`-free `CreateProcessWithLogonW` through a small
+  test helper) gets status and a 403 for `bwf sets add`; the firewall
+  rule exists; `sc stop bwfd` stops it within 30 s; uninstall removes the
+  service and the rule and keeps `%ProgramData%\bwf`.
+- CI (new job `macos-service`): macos-latest builds the system pkg with
+  `pkgbuild`/`productbuild` (unsigned), installs it with `sudo installer
+  -pkg ... -target /`, checks `launchctl print`, `bwf status` as the
+  runner's admin account, and a standard account made with `sysadminctl`
+  (status only, 403 for a change), then runs the uninstall script.
+- Both jobs are informational (`continue-on-error`) until they have
+  passed once, then required.
+
+### 35.11 Tests
+
+Unit tests run on every system where the code builds: the access tiers
+(§35.4) with injected identities (administrator, deny-only
+administrator, service account, standard user, unknown) against every
+local API route, so that a new route without a tier fails a test; the
+Windows token check with a fake token reader; the macOS membership
+check with a fake `dsmemberutil`; the DACL builder (the SDDL string it
+produces); `--service` flag rules; `ResolveSocket` with the system
+socket on each system (injected `GOOS`); the suggested folders and
+places of §35.7 against fake file systems; `bwf service account`
+argument rules (the password never accepted as an argument). The CI
+jobs of §35.10 are the only end-to-end checks.
+
+### 35.12 Known gaps and non-goals
+
+- Not tried on a real Windows or Mac by us: the owner's Windows machine
+  is for the WiX work and a hands-on pass; the macOS pkg needs a Mac.
+- No Windows event log entries; the log file only.
+- No automatic move from a user install to a system install.
+- Sleep is not prevented: a sleeping server is offline (doctor warns).
+- Per-user restore on a shared client: administrators only (owner).
+- Unsigned packages: SmartScreen and Gatekeeper warnings as today.
