@@ -77,6 +77,20 @@ func newFriend(t *testing.T, quota uint64) *friend {
 	return f
 }
 
+// setHook and setRaw replace the hooks under the lock: a request of an
+// earlier round can still be in flight and reading them.
+func (f *friend) setHook(h func(r *http.Request) (bool, int)) {
+	f.mu.Lock()
+	f.hook = h
+	f.mu.Unlock()
+}
+
+func (f *friend) setRaw(h func(w http.ResponseWriter, r *http.Request) bool) {
+	f.mu.Lock()
+	f.raw = h
+	f.mu.Unlock()
+}
+
 func (f *friend) url() string { return f.srv.URL + "/sets/" + setID }
 func (f *friend) dir() string { return filepath.Join(f.area.Dir(), "sets", setID) }
 
@@ -572,12 +586,12 @@ func TestRoundAlreadyThere(t *testing.T) {
 	if _, err := Round(context.Background(), f.config(b.repo.URL)); err != nil {
 		t.Fatal(err)
 	}
-	f.hook = func(r *http.Request) (bool, int) {
+	f.setHook(func(r *http.Request) (bool, int) {
 		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/") {
 			return false, http.StatusNotFound
 		}
 		return true, 0
-	}
+	})
 	res, err := Round(context.Background(), f.config(b.repo.URL))
 	if err != nil || !res.Complete || res.Uploaded != 0 || res.AlreadyThere != res.Listed-1 {
 		t.Fatalf("round: %+v %v", res, err)
@@ -649,12 +663,12 @@ func TestRoundErrorStopsBeforeNextStage(t *testing.T) {
 	b.addFiles(10, 200_000)
 	b.backup()
 	var fails atomic.Int32
-	f.hook = func(r *http.Request) (bool, int) {
+	f.setHook(func(r *http.Request) (bool, int) {
 		if r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/data/") && fails.Add(1) == 1 {
 			return false, http.StatusInternalServerError
 		}
 		return true, 0
-	}
+	})
 	res, err := Round(context.Background(), f.config(b.repo.URL))
 	var he *HTTPError
 	if !errors.As(err, &he) || he.Status != 500 || res.Complete {
@@ -665,7 +679,7 @@ func TestRoundErrorStopsBeforeNextStage(t *testing.T) {
 			t.Errorf("sent %s after a failed pack", r)
 		}
 	}
-	f.hook = nil
+	f.setHook(nil)
 	if res, err := Round(context.Background(), f.config(b.repo.URL)); err != nil || !res.Complete {
 		t.Fatalf("next round: %+v %v", res, err)
 	}

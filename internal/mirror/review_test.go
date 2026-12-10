@@ -140,12 +140,12 @@ func TestRoundSpotCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	snap2 := relsOf(f2.dir(), "snapshots")[0]
-	f2.hook = func(r *http.Request) (bool, int) {
+	f2.setHook(func(r *http.Request) (bool, int) {
 		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/"+filepath.Base(snap2)) {
 			return false, http.StatusNotFound
 		}
 		return true, 0
-	}
+	})
 	res, err = Round(context.Background(), f2.config(b.repo.URL))
 	if err != nil || res.Complete || !slices.Contains(res.RemoteDamaged, snap2) {
 		t.Fatalf("listed but not served: %+v %v", res, err)
@@ -208,13 +208,13 @@ func TestRoundDeadlines(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			f.raw = func(w http.ResponseWriter, r *http.Request) bool {
+			f.setRaw(func(w http.ResponseWriter, r *http.Request) bool {
 				if r.Method == tc.method && tc.match(r.URL.Path) {
 					tc.answer(w, r, tc.body)
 					return true
 				}
 				return false
-			}
+			})
 			cfg := f.config(b.repo.URL)
 			// A transfer may take Request plus its size at MinRate: about
 			// 2 s here.
@@ -241,7 +241,7 @@ func TestRoundListingKeepsOnlyLocalNames(t *testing.T) {
 	b.addFiles(2, 10_000)
 	b.backup()
 	extra := 50_000
-	f.raw = func(w http.ResponseWriter, r *http.Request) bool {
+	f.setRaw(func(w http.ResponseWriter, r *http.Request) bool {
 		if r.Method != http.MethodGet || !strings.HasSuffix(r.URL.Path, "/data/") {
 			return false
 		}
@@ -252,7 +252,7 @@ func TestRoundListingKeepsOnlyLocalNames(t *testing.T) {
 		}
 		w.Write([]byte(`{"name":"` + strings.Repeat("0", 64) + `","size":1}]`))
 		return true
-	}
+	})
 	m := &round{cfg: f.config(b.repo.URL), res: Result{Present: map[string]bool{}}}
 	m.cfg.Timeouts = m.cfg.Timeouts.withDefaults()
 	if err := m.listLocal(); err != nil {
@@ -269,13 +269,13 @@ func TestRoundListingKeepsOnlyLocalNames(t *testing.T) {
 	if len(got.kept) != 0 || len(got.extra) != 100 || got.extraTotal != extra { // the last entry repeats the first name
 		t.Errorf("kept %d local names, %d others (counted %d), want 0, 100, %d", len(got.kept), len(got.extra), got.extraTotal, extra)
 	}
-	f.raw = func(w http.ResponseWriter, r *http.Request) bool {
+	f.setRaw(func(w http.ResponseWriter, r *http.Request) bool {
 		if r.Method != http.MethodGet || !strings.HasSuffix(r.URL.Path, "/data/") {
 			return false
 		}
 		w.Write([]byte(`[{"name":"` + strings.Repeat("}", 1<<20) + `","size":1}]`))
 		return true
-	}
+	})
 	if _, err := listRemote(context.Background(), m.cfg.Client, m.cfg.RemoteURL, m.cfg.Timeouts.List, "data", local, 100); !errors.Is(err, errListingEntry) {
 		t.Errorf("a 1 MiB entry: %v, want %v", err, errListingEntry)
 	}

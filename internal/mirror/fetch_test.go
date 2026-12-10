@@ -107,7 +107,7 @@ func TestFetchDamaged(t *testing.T) {
 			victim = n
 		}
 	}
-	f.raw = func(w http.ResponseWriter, r *http.Request) bool {
+	f.setRaw(func(w http.ResponseWriter, r *http.Request) bool {
 		if strings.HasSuffix(r.URL.Path, "/"+victim) && r.Method == http.MethodGet {
 			b, _ := os.ReadFile(filepath.Join(f.dir(), "index", victim))
 			b[0] ^= 1
@@ -115,7 +115,7 @@ func TestFetchDamaged(t *testing.T) {
 			return true
 		}
 		return false
-	}
+	})
 	dir := filepath.Join(t.TempDir(), "repo.fetch")
 	res, err := Fetch(context.Background(), f.fetch(dir))
 	if !errors.Is(err, ErrDamaged) || res.Damaged != 1 {
@@ -304,7 +304,7 @@ func TestMergeDamagedPack(t *testing.T) {
 			w := newMergeWorld(t)
 			victim := w.newOf(t, "data")
 			path := filepath.Join(w.f.dir(), w.new[victim])
-			w.f.raw = func(rw http.ResponseWriter, r *http.Request) bool {
+			w.f.setRaw(func(rw http.ResponseWriter, r *http.Request) bool {
 				if r.Method != http.MethodGet || !strings.HasSuffix(r.URL.Path, "/"+victim) {
 					return false
 				}
@@ -316,7 +316,7 @@ func TestMergeDamagedPack(t *testing.T) {
 				b[0] ^= 1
 				rw.Write(b)
 				return true
-			}
+			})
 			w.f.resetRequests()
 			res, err := w.merge(t)
 			if !errors.Is(err, ErrDamaged) || res.Damaged != 1 {
@@ -344,7 +344,7 @@ func TestMergeJunkIndex(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(w.f.dir(), "index", name), junk, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	w.f.raw = func(rw http.ResponseWriter, r *http.Request) bool {
+	w.f.setRaw(func(rw http.ResponseWriter, r *http.Request) bool {
 		// The listing is served from the area's ledger; add the planted
 		// file to it.
 		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/index/") {
@@ -363,7 +363,7 @@ func TestMergeJunkIndex(t *testing.T) {
 			return true
 		}
 		return false
-	}
+	})
 	if _, err := w.merge(t); !errors.Is(err, ErrVerify) {
 		t.Fatalf("merge of a copy with a junk index: %v, want %v", err, ErrVerify)
 	}
