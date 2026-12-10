@@ -166,11 +166,16 @@ func TestFollowupsBurstAdditions(t *testing.T) {
 	// 5 MiB of a large repository: far below any percentage.
 	upload(10, 4<<20)
 	del(upload(5, 1<<20))
+	// Each burst raises two alerts on each box, one for the repository and
+	// one for all the partner's data (repository ""); they are delivered
+	// one after the other, so both are waited for.
 	waitAlert := func(what, state string, want int) {
 		t.Helper()
 		waitFor(t, 3*time.Minute, what, func() string {
-			if hookB.countRepo("hold_burst_their_data", state, "default") != want || hookA.countRepo("hold_burst_my_data", state, "default") != want {
-				return "A: " + hookA.dump() + " B: " + hookB.dump()
+			for _, repo := range []string{"default", ""} {
+				if hookB.countRepo("hold_burst_their_data", state, repo) != want || hookA.countRepo("hold_burst_my_data", state, repo) != want {
+					return "A: " + hookA.dump() + " B: " + hookB.dump()
+				}
 			}
 			return ""
 		})
