@@ -23381,6 +23381,23 @@ system service on macOS or Windows", and, for the system install only,
   `Wait=yes`; verified to build with `wixl` 0.106, not yet installed on
   a real Windows).
 
+As built (slice 1, the parts that build and test on Linux):
+- `--service` replaces only the per-user defaults: `--data`/`BWF_DATA`
+  and `--socket`/`BWF_SOCKET` still win (the order of §11.1); a
+  variable counts as "given". `--socket-group` with `--service` is a
+  usage error ("--socket-group is not used with --service"): a system
+  install decides by account (§35.4). Systems other than Windows and
+  macOS get the Linux message. The rules are tested with an injected
+  system and service-manager answer (`cmd/bwfd` `parseConfigOn`).
+- `daemon.Config.SystemInstall` is what `--service` turns on: the tiers
+  and caller check (§35.4), the forwarder token (§35.4) and the
+  protection of §35.5. Tests set it on Linux, where the protection does
+  nothing and the socket stays 0600.
+- Not yet built (slice 2): `svc.Run` and its handler, the recovery
+  actions and the log file. Until then a service start runs `bwfd`
+  without reporting to the service manager (a `TODO(svc slice 2)` in
+  `cmd/bwfd`).
+
 #### 35.2.2 macOS
 
 - **The daemon's program is not run from `/Applications`.** Members of
@@ -23506,6 +23523,39 @@ system service on macOS or Windows", and, for the system install only,
   exits 1; the tray shows status only and hides the menu items that
   need an administrator.
 
+As built (slice 1):
+- The tier table is `apiTiers` (`internal/daemon/access.go`); every
+  route has an explicit entry, and `TestAPITiersComplete` checks both
+  ways (every registered pattern has an entry, every entry is
+  registered). A caller limited to the status routes also gets 403
+  `admin_only` for an unknown path (instead of 404 `unknown_api`) and
+  for the other role's routes (instead of 409 `wrong_role`): `roleGate`
+  lets such a caller through to the tier check, so the answer is always
+  the same 403.
+- The caller check is decided by functions built on every system and
+  tested with fake tokens and a fake `dsmemberutil`
+  (`access_check.go`): Windows reads only the token's user and groups
+  (`access_windows.go`); the service account is the user SID of
+  `bwfd`'s own token. macOS: the service account is `bwfd`'s effective
+  uid; `dsmemberutil` runs with a 5 s timeout, its output must be
+  exactly "user is a member of the group" (trimmed), and a failure is
+  "no" and not cached. `Config.PeerAdmin` replaces the check in tests.
+  The sign-in link's account binding (`peerUIDKey`, §26.8) stays
+  Linux-only.
+- The token is made once per friend per start of `bwfd` (when the
+  friend's manager starts) and kept across a forwarder rebind (a bind
+  setting change), so a restore in progress is not cut off by one.
+- The token appears only in `repo_url` fields (and in restic's
+  environment): messages built from the URL, such as the "not
+  initialised yet: run restic -r URL init" warning, show it without the
+  token. Because the token changes at each start, a restic command an
+  administrator copied from `repo_url` stops working when `bwfd`
+  restarts.
+- On a box in a system install `bwfd` reaches a friend's copy only
+  through `friendRepo` (snapshots, restore, recovery import): its
+  `restic.Repo` has `URLInEnv` set. Outside a system install nothing
+  changes (no token, the URL in argv as before).
+
 ### 35.5 Files and permissions
 
 - Windows: `%ProgramData%\bwf` gets a protected DACL (no inheritance from
@@ -23521,6 +23571,26 @@ system service on macOS or Windows", and, for the system install only,
   is cleared at boot); `/Library/Logs/bwf` 0750 root:admin.
 - `state.json` keeps its existing checks (§20.10); on Windows the check
   is the directory DACL above instead of mode bits.
+
+As built (slice 1):
+- The SDDL, built by `dataDirSDDL` and `socketSDDL`
+  (`internal/daemon/protect.go`, tested as strings on every system):
+  directory `D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)` plus
+  `(A;OICI;FA;;;SID)` for a service account that is neither SYSTEM nor
+  Administrators; socket `D:P(A;;FA;;;SY)(A;;FA;;;BA)[(A;;FA;;;SID)]
+  (A;;FRFW;;;AU)`. Authenticated Users get `FRFW` on the socket file,
+  the access the spike verified to be enough to connect, rather than
+  write alone. Both are applied in `daemon.New` (the directory, made
+  if missing, before the lock and `state.json`) and right after the
+  socket listens; until then the socket has the directory's inherited
+  DACL, which Authenticated Users are not in. A failure stops the
+  start.
+- macOS: `daemon.New` makes the data directory if missing, gives it to
+  `bwfd`'s account if another owns it, and sets 0700; it makes the
+  socket's directory (0755) and sets 0755 only when it is
+  `/var/run/bwf` (a `--socket` elsewhere is not changed). The socket
+  is 0666. `/Library/Logs/bwf` is left to the system pkg (launchd opens
+  the log file before `bwfd` runs).
 
 ### 35.6 Firewall
 
