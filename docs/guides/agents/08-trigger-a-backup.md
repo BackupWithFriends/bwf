@@ -85,9 +85,12 @@ a deadline with the human; the daemon continues if you stop). Fields:
 
 Then the copies on friends (they follow the backup, often minutes later):
 
-- For each `destinations[]`: `mirror.state` goes `copying` then `idle`;
-  `mirror.last_complete_at` is later than your backup's
-  `run.last_success_at`; `mirror.files_behind` is 0.
+- For each `destinations[]`: `mirror.state` is `idle`,
+  `mirror.files_behind` is 0, and `mirror.newest_snapshot_mirrored` is
+  the id of your new snapshot (the newest in `bwf snapshots SET --json`).
+  Do not rely on `mirror.last_complete_at` being later than
+  `run.last_success_at`: a round that listed the repository just before
+  the snapshot was written can end after it, complete, without it.
 - Other states: `waiting` (friend not connected, or not backed up yet),
   `error` (see `mirror.last_error`, retried with back-off), `quota_full`,
   `set_limit`, `unsupported`, `damaged`. Do not retry in a loop; report.
@@ -128,8 +131,8 @@ client's set to its friends later.
 ## Success criteria
 
 - Server: `run.state: "idle"`, new `run.last_success_at`, no `run.last_error`;
-  each chosen friend's `mirror.state: "idle"` with a fresh
-  `last_complete_at`.
+  each chosen friend's `mirror.state: "idle"`, `files_behind: 0` and
+  `newest_snapshot_mirrored` equal to the new snapshot's id.
 - Client: `result` `ok` (or an explained `warning`), a new `snapshot`;
   `run.state: "idle"`.
 
