@@ -79,16 +79,19 @@ jobs:
 
       - name: go test (macOS, -race)
         if: matrix.os == 'macos-latest'
-        run: go test -count=1 -race $OS_PKGS
+        # The OS-specific packages and the quick server ones; the long
+        # daemon and mirror tests stay on Linux and Windows (macOS
+        # minutes count 10x on a private repository).
+        run: >-
+          go test -count=1 -race $OS_PKGS
+          ./internal/storage/... ./internal/tunnel/... ./internal/netstack/...
+          ./internal/scrub/... ./internal/retention/... ./internal/browse/...
 
       - name: go test (Windows, without the race detector)
         if: matrix.os == 'windows-latest'
-        run: go test -count=1 $OS_PKGS
-
-      - name: internal/daemon on Windows (informational until it has passed once)
-        if: matrix.os == 'windows-latest'
-        continue-on-error: true
-        run: go test -count=1 ./internal/daemon/...
+        # Every package: a Windows server runs them all (DECISIONS.md,
+        # "Windows and macOS servers").
+        run: go test -count=1 ./internal/... ./cmd/...
 
   windows-smoke:
     name: windows-smoke
