@@ -242,7 +242,9 @@ func TestMSIStopActions(t *testing.T) {
 	}
 	got := map[string]string{}
 	for _, a := range doc.Actions {
-		got[a.ID] = a.Property + "|" + a.Value + a.Exe + "|" + a.Return
+		if a.ID != "BwfStartTray" { // TestMSIStartTray
+			got[a.ID] = a.Property + "|" + a.Value + a.Exe + "|" + a.Return
+		}
 	}
 	want := map[string]string{
 		"BwfSetTaskkill":      "BWF_TASKKILL|[System64Folder]taskkill.exe|",
@@ -269,6 +271,69 @@ func TestMSIStopActions(t *testing.T) {
 	}
 	if !strings.Contains(read(t, "packaging/build/msi-build.sh"), "want_ca BwfStopBwfd 114") {
 		t.Error("msi-build.sh does not check the stop actions")
+	}
+}
+
+// TestMSIStartTray: after an interactive install, upgrade or repair both
+// MSIs start the installed tray with --open-setup (DECISIONS.md, "The
+// MSIs start the tray and open the first-run page"): immediate,
+// asynchronous without waiting, in the InstallUISequence after
+// ExecuteAction (not elevated; skipped by /qn and /qb), never in the
+// InstallExecuteSequence.
+func TestMSIStartTray(t *testing.T) {
+	for kind, args := range map[string]string{
+		"user":   "--start-bwfd --open-setup",
+		"system": `--socket "[CommonAppDataFolder]bwf\bwfd.sock" --open-setup`,
+	} {
+		var doc struct {
+			Actions []struct {
+				ID      string `xml:"Id,attr"`
+				FileKey string `xml:"FileKey,attr"`
+				Exe     string `xml:"ExeCommand,attr"`
+				Execute string `xml:"Execute,attr"`
+				Return  string `xml:"Return,attr"`
+			} `xml:"Product>CustomAction"`
+			UI []struct {
+				Action string `xml:"Action,attr"`
+				After  string `xml:"After,attr"`
+				Cond   string `xml:",chardata"`
+			} `xml:"Product>InstallUISequence>Custom"`
+			Exec []struct {
+				Action string `xml:"Action,attr"`
+			} `xml:"Product>InstallExecuteSequence>Custom"`
+		}
+		if err := xml.Unmarshal([]byte(read(t, "packaging/windows/bwf-"+kind+".wxs")), &doc); err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, a := range doc.Actions {
+			if a.ID == "BwfStartTray" {
+				found = true
+				if got := a.FileKey + "|" + a.Exe + "|" + a.Execute + "|" + a.Return; got != "bwf_tray.exe|"+args+"|immediate|asyncNoWait" {
+					t.Errorf("%s: BwfStartTray %s", kind, got)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("%s: no BwfStartTray", kind)
+		}
+		if len(doc.UI) != 1 || doc.UI[0].Action != "BwfStartTray" || doc.UI[0].After != "ExecuteAction" || doc.UI[0].Cond != `NOT REMOVE~="ALL"` {
+			t.Errorf("%s: InstallUISequence %+v", kind, doc.UI)
+		}
+		for _, e := range doc.Exec {
+			if e.Action == "BwfStartTray" {
+				t.Errorf("%s: BwfStartTray is in the InstallExecuteSequence", kind)
+			}
+		}
+	}
+	if !strings.Contains(read(t, "cmd/bwf-tray/main.go"), `fs.BoolVar(&o.openSetup, "open-setup"`) {
+		t.Error("bwf-tray has no --open-setup flag")
+	}
+	if !strings.Contains(read(t, "packaging/build/msi-build.sh"), "want_ca BwfStartTray 210") {
+		t.Error("msi-build.sh does not check BwfStartTray")
+	}
+	if !strings.Contains(read(t, "test/winsvc/windows-service.ps1"), "NoTrayStarted 'user-install-again'") {
+		t.Error("windows-service.ps1 does not check that a silent install starts no tray")
 	}
 }
 
@@ -420,7 +485,7 @@ func TestSystemMSI(t *testing.T) {
 	// Before="RemoveFiles"); bwfd has the subcommand.
 	acts := map[string]string{}
 	for _, a := range sys.Actions {
-		if a.FileKey != "" {
+		if strings.HasPrefix(a.ID, "BwfFirewall") {
 			acts[a.ID] = a.FileKey + "|" + a.Exe + "|" + a.Execute + "|" + a.Impersonate + "|" + a.Return
 		}
 	}

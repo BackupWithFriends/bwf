@@ -658,3 +658,91 @@ func TestOpenSetupNotice(t *testing.T) {
 		t.Errorf("web_not_local in S0: %q", n)
 	}
 }
+
+// TestOpenSetupFlag: with Config.OpenSetup (bwf-tray --open-setup, run by
+// the Windows installers) the tray opens bwf in the browser once, at the
+// first answer from bwfd, and only while the first-run setup is not
+// complete; a status-only account, a finished setup or an error opens
+// nothing.
+func TestOpenSetupFlag(t *testing.T) {
+	const link = "http://127.0.0.1:8420/signin?token=SECRETSECRETSECRETSECRETSECRETSECRETSECRET"
+	web := func(api *localapitest.Server, complete bool) {
+		api.Set("GET /v1/web", 200, localapi.WebStatus{Enabled: true, Scheme: "http", SetupComplete: complete, PasswordSet: complete,
+			Addresses: []string{"127.0.0.1:8420"}, URLs: []string{"http://127.0.0.1:8420/"}})
+		api.Set("POST /v1/web/signin-link", 200, localapi.WebSignInLink{URL: link, ExpiresAt: now.Add(time.Minute), Setup: !complete})
+	}
+	on := func(c *Config) { c.OpenSetup = true }
+	webCalls := func(api *localapitest.Server) (n int) {
+		for _, c := range api.Calls() {
+			if strings.HasPrefix(c.Path, "/v1/web") {
+				n++
+			}
+		}
+		return n
+	}
+
+	t.Run("first run", func(t *testing.T) {
+		api := deviceAPI(t)
+		web(api, false)
+		api.SetError("GET /v1/status", 500, "internal", "not yet")
+		h := startWith(t, api, on, nil)
+		if len(h.opened) != 0 || webCalls(api) != 0 {
+			t.Fatalf("opened %d, %d web calls before bwfd answered", len(h.opened), webCalls(api))
+		}
+		api.Set("GET /v1/status", 200, devStatus())
+		h.tick(backoff[0])
+		if len(h.opened) != 1 || h.opened[0] != link || h.notice() != "Choose a password for bwf in your browser." {
+			t.Fatalf("opened %v, notice %q", len(h.opened), h.notice())
+		}
+		h.tick(devicePoll)
+		h.tick(devicePoll)
+		if len(h.opened) != 1 {
+			t.Errorf("opened %d times", len(h.opened))
+		}
+		if strings.Contains(h.logs.String(), "SECRET") {
+			t.Error("the link leaked into the log")
+		}
+	})
+	t.Run("setup complete", func(t *testing.T) {
+		api := deviceAPI(t)
+		web(api, true)
+		h := startWith(t, api, on, nil)
+		h.tick(devicePoll)
+		if len(h.opened) != 0 {
+			t.Errorf("opened %d", len(h.opened))
+		}
+		for _, c := range api.Calls() {
+			if c.Path == "/v1/web/signin-link" {
+				t.Error("minted a link for a finished setup")
+			}
+		}
+	})
+	t.Run("not asked", func(t *testing.T) {
+		api := deviceAPI(t)
+		web(api, false)
+		h := start(t, api)
+		h.tick(devicePoll)
+		if len(h.opened) != 0 || webCalls(api) != 0 {
+			t.Errorf("opened %d, %d web calls", len(h.opened), webCalls(api))
+		}
+	})
+	t.Run("status only", func(t *testing.T) {
+		api := deviceAPI(t)
+		web(api, false)
+		h := startWith(t, api, func(c *Config) { c.OpenSetup, c.StatusOnly = true, true }, nil)
+		h.tick(devicePoll)
+		if len(h.opened) != 0 || webCalls(api) != 0 {
+			t.Errorf("opened %d, %d web calls", len(h.opened), webCalls(api))
+		}
+	})
+	t.Run("web error", func(t *testing.T) {
+		api := deviceAPI(t)
+		web(api, false)
+		api.SetError("GET /v1/web", 403, localapi.CodeAdminOnly, localapi.AdminOnlyText)
+		h := startWith(t, api, on, nil)
+		h.tick(devicePoll)
+		if len(h.opened) != 0 || h.notice() != "" {
+			t.Errorf("opened %d, notice %q", len(h.opened), h.notice())
+		}
+	})
+}

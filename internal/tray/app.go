@@ -83,6 +83,10 @@ type Config struct {
 	// menu hides what needs an administrator. Also turned on when an
 	// action is answered 403 admin_only.
 	StatusOnly bool
+	// OpenSetup: once bwfd first answers, open bwf in the browser if its
+	// first-run setup is not finished (bwf-tray --open-setup, which the
+	// Windows installers run after an interactive install).
+	OpenSetup bool
 }
 
 // unitTexts is a Unit that words the menu's lines about itself (the
@@ -148,6 +152,7 @@ type App struct {
 	logHint    string
 	notByUnit  string // the notice when bwfd answers after the unit stopped
 	statusOnly bool   // Config.StatusOnly, or an action was answered admin_only
+	openSetup  bool   // Config.OpenSetup, until bwfd first answers
 
 	status   *localapi.Status    // nil after a failed poll
 	alerts   *localapi.AlertList // a box's; nil when unknown
@@ -174,7 +179,7 @@ func NewApp(cfg Config) *App {
 		clock: cfg.Clock, loc: cfg.Location, log: cfg.Logger, launch: cfg.Launcher,
 		unit: cfg.Unit, ctlDone: make(chan ctlResult, 1), unitDone: make(chan UnitFailure, 1),
 		notifier: cfg.Notifier, notifyCh: make(chan Notification, notifyQueue),
-		statusOnly: cfg.StatusOnly, notByUnit: noticeNotByUnit}
+		statusOnly: cfg.StatusOnly, openSetup: cfg.OpenSetup, notByUnit: noticeNotByUnit}
 	if a.launch != nil {
 		a.unit = nil // the tray starts bwfd itself
 	}
@@ -269,6 +274,7 @@ func (a *App) Loop(ctx context.Context) error {
 			timer.Reset(0)
 		case <-timer.C():
 			next := a.poll(ctx)
+			a.firstRun(ctx)
 			a.apply()
 			timer.Reset(next)
 		case id, ok := <-clicks:
@@ -408,6 +414,35 @@ func (a *App) poll(ctx context.Context) time.Duration {
 		a.alerts = &al
 	}
 	return boxPoll
+}
+
+// firstRun opens bwf in the browser, once, at the first answer from
+// bwfd, when Config.OpenSetup is set and the web UI's first-run setup is
+// not complete; on first run the link is a setup link, so the browser
+// asks for a new password. A finished setup, a status-only account, web
+// pages turned off or any error leave the browser closed.
+func (a *App) firstRun(ctx context.Context) {
+	if !a.openSetup || a.status == nil {
+		return
+	}
+	a.openSetup = false
+	if a.statusOnly {
+		return
+	}
+	cx, cancel := context.WithTimeout(ctx, webTimeout)
+	web, err := a.api.Web(cx)
+	cancel()
+	switch {
+	case err != nil:
+		a.log.Info("tray: not opening the first-run page", "err", err)
+		return
+	case web.SetupComplete:
+		a.log.Info("tray: setup is complete; not opening the first-run page")
+		return
+	}
+	n := a.openBWF(ctx)
+	a.log.Info("tray: opened the first-run page", "result", n)
+	a.setNotice(n)
 }
 
 // noteReachable logs each change between reachable and unreachable.

@@ -55,6 +55,17 @@
     never on a first install. As a per-user package without elevation,
     taskkill can end this user's processes only. Not yet tried on a real
     Windows.
+  - Starting bwf afterwards (owner wish 2026-12-11, "quick and
+    painless"): after an interactive install, upgrade or repair the
+    installer runs the installed bwf-tray.exe with the flags start-bwfd
+    and open-setup, so the tray starts bwfd and, while bwf's first-run
+    setup is not finished, opens it in the browser (choose a password,
+    then connect to a server). An immediate custom action of type 210
+    (an EXE from the installed file, asynchronous without waiting) in the
+    InstallUISequence right after ExecuteAction: it runs in the
+    installer's own process, as the user and never elevated, and a
+    silent or basic install (qn, qb), which skips that sequence, starts
+    nothing. There are no dialog pages (wixl builds none).
   - %LocalAppData%\bwf (bwfd's data) is never removed by uninstall.
   - No service, no scheduled task. Unsigned.
   - Not next to a system install (contracts §35.1, best effort): the
@@ -155,6 +166,14 @@
       <Custom Action="BwfStopBwfd" After="BwfEndTrays">Installed OR WIX_UPGRADE_DETECTED OR WIX_SAME_VERSION_UPGRADE_DETECTED</Custom>
       <Custom Action="BwfEndBwfd" After="BwfStopBwfd">Installed OR WIX_UPGRADE_DETECTED OR WIX_SAME_VERSION_UPGRADE_DETECTED</Custom>
     </InstallExecuteSequence>
+    <!-- After an interactive install, upgrade or repair: the tray, which
+         opens bwf's first-run page in the browser while its setup is not
+         finished (see the comment at the top). -->
+    <CustomAction Id="BwfStartTray" FileKey="bwf_tray.exe" ExeCommand="--start-bwfd --open-setup"
+                  Execute="immediate" Return="asyncNoWait"/>
+    <InstallUISequence>
+      <Custom Action="BwfStartTray" After="ExecuteAction">NOT REMOVE~="ALL"</Custom>
+    </InstallUISequence>
 
     <Feature Id="Main" Title="bwf" Level="1">
       <ComponentRef Id="Programs"/>

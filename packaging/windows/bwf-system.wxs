@@ -49,6 +49,12 @@
     state), so that their program file can be replaced; ServiceControl
     stops bwfd. Immediate custom actions of type 50 after CostFinalize,
     only when something is installed, exit status ignored.
+  - Starting the tray afterwards: as bwf-user.wxs, after an interactive
+    install, upgrade or repair the installer runs the installed
+    bwf-tray.exe with the system socket and the flag open-setup, for the
+    account that installs. The custom action runs in the installer's own
+    process, which is not elevated (only the server side is), so the
+    tray and the browser it opens are not elevated either.
   - Not next to a user install (contracts §35.1, best effort): the
     installer refuses to install while the installing account has the
     user installer's marker (HKCU Software\Backup With Friends\bwf,
@@ -146,6 +152,14 @@
       <Custom Action="BwfFirewallRemove" Sequence="3490">REMOVE~="ALL"</Custom>
       <Custom Action="BwfFirewallAdd" Sequence="4010">NOT REMOVE~="ALL"</Custom>
     </InstallExecuteSequence>
+    <!-- After an interactive install, upgrade or repair: the tray, which
+         opens bwf's first-run page in the browser while its setup is not
+         finished (see the comment at the top). -->
+    <CustomAction Id="BwfStartTray" FileKey="bwf_tray.exe" ExeCommand="--socket &quot;[CommonAppDataFolder]bwf\bwfd.sock&quot; --open-setup"
+                  Execute="immediate" Return="asyncNoWait"/>
+    <InstallUISequence>
+      <Custom Action="BwfStartTray" After="ExecuteAction">NOT REMOVE~="ALL"</Custom>
+    </InstallUISequence>
 
     <Feature Id="Main" Title="bwf" Level="1">
       <ComponentRef Id="Bwfd"/>

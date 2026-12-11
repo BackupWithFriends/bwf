@@ -510,6 +510,11 @@ unsigned, so Windows SmartScreen says it is from an unknown publisher:
 choose "More info", then "Run anyway", after you have checked the file's
 checksum against `SHA256SUMS`.
 
+The installer shows only a progress bar. When it is done it starts the
+tray, and the first time it also opens bwf in your browser, where you
+choose a password and then connect this laptop to your server. (Installed
+silently, with `msiexec /qn`, it starts nothing.)
+
 The installer ticks "Start at login" for you. At each login the tray
 starts, and **the tray starts `bwfd`** (hidden, no window) if none is
 running, and starts it again if it stops. Quitting the tray leaves `bwfd`
@@ -532,11 +537,10 @@ no backup or restore running. The installer first closes the tray and
 stops `bwfd` (as "Stop bwf" does; an older `bwfd` is ended at once), so
 that Windows can replace the programs. It replaces the old version and
 keeps your data and settings. `bwfd`'s state is always written safely, and
-the next backup clears what an interrupted one left. The installer starts
-nothing afterwards: open "bwf" from the Start menu, or log out and in,
-and the tray starts the new `bwfd`. (This stopping has not yet been
-tried on a real Windows. If the installer says files are in use, choose
-"Stop bwf" and then "Quit tray" in the tray's menu, and run it again.)
+the next backup clears what an interrupted one left. When it is done it
+starts the tray again, and the tray starts the new `bwfd`. (If the
+installer says files are in use, choose "Stop bwf" and then "Quit tray" in
+the tray's menu, and run it again.)
 An installer of the same version replaces the installed one too; an
 older version is refused ("A newer version of bwf is already
 installed"): remove the newer one first.
@@ -564,8 +568,9 @@ minute. The installer also lets `bwfd.exe` receive UDP through the
 Windows firewall (a rule named "bwf (bwfd)"); the web page's TCP port
 stays closed to other computers unless you open it.
 
-The tray starts at login for every account, as a window onto the
-service. An administrator of the computer uses bwf fully, also without
+When the installer is done it starts the tray for you, and the first
+time it opens bwf in your browser to choose a password. The tray starts
+at login for every account, as a window onto the service. An administrator of the computer uses bwf fully, also without
 "Run as administrator": the tray's "Stop bwf" and "Start bwf" stop and
 start the service (Windows asks for an administrator's consent when the
 tray runs without it), and `bwf` works in any terminal. Every other

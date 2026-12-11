@@ -51,6 +51,11 @@ prompt. The MSIs have no `Dialog` table (wixl builds). Expected: "every
 page readable"; there are none. Probably acceptable, but worth a decision:
 at least a final message or starting the tray after a per-user install.
 
+**Addressed after this pass** (DECISIONS.md, "The MSIs start the tray
+and open the first-run page"): after an interactive install, upgrade or
+repair both MSIs start the tray, which opens bwf's first-run page in the
+browser while setup is not finished. Still no dialog pages.
+
 No SmartScreen warning appeared: files fetched with `gh run download`
 carry no mark of the web, so the "Windows protected your PC" step was
 not seen in this pass.

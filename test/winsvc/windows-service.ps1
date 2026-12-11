@@ -42,6 +42,14 @@ function Msiexec([string] $op, [string] $package, [string] $name) {
 }
 function MsiOk([int] $code) { return $code -eq 0 -or $code -eq 3010 }
 function MsiLog([string] $name) { return [string](Get-Content "$Logs\$name.log" -Raw -ErrorAction SilentlyContinue) }
+# NoTrayStarted LOG: a silent install (/qn) skips the InstallUISequence,
+# so BwfStartTray did not run and no tray runs (the MSIs start the tray
+# only after an interactive install).
+function NoTrayStarted([string] $name) {
+  if ((MsiLog $name) -match 'Doing action: BwfStartTray') { Fail "$name ran BwfStartTray in a silent install" }
+  elseif (Get-Process bwf-tray -ErrorAction SilentlyContinue) { Fail "a bwf-tray runs after the silent $name" }
+  else { Pass "$name started no tray" }
+}
 
 # Windows Installer's automation interface, late bound (some of its
 # properties take arguments).
@@ -121,6 +129,7 @@ $code = Msiexec '/i' $userAgain 'user-install-again'
 if (MsiOk $code) { Pass "user MSI of the same version installed over it (msiexec $code)" } else { Fail "user MSI of the same version: msiexec /i exited $code" }
 ExpectUpgrade 'user-install-again' 'WIX_SAME_VERSION_UPGRADE_DETECTED'
 ExpectInstalled $userAgain 'user MSI same-version upgrade'
+NoTrayStarted 'user-install-again'
 foreach ($f in 'bwf.exe', 'bwfd.exe', 'bwf-tray.exe', 'restic.exe') {
   if (-not (Test-Path (Join-Path $userPrograms $f))) { Fail "the user MSI did not install $f" }
 }
@@ -161,6 +170,7 @@ if (-not (MsiOk $code)) { Fail "system MSI of the same version: msiexec /i exite
 Pass "system MSI of the same version installed over it (msiexec $code)"
 ExpectUpgrade 'msi-install-again' 'WIX_SAME_VERSION_UPGRADE_DETECTED'
 ExpectInstalled $msiAgain 'system MSI same-version upgrade'
+NoTrayStarted 'msi-install-again'
 
 # 3. The service: running, automatic, LocalSystem, with --service.
 $svc = $null

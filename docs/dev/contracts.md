@@ -19038,8 +19038,20 @@ systemd unit).
 - **Not reproducible** unless wixl allows a fixed package code and
   fixed timestamps; the reproducibility check reports it and does not
   fail.
+- **Starting the tray afterwards** (2026-12-11, DECISIONS.md "The MSIs
+  start the tray and open the first-run page"): after an interactive
+  install, upgrade or repair, both MSIs (this one and §35's system MSI)
+  run the installed `bwf-tray.exe` (user: `--start-bwfd --open-setup`;
+  system: `--socket` of the service and `--open-setup`): custom action
+  `BwfStartTray`, type 210, in the InstallUISequence after
+  ExecuteAction, condition `NOT REMOVE~="ALL"`, so not elevated and not
+  run by a silent or basic install. `--open-setup` opens bwf's page once
+  when `bwfd` first answers, only while `GET /v1/web` says the first-run
+  setup is not complete. `msi-build.sh` checks the row;
+  `windows-service.ps1` checks that its `/qn` installs start no tray.
 - No service installation, no scheduled task. (M8: "No custom
-  actions"; after M8 the stop actions of §27.19.3 are the only ones.)
+  actions"; after M8 the stop actions of §27.19.3 are the only ones,
+  and since 2026-12-11 the tray start above.)
 
 ### 27.11 macOS packaging scripts (run on a Mac; not run here)
 

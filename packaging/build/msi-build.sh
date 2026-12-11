@@ -58,7 +58,7 @@ echo "$wc" >"$t/wordcount.txt"
 
 # msiinfo export writes CRLF line ends.
 table() { msiinfo export "$msi" "$1" | tr -d '\r' >"$t/$1.txt"; }
-for tb in Property Upgrade CustomAction InstallExecuteSequence LaunchCondition AppSearch RegLocator Registry Environment; do table "$tb"; done
+for tb in Property Upgrade CustomAction InstallExecuteSequence LaunchCondition AppSearch RegLocator Registry Environment InstallUISequence; do table "$tb"; done
 
 # PATH: set on install, appended, and removed on uninstall. The name's
 # "-" is what removes it; "*" makes it the system variable. The pinned
@@ -84,7 +84,8 @@ echo "ProductVersion $pv; upgrade rows:"
 cat "$t/Upgrade.txt"
 
 want_ca() { # ACTION TYPE SOURCE TARGET
-	awk -F '\t' -v a="$1" -v ty="$2" -v so="$3" -v ta="$4" '$1 == a && $2 == ty && $3 == so && $4 == ta {f = 1} END {exit !f}' "$t/CustomAction.txt" ||
+	# (ENVIRON, not -v: -v would turn the "\b" of "bwf\bwfd.sock" into a backspace.)
+	A="$1" TY="$2" SO="$3" TA="$4" awk -F '\t' '$1 == ENVIRON["A"] && $2 == ENVIRON["TY"] && $3 == ENVIRON["SO"] && $4 == ENVIRON["TA"] {f = 1} END {exit !f}' "$t/CustomAction.txt" ||
 		{ echo "the MSI's CustomAction table lacks $1 ($2, $3, $4):" >&2; cat "$t/CustomAction.txt" >&2; exit 1; }
 }
 seq() { awk -F '\t' -v a="$1" '$1 == a {print $3}' "$t/InstallExecuteSequence.txt"; }
@@ -107,6 +108,21 @@ want_launch() {
 		{ echo "the MSI has no launch condition '$1':" >&2; cat "$t/LaunchCondition.txt" >&2; exit 1; }
 	in_order AppSearch LaunchConditions
 }
+
+# After an interactive install, upgrade or repair the tray starts and
+# opens the first-run page while setup is not finished (bwf-tray
+# --open-setup): an EXE from the installed bwf-tray.exe, asynchronous
+# without waiting (18 + 192 = 210), in the InstallUISequence right
+# after ExecuteAction, so that a silent install (/qn, /qb), which skips
+# that sequence, starts nothing; never in the InstallExecuteSequence.
+if [ "$KIND" = user ]; then
+	want_ca BwfStartTray 210 bwf_tray.exe '--start-bwfd --open-setup'
+else
+	want_ca BwfStartTray 210 bwf_tray.exe '--socket "[CommonAppDataFolder]bwf\bwfd.sock" --open-setup'
+fi
+awk -F '\t' '$1 == "BwfStartTray" && $2 == "NOT REMOVE~=\"ALL\"" {s = $3} $1 == "ExecuteAction" {e = $3} END {exit !(s != "" && e != "" && s + 0 > e + 0)}' "$t/InstallUISequence.txt" ||
+	{ echo "BwfStartTray is not in the InstallUISequence after ExecuteAction, for NOT REMOVE~=\"ALL\":" >&2; cat "$t/InstallUISequence.txt" >&2; exit 1; }
+[ -z "$(seq BwfStartTray)" ] || { echo "BwfStartTray is in the InstallExecuteSequence: a silent install would start the tray" >&2; exit 1; }
 
 if [ "$KIND" = user ]; then
 	# Stopping bwf before an upgrade or a removal

@@ -24,7 +24,9 @@ it suggests.
 **Windows.** Run `bwf-VERSION-windows-amd64-user.msi`. It installs for your
 account only and needs no administrator rights. The installer is not
 signed, so Windows SmartScreen warns: choose "More info", then "Run
-anyway". Then open **bwf** from the Start menu.
+anyway". When it is done, the installer starts bwf and your browser opens
+its page: go on at step 3. (If no page opens, open **bwf** from the Start
+menu and go on at step 2.)
 
 <!-- screenshot from docs/dev/screenshots-windows.md; not yet taken -->
 ![The Windows Start menu with bwf found by typing bwf](../img/win-01-start-menu.png)

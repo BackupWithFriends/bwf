@@ -96,6 +96,14 @@ func TestFlags(t *testing.T) {
 	if err != nil || o != (options{data: "d", socket: "s", logFile: "l"}) {
 		t.Errorf("%+v %v", o, err)
 	}
+	o, err = parseFlags([]string{"--start-bwfd", "--open-setup"}, &bytes.Buffer{})
+	if err != nil || o != (options{startBwfd: true, startBwfdSet: true, openSetup: true}) {
+		t.Errorf("--open-setup: %+v %v", o, err)
+	}
+	// The start-at-login entry never carries --open-setup.
+	if got := autostartArgs("", "", true); slices.Contains(got, "--open-setup") {
+		t.Errorf("autostart args %v", got)
+	}
 }
 
 // TestRun: the program finds the socket from a variable (made

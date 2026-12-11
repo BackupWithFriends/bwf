@@ -114,6 +114,9 @@ not stop bwfd; "Stop bwf" in its menu does, where the tray starts bwfd
                     it has not after 30 seconds. Exit status 0 when it is
                     stopped or was not running. The Windows installer runs
                     this.
+  --open-setup      once bwfd answers, open bwf in the browser if its
+                    first-run setup is not finished (the Windows
+                    installers run this after an interactive install)
   --notifications on|off
                     turn the tray's notifications on or off and exit,
                     without a tray (a running tray picks it up)
@@ -130,6 +133,7 @@ type options struct {
 	stopBwfd              bool
 	startBwfd             bool
 	startBwfdSet          bool   // --start-bwfd was given (it wins over the variable)
+	openSetup             bool   // --open-setup
 	notifications         string // --notifications: "on", "off", or "" when not given
 	notifyAfterDays       int    // --notify-after-days; 0 when not given
 }
@@ -145,6 +149,7 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	fs.BoolVar(&o.version, "version", false, "")
 	fs.BoolVar(&o.startBwfd, "start-bwfd", false, "")
 	fs.BoolVar(&o.stopBwfd, "stop-bwfd", false, "")
+	fs.BoolVar(&o.openSetup, "open-setup", false, "")
 	fs.StringVar(&o.notifications, "notifications", "", "")
 	fs.IntVar(&o.notifyAfterDays, "notify-after-days", 0, "")
 	err := fs.Parse(args)
@@ -318,6 +323,7 @@ func run(args []string, sys system) int {
 		Notifier:     notifier,
 		SettingsPath: settingsPath(sys, socket, logger),
 		StatusOnly:   statusOnly,
+		OpenSetup:    o.openSetup,
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
