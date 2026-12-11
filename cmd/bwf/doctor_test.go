@@ -374,6 +374,10 @@ exit 0
 		}{
 			{"darwin", doctorHooks{goos: "darwin"}, newData(), "Fix: open bwf from Applications (it starts bwfd)"},
 			{"windows", doctorHooks{goos: "windows"}, newData(), "Fix: start bwf from the Start menu (it starts bwfd)"},
+			{"windows service", doctorHooks{goos: "windows", systemService: func(string) bool { return true }}, newData(),
+				"FAIL  the bwf service (bwfd) is stopped\n        Fix: choose \"Start bwf\" in the tray menu, or as an administrator: sc start bwfd"},
+			{"darwin service", doctorHooks{goos: "darwin", systemService: func(string) bool { return true }}, newData(),
+				"Fix: choose \"Start bwf\" in the bwf menu, or: sudo launchctl kickstart system/com.backupwithfriends.bwfd"},
 			{"linux unit", doctorHooks{goos: "linux", run: unit("loaded", "inactive", "")}, newData(), "Fix: start it: systemctl --user start bwfd"},
 			{"linux unit failed", doctorHooks{goos: "linux", run: unit("loaded", "failed", "x\n"+log)}, newData(),
 				"its last start failed: this data directory belongs to a server; use another --data directory\n        Fix: use --data with another folder."},

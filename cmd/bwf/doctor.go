@@ -49,16 +49,29 @@ type doctorHooks struct {
 	// get asks a web page: its HTTP status. pin is the SHA-256 of the
 	// certificate bwfd serves ("" in plain HTTP).
 	get func(ctx context.Context, rawURL, pin string) (int, error)
+	// systemService reports whether dataDir is the data folder of the
+	// system install on this computer (Windows, macOS), whose bwfd is a
+	// service that the Start menu or Applications does not start.
+	systemService func(dataDir string) bool
+}
+
+// isSystemService is doctorHooks.systemService.
+func isSystemService(dataDir string) bool {
+	sys, err := localapi.SystemDataDir()
+	return err == nil && localapi.SystemInstalled() && filepath.Clean(dataDir) == filepath.Clean(sys)
 }
 
 func (c *cli) hooks() doctorHooks {
-	h := doctorHooks{goos: runtime.GOOS, run: runProgram, free: diskfree.Free, get: probePage}
+	h := doctorHooks{goos: runtime.GOOS, run: runProgram, free: diskfree.Free, get: probePage, systemService: isSystemService}
 	if c.doc != nil {
 		if c.doc.goos != "" {
 			h.goos = c.doc.goos
 		}
 		if c.doc.run != nil {
 			h.run = c.doc.run
+		}
+		if c.doc.systemService != nil {
+			h.systemService = c.doc.systemService
 		}
 		if c.doc.free != nil {
 			h.free = c.doc.free
@@ -503,7 +516,14 @@ func (c *cli) doctorNotRunning(h doctorHooks, dataDir, role string) localapi.Doc
 			return ck
 		}
 	}
+	system := h.systemService != nil && h.systemService(dataDir)
 	switch {
+	case h.goos == "windows" && system:
+		ck.Message = "the bwf service (bwfd) is stopped"
+		ck.Fix = `Choose "Start bwf" in the tray menu, or as an administrator: sc start bwfd`
+	case h.goos == "darwin" && system:
+		ck.Message = "the bwf service (bwfd) is stopped"
+		ck.Fix = `Choose "Start bwf" in the bwf menu, or: sudo launchctl kickstart system/com.backupwithfriends.bwfd`
 	case h.goos == "windows":
 		ck.Fix = "Start bwf from the Start menu (it starts bwfd)"
 	case h.goos == "darwin":
