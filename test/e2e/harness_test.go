@@ -298,7 +298,17 @@ func (b *box) waitConnected(budget time.Duration, since time.Time) localapi.Part
 	deadline := time.Now().Add(budget)
 	var p localapi.Partner
 	for time.Now().Before(deadline) {
-		p = b.onlyPartner()
+		// The inviter learns of the friend a moment after the acceptor's
+		// answer (CI once saw 0 friends right after Accept): wait for it.
+		s := b.status()
+		if len(s.Partners) > 1 {
+			b.w.t.Fatalf("%s: %d friends, want 1", b.name, len(s.Partners))
+		}
+		if len(s.Partners) == 0 {
+			time.Sleep(200 * time.Millisecond)
+			continue
+		}
+		p = s.Partners[0]
 		if p.Connection == localapi.Connected && !p.FirstConnectedAt.IsZero() && p.LastHandshakeAt.After(since) {
 			return p
 		}
