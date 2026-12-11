@@ -237,3 +237,21 @@ func TestLongPathPrefix(t *testing.T) {
 		t.Errorf("got %q (links %d)", got, c.linkCount())
 	}
 }
+
+// TestLongPathPrefixJSON: in restic's --json lines the prefix is taken out
+// of the decoded strings, so that the line still decodes (its raw form
+// has \\\\?\\ too).
+func TestLongPathPrefixJSON(t *testing.T) {
+	var c errCollector
+	c.line(`{"message_type":"error","error":{"message":"open \\\\?\\C:\\x\\a: Access is denied."},"during":"archival","item":"\\\\?\\C:\\x\\a"}`)
+	c.line(`{"message_type":"error","error":{"message":"lstat \\\\?\\UNC\\srv\\s\\b: denied"},"item":"\\\\?\\UNC\\srv\\s\\b"}`)
+	c.line(`{"message_type":"exit_error","code":1,"message":"Fatal: unable to open \\\\?\\C:\\r: gone"}`)
+	got := c.warningLines()
+	want := []string{`open C:\x\a: Access is denied.`, `lstat \\srv\s\b: denied`}
+	if c.items != 2 || strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("items %d, warnings %q", c.items, got)
+	}
+	if c.fatal != `unable to open C:\r: gone` {
+		t.Errorf("fatal %q", c.fatal)
+	}
+}

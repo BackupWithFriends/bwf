@@ -770,6 +770,20 @@ func (c *errCollector) Write(p []byte) (int, error) {
 }
 
 // line records one line of standard error.
+// cleanPaths shows the paths in a line of restic's as a person knows
+// them: without Windows' long-path prefix ("symlink \\\\host\\share
+// \\\\?\\C:\\Users\\..."; measured), and with Go-quoted paths ("failed to
+// restore timestamp of \"C:\\\\t\\\\Users\""; measured) unquoted.
+func cleanPaths(s string) string {
+	s = strings.ReplaceAll(strings.ReplaceAll(s, `\\?\UNC\`, `\\`), `\\?\`, "")
+	return goQuoted.ReplaceAllStringFunc(s, func(q string) string {
+		if u, err := strconv.Unquote(q); err == nil && !strings.ContainsAny(u, "\"\n\r") {
+			return `"` + u + `"`
+		}
+		return q
+	})
+}
+
 // goQuoted is a Go-quoted string with an escaped backslash in it.
 var goQuoted = regexp.MustCompile(`"(?:[^"\\]|\\.)*\\\\(?:[^"\\]|\\.)*"`)
 
@@ -778,19 +792,8 @@ func (c *errCollector) line(s string) {
 	if s == "" {
 		return
 	}
-	// Windows' long-path prefix, in restic's messages on Windows ("symlink
-	// \\host\share \\?\C:\Users\..."; measured), is not part of the path
-	// a person knows.
-	s = strings.ReplaceAll(strings.ReplaceAll(s, `\\?\UNC\`, `\\`), `\\?\`, "")
-	// Paths restic quotes Go's way ("failed to restore timestamp of
-	// \"C:\\t\\Users\""; measured) are shown with single backslashes.
 	if !strings.HasPrefix(s, "{") {
-		s = goQuoted.ReplaceAllStringFunc(s, func(q string) string {
-			if u, err := strconv.Unquote(q); err == nil && !strings.ContainsAny(u, "\"\n\r") {
-				return `"` + u + `"`
-			}
-			return q
-		})
+		s = cleanPaths(s)
 	}
 	if strings.HasPrefix(s, "{") {
 		var m struct {
@@ -802,6 +805,7 @@ func (c *errCollector) line(s string) {
 			Item string `json:"item"`
 		}
 		if json.Unmarshal([]byte(s), &m) == nil {
+			m.Message, m.Error.Message, m.Item = cleanPaths(m.Message), cleanPaths(m.Error.Message), cleanPaths(m.Item)
 			switch m.MessageType {
 			case "exit_error":
 				c.fatal = strings.TrimPrefix(m.Message, "Fatal: ")
