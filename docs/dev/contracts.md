@@ -5895,9 +5895,15 @@ from the local copy or a friend's.
   failure or a cancel what was restored is still moved. Measured on
   Windows with restic 0.18.1 as a normal user: each folder's DACL and time
   come back as saved, and the user can delete the restore; `<id>:C:\...`
-  is refused there, `<id>:/C/...` works. The owner is set only where the
-  restoring account may set it (restic's rule); a restore by the system
-  service has not been measured yet.
+  is refused there, `<id>:/C/...` works. Owners (measured 2026-12-11 with
+  restic 0.18.1 run as SYSTEM from a scheduled task, as the system
+  service runs it, not yet through the installed service): run as
+  SYSTEM, each folder and file gets its saved owner back (a folder owned
+  by the user and one owned by Administrators); run as a normal user,
+  the same restore exits 0 with no per-item error, and everything is
+  owned by that user (Windows lets only an account with the restore
+  privilege set another owner), with the saved DACLs. Either way the
+  DACLs' inherited entries come back as explicit ones (protected).
 - **Edges.** A destination that is an empty directory bwf cannot remove
   (a mount point, such as a container's `/restore`) gets the folder's
   contents (restic's `<id>:<folder>` form; the mount point keeps its own
