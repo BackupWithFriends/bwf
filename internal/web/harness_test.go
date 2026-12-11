@@ -488,7 +488,7 @@ func (f *fakeAPI) handler() http.Handler {
 		from := cmp.Or(f.restoreFrom, "local")
 		job := localapi.RestoreJob{ID: r.PathValue("id"), SetID: setID, From: from, Snapshot: "latest", Target: xssPath,
 			Folders: []localapi.RestoreFolder{{From: xssPath, To: "/restore/here/" + xssName}},
-			State: f.restoreState, StartedAt: time.Now(), Warnings: []string{xssAlert}}
+			State:   f.restoreState, StartedAt: time.Now(), Warnings: []string{xssAlert}}
 		if job.State != "running" {
 			job.EndedAt = time.Now()
 		}
