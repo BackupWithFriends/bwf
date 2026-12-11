@@ -34,13 +34,18 @@ type PlaceEnv struct {
 	MountInfo func() (io.ReadCloser, error)
 	// InContainer: bwfd runs in a container (Docker, Podman).
 	InContainer bool
+	// SystemInstall: bwfd is a Windows service or a macOS LaunchDaemon
+	// (contracts §35.7): a client's places are every account's folders
+	// (the folder that holds them) and the disks, not the service
+	// account's own.
+	SystemInstall bool
 }
 
 // RealPlaceEnv is this process's world.
-func RealPlaceEnv(dataDir string, device bool, known func(string) (string, error)) PlaceEnv {
+func RealPlaceEnv(dataDir string, device, system bool, known func(string) (string, error)) PlaceEnv {
 	home, _ := os.UserHomeDir()
 	e := PlaceEnv{GOOS: runtime.GOOS, Device: device, Home: home, DataDir: dataDir, Known: known,
-		Stat: os.Stat, Glob: filepath.Glob}
+		Stat: os.Stat, Glob: filepath.Glob, SystemInstall: system}
 	if runtime.GOOS == "linux" {
 		e.MountInfo = func() (io.ReadCloser, error) { return os.Open("/proc/self/mountinfo") }
 		e.InContainer = realInContainer()
@@ -87,6 +92,37 @@ func Places(env PlaceEnv) []Place {
 			return
 		}
 		out = append(out, Place{Path: p, Label: label})
+	}
+	usersRoot := func() string {
+		if goos == "windows" {
+			return `C:\Users`
+		}
+		return "/Users"
+	}
+	disks := func() {
+		if goos == "windows" {
+			for c := 'C'; c <= 'Z'; c++ {
+				add(string(c)+`:\`, "Disk "+string(c)+":")
+			}
+			return
+		}
+		// macOS: each volume, not the system volume's own entry (a link
+		// to /).
+		vols, _ := glob("/Volumes/*")
+		sort.Strings(vols)
+		for _, v := range vols {
+			if r, err := filepath.EvalSymlinks(v); err == nil && r == "/" {
+				continue
+			}
+			add(v, "Volume "+filepath.Base(v))
+		}
+	}
+	if (goos == "windows" || goos == "darwin") && (!env.Device || env.SystemInstall) {
+		// A Windows or macOS server, or a system install's client
+		// (contracts §35.7): every account's folders and the disks.
+		add(usersRoot(), "Every account's folders")
+		disks()
+		return out
 	}
 	if env.Device {
 		add(env.Home, "Home folder")

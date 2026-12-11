@@ -364,3 +364,31 @@ func TestPlacesClient(t *testing.T) {
 		t.Errorf("places %v, want %v", got, want)
 	}
 }
+
+// TestPlacesWindowsMacServer: a Windows or macOS server, and a system
+// install's client (contracts §35.7), see every account's folders and the
+// disks (on macOS the volumes, not the system volume's own entry).
+func TestPlacesWindowsMacServer(t *testing.T) {
+	env := fakeEnv(`C:\Users`, `C:\`, `D:\`, `C:\Users\alex`)
+	env.GOOS = "windows"
+	want := []string{`C:\Users`, `C:\`, `D:\`}
+	if got := paths(Places(env)); !slices.Equal(got, want) {
+		t.Errorf("windows server: %v", got)
+	}
+	env.Device, env.SystemInstall, env.Home = true, true, `C:\Windows\system32\config\systemprofile`
+	if got := paths(Places(env)); !slices.Equal(got, want) {
+		t.Errorf("windows system client: %v", got)
+	}
+	env.SystemInstall, env.Home = false, `C:\Users\alex`
+	if got := paths(Places(env)); slices.Contains(got, `C:\Users`) {
+		t.Errorf("a per-user client lists every account: %v", got)
+	}
+	if runtime.GOOS == "windows" {
+		return // the macOS paths below are not absolute on Windows
+	}
+	env = fakeEnv("/Users", "/Volumes/Photos", "/Volumes/Backup")
+	env.GOOS = "darwin"
+	if got := paths(Places(env)); !slices.Equal(got, []string{"/Users", "/Volumes/Backup", "/Volumes/Photos"}) {
+		t.Errorf("macOS server: %v", got)
+	}
+}

@@ -1184,6 +1184,9 @@ func (d *Daemon) handleDeviceSuggestions(_ http.ResponseWriter, _ *http.Request)
 	suggest := d.suggestFolders
 	if suggest == nil {
 		suggest = folders.Suggest
+		if d.cfg.SystemInstall {
+			suggest = folders.SuggestSystem // every account's folders (contracts §35.7)
+		}
 	}
 	s := suggest()
 	return localapi.FolderSuggestion{Sources: nonNilStrings(s.Sources), Excludes: nonNilStrings(s.Excludes)}, nil

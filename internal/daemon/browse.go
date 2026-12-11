@@ -62,7 +62,7 @@ func (d *Daemon) placeEnv() browse.PlaceEnv {
 	if d.browse.placeEnv != nil {
 		return d.browse.placeEnv()
 	}
-	return browse.RealPlaceEnv(d.cfg.DataDir, d.isDevice(), folders.RealEnv().Known)
+	return browse.RealPlaceEnv(d.cfg.DataDir, d.isDevice(), d.cfg.SystemInstall, folders.RealEnv().Known)
 }
 
 func (d *Daemon) places() []localapi.BrowsePlace {
@@ -167,7 +167,7 @@ func (d *Daemon) handlePresets(_ http.ResponseWriter, _ *http.Request) (any, err
 		}
 	}
 	out := localapi.PresetList{What: []localapi.FolderPreset{}, Keep: localapi.KeepPresets}
-	for _, p := range folders.Presets(runtime.GOOS, device, folders.RealPresetEnv(places, d.cfg.DataDir)) {
+	for _, p := range folders.Presets(runtime.GOOS, device, folders.RealPresetEnv(places, d.cfg.DataDir, d.cfg.SystemInstall)) {
 		out.What = append(out.What, localapi.FolderPreset{ID: p.ID, Name: p.Name, Sources: nonNilStrings(p.Sources),
 			Excludes: nonNilStrings(p.Excludes), Note: p.Note})
 	}

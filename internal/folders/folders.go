@@ -23,6 +23,87 @@ type Env struct {
 	Getenv func(string) string               // os.Getenv
 	Known  func(id string) (string, error)   // Windows known folders: "Documents", "Desktop", "Pictures"
 	Stat   func(string) (fs.FileInfo, error) // os.Stat (follows links)
+	// Profiles are the home folders of the computer's accounts, for a
+	// system install's client (contracts §35.7), whose bwfd runs as
+	// LocalSystem or root: the suggestions are then each account's
+	// folders, not the service account's. nil otherwise.
+	Profiles []string
+}
+
+// SystemEnv is a system install's environment: RealEnv with the
+// computer's accounts (Profiles).
+func SystemEnv() Env {
+	e := RealEnv()
+	e.Profiles = Profiles(runtime.GOOS, os.Getenv, os.ReadDir, os.Stat)
+	if e.Profiles == nil {
+		e.Profiles = []string{}
+	}
+	return e
+}
+
+// SuggestSystem is Suggest for a system install (contracts §35.7).
+func SuggestSystem() Suggestion { return suggest(runtime.GOOS, SystemEnv()) }
+
+// Profiles lists the home folders of the accounts that have one: on
+// Windows the folders of %SystemDrive%\Users with an NTUSER.DAT (not
+// Public or Default), on macOS those of /Users with a Library folder (not
+// Shared or Guest), sorted. nil on other systems.
+func Profiles(goos string, getenv func(string) string, readDir func(string) ([]fs.DirEntry, error),
+	stat func(string) (fs.FileInfo, error)) []string {
+	var root, marker string
+	skip := map[string]bool{}
+	switch goos {
+	case "windows":
+		root, marker = `C:\Users`, "NTUSER.DAT"
+		if d := getenv("SystemDrive"); d != "" {
+			root = d + `\Users`
+		}
+		for _, n := range []string{"public", "default", "default user", "all users"} {
+			skip[n] = true
+		}
+	case "darwin":
+		root, marker = "/Users", "Library"
+		skip["shared"], skip["guest"] = true, true
+	default:
+		return nil
+	}
+	ents, err := readDir(root)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range ents {
+		n := e.Name()
+		if !e.IsDir() || strings.HasPrefix(n, ".") || skip[strings.ToLower(n)] {
+			continue
+		}
+		p := join(goos, root, n)
+		if _, err := stat(join(goos, p, marker)); err == nil {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// profileEnvs are env as seen by each account of env.Profiles: its home
+// and, on Windows, its local application data.
+func profileEnvs(goos string, env Env) []Env {
+	var out []Env
+	for _, p := range env.Profiles {
+		p := p
+		out = append(out, Env{Home: p, Stat: env.Stat, Getenv: func(k string) string {
+			switch k {
+			case "USERPROFILE":
+				return p
+			case "LOCALAPPDATA":
+				if goos == "windows" {
+					return join(goos, p, "AppData", "Local")
+				}
+			}
+			return ""
+		}})
+	}
+	return out
 }
 
 // RealEnv is this process's environment.
@@ -37,6 +118,13 @@ func Suggest() Suggestion { return suggest(runtime.GOOS, RealEnv()) }
 // CachePatterns are the cache and trash folders that "Skip caches and the
 // trash" adds to the excludes, as absolute paths.
 func CachePatterns(goos string, env Env) []string {
+	if env.Profiles != nil {
+		out := []string{}
+		for _, pe := range profileEnvs(goos, env) {
+			out = append(out, CachePatterns(goos, pe)...)
+		}
+		return out
+	}
 	out := BaseCachePatterns(goos, env)
 	if goos != "windows" && goos != "darwin" && env.Home != "" {
 		// Flatpak and Snap keep their caches inside the home folder.
@@ -68,8 +156,14 @@ func BaseCachePatterns(goos string, env Env) []string {
 
 func suggest(goos string, env Env) Suggestion {
 	var cands []string
-	switch goos {
-	case "windows":
+	switch {
+	case env.Profiles != nil && (goos == "windows" || goos == "darwin"):
+		for _, p := range env.Profiles {
+			for _, n := range []string{"Documents", "Desktop", "Pictures"} {
+				cands = append(cands, join(goos, p, n))
+			}
+		}
+	case goos == "windows":
 		for _, id := range []string{"Documents", "Desktop", "Pictures"} {
 			p := ""
 			if env.Known != nil {
@@ -90,7 +184,7 @@ func suggest(goos string, env Env) Suggestion {
 				cands = append(cands, p)
 			}
 		}
-	case "darwin":
+	case goos == "darwin":
 		if env.Home != "" {
 			for _, n := range []string{"Documents", "Desktop", "Pictures"} {
 				cands = append(cands, join(goos, env.Home, n))

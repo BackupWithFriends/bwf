@@ -6,6 +6,8 @@ import (
 	"os"
 	"reflect"
 	"runtime"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -171,3 +173,60 @@ func TestKnownFolderReal(t *testing.T) {
 		}
 	}
 }
+
+// TestSystemProfiles: a system install's client suggests every account's
+// Documents, Desktop and Pictures, and their caches; the accounts are the
+// folders of C:\Users with a profile (not Public or Default) or of /Users
+// with a Library (not Shared).
+func TestSystemProfiles(t *testing.T) {
+	ent := func(names ...string) []fs.DirEntry {
+		var out []fs.DirEntry
+		for _, n := range names {
+			out = append(out, fs.FileInfoToDirEntry(namedDir(n)))
+		}
+		return out
+	}
+	has := map[string]bool{`C:\Users\alex\NTUSER.DAT`: true, `C:\Users\sam\NTUSER.DAT`: true, `C:\Users\Default\NTUSER.DAT`: true,
+		"/Users/alex/Library": true, "/Users/Shared/Library": true}
+	stat := func(p string) (fs.FileInfo, error) {
+		if has[p] || strings.HasSuffix(p, "Documents") || strings.HasSuffix(p, "Pictures") || strings.HasSuffix(p, "Desktop") {
+			return fakeInfo{dir: true}, nil
+		}
+		return nil, fs.ErrNotExist
+	}
+	readDir := func(root string) ([]fs.DirEntry, error) {
+		if root == `C:\Users` {
+			return ent("alex", "Default", "Public", "sam", "nobody"), nil
+		}
+		return ent("alex", "Shared", ".localized"), nil
+	}
+	getenv := func(string) string { return "" }
+	win := Profiles("windows", getenv, readDir, stat)
+	if !slices.Equal(win, []string{`C:\Users\alex`, `C:\Users\sam`}) {
+		t.Fatalf("windows profiles %v", win)
+	}
+	if mac := Profiles("darwin", getenv, readDir, stat); !slices.Equal(mac, []string{"/Users/alex"}) {
+		t.Errorf("macOS profiles %v", mac)
+	}
+	env := Env{Stat: stat, Getenv: getenv, Home: `C:\Windows\system32\config\systemprofile`, Profiles: win}
+	s := suggest("windows", env)
+	want := []string{`C:\Users\alex\Documents`, `C:\Users\alex\Desktop`, `C:\Users\alex\Pictures`,
+		`C:\Users\sam\Documents`, `C:\Users\sam\Desktop`, `C:\Users\sam\Pictures`}
+	if !slices.Equal(s.Sources, want) || !slices.Contains(s.Excludes, `C:\Users\sam\AppData\Local\Temp`) {
+		t.Errorf("suggestion %+v", s)
+	}
+	ps := Presets("windows", true, PresetEnv{Env: env, DataDir: `C:\ProgramData\bwf`})
+	if ps[0].ID != "photos" || !slices.Equal(ps[0].Sources, []string{`C:\Users\alex\Pictures`, `C:\Users\sam\Pictures`}) {
+		t.Errorf("photos preset %+v", ps[0])
+	}
+}
+
+// namedDir is a directory's FileInfo with a name.
+type namedDir string
+
+func (n namedDir) Name() string     { return string(n) }
+func (namedDir) Size() int64        { return 0 }
+func (namedDir) Mode() fs.FileMode  { return fs.ModeDir }
+func (namedDir) ModTime() time.Time { return time.Time{} }
+func (namedDir) IsDir() bool        { return true }
+func (namedDir) Sys() any           { return nil }

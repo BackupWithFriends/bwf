@@ -32,9 +32,14 @@ type PresetEnv struct {
 	DataDir string
 }
 
-// RealPresetEnv is this process's world.
-func RealPresetEnv(places []string, dataDir string) PresetEnv {
-	return PresetEnv{Env: RealEnv(), Glob: filepath.Glob, Places: places, DataDir: dataDir}
+// RealPresetEnv is this process's world; system: a system install's
+// (every account's folders, contracts §35.7).
+func RealPresetEnv(places []string, dataDir string, system bool) PresetEnv {
+	env := RealEnv()
+	if system {
+		env = SystemEnv()
+	}
+	return PresetEnv{Env: env, Glob: filepath.Glob, Places: places, DataDir: dataDir}
 }
 
 // MaxPresetSources bounds a preset's folders (a set takes 32).
@@ -102,7 +107,19 @@ func Presets(goos string, device bool, env PresetEnv) []Preset {
 	}
 	var photos, docs, home, docker []string
 	homeX := slices.Clone(HomeExcludes)
-	if device {
+	if device && env.Profiles != nil && (goos == "windows" || goos == "darwin") {
+		// A system install's client: every account's folders (§35.7).
+		for _, p := range env.Profiles {
+			photos = append(photos, join(goos, p, "Pictures"))
+			docs = append(docs, join(goos, p, "Documents"), join(goos, p, "Desktop"))
+			home = append(home, p)
+		}
+		if goos == "windows" {
+			for _, pe := range profileEnvs(goos, env.Env) {
+				homeX = append(homeX, homeExcludesWindows(pe)...)
+			}
+		}
+	} else if device {
 		known := func(id string) string {
 			if env.Known != nil {
 				if p, err := env.Known(id); err == nil && p != "" {
