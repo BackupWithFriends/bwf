@@ -117,12 +117,13 @@ func jobFolders(fs []restoreplan.Folder, all bool) []localapi.RestoreFolder {
 // restoreRun runs one restic restore (snapshot may be "id:/sub/path").
 type restoreRun func(ctx context.Context, snapshot, target string, includes []string) ([]string, error)
 
-// runPlan restores each folder of a plan from snapshot id, in order. It
-// stops at the first folder that fails (or when ctx is cancelled); what
-// was restored so far stays. Warnings name their folder when there is
+// runPlan restores each folder of a plan from snapshot id, in order. A
+// folder that fails does not stop the others (restic itself restores
+// what it can of a folder and reports the rest); a cancel does. What was
+// restored stays. Warnings and errors name their folder when there is
 // more than one.
 func runPlan(ctx context.Context, run restoreRun, jobID, id string, fs []restoreplan.Folder) ([]string, error) {
-	var warnings []string
+	var warnings, failed []string
 	for i, f := range fs {
 		if err := ctx.Err(); err != nil {
 			return warnings, err
@@ -135,11 +136,18 @@ func runPlan(ctx context.Context, run restoreRun, jobID, id string, fs []restore
 			warnings = append(warnings, x)
 		}
 		if err != nil {
-			if len(fs) > 1 {
-				err = fmt.Errorf("%s: %w", f.From, err)
+			if ctx.Err() != nil {
+				return warnings, err
 			}
-			return warnings, err
+			msg := err.Error()
+			if len(fs) > 1 {
+				msg = f.From + ": " + msg
+			}
+			failed = append(failed, msg)
 		}
+	}
+	if len(failed) > 0 {
+		return warnings, errors.New(strings.Join(failed, "; "))
 	}
 	return warnings, nil
 }
@@ -168,6 +176,13 @@ func restoreFolder(ctx context.Context, run restoreRun, jobID, id string, f rest
 	stage := filepath.Join(dir, fmt.Sprintf(".bwf-restore-%s-%d", jobID, i))
 	w, err := run(ctx, src, stage, f.Includes)
 	got := filepath.Join(stage, f.Base)
+	// restic names the staging folder; the person knows the destination.
+	for j := range w {
+		w[j] = strings.ReplaceAll(w[j], got, f.To)
+	}
+	if err != nil && strings.Contains(err.Error(), got) {
+		err = errors.New(strings.ReplaceAll(err.Error(), got, f.To))
+	}
 	if _, serr := os.Lstat(got); serr == nil {
 		if rerr := os.Rename(got, f.To); rerr != nil {
 			return w, fmt.Errorf("moving the restored folder into %s: %v (it is in %s)", f.To, rerr, got)

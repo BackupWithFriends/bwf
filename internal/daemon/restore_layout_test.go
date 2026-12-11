@@ -101,24 +101,33 @@ func TestRunPlan(t *testing.T) {
 	}
 }
 
-// TestRunPlanFailure: a failed run stops the restore; what it restored is
-// still moved into place; a run that restores nothing is an error.
+// TestRunPlanFailure: a folder that fails does not stop the others; what
+// it restored is still moved into place, and messages name the
+// destination, not the staging folder; a run that restores nothing is an
+// error. (Measured on Windows: a symbolic link on the Desktop, which a
+// normal user may not create, failed the Desktop folder.)
 func TestRunPlanFailure(t *testing.T) {
 	top := t.TempDir()
 	plan, _ := restoreplan.Plan(restoreplan.Request{
 		Paths: []string{"/a/one", "/a/two"}, Target: top,
 		Join: filepath.Join, Escape: func(s string) string { return s },
 	})
-	f := &fakeRun{fail: errors.New("boom")}
+	stage := filepath.Join(top, ".bwf-restore-j-0", "one")
+	f := &fakeRun{fail: errors.New("boom at " + filepath.Join(stage, "link"))}
 	_, err := runPlan(context.Background(), f.run, "j", "s", plan)
-	if err == nil || err.Error() != "/a/one: boom" || len(f.calls) != 1 {
-		t.Fatalf("err %v, calls %v", err, f.calls)
+	want := "/a/one: boom at " + filepath.Join(top, "one", "link") + "; /a/two: boom at " + filepath.Join(top, ".bwf-restore-j-0", "one", "link")
+	if err == nil || err.Error() != want || len(f.calls) != 2 {
+		t.Fatalf("err %v\nwant %s\ncalls %v", err, want, f.calls)
 	}
-	if _, err := os.Stat(filepath.Join(top, "one", "f")); err != nil {
-		t.Error("the partial restore was not moved into place")
+	for _, p := range []string{filepath.Join(top, "one", "f"), filepath.Join(top, "two", "f")} {
+		if _, err := os.Stat(p); err != nil {
+			t.Error("a restore was not moved into place:", err)
+		}
 	}
 	empty := func(context.Context, string, string, []string) ([]string, error) { return nil, nil }
-	if _, err := runPlan(context.Background(), empty, "k", "s", plan[1:]); err == nil || !strings.Contains(err.Error(), "nothing in the snapshot matched") {
+	fresh, _ := restoreplan.Plan(restoreplan.Request{Paths: []string{"/a/two"}, Target: t.TempDir(),
+		Join: filepath.Join, Escape: func(s string) string { return s }})
+	if _, err := runPlan(context.Background(), empty, "k", "s", fresh); err == nil || !strings.Contains(err.Error(), "nothing in the snapshot matched") {
 		t.Fatalf("nothing restored: %v", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
