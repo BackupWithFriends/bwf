@@ -84,7 +84,7 @@ func TestServiceAccountArgs(t *testing.T) {
 	}
 	win := *h
 	win.goos = "windows"
-	if code, _, errs := runSvc(&win, "service", "account", "LocalSystem"); code != 1 || !strings.Contains(errs, "not built for Windows yet") {
+	if code, _, errs := runSvc(&win, "service", "account", "LocalSystem"); code != 1 || !strings.Contains(errs, "no bwfd service") {
 		t.Errorf("windows: %d %q", code, errs)
 	}
 	// Not root: refused before anything changes.
@@ -159,5 +159,98 @@ func TestServiceAccountSet(t *testing.T) {
 	b, _ = os.ReadFile(h.plist)
 	if string(b) != launchd.DaemonPlist("root") {
 		t.Errorf("plist:\n%s", b)
+	}
+}
+
+// fakeSCM is a Windows service manager for bwf service account: it keeps
+// the account and the data folder's DACL, and logs each call.
+type fakeSCM struct {
+	acct, dacl string
+	elevated   bool
+	fail       string // the step that fails: "dacl", "account", "start"
+	failed     bool   // fail only once (the undo then works)
+	calls      []string
+}
+
+func (f *fakeSCM) ops() *winOps {
+	step := func(name string) error {
+		f.calls = append(f.calls, name)
+		if f.fail == name && !f.failed {
+			f.failed = true
+			return errors.New(name + " broke")
+		}
+		return nil
+	}
+	return &winOps{
+		installed: func() bool { return true },
+		elevated:  func() bool { return f.elevated },
+		account:   func() (string, error) { return f.acct, nil },
+		sid: func(name string) (string, error) {
+			if winAccountName(name) == winLocalSystem {
+				return "S-1-5-18", nil
+			}
+			return "S-1-5-80-1-2-3-4-5", nil
+		},
+		stop:  func() error { return step("stop") },
+		start: func() error { return step("start") },
+		setAccount: func(name string) error {
+			if err := step("account"); err != nil {
+				return err
+			}
+			f.acct = name
+			return nil
+		},
+		setDACL: func(_, sddl string) error {
+			if err := step("dacl"); err != nil {
+				return err
+			}
+			f.dacl = sddl
+			return nil
+		},
+	}
+}
+
+// TestServiceAccountWindows: bwf service account on Windows (contracts
+// §35.3) prints the account; switches between LocalSystem and the
+// virtual account, giving the new account the data folder before bwfd
+// runs as it; refuses other names and a terminal that is not elevated;
+// and on any failure puts the old account and DACL back and starts bwfd.
+func TestServiceAccountWindows(t *testing.T) {
+	newHost := func(f *fakeSCM) *svcHost {
+		return &svcHost{goos: "windows", dataDir: t.TempDir(), win: f.ops()}
+	}
+	f := &fakeSCM{acct: "LocalSystem", elevated: true}
+	h := newHost(f)
+	if code, out, _ := runSvc(h, "service", "account"); code != 0 || out != "LocalSystem\n" {
+		t.Fatalf("show: %d %q", code, out)
+	}
+	if code, _, errs := runSvc(h, "service", "account", `DOMAIN\someone`); code != 2 || !strings.Contains(errs, "services.msc") {
+		t.Errorf("an account with a password: %d %q", code, errs)
+	}
+	code, out, errs := runSvc(h, "service", "account", `nt service\BWFD`)
+	if code != 0 || f.acct != `NT SERVICE\bwfd` || !strings.Contains(out, `now runs as NT SERVICE\bwfd`) {
+		t.Fatalf("switch: %d %q %q %+v", code, out, errs, f)
+	}
+	if got := strings.Join(f.calls, ","); got != "stop,dacl,account,start" {
+		t.Errorf("steps %s", got)
+	}
+	if f.dacl != "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;S-1-5-80-1-2-3-4-5)" {
+		t.Errorf("DACL %s", f.dacl)
+	}
+	if code, out, _ := runSvc(h, "service", "account", "NT SERVICE\\bwfd"); code != 0 || !strings.Contains(out, "already") {
+		t.Errorf("again: %d %q", code, out)
+	}
+	f.elevated = false
+	if code, _, errs := runSvc(h, "service", "account", "LocalSystem"); code != 1 || !strings.Contains(errs, "administrator") {
+		t.Errorf("not elevated: %d %q", code, errs)
+	}
+
+	for _, step := range []string{"dacl", "account", "start"} {
+		f := &fakeSCM{acct: "LocalSystem", elevated: true, fail: step}
+		code, _, errs := runSvc(newHost(f), "service", "account", `NT SERVICE\bwfd`)
+		if code != 1 || f.acct != "LocalSystem" || f.dacl != "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)" ||
+			!strings.Contains(errs, "left on LocalSystem") || f.calls[len(f.calls)-1] != "start" {
+			t.Errorf("%s fails: %d %q %+v", step, code, errs, f)
+		}
 	}
 }

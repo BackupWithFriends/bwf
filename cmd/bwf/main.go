@@ -252,9 +252,10 @@ On a client (bwfd --mode client):
   diagnose [--json]                  check the meeting point and this computer's
                                      network, explain friends that are not connected,
                                      and list recent connection events
-  service account [NAME]             a system install on macOS: the account bwfd runs
-                                     as (root by default); with NAME, run it as NAME
-                                     (with sudo; it restarts bwfd). Not on Windows yet
+  service account [NAME]             a system install: the account bwfd runs as; with
+                                     NAME, run it as NAME (it restarts bwfd). macOS: root
+                                     or an account, with sudo. Windows: LocalSystem or
+                                     "NT SERVICE\bwfd", as an administrator
   completion bash|zsh|fish|powershell
                                      print a script that completes commands,
                                      subcommands and flags (see docs/user-guide.md)

@@ -33,6 +33,49 @@ type svcHost struct {
 	adminGID int
 	// wait is how long it waits for the old daemon to go after bootout.
 	wait time.Duration
+	// win is the Windows service manager (nil elsewhere).
+	win *winOps
+}
+
+// winOps is what bwf service account needs of Windows (service_windows.go);
+// tests replace it.
+type winOps struct {
+	// installed reports whether the bwfd service exists.
+	installed func() bool
+	// elevated reports whether bwf runs elevated.
+	elevated func() bool
+	// account is the service's account as the service manager has it
+	// ("LocalSystem", "NT SERVICE\bwfd").
+	account func() (string, error)
+	// sid is an account's SID ("S-1-5-18" for LocalSystem).
+	sid func(name string) (string, error)
+	// stop stops the service and waits until it has stopped; start starts
+	// it and waits until it runs or has stopped again (an error then).
+	stop, start func() error
+	// setAccount sets the service's account (no password).
+	setAccount func(name string) error
+	// setDACL sets a directory's DACL from SDDL, protected, for it and
+	// what it holds.
+	setDACL func(path, sddl string) error
+}
+
+// Windows accounts bwf service account sets (contracts §35.3): the
+// virtual account has no password; an account with one is set in
+// services.msc.
+const (
+	winLocalSystem    = "LocalSystem"
+	winVirtualAccount = `NT SERVICE\bwfd`
+)
+
+// winAccountName is name as the service manager writes it, or "".
+func winAccountName(name string) string {
+	switch strings.ToLower(name) {
+	case "localsystem", `nt authority\system`, "system":
+		return winLocalSystem
+	case strings.ToLower(winVirtualAccount):
+		return winVirtualAccount
+	}
+	return ""
 }
 
 // thisSvcHost is the system bwf runs on.
@@ -51,6 +94,7 @@ func thisSvcHost() *svcHost {
 		launchctl: func(args ...string) ([]byte, error) {
 			return exec.Command("/bin/launchctl", args...).CombinedOutput()
 		},
+		win:   newWinOps(),
 		plist: launchd.PlistPath, runDirPlist: launchd.RunDirPlistPath,
 		dataDir: data, logDir: launchd.LogDir, runDir: launchd.RunDir,
 		adminGID: launchd.AdminGID,
@@ -81,7 +125,7 @@ func (c *cli) service(g globals, args []string) error {
 	switch h.goos {
 	case "darwin":
 	case "windows":
-		return errors.New("bwf service account is not built for Windows yet; change the bwfd service's account in services.msc (Log On)")
+		return h.windowsAccount(c, pos[1:])
 	default:
 		return usagef("service account is for a system install on Windows and macOS; on Linux, set User= in the bwfd.service unit")
 	}
@@ -208,4 +252,73 @@ func writeRootFile(path, content string) error {
 		return err
 	}
 	return os.Rename(tmp, path)
+}
+
+// windowsAccount is bwf service account on Windows (contracts §35.3): it
+// prints the account, or switches bwfd between LocalSystem and its
+// virtual account. bwfd sets its data directory's DACL at each start and
+// cannot start when that fails, so the new account gets full control of
+// the directory before it runs bwfd; any step that fails puts the old
+// account and DACL back and starts bwfd again.
+func (h *svcHost) windowsAccount(c *cli, args []string) error {
+	w := h.win
+	if w == nil || !w.installed() {
+		return errors.New("bwf is not installed for all users on this computer (no bwfd service)")
+	}
+	cur, err := w.account()
+	if err != nil {
+		return err
+	}
+	if len(args) == 0 {
+		fmt.Fprintln(c.out, cur)
+		return nil
+	}
+	name := winAccountName(args[0])
+	if name == "" {
+		return usagef("give %s or %q; for an account with a password, use services.msc (the bwfd service, Log On)", winLocalSystem, winVirtualAccount)
+	}
+	if !w.elevated() {
+		return fmt.Errorf("run it as an administrator (a terminal started with \"Run as administrator\"): bwf service account %q", name)
+	}
+	if winAccountName(cur) == name {
+		fmt.Fprintf(c.out, "bwfd already runs as %s.\n", name)
+		return nil
+	}
+	newSID, err := w.sid(name)
+	if err != nil {
+		return fmt.Errorf("the account %s: %w", name, err)
+	}
+	oldSID, err := w.sid(cur)
+	if err != nil {
+		return fmt.Errorf("the account %s: %w", cur, err)
+	}
+	if err := w.stop(); err != nil {
+		return fmt.Errorf("stopping bwfd: %w", err)
+	}
+	// undo puts the old account and DACL back and starts bwfd; it returns
+	// what failed, with what undo itself could not do.
+	undo := func(step string, cause error) error {
+		msg := fmt.Sprintf("%s: %v; bwfd is left on %s", step, cause, cur)
+		if err := w.setAccount(cur); err != nil {
+			msg += fmt.Sprintf(" (setting the account back failed too: %v)", err)
+		}
+		if err := w.setDACL(h.dataDir, localapi.DataDirSDDL(oldSID)); err != nil {
+			msg += fmt.Sprintf(" (setting the folder's permissions back failed too: %v)", err)
+		}
+		if err := w.start(); err != nil {
+			msg += fmt.Sprintf(" (starting it failed too: %v; start it with: sc start bwfd)", err)
+		}
+		return errors.New(msg)
+	}
+	if err := w.setDACL(h.dataDir, localapi.DataDirSDDL(newSID)); err != nil {
+		return undo("giving "+name+" the data folder "+h.dataDir, err)
+	}
+	if err := w.setAccount(name); err != nil {
+		return undo("setting the account", err)
+	}
+	if err := w.start(); err != nil {
+		return undo("starting bwfd as "+name, err)
+	}
+	fmt.Fprintf(c.out, "bwfd now runs as %s. What it cannot read is listed by bwf doctor and in each backup's warnings.\n", name)
+	return nil
 }

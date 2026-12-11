@@ -670,8 +670,15 @@ installer can do this for you. Not yet tried on a real Mac.
 account the data and log folders and restarts `bwfd`); `sudo bwf
 service account root` goes back. `bwf service account` prints the
 current one. What that account cannot read, bwf cannot back up:
-`bwf doctor` and each backup's warnings say so. (On Windows this
-command is not available yet.)
+`bwf doctor` and each backup's warnings say so.
+
+On Windows, in a terminal started with "Run as administrator", `bwf
+service account "NT SERVICE\bwfd"` runs `bwfd` as its own virtual
+account (no password; it reads only what is open to every account)
+instead of LocalSystem, and `bwf service account LocalSystem` goes
+back. For an account with a password, set it in `services.msc` (the
+bwfd service, Log On) and give that account the folder
+`%ProgramData%\bwf`.
 
 **Removing.**
 
