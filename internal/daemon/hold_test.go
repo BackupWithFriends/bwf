@@ -143,7 +143,7 @@ func TestHoldApproveFreezeAndPush(t *testing.T) {
 // C1: no pending change restarted, no event).
 func TestControlHoldResendIsNoOp(t *testing.T) {
 	t.Parallel()
-	_, b, _ := holdPair(t)
+	a, b, _ := holdPair(t)
 	alice := b.onlyPartner().ID
 	seven := control.HoldValue{Days: 7}
 	no := false
@@ -155,6 +155,11 @@ func TestControlHoldResendIsNoOp(t *testing.T) {
 		p, _ := b.d.store.Get().Pairing(alice)
 		return p.Hold.Theirs.Known
 	})
+	// Alice's box is stopped: it pushes its own 30 days every 2 s, and one
+	// push between the two sends below cancels the pending change (C2),
+	// so that the second send starts a new delay (seen on a slow Windows
+	// runner). The sends here stand in for her.
+	a.stop()
 	b.d.recordFirstData(alice)
 	if _, err := b.d.controlHold(alice, req); err != nil {
 		t.Fatal(err)
