@@ -149,6 +149,9 @@ func Presets(goos string, device bool, env PresetEnv) []Preset {
 		for _, pl := range env.Places {
 			for _, pat := range []string{"", "*", "*/*", "homes/*/*"} {
 				for _, p := range globDirs(join(goos, pl, pat)) {
+					if goos == "windows" && windowsTemplate(p) {
+						continue
+					}
 					switch n := strings.ToLower(base(goos, p)); {
 					case slices.Contains(photoNames, n):
 						photos = append(photos, p)
@@ -222,4 +225,19 @@ func keepFolders(goos string, cands []string, isDir func(string) bool, dataDir s
 		}
 	}
 	return out
+}
+
+// windowsTemplate: p is in a folder of Windows itself, not a person's: a
+// profile template (Default, Default User), the All Users link, or
+// ProgramData, Windows and Program Files (measured on Windows 11: a
+// server's documents preset listed C:\Users\Default\Documents and
+// C:\ProgramData\Documents).
+func windowsTemplate(p string) bool {
+	for _, e := range strings.Split(strings.ToLower(strings.ReplaceAll(p, "/", `\`)), `\`) {
+		switch e {
+		case "default", "default user", "all users", "programdata", "windows", "program files", "program files (x86)":
+			return true
+		}
+	}
+	return false
 }

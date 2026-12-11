@@ -5896,9 +5896,9 @@ from the local copy or a friend's.
   Windows with restic 0.18.1 as a normal user: each folder's DACL and time
   come back as saved, and the user can delete the restore; `<id>:C:\...`
   is refused there, `<id>:/C/...` works. Owners (measured 2026-12-11 with
-  restic 0.18.1 run as SYSTEM from a scheduled task, as the system
-  service runs it, not yet through the installed service): run as
-  SYSTEM, each folder and file gets its saved owner back (a folder owned
+  restic 0.18.1 run as SYSTEM from a scheduled task, and then through
+  the installed system service under LocalSystem with `bwf restore`):
+  run as SYSTEM, each folder and file gets its saved owner back (a folder owned
   by the user and one owned by Administrators); run as a normal user,
   the same restore exits 0 with no per-item error, and everything is
   owned by that user (Windows lets only an account with the restore
@@ -23678,11 +23678,28 @@ As built (slice 3, macOS):
   and each backup's unreadable-file warnings (§19) say what it could not
   read. Documented.
 
-As built (slice 3):
-- `bwf service account [NAME]` is built for macOS only. On Windows it
-  says that it is not built yet and points to `services.msc` (exit 1);
-  the Windows part of this section is left for later. On other systems
-  it is a usage error (exit 2) pointing to `User=` in `bwfd.service`.
+As built (slice 3; Windows 2026-12-11):
+- `bwf service account [NAME]` on macOS as below. On other systems than
+  Windows and macOS it is a usage error (exit 2) pointing to `User=` in
+  `bwfd.service`.
+- Windows: NAME is `LocalSystem` or `NT SERVICE\bwfd` (any case); any
+  other name is a usage error that points to `services.msc`. It needs
+  an elevated terminal. Steps: stop the service and wait; set the data
+  folder's DACL for the new account (`DataDirSDDL`, now in
+  `internal/localapi`: bwfd sets it at each start and cannot start
+  without the right to); set the account (`UpdateConfig`, no password);
+  start the service and wait until it runs. A failing step puts the old
+  account and DACL back and starts bwfd again. Measured on Windows 11
+  with the system MSI: both switches work and bwfd starts as each.
+- **Known gap, measured: the virtual account cannot recognise
+  administrators.** bwfd decides a caller by opening its process and
+  reading its token (§35.4); an account that is neither LocalSystem nor
+  an administrator may not open another account's process, so every
+  caller is taken for a standard account and bwf can only show the
+  status ("Only an administrator of this computer can do this", also
+  for an elevated administrator). `bwf service account LocalSystem`
+  still works (it talks to the service manager), and the command says
+  so when it switches. Owner decision pending.
 - NAME is one argument (a short account name: letters, digits, `_`,
   `.`, `-`, not starting with `-` or `.`); anything more is a usage
   error, so a password can never be given. It needs root ("run it with
@@ -23906,6 +23923,24 @@ As built (slice 1):
   drive's root (`C:\`, `D:\`) and `C:\Users`; on macOS `/Users` and each
   volume under `/Volumes` (not the system volume's own entry).
 
+As built (2026-12-11):
+- A system install's client suggests, and its presets hold, each
+  account's Documents, Desktop and Pictures (and its caches as
+  excludes): the accounts are the folders of `%SystemDrive%\Users` with
+  an `NTUSER.DAT`, not Public, Default, Default User or All Users, and on
+  macOS those of `/Users` with a `Library` folder, not Shared or Guest
+  (`folders.Profiles`). Its picker lists the folder of every account
+  and the disks.
+- A Windows or macOS server's picker (per-user or system install) lists
+  `C:\Users` and each drive root, or `/Users` and each volume under
+  `/Volumes` (not one that is a link to `/`). Its presets leave out
+  Windows' own folders (Default, Default User, All Users, ProgramData,
+  Windows, Program Files: measured, a server's documents preset listed
+  `C:\Users\Default\Documents`).
+- Measured on Windows 11: the server's documents preset. Not measured:
+  a system install's client (the VM ran a server), a Mac.
+
+
 ### 35.8 `bwf doctor` additions
 
 On a system install: the service is installed and running (Windows
@@ -23917,6 +23952,28 @@ it; FAIL with how to grant it when a set's source is under `/Users`);
 sleep: WARN when the computer sleeps on AC power (Windows `powercfg
 /query SCHEME_CURRENT SUB_SLEEP STANDBYIDLE`, macOS `pmset -g` `sleep`
 not 0), "while asleep, your friends cannot reach it".
+
+As built (2026-12-11):
+- `bwf` adds, on a system install and whether bwfd answers or not:
+  `service` (Windows: the service manager's state and account; macOS:
+  `launchctl print system/com.backupwithfriends.bwfd` and the plist's
+  account), `firewall` (Windows: the rule "bwf (bwfd)" in `netsh
+  advfirewall firewall show rule name=all dir=in`, whose words are
+  translated but the rule's name is not; macOS: `socketfilterfw
+  --getglobalstate`, then `--getappblocked` of bwfd), and on a server
+  `sleep` (Windows: the AC index of `powercfg /query SCHEME_CURRENT
+  SUB_SLEEP STANDBYIDLE`; macOS: `pmset -g`'s `sleep`). Sleep is checked
+  on a server only: friends do not reach a client.
+- bwfd adds `protection` (Windows: the data folder's DACL is protected
+  and allows only SYSTEM, Administrators and bwfd's own account; macOS:
+  0700 and owned by bwfd's account) and on macOS `full_disk_access`
+  (listing the TCC folder; a permission error is a warning, a failure
+  when a backed-up folder is under `/Users`; any other error "could not
+  tell").
+- Measured on Windows 11 (system MSI, server role): the service,
+  firewall, sleep and protection lines are OK under LocalSystem. Not
+  run on a Mac.
+
 
 ### 35.9 Socket resolution and the tray
 

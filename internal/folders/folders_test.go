@@ -230,3 +230,13 @@ func (namedDir) Mode() fs.FileMode  { return fs.ModeDir }
 func (namedDir) ModTime() time.Time { return time.Time{} }
 func (namedDir) IsDir() bool        { return true }
 func (namedDir) Sys() any           { return nil }
+
+// TestWindowsTemplate: Windows' own folders are not a server's presets.
+func TestWindowsTemplate(t *testing.T) {
+	for p, want := range map[string]bool{`C:\Users\Default\Documents`: true, `C:\Users\All Users\Documents`: true,
+		`C:\ProgramData\Documents`: true, `C:\Users\alex\Documents`: false, `C:\Users\Public\Documents`: false, `D:\Photos`: false} {
+		if windowsTemplate(p) != want {
+			t.Errorf("%s: %v", p, !want)
+		}
+	}
+}

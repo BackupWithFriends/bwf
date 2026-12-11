@@ -323,5 +323,12 @@ func (h *svcHost) windowsAccount(c *cli, args []string) error {
 		return undo("starting bwfd as "+name, err)
 	}
 	fmt.Fprintf(c.out, "bwfd now runs as %s. What it cannot read is listed by bwf doctor and in each backup's warnings.\n", name)
+	if name != winLocalSystem {
+		// Measured on Windows 11: an account that is neither LocalSystem
+		// nor an administrator cannot open another account's process to
+		// read its token, so bwfd takes every caller for a standard
+		// account (contracts §35.4).
+		fmt.Fprintf(c.out, "Note: as %s, bwfd cannot tell administrators from other accounts, so bwf can only show the status until it runs as %s again (bwf service account %s).\n", name, winLocalSystem, winLocalSystem)
+	}
 	return nil
 }
