@@ -681,11 +681,27 @@ func (r *Restic) RestoreWithWarnings(ctx context.Context, repo Repo, snapshot, t
 		args = append(args, "--include", p)
 	}
 	ec := &errCollector{}
-	_, err := r.runWith(ctx, "restore", repo, nil, ec, args...)
-	if err != nil {
+	code, err := r.runWith(ctx, "restore", repo, nil, ec, args...)
+	if err != nil && !(code == 1 && ec.onlyTimestampErrors()) {
 		return nil, err
 	}
 	return ec.warningLines(), nil
+}
+
+// timestampError is how restic (0.18 on Windows, measured) reports a
+// directory whose modification time it could not set: after restoring the
+// permissions of C:\Users, which let a normal user only read it, the
+// restored C\Users cannot be written. The files are all restored.
+const timestampError = ": failed to restore timestamp of "
+
+// onlyTimestampErrors reports whether restic reported per-item errors,
+// each was a timestamp it could not set, and its fatal line only counts
+// them ("There were N errors"): the restore of the data
+// succeeded, and the errors are kept as warnings.
+func (c *errCollector) onlyTimestampErrors() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.items > 0 && c.items == c.timestampItems && strings.HasPrefix(c.fatal, "There were ")
 }
 
 // errCollector keeps the end of restic's standard error and the messages
@@ -700,6 +716,9 @@ type errCollector struct {
 	// firstItem is the first ("<item>: <message>").
 	items     int
 	firstItem string
+	// timestampItems counts the items whose only error was their
+	// timestamp (timestampError).
+	timestampItems int
 	// missing are the sources a backup skipped as not existing.
 	missing []string
 	// warnings are the lines that say something was skipped although
@@ -769,6 +788,17 @@ func (c *errCollector) line(s string) {
 			c.missing = append(c.missing, p)
 		}
 		c.warn(s)
+	} else if item, ok := strings.CutPrefix(s, "ignoring error for "); ok {
+		// A per-item error of restore without --json (restic 0.18,
+		// measured on Windows): "ignoring error for ITEM: MESSAGE".
+		c.items++
+		if c.firstItem == "" {
+			c.firstItem = truncate(item, 500)
+		}
+		if strings.Contains(item, timestampError) {
+			c.timestampItems++
+		}
+		c.warn(s)
 	} else if strings.HasPrefix(s, "Ignoring ") || strings.HasPrefix(s, "error: ") {
 		// A file restic could not load and skipped (snapshots), or a
 		// per-item error of a command without --json (restore).
@@ -813,6 +843,10 @@ func (c *errCollector) message() string {
 		c.partial = nil
 	}
 	if c.fatal != "" {
+		if strings.HasPrefix(c.fatal, "There were ") && c.firstItem != "" {
+			// "There were 2 errors" names none of them: add the first.
+			return truncate(c.fatal+"; the first: "+c.firstItem, 500)
+		}
 		return truncate(c.fatal, 500)
 	}
 	if len(c.tail) > 0 {

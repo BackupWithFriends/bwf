@@ -182,3 +182,34 @@ func TestURLInEnvKeepsTheTokenOffArgv(t *testing.T) {
 		}
 	}
 }
+
+// TestRestoreTimestampErrorIsAWarning: restic 0.18 on Windows restores
+// C:\Users' permissions onto the restored C\Users and then cannot set its
+// timestamp (exit 1, "There were 1 errors"; measured): every file is
+// restored, so the restore succeeds with the line as a warning. Any other
+// per-item error still fails it, and the message names the first one.
+func TestRestoreTimestampErrorIsAWarning(t *testing.T) {
+	ctx := context.Background()
+	repo := Repo{URL: "/r", Password: testPassword}
+	const ts = `ignoring error for \C\Users: failed to restore timestamp of "C:\\t\\C\\Users": Access is denied.`
+	r := &Restic{Path: restictest.Fake(t, "cat >/dev/null\necho '"+ts+"' >&2\necho 'Summary: Restored 4 / 5 files/dirs (402 B / 402 B) in 0:00' >&2\necho 'Fatal: There were 1 errors' >&2\nexit 1\n")}
+	warns, err := r.RestoreWithWarnings(ctx, repo, "latest", `C:\t`, nil)
+	if err != nil {
+		t.Fatalf("a timestamp error failed the restore: %v", err)
+	}
+	if !slices.Contains(warns, ts) {
+		t.Errorf("warnings %q lack the timestamp line", warns)
+	}
+
+	const other = `ignoring error for \C\Users\x\a.txt: open C:\t\C\Users\x\a.txt: Access is denied.`
+	r = &Restic{Path: restictest.Fake(t, "cat >/dev/null\necho '"+ts+"' >&2\necho '"+other+"' >&2\necho 'Fatal: There were 2 errors' >&2\nexit 1\n")}
+	_, err = r.RestoreWithWarnings(ctx, repo, "latest", `C:\t`, nil)
+	if err == nil || !strings.Contains(err.Error(), "There were 2 errors; the first: ") {
+		t.Fatalf("another error: %v", err)
+	}
+	// Another exit code is a failure even with only timestamp lines.
+	r = &Restic{Path: restictest.Fake(t, "cat >/dev/null\necho '"+ts+"' >&2\necho 'Fatal: wrong password or no key found' >&2\nexit 12\n")}
+	if _, err := r.RestoreWithWarnings(ctx, repo, "latest", `C:\t`, nil); err == nil {
+		t.Fatal("exit 12 succeeded")
+	}
+}
