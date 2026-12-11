@@ -476,6 +476,9 @@ func (d *Daemon) handleRestore(_ http.ResponseWriter, r *http.Request) (any, err
 			job.State = localapi.RestoreDone
 		}
 		d.restores.mu.Unlock()
+		for _, w := range warnings {
+			d.log.Warn("restore warning", "set_id", setID, "from", from, "warning", w)
+		}
 		if err != nil {
 			d.log.Warn("restore failed", "set_id", setID, "label", label, "from", from, "err", err)
 			d.event(evRestore, "", "", "Restoring %q from %s failed: %v", label, from, err)

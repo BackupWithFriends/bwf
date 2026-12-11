@@ -193,6 +193,14 @@ func pairBoxes(t *testing.T, a, b *testBox) {
 	if _, err := b.api.Accept(context.Background(), inv.Invite, 2000); err != nil {
 		t.Fatal(err)
 	}
+	// The inviter records the friend a moment after the acceptor's
+	// answer: wait for it, so that callers may read a.status().Partners.
+	for deadline := time.Now().Add(10 * time.Second); len(a.status().Partners) == 0; {
+		if time.Now().After(deadline) {
+			t.Fatal("the inviter did not record the friend")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 // TestConnectThroughObservedAddresses: without any manual endpoint, two

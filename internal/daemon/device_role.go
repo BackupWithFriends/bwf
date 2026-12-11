@@ -1921,7 +1921,18 @@ func (d *Daemon) handleDeviceRestore(_ http.ResponseWriter, r *http.Request) (an
 			job.State = localapi.RestoreDone
 		}
 		d.restores.mu.Unlock()
-		d.event(evDevice, "", "", "Restore into %s ended (%d files).", restorePlaces(plan), files)
+		// The log has what the restore page shows (redacted by the read
+		// session), so a failure can be looked into afterwards.
+		for _, w := range warnings {
+			d.log.Warn("restore warning", "snapshot", snap.ShortID, "warning", w)
+		}
+		if err != nil {
+			d.log.Warn("restore failed", "snapshot", snap.ShortID, "into", restorePlaces(plan), "err", job.Error)
+			d.event(evDevice, "", "", "Restoring snapshot %s into %s failed: %s", snap.ShortID, restorePlaces(plan), job.Error)
+			return
+		}
+		d.log.Info("restore done", "snapshot", snap.ShortID, "into", restorePlaces(plan), "files", files, "bytes", bytes, "warnings", len(warnings))
+		d.event(evDevice, "", "", "Restored snapshot %s into %s (%d files).", snap.ShortID, restorePlaces(plan), files)
 	}) {
 		cancel()
 		return nil, conflict("bwfd is stopping")

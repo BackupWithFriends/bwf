@@ -152,12 +152,17 @@ func Presets(goos string, device bool, env PresetEnv) []Preset {
 		docker = append(docker, globDirs("/home/*/.local/share/containers/storage/volumes")...)
 	}
 	keep := func(cands []string) []string { return keepFolders(goos, cands, isDir, env.DataDir) }
-	return []Preset{
+	out := []Preset{
 		{ID: "photos", Name: "Photos", Sources: keep(photos), Excludes: slices.Clone(PhotoExcludes)},
 		{ID: "documents", Name: "Documents", Sources: keep(docs), Excludes: slices.Clone(DocumentExcludes)},
 		{ID: "home", Name: "Home folder", Sources: keep(home), Excludes: homeX},
-		{ID: "docker", Name: "Docker volumes", Sources: keep(docker), Excludes: []string{}, Note: DockerNote},
 	}
+	// Docker Desktop keeps its volumes inside its own virtual machine on
+	// Windows and macOS, out of a client's reach: no such preset there.
+	if !device || (goos != "windows" && goos != "darwin") {
+		out = append(out, Preset{ID: "docker", Name: "Docker volumes", Sources: keep(docker), Excludes: []string{}, Note: DockerNote})
+	}
+	return out
 }
 
 // keepFolders keeps the candidates that exist as folders, are not bwf's
