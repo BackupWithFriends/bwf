@@ -10,7 +10,7 @@
 {{if eq .State "done"}}<dt>Restored</dt><dd>{{.Files}} files, {{ubytes .Bytes}}</dd>{{end}}
 </dl>
 {{if eq .State "running"}}<p>No progress figures are shown while a restore runs; a large one can take hours. You can leave this page: the restore goes on, and the set's page links back here.</p>{{end}}
-{{if .Sources}}<p>The files are put under <code>{{.Target}}</code> with their full original paths{{with index .Sources 0}}, for example <code>{{$.Data.Target}}{{.}}</code>{{end}}.</p>{{end}}
+{{if .Sources}}<p>The files are put under <code>{{.Target}}</code> with their full original paths{{with index .Sources 0}}, for example <code>{{restoredUnder $.Data.Target .}}</code>{{end}}.</p>{{end}}
 {{range .Warnings}}<p class="warning-text"><strong>Warning:</strong> {{.}}</p>{{end}}
 {{if eq .State "running"}}
 <form id="restore-cancel-form" method="post" action="/restores/{{.ID}}/cancel">

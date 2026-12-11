@@ -119,6 +119,10 @@ func (s *Server) parseTemplates() error {
 func (s *Server) funcs() template.FuncMap {
 	return template.FuncMap{
 		"bytes": localapi.FormatQuota,
+		// Where restic restores a path under a target (contracts §19.10).
+		"restoredUnder": restoredUnder,
+		// The example target folder of this computer's system.
+		"restoreInto": func() string { return thisRestoreExample().Into },
 		// A folder's size in the picker (contracts §32).
 		"sizeText": localapi.SizeText,
 		// Where a device's set is copied (contracts §25.3).

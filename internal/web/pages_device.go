@@ -638,11 +638,12 @@ func (s *Server) deviceBrowsePage(w http.ResponseWriter, r *http.Request, c *req
 type deviceRestoreData struct {
 	Snapshot, Target, Include string
 	NeedForce                 bool // see restoreFormData
+	Example                   restoreExample
 }
 
 func (s *Server) deviceRestorePage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 	q := r.URL.Query()
-	d := deviceRestoreData{Snapshot: q.Get("snapshot")}
+	d := deviceRestoreData{Snapshot: q.Get("snapshot"), Example: thisRestoreExample()}
 	if d.Snapshot == "" || !validSnapshot(d.Snapshot) {
 		d.Snapshot = "latest"
 	}
@@ -661,7 +662,7 @@ func (s *Server) deviceRestorePage(w http.ResponseWriter, r *http.Request, c *re
 func (s *Server) deviceRestorePost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 	d := deviceRestoreData{
 		Snapshot: strings.TrimSpace(r.PostFormValue("snapshot")), Target: strings.TrimSpace(r.PostFormValue("target")),
-		Include: r.PostFormValue("include"),
+		Include: r.PostFormValue("include"), Example: thisRestoreExample(),
 	}
 	if d.Snapshot == "" {
 		d.Snapshot = "latest"
