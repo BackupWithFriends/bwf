@@ -114,18 +114,42 @@ func systemSocket(goos string, getenv func(string) string) string {
 // (contracts §11.4, §26.4, §27.4.2, §35.9): socketFlag, else BWF_SOCKET,
 // else <dir>/bwfd.sock where dir is dataFlag, else BWF_DATA. With none
 // of those given: the per-user default <DefaultDataDir()>/bwfd.sock if a
-// file exists there; else SystemSocket() if a file exists there; else
-// the per-user default (so that error messages name it). getenv reads
+// file exists there; else SystemSocket() if a file exists there, or if a
+// system install is on this computer whose service is stopped (Windows,
+// macOS: SystemInstalled); else the per-user default (so that error
+// messages name it). getenv reads
 // the environment (os.Getenv, or a test's map). The path is returned as
 // found: a relative one stays relative.
 func ResolveSocket(socketFlag, dataFlag string, getenv func(string) string) (string, error) {
-	return resolveSocket(socketFlag, dataFlag, getenv, DefaultDataDir, SystemSocket())
+	return resolveSocket(socketFlag, dataFlag, getenv, DefaultDataDir, SystemSocket(), SystemInstalled())
+}
+
+// darwinLaunchDaemonPlist is the system package's LaunchDaemon
+// (launchd.PlistPath; a test keeps them equal).
+const darwinLaunchDaemonPlist = "/Library/LaunchDaemons/com.backupwithfriends.bwfd.plist"
+
+// SystemInstalled reports whether the system install (contracts §35) is on
+// this computer, also while its service is stopped and its socket gone:
+// on Windows the system MSI's %ProgramFiles%\bwf\bwfd.exe, on macOS the
+// system package's LaunchDaemon. Both go with an uninstall. Always false
+// on Linux, whose packages install the system unit for laptops too.
+func SystemInstalled() bool { return systemInstalled(runtime.GOOS, os.Getenv, exists) }
+
+func systemInstalled(goos string, getenv func(string) string, exists func(string) bool) bool {
+	switch goos {
+	case "windows":
+		pf := getenv("ProgramFiles")
+		return pf != "" && exists(filepath.Join(pf, "bwf", "bwfd.exe"))
+	case "darwin":
+		return exists(darwinLaunchDaemonPlist)
+	}
+	return false
 }
 
 // resolveSocket is ResolveSocket with the default data directory and the
 // system socket ("" for none) given, for tests.
 func resolveSocket(socketFlag, dataFlag string, getenv func(string) string,
-	defaultDataDir func() (string, error), system string) (string, error) {
+	defaultDataDir func() (string, error), system string, systemInstalled bool) (string, error) {
 	if socketFlag != "" {
 		return socketFlag, nil
 	}
@@ -142,13 +166,13 @@ func resolveSocket(socketFlag, dataFlag string, getenv func(string) string,
 	d, err := defaultDataDir()
 	if err == nil {
 		perUser := DefaultSocketPath(d)
-		if exists(perUser) || system == "" || !exists(system) {
+		if exists(perUser) || system == "" || (!exists(system) && !systemInstalled) {
 			return perUser, nil
 		}
 		return system, nil
 	}
 	// No home directory: the system socket if there is one.
-	if system != "" && exists(system) {
+	if system != "" && (exists(system) || systemInstalled) {
 		return system, nil
 	}
 	return "", err

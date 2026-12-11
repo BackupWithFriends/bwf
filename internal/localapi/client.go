@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"runtime"
 	"syscall"
 )
 
@@ -43,7 +44,23 @@ func (e *APIError) Error() string {
 type NotRunningError struct{ SocketPath string }
 
 func (e *NotRunningError) Error() string {
+	if e.SocketPath != "" && e.SocketPath == SystemSocket() && SystemInstalled() {
+		return notRunningSystem(runtime.GOOS, e.SocketPath)
+	}
 	return "bwfd is not running (no socket at " + e.SocketPath + ")"
+}
+
+// notRunningSystem is the message for a system install's stopped service
+// (Windows, macOS): what to do, not only the missing socket.
+func notRunningSystem(goos, socket string) string {
+	msg := "the bwf service (bwfd) is stopped (no socket at " + socket + ")"
+	switch goos {
+	case "windows":
+		msg += `. Start it with "Start bwf" in the tray, or as an administrator: sc start bwfd`
+	case "darwin":
+		msg += `. Start it with "Start bwf" in the menu bar, or: sudo launchctl kickstart system/com.backupwithfriends.bwfd`
+	}
+	return msg
 }
 
 // PermissionError means the caller's account may not open the socket

@@ -3,10 +3,12 @@ package localapi
 import (
 	"context"
 	"errors"
+	"github.com/backupwithfriends/bwf/internal/launchd"
 	"net"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -68,7 +70,7 @@ func TestResolveSystemSocket(t *testing.T) {
 	}
 	check := func(name string, dd func() (string, error), system, want string, wantErr bool) {
 		t.Helper()
-		got, err := resolveSocket("", "", none, dd, system)
+		got, err := resolveSocket("", "", none, dd, system, false)
 		if (err != nil) != wantErr || got != want {
 			t.Errorf("%s: %q, %v; want %q (error %v)", name, got, err, want, wantErr)
 		}
@@ -80,7 +82,7 @@ func TestResolveSystemSocket(t *testing.T) {
 	check("no home, system socket", noHome, sys, sys, false)
 	check("no system socket on this OS", home, "", perUser, false)
 	// Flags and variables still win over the fallback.
-	if got, _ := resolveSocket("", "/d", none, home, sys); got != DefaultSocketPath("/d") {
+	if got, _ := resolveSocket("", "/d", none, home, sys, false); got != DefaultSocketPath("/d") {
 		t.Errorf("--data: %q", got)
 	}
 	touch(perUser)
@@ -181,20 +183,85 @@ func TestResolveSocketEverySystem(t *testing.T) {
 		// The system path of that system, rooted in a temporary
 		// directory so that the test can make the file.
 		sys := filepath.Join(t.TempDir(), filepath.Base(systemSocket(goos, func(string) string { return `C:\ProgramData` })))
-		if got, _ := resolveSocket("", "", none, home, sys); got != DefaultSocketPath(user) {
+		if got, _ := resolveSocket("", "", none, home, sys, false); got != DefaultSocketPath(user) {
 			t.Errorf("%s, nothing there: %q", goos, got)
 		}
 		if err := os.WriteFile(sys, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if got, _ := resolveSocket("", "", none, home, sys); got != sys {
+		if got, _ := resolveSocket("", "", none, home, sys, false); got != sys {
 			t.Errorf("%s, system socket there: %q, want %q", goos, got, sys)
 		}
 		if err := os.WriteFile(DefaultSocketPath(user), nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if got, _ := resolveSocket("", "", none, home, sys); got != DefaultSocketPath(user) {
+		if got, _ := resolveSocket("", "", none, home, sys, false); got != DefaultSocketPath(user) {
 			t.Errorf("%s, both there: %q, want the per-user socket", goos, got)
 		}
+	}
+}
+
+// TestResolveSocketStoppedService: with a system install on this computer
+// (Windows, macOS) whose service is stopped, so that neither socket
+// exists, the CLI names the system socket, not the per-user one.
+func TestResolveSocketStoppedService(t *testing.T) {
+	user := t.TempDir()
+	sys := filepath.Join(t.TempDir(), "bwfd.sock")
+	none := func(string) string { return "" }
+	home := func() (string, error) { return user, nil }
+	if got, _ := resolveSocket("", "", none, home, sys, true); got != sys {
+		t.Errorf("stopped system service: %q, want %q", got, sys)
+	}
+	if got, _ := resolveSocket("", "", none, func() (string, error) { return "", errors.New("no home") }, sys, true); got != sys {
+		t.Errorf("stopped system service, no home: %q", got)
+	}
+	if err := os.MkdirAll(user, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(DefaultSocketPath(user), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := resolveSocket("", "", none, home, sys, true); got != DefaultSocketPath(user) {
+		t.Errorf("a per-user bwfd still wins: %q", got)
+	}
+}
+
+// TestSystemInstalled: the markers of each system's system install.
+func TestSystemInstalled(t *testing.T) {
+	have := map[string]bool{}
+	ex := func(p string) bool { return have[p] }
+	env := func(k string) string {
+		if k == "ProgramFiles" {
+			return `C:\Program Files`
+		}
+		return ""
+	}
+	for _, goos := range []string{"linux", "windows", "darwin"} {
+		if systemInstalled(goos, env, ex) {
+			t.Errorf("%s: installed with nothing there", goos)
+		}
+	}
+	have[filepath.Join(`C:\Program Files`, "bwf", "bwfd.exe")] = true
+	have[darwinLaunchDaemonPlist] = true
+	have["/usr/lib/systemd/system/bwfd.service"] = true
+	if !systemInstalled("windows", env, ex) || !systemInstalled("darwin", env, ex) || systemInstalled("linux", env, ex) {
+		t.Error("markers: want Windows and macOS, never Linux")
+	}
+	if systemInstalled("windows", none0, ex) {
+		t.Error("Windows without ProgramFiles")
+	}
+	for goos, want := range map[string]string{"windows": "sc start bwfd", "darwin": "launchctl kickstart system/com.backupwithfriends.bwfd"} {
+		if m := notRunningSystem(goos, "S"); !strings.Contains(m, "service (bwfd) is stopped (no socket at S)") || !strings.Contains(m, want) {
+			t.Errorf("%s: %q", goos, m)
+		}
+	}
+}
+
+func none0(string) string { return "" }
+
+// TestLaunchDaemonPlistPath: the marker is the system package's plist.
+func TestLaunchDaemonPlistPath(t *testing.T) {
+	if darwinLaunchDaemonPlist != launchd.PlistPath {
+		t.Errorf("%q, launchd.PlistPath %q", darwinLaunchDaemonPlist, launchd.PlistPath)
 	}
 }
