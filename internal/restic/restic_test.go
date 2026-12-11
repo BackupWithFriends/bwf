@@ -679,3 +679,49 @@ func evalTemp(t *testing.T) string {
 	}
 	return d
 }
+
+// TestRealRestoreForms: the two forms the restore layout uses (contracts
+// §19.12.1) with real restic: <id>:<parent> with --include /<name>/<sub>
+// restores the folder under the target; <id>:<folder> with --include
+// /<sub> (a destination that cannot be replaced) restores its contents.
+func TestRealRestoreForms(t *testing.T) {
+	r := realRestic(t)
+	ctx := context.Background()
+	base := t.TempDir()
+	src := filepath.Join(base, "src", "photos")
+	writeRandom(t, filepath.Join(src, "2025", "a.jpg"), 1000)
+	writeRandom(t, filepath.Join(src, "2024", "b.jpg"), 1000)
+	repo := Repo{URL: filepath.Join(base, "repo"), Password: testPassword}
+	if err := r.Init(ctx, repo); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Backup(ctx, repo, BackupOptions{Sources: []string{src}}); err != nil {
+		t.Fatal(err)
+	}
+	tree := filepath.ToSlash(src)
+	if vol := filepath.VolumeName(src); vol != "" {
+		tree = "/" + strings.TrimSuffix(vol, ":") + filepath.ToSlash(src[len(vol):])
+	}
+	parent, name := tree[:strings.LastIndex(tree, "/")], tree[strings.LastIndex(tree, "/")+1:]
+	t1 := filepath.Join(base, "t1")
+	if _, err := r.RestoreWithWarnings(ctx, repo, "latest:"+parent, t1, []string{"/" + name + "/2025"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(t1, name, "2025", "a.jpg")); err != nil {
+		t.Error("parent form:", err)
+	}
+	if _, err := os.Stat(filepath.Join(t1, name, "2024")); err == nil {
+		t.Error("parent form restored what was not included")
+	}
+	t2 := filepath.Join(base, "t2")
+	os.Mkdir(t2, 0o700)
+	if _, err := r.RestoreWithWarnings(ctx, repo, "latest:"+tree, t2, []string{"/2025"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(t2, "2025", "a.jpg")); err != nil {
+		t.Error("folder form:", err)
+	}
+	if _, err := os.Stat(filepath.Join(t2, "2024")); err == nil {
+		t.Error("folder form restored what was not included")
+	}
+}

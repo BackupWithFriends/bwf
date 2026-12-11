@@ -711,6 +711,11 @@ func (d *Daemon) serve(ctx, runCtx context.Context, cancelRun context.CancelFunc
 	// and before it answers, so that the first /v1/web call already sees
 	// the server (bwf web token right after start). It is stopped before
 	// the local API.
+	// A restore interrupted by a stop left a staging folder: its files
+	// go into place, as a cancelled restore's do (contracts §19.12.1).
+	// Before the API answers, so that no restore runs meanwhile.
+	d.restores.staged.path = filepath.Join(d.cfg.DataDir, "restore-staging.json")
+	recovered := d.restores.staged.recoverStaging()
 	stopWeb := d.startWeb(runCtx)
 	fatal := make(chan error, 1)
 	go func() {
@@ -731,13 +736,11 @@ func (d *Daemon) serve(ctx, runCtx context.Context, cancelRun context.CancelFunc
 		"role", roleName(st))
 
 	d.event(evStarted, "", "", "bwfd started on UDP port %d.", tun.LocalPort())
-	// A restore interrupted by a stop left a staging folder: its files
-	// go into place, as a cancelled restore's do (contracts §19.12.1).
-	d.restores.staged.path = filepath.Join(d.cfg.DataDir, "restore-staging.json")
-	for _, m := range d.restores.staged.recoverStaging() {
+	for _, m := range recovered {
 		d.log.Warn(m)
 		d.event(evRestore, "", "", "%s", m)
 	}
+
 	if d.cfg.Ready != nil {
 		d.cfg.Ready()
 	}

@@ -174,11 +174,16 @@ func restoreFolder(ctx context.Context, run restoreRun, jobID, id string, f rest
 	// gets the folder's contents: restic's <id>:<folder> form, so the
 	// mount point keeps its own metadata.
 	if fi, err := os.Lstat(f.To); err == nil && fi.IsDir() {
-		if err := os.Remove(f.To); err != nil {
+		if rerr := os.Remove(f.To); rerr != nil {
 			w, err := run(ctx, id+":"+f.Tree, f.To, f.SubIncludes)
 			if ents, _ := os.ReadDir(f.To); len(ents) == 0 && err == nil {
 				err = errors.New("nothing in the snapshot matched what was asked for")
 			}
+			why := rerr.Error()
+			if pe, ok := rerr.(*os.PathError); ok {
+				why = pe.Err.Error()
+			}
+			w = append(w, fmt.Sprintf("%s could not be replaced (%s): its contents were restored into it, but not the folder's own permissions and dates", f.To, why))
 			return w, err
 		}
 	}

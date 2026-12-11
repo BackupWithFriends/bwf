@@ -262,8 +262,12 @@ func TestRunPlanUnremovableDestination(t *testing.T) {
 		Destinations: map[string]string{"/srv/photos": mnt}, Includes: []string{"/srv/photos/2025/a.jpg"},
 		Join: filepath.Join, Escape: func(s string) string { return s }})
 	f := &fakeRun{}
-	if _, err := runPlan(context.Background(), f.run, "j", "s", plan, nil); err != nil {
+	w, err := runPlan(context.Background(), f.run, "j", "s", plan, nil)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(w, "\n"), "could not be replaced") {
+		t.Errorf("no warning that the folder's own metadata was not restored: %q", w)
 	}
 	if len(f.calls) != 1 || f.calls[0] != "s:/srv/photos -> "+mnt+" /2025/a.jpg" {
 		t.Errorf("calls %v", f.calls)

@@ -5901,7 +5901,9 @@ from the local copy or a friend's.
 - **Edges.** A destination that is an empty directory bwf cannot remove
   (a mount point, such as a container's `/restore`) gets the folder's
   contents (restic's `<id>:<folder>` form; the mount point keeps its own
-  metadata). The staging folders in use are listed in
+  metadata), with a warning that the folder's own permissions and dates
+  were not restored onto it. So does a non-empty destination with
+  another name when the restore is forced. The staging folders in use are listed in
   `restore-staging.json` in the data directory; at its next start, bwfd
   moves what a killed restore staged into its destination when that is
   still free (and says where the files are when not), logs it and adds an
