@@ -1,46 +1,46 @@
 $ bwf status
 This server: Server A
-  public key      xSN48q5OreRs2ebwMDAbvbmqE7KZbI5LSGTovLoi0Hg=
-  tunnel address  fd5f:cd1d:cef6:3099:c0ed:790d:4853:e6db
+  public key      PIvy7ROgPt62TwSNxkb9IfeTkBTDfocw2YjtY2oS8jU=
+  tunnel address  fd73:ddd:a589:674f:658:94f2:7249:dfbb
   UDP port        41820
   meeting point   https://rendezvous.example.org (flag)
   software        bwf/0.0.0-dev
 
 Backup sets: 1 (1 with friends)
-  Photos (Photos): idle, last success 2026-12-09 13:31 CST, 1 snapshots
+  Photos (Photos): idle, last success 2026-12-11 10:37 CST, 1 snapshots
     copy on Server B: waiting
 
 Friends:
   NAME      CONNECTION  LAST SEEN             MY DATA THERE  THEIR DATA HERE  REPOSITORY
-  Server B  connected   2026-12-09 13:31 CST  0 B of 10 GB   0 B of 10 GB     rest:http://127.0.0.1:8431/
+  Server B  connected   2026-12-11 10:37 CST  0 B of 10 GB   0 B of 10 GB     rest:http://127.0.0.1:8431/
 
 $ bwf friend "Server B"
 Server B
-  id                   71b4a670f07393008c8dce14adda2b71
+  id                   d783ecde8a3767585142d6f63579d3f3
   connection           connected
-  last handshake       2026-12-09 13:31 CST
+  last handshake       2026-12-11 10:37 CST
   address              192.168.1.11:41820
-  last reply           2026-12-09 13:31 CST
-  verification phrase  apron pine pilot bridge garden turtle
-  recovery identity    Server B registered its recovery identity here on 2026-12-09 13:31 CST
+  last reply           2026-12-11 10:37 CST
+  verification phrase  raven falcon pumpkin goose blanket temple
+  recovery identity    Server B registered its recovery identity here on 2026-12-11 10:37 CST
   your identity there  registered: Server B can check your recovery sheet if this server is lost
   they store for us    10 GB
   we store for them    10 GB
   stored here          0 B
   forwarder            127.0.0.1:8431
-  public key           4RL+aQYQczJ4e+rQ+kckGJGuAtasRNUUfCaMsb7kDGA=
-  tunnel address       fdee:a1a7:d3:aa3d:1aab:43:61ba:a68b
+  public key           Duetx3NJgrZ6/t4fPrMuGCPFYzoTkAjPs9Zy3cgTr0E=
+  tunnel address       fd24:794b:5293:96ac:d07:cb4:23a1:6423
   friend software      bwf/0.0.0-dev
 
 My data on Server B:
-  (reported 2026-12-09 13:31 CST)
+  (reported 2026-12-11 10:37 CST)
   repository default
     used               0 B of 10 GB
     files              0 of 152587
     initialised        no
     last snapshot      none
     append-only        no
-  backup set "Photos" (819958ebde0800a177611a610140abc0)
+  backup set "Photos" (a42a63d6a2f79d9de211239bb28e6c2d)
     not there yet
 
 Their data on this server:

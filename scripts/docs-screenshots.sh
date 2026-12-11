@@ -789,7 +789,10 @@ EOF
 
 ws gate "$README"
 mkdir -p "$OUTIMG" "$OUTTXT"
-rm -f "$OUTIMG"/*.png "$OUTTXT"/*.txt
+# The win-*.png pictures are taken by hand on Windows
+# (docs/dev/screenshots-windows.md): they stay.
+find "$OUTIMG" -maxdepth 1 -name '*.png' ! -name 'win-*' -delete
+rm -f "$OUTTXT"/*.txt
 cp "$WORK"/out/img/*.png "$OUTIMG/"
 cp "$WORK"/out/txt/*.txt "$OUTTXT/"
 cp "$README" "$OUTIMG/README.md"

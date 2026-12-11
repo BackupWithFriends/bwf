@@ -1,6 +1,6 @@
 $ bwf client add "Sam's laptop" --to "Server B"
 Connection code for Sam's laptop: bwfdev1:EXAMPLE-CONNECTION-CODE@rendezvous.example.org
-It expires at 2026-12-10 13:31 CST (in 24 hours).
+It expires at 2026-12-12 10:37 CST (in 24 hours).
 Copies: Server B.
 Storage limit: none.
 On the client, choose "Connect to a server…" in the bwf tray menu and paste the code, or run: bwf connect bwfdev1:EXAMPLE-CONNECTION-CODE@rendezvous.example.org
@@ -8,6 +8,6 @@ The client joins as soon as it uses the code; bwf status then shows it here. Unt
 
 $ bwf client list
 Pending connections:
-  Alex's laptop  waiting for the client  expires 2026-12-10 13:31 CST  copies: Server B
-  Sam's laptop  waiting for the client  expires 2026-12-10 13:31 CST  copies: Server B
+  Alex's laptop  waiting for the client  expires 2026-12-12 10:37 CST  copies: Server B
+  Sam's laptop  waiting for the client  expires 2026-12-12 10:37 CST  copies: Server B
 

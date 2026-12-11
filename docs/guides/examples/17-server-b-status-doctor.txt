@@ -1,7 +1,7 @@
 $ bwf status
 This server: Server B
-  public key      4RL+aQYQczJ4e+rQ+kckGJGuAtasRNUUfCaMsb7kDGA=
-  tunnel address  fdee:a1a7:d3:aa3d:1aab:43:61ba:a68b
+  public key      Duetx3NJgrZ6/t4fPrMuGCPFYzoTkAjPs9Zy3cgTr0E=
+  tunnel address  fd24:794b:5293:96ac:d07:cb4:23a1:6423
   UDP port        41820
   meeting point   https://rendezvous.example.org (flag)
   software        bwf/0.0.0-dev
@@ -10,7 +10,7 @@ Backup sets: 0 (0 with friends)
 
 Friends:
   NAME      CONNECTION  LAST SEEN             MY DATA THERE  THEIR DATA HERE    REPOSITORY
-  Server A  connected   2026-12-09 13:32 CST  0 B of 10 GB   703.5 MB of 10 GB  rest:http://127.0.0.1:8431/
+  Server A  connected   2026-12-11 10:41 CST  0 B of 10 GB   703.5 MB of 10 GB  rest:http://127.0.0.1:8431/
 
 Server A: warning: Your repository on Server A is not initialised yet: run restic -r rest:http://127.0.0.1:8431/ init.
 
@@ -24,6 +24,6 @@ bwf doctor: this server (data folder /var/lib/bwf)
         Next: bwf set create
   SKIP  Not checked: nothing to back up yet
   OK    bwf's pages answer at https://192.168.1.11:8420/
-  OK    24 GB free on the disk of /var/lib/bwf
+  OK    22.5 GB free on the disk of /var/lib/bwf
 No problem found.
 

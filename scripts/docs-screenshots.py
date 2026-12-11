@@ -490,6 +490,11 @@ def main(argv):
         with open(linkfile) as f:
             link = f.readline().strip()
         u = urllib.parse.urlsplit(link)
+        # A server's link from loopback is plain http (DECISIONS "Plain
+        # HTTP on loopback for servers") and works only so: the session
+        # uses the link's origin.
+        if u.scheme and u.netloc:
+            base = u.scheme + "://" + u.netloc
         s = {"base": base, "cookie": {}, "csrf": ""}
         st, hdr, data = request(s, "GET", u.path + "?" + u.query)
         save_session(m, s)

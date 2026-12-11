@@ -1,44 +1,44 @@
 $ bwf status
 This server: Server A
-  public key      xSN48q5OreRs2ebwMDAbvbmqE7KZbI5LSGTovLoi0Hg=
-  tunnel address  fd5f:cd1d:cef6:3099:c0ed:790d:4853:e6db
+  public key      PIvy7ROgPt62TwSNxkb9IfeTkBTDfocw2YjtY2oS8jU=
+  tunnel address  fd73:ddd:a589:674f:658:94f2:7249:dfbb
   UDP port        41820
   meeting point   https://rendezvous.example.org (flag)
   software        bwf/0.0.0-dev
 
 Backup sets: 3 (3 with friends)
-  Photos (Photos): idle, last success 2026-12-09 13:31 CST, 1 snapshots
-    copy on Server B: idle, complete 2026-12-09 13:31 CST
-  Alex's laptop (1adac00e): idle, no successful backup yet, 0 snapshots
-    copy on Server B: idle, complete 2026-12-09 13:31 CST
-  Sam's laptop (f5f705cb): idle, no successful backup yet, 0 snapshots
+  Photos (Photos): idle, last success 2026-12-11 10:37 CST, 1 snapshots
+    copy on Server B: idle, complete 2026-12-11 10:38 CST
+  Alex's laptop (b08c180c): idle, no successful backup yet, 0 snapshots
+    copy on Server B: idle, complete 2026-12-11 10:38 CST
+  Sam's laptop (7790f7ef): idle, no successful backup yet, 0 snapshots
     copy on Server B: waiting
 Clients: 2 (2 backed up within their alert period)
-  notice: Alex's laptop (linux/amd64) connected on 2026-12-09 13:31. Not yours? Remove it: bwf client revoke "Alex's laptop". Yours? Hide this: bwf client dismiss "Alex's laptop"
-  notice: Sam's laptop (linux/amd64) connected on 2026-12-09 13:31. Not yours? Remove it: bwf client revoke "Sam's laptop". Yours? Hide this: bwf client dismiss "Sam's laptop"
+  notice: Alex's laptop (linux/amd64) connected on 2026-12-11 10:37. Not yours? Remove it: bwf client revoke "Alex's laptop". Yours? Hide this: bwf client dismiss "Alex's laptop"
+  notice: Sam's laptop (linux/amd64) connected on 2026-12-11 10:38. Not yours? Remove it: bwf client revoke "Sam's laptop". Yours? Hide this: bwf client dismiss "Sam's laptop"
 
 Friends:
   NAME      CONNECTION  LAST SEEN             MY DATA THERE  THEIR DATA HERE  REPOSITORY
-  Server B  connected   2026-12-09 13:31 CST  0 B of 10 GB   0 B of 10 GB     rest:http://127.0.0.1:8431/
+  Server B  connected   2026-12-11 10:38 CST  0 B of 10 GB   0 B of 10 GB     rest:http://127.0.0.1:8431/
 
 $ bwf doctor
 bwf doctor: this server (data folder /var/lib/bwf)
   OK    bwfd is running (data folder /var/lib/bwf)
   OK    restic 0.18.0 (--restic) at /usr/libexec/bwf/restic
   OK    Server B is reachable over your local network at 192.168.1.11:41820
-  WARN  Alex's laptop (linux/amd64) joined this server with its connection code (2026-12-09 13:31 CST)
+  WARN  Alex's laptop (linux/amd64) joined this server with its connection code (2026-12-11 10:37 CST)
         Fix: not yours? Remove it: bwf client revoke "Alex's laptop". Yours? Hide this: bwf client dismiss "Alex's laptop"
-  WARN  Sam's laptop (linux/amd64) joined this server with its connection code (2026-12-09 13:31 CST)
+  WARN  Sam's laptop (linux/amd64) joined this server with its connection code (2026-12-11 10:38 CST)
         Fix: not yours? Remove it: bwf client revoke "Sam's laptop". Yours? Hide this: bwf client dismiss "Sam's laptop"
   OK    The meeting point rendezvous.example.org is reachable
   OK    1 folder, all present
-  OK    Last backup (2026-12-09 13:31 CST)
+  OK    Last backup (2026-12-11 10:37 CST)
   OK    bwf's pages answer at https://192.168.1.10:8420/
-  OK    28.7 GB free on the disk of /var/lib/bwf
+  OK    27.2 GB free on the disk of /var/lib/bwf
 No problem found; 2 things to look at.
 
 $ bwf client list
 NAME           CONNECTION  LAST BACKUP  LAST SEEN             SIZE    LIMIT  COPIES    SET
-Alex's laptop  connected   never        2026-12-09 13:31 CST  8.1 KB  none   Server B  1adac00e
-Sam's laptop   connected   never        2026-12-09 13:31 CST  8.1 KB  none   Server B  f5f705cb
+Alex's laptop  connected   never        2026-12-11 10:38 CST  8.1 KB  none   Server B  b08c180c
+Sam's laptop   connected   never        2026-12-11 10:38 CST  8.1 KB  none   Server B  7790f7ef
 
