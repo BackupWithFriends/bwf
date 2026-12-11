@@ -115,7 +115,7 @@ on your server, newest first. (Or **Open bwf**, then **Snapshots**.)
 
 ![The client's Snapshots page: three snapshots of /home/alex on Server A, each with Restore from this](../img/37-client-snapshots.png)
 
-<!-- screenshot from docs/dev/screenshots-windows.md; not yet taken -->
+<!-- screenshot from docs/dev/screenshots-windows.md -->
 ![The list of backups by date on Windows](../img/win-15-snapshots.png)
 
 ### 2. Browse and tick what you want
@@ -127,7 +127,7 @@ folder you are in.
 
 ![Snapshot browsing: the folder /home/alex/Documents, with letter-1.odt ticked, and the buttons Restore the ticked items and Restore this whole folder](../img/38-client-browse.png)
 
-<!-- screenshot from docs/dev/screenshots-windows.md; not yet taken -->
+<!-- screenshot from docs/dev/screenshots-windows.md -->
 ![A folder inside a snapshot on Windows, with a file ticked](../img/win-16-browse.png)
 
 ### 3. Choose where the files go
@@ -137,14 +137,14 @@ Type a **new or empty folder** of this computer, as a full path, and choose
 
 ![The client's form Restore files: snapshot latest, Restore into /home/alex/restored-web, and Only these paths](../img/39-client-restore-form.png)
 
-<!-- screenshot from docs/dev/screenshots-windows.md; not yet taken -->
+<!-- screenshot from docs/dev/screenshots-windows.md -->
 ![The restore form on Windows with the target folder](../img/win-17-restore-form.png)
 
 When it is done:
 
 ![The finished restore on the client: Done, from Server A, into /home/alex/restored-web, 6 files, and where the files are](../img/40-client-restore-done.png)
 
-<!-- screenshot from docs/dev/screenshots-windows.md; not yet taken -->
+<!-- screenshot from docs/dev/screenshots-windows.md -->
 ![The finished restore page on Windows](../img/win-18-restore-done.png)
 
 ## What you should see

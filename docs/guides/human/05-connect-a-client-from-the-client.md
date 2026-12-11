@@ -28,14 +28,22 @@ anyway". When it is done, the installer starts bwf and your browser opens
 its page: go on at step 3. (If no page opens, open **bwf** from the Start
 menu and go on at step 2.)
 
-<!-- screenshot from docs/dev/screenshots-windows.md; not yet taken -->
+<!-- screenshot from docs/dev/screenshots-windows.md -->
 ![The Windows Start menu with bwf found by typing bwf](../img/win-01-start-menu.png)
 
 The bwf icon appears in the notification area (choose the small arrow to
 show hidden icons if you do not see it):
 
-<!-- screenshot from docs/dev/screenshots-windows.md; not yet taken -->
+<!-- screenshot from docs/dev/screenshots-windows.md -->
 ![The notification area of Windows with the bwf icon](../img/win-02-tray-icon.png)
+
+The first time bwf starts, Windows Firewall may ask whether to allow
+`bwfd.exe` on public and private networks. Either answer works: bwf on a
+laptop only makes connections out to its server, which the firewall lets
+through. **Cancel** is the safer choice: bwf does not need the exception.
+
+<!-- screenshot from docs/dev/screenshots-windows.md -->
+![Windows Firewall asking whether to allow bwfd.exe on public and private networks, with Allow and Cancel](../img/win-08-firewall.png)
 
 **macOS.** Open the `.pkg`. It is not signed, so macOS asks you to confirm
 (System Settings, Privacy & Security, "Open Anyway"). It installs
@@ -59,7 +67,7 @@ Start the tray icon from your menu ("bwf"). On GNOME you need the
 Open the bwf icon's menu. It says **Not connected to a server yet**.
 Choose **Connect to a server…**.
 
-<!-- screenshot from docs/dev/screenshots-windows.md; not yet taken -->
+<!-- screenshot from docs/dev/screenshots-windows.md -->
 ![The bwf tray menu on Windows: Not connected to a server yet, and Connect to a server…](../img/win-03-tray-not-connected.png)
 
 Your browser opens this computer's own bwf page.
@@ -73,7 +81,7 @@ confirm restores.
 
 ![A client's first page: Choose a password, with two password fields and the button Set the password](../img/17-client-first-run-password.png)
 
-<!-- screenshot from docs/dev/screenshots-windows.md; not yet taken -->
+<!-- screenshot from docs/dev/screenshots-windows.md -->
 ![The same page in a browser on Windows](../img/win-04-choose-password.png)
 
 ### 4. Paste the connection code
@@ -83,7 +91,7 @@ and choose **Continue**.
 
 ![The page Connect this client to your server: the field Connection code (a placeholder is shown here) and the button Continue](../img/18-client-enter-code.png)
 
-<!-- screenshot from docs/dev/screenshots-windows.md; not yet taken -->
+<!-- screenshot from docs/dev/screenshots-windows.md -->
 ![The same page on Windows, before the code is pasted](../img/win-05-enter-code.png)
 
 This computer joins your server at once. The page says it is connecting,
@@ -92,13 +100,13 @@ the same words on this computer's page. There is nothing to confirm.
 
 ![The client connecting: Connecting to Server A, the six words of this link for information, and the button Cancel and start again](../img/19-client-connecting.png)
 
-<!-- screenshot from docs/dev/screenshots-windows.md; not yet taken -->
+<!-- screenshot from docs/dev/screenshots-windows.md -->
 ![The connecting page on Windows](../img/win-06-connecting.png)
 
 Meanwhile the tray says **Connecting to Server A** (with your server's
 name):
 
-<!-- screenshot from docs/dev/screenshots-windows.md; not yet taken -->
+<!-- screenshot from docs/dev/screenshots-windows.md -->
 ![The bwf tray menu on Windows while it connects: Connecting to the server](../img/win-07-tray-connecting.png)
 
 It usually connects within a minute.
@@ -132,7 +140,7 @@ choose **Save and back up now**. **Nothing is backed up until you do.**
 
 ![The folders step: Choose the folders to back up, the suggested folder /home/alex, Skip caches and the trash ticked, and the button Save and back up now](../img/20-client-folders-suggested.png)
 
-<!-- screenshot from docs/dev/screenshots-windows.md; not yet taken -->
+<!-- screenshot from docs/dev/screenshots-windows.md -->
 ![The folders step on Windows with the suggested folders filled in](../img/win-09-folders.png)
 
 If you closed the page, the tray offers **Choose folders…**, which opens
@@ -150,7 +158,7 @@ The client's home page shows your server, Connected, and the backups
 
 ![The client's home page: Backed up to Server A, Connected, Idle with the last and next backup, the folders, Back up now, and what the server holds](../img/43-client-home-final.png)
 
-<!-- screenshot from docs/dev/screenshots-windows.md; not yet taken -->
+<!-- screenshot from docs/dev/screenshots-windows.md -->
 ![The client's home page in the browser on Windows](../img/win-10-web-home.png)
 
 Or in a terminal (from
@@ -178,7 +186,7 @@ warning: Choose the folders to back up: open bwf, or run bwf backup to see the s
 
 On Windows, the same commands work in PowerShell:
 
-<!-- screenshot from docs/dev/screenshots-windows.md; not yet taken -->
+<!-- screenshot from docs/dev/screenshots-windows.md -->
 ![PowerShell on Windows with the output of bwf status and bwf doctor](../img/win-19-powershell.png)
 
 On your server, the client is now on **Clients**, with a "New client"
@@ -212,7 +220,7 @@ notice ([guide 4, step 4](04-connect-a-client-from-the-server.md#4-check-the-joi
   bwfd`. After **Stop bwf**, no backup runs until you choose **Start bwf**
   (or log in again):
 
-  <!-- screenshot from docs/dev/screenshots-windows.md; not yet taken -->
+  <!-- screenshot from docs/dev/screenshots-windows.md -->
   ![The bwf tray menu on Windows after Stop bwf, with Start bwf](../img/win-20-tray-stopped.png)
 - **On Linux, `bwf-tray` prints "bwf-tray needs a desktop session (no
   D-Bus session bus)".** Start it from your desktop's menu, not from a text

@@ -110,14 +110,14 @@ While it runs, the tray's headline says how far it is, for example
 "Backing up: 2.1 GB of 8.4 GB", and the next line gives the files and the
 time left.
 
-<!-- screenshot from docs/dev/screenshots-windows.md; not yet taken -->
+<!-- screenshot from docs/dev/screenshots-windows.md -->
 ![The bwf tray menu on Windows during a backup: Backing up, with how much is done](../img/win-11-tray-backing-up.png)
 
 The tray can also tell you with a notification, for example when the
 first backup is done. The tick **Notifications** in its menu turns them on
 or off.
 
-<!-- screenshot from docs/dev/screenshots-windows.md; not yet taken -->
+<!-- screenshot from docs/dev/screenshots-windows.md -->
 ![The Windows notification that the first backup is done](../img/win-12-notification.png)
 
 ### 3. Check that it worked
@@ -125,7 +125,7 @@ or off.
 The tray says **Backups are up to date**, with "Last backup:" and "Next
 backup:" below:
 
-<!-- screenshot from docs/dev/screenshots-windows.md; not yet taken -->
+<!-- screenshot from docs/dev/screenshots-windows.md -->
 ![The whole bwf tray menu on Windows: Backups are up to date, the last and next backup, and every item](../img/win-13-tray-up-to-date.png)
 
 The **History** page lists each backup with its result:

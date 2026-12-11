@@ -24,8 +24,10 @@ suggested folders: see [guide 5, step
 
 ![The client's Backup settings page: the folder /home/alex, *.tmp under Leave out, back up every 12h, the start window, and the box Paused](../img/28-client-backup-page.png)
 
-<!-- screenshot from docs/dev/screenshots-windows.md; not yet taken -->
-![The Backup page on Windows with folders, exclusions, schedule and pause](../img/win-14-backup-settings.png)
+<!-- screenshot from docs/dev/screenshots-windows.md -->
+![The top of the Backup page on Windows: folders and exclusions](../img/win-14-backup-settings.png)
+
+![The rest of the Backup page on Windows: the schedule and Paused](../img/win-14b-backup-schedule.png)
 
 ### 2. Choose the folders
 
