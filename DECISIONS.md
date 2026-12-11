@@ -1640,6 +1640,7 @@ Departs from "the files land under the target with their full original path" (re
 - restic restores each folder from its parent with an include of the folder, straight into the destination's parent when the folder keeps its name, otherwise into a staging folder that bwf renames into place (restic's `SNAPSHOT:/sub` form restores a folder's contents only, without the folder's own metadata; measured on Linux). Measured on Windows as a normal user: DACLs and times as saved, and the restore can be deleted. Ownership by the system service is not measured yet.
 - The restore forms show where each folder goes before anything runs ("Show where the files go", `--plan`), and the backup settings pages note folders whose names clash.
 - A folder that fails does not stop the others; a link Windows does not let the user create is a warning, as a timestamp is.
+- Confirmed by the owner (2026-12-11): a link Windows does not let the user create is a warning, as a timestamp is (this widens the second Windows pass's "any other per-item error still fails"); a folder that fails does not stop the others; the target itself may hold other things (only each destination must be new or empty).
 - Considered and not chosen: restoring relative to the common parent of the picked items (still creates `Users\me` when a backup mixes `C:\Users\me\Documents` with `C:\iisdata`), and resetting the restored tree's permissions (loses what was backed up).
 
 ### Signed installers on the backlog (owner decision 2026-12-11)
