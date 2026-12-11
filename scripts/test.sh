@@ -203,7 +203,9 @@ race_all() {
 	# Everything but netsim, which runs on its own afterwards. e2e runs at
 	# the same time as the rest (units_and_e2e).
 	local others
-	others=$(go list ./... | grep -v -e '/test/netsim$' -e '/test/e2e$' -e '/test/packaging$' -e '/internal/' -e '/cmd/')
+	# test/macsvc and test/winsvc/runas are helpers run on a macOS or
+	# Windows CI runner (no tests of their own here).
+	others=$(go list ./... | grep -v -e '/test/netsim$' -e '/test/e2e$' -e '/test/packaging$' -e '/test/macsvc$' -e '/test/winsvc/runas$' -e '/internal/' -e '/cmd/')
 	if [ -n "$others" ]; then
 		echo "packages outside internal, cmd, test/packaging and test/e2e: $others" >&2
 		return 1
