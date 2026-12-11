@@ -51,6 +51,28 @@ func newWinOps() *winOps {
 			}
 			return sid.String(), nil
 		},
+		state: func() (string, error) {
+			s, err := openService(windows.SERVICE_QUERY_STATUS)
+			if err != nil {
+				return "", err
+			}
+			defer s.Close()
+			st, err := s.Query()
+			if err != nil {
+				return "", err
+			}
+			switch st.State {
+			case svc.Running:
+				return "running", nil
+			case svc.Stopped:
+				return "stopped", nil
+			case svc.StartPending:
+				return "starting", nil
+			case svc.StopPending:
+				return "stopping", nil
+			}
+			return "paused", nil
+		},
 		stop: func() error {
 			s, err := openService(windows.SERVICE_STOP | windows.SERVICE_QUERY_STATUS)
 			if err != nil {

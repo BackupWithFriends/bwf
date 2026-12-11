@@ -149,6 +149,9 @@ func (d *Daemon) doctor() localapi.Doctor {
 		}
 	}
 	add(d.doctorWeb())
+	for _, c := range d.doctorSystem(sources) {
+		add(c)
+	}
 	if !dok {
 		disk = localapi.DoctorCheck{ID: localapi.DoctorDisk, Status: localapi.DoctorWarn, Message: "Could not check in time"}
 	}

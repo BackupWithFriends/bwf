@@ -57,3 +57,17 @@ func setDACL(path, sddl string) error {
 	}
 	return nil
 }
+
+// dataDirProtection says what is wrong with the data directory's DACL
+// (contracts §35.8), "" when it is as protectDataDir set it.
+func dataDirProtection(dir string) (string, error) {
+	sid, err := serviceSID()
+	if err != nil {
+		return "", err
+	}
+	sd, err := windows.GetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return "", err
+	}
+	return daclIssue(sd.String(), sid), nil
+}

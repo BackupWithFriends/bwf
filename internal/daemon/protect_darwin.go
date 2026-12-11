@@ -56,3 +56,19 @@ func protectSocket(string) error { return nil }
 // may connect, and bwfd decides by the caller's account what it may do
 // (contracts §35.4).
 const systemSocketMode os.FileMode = 0o666
+
+// dataDirProtection says what is wrong with the data directory (contracts
+// §35.8): it must be 0700 and owned by bwfd's account. "" when right.
+func dataDirProtection(dir string) (string, error) {
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		return "", err
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Geteuid() {
+		return fmt.Sprintf("it belongs to user id %d, not to bwfd's account", st.Uid), nil
+	}
+	if fi.Mode().Perm()&0o077 != 0 {
+		return fmt.Sprintf("its mode is %04o: other accounts may read it", fi.Mode().Perm()), nil
+	}
+	return "", nil
+}

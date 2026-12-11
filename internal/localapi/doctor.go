@@ -36,6 +36,14 @@ const (
 	DoctorCopies     = "copies" // box: a copy to a friend is stuck (contracts §28.12)
 	DoctorWeb        = "web"
 	DoctorDisk       = "disk"
+	// A system install (contracts §35.8): bwf adds the service, the
+	// firewall rule and, on a server, sleep; bwfd the data folder's
+	// protection and, on macOS, Full Disk Access.
+	DoctorService        = "service"
+	DoctorFirewall       = "firewall"
+	DoctorSleep          = "sleep"
+	DoctorProtection     = "protection"
+	DoctorFullDiskAccess = "full_disk_access"
 )
 
 // Disk space limits (contracts §28.7.1): warn below 5 GB or 5 % of the

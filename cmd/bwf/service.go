@@ -49,6 +49,9 @@ type winOps struct {
 	account func() (string, error)
 	// sid is an account's SID ("S-1-5-18" for LocalSystem).
 	sid func(name string) (string, error)
+	// state is the service's state: "running", "stopped", "starting",
+	// "stopping" or "paused".
+	state func() (string, error)
 	// stop stops the service and waits until it has stopped; start starts
 	// it and waits until it runs or has stopped again (an error then).
 	stop, start func() error

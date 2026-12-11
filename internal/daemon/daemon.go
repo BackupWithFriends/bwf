@@ -285,6 +285,11 @@ type Daemon struct {
 	// checklist of GET /v1/doctor (contracts §28.7.2), for tests.
 	doctorStat func(string) error
 	doctorFree func(string) (free, total uint64, err error)
+	// doctorGOOS, doctorProtection and doctorFDA replace the system's in
+	// tests (doctor_system.go).
+	doctorGOOS       string
+	doctorProtection func(dir string) (string, error)
+	doctorFDA        func() error
 
 	cfg             Config
 	log             *slog.Logger

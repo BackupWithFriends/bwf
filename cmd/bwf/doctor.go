@@ -319,6 +319,9 @@ func (c *cli) doctorReport(g globals, h doctorHooks) localapi.DoctorReport {
 			}
 			rep.Checks = append(rep.Checks, ck)
 		}
+		if h.systemService(rep.DataDir) {
+			rep.Checks = append(rep.Checks, c.doctorSystem(h, rep.Role)...)
+		}
 		return rep
 	}
 	// bwfd did not answer.
@@ -346,6 +349,9 @@ func (c *cli) doctorReport(g globals, h doctorHooks) localapi.DoctorReport {
 	}
 	rep.Checks = append(rep.Checks, first)
 	rep.Checks = append(rep.Checks, c.doctorLocal(h, rep.DataDir, rep.Role)...)
+	if h.systemService(rep.DataDir) {
+		rep.Checks = append(rep.Checks, c.doctorSystem(h, rep.Role)...)
+	}
 	return rep
 }
 
