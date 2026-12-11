@@ -127,6 +127,7 @@ foreach ($f in 'bwf.exe', 'bwfd.exe', 'bwf-tray.exe', 'restic.exe') {
 $run = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue).'bwf-tray'
 Write-Host "user Run value: $run"
 if ($run -notmatch '--start-bwfd') { Fail "user Run value $run" }
+if ([Environment]::GetEnvironmentVariable('Path', 'User') -notlike "*$userPrograms*") { Fail 'the user PATH lacks the programs' }
 & (Join-Path $userPrograms 'bwf.exe') version *> "$Logs\user-bwf-version.txt"
 if ($LASTEXITCODE -eq 0) { Pass "the user MSI's bwf.exe runs: $(Get-Content "$Logs\user-bwf-version.txt")" } else { Fail "bwf.exe version exited $LASTEXITCODE" }
 $code = Msiexec '/i' $userOld 'user-downgrade'
@@ -142,6 +143,7 @@ if (MsiOk $code) { Pass "user MSI uninstalled (msiexec $code)" } else { Fail "us
 ExpectNone $userAgain 'user MSI uninstalled'
 if (Test-Path (Join-Path $userPrograms 'bwf.exe')) { Fail 'the user MSI left bwf.exe' }
 if ((Get-ItemProperty $marker -ErrorAction SilentlyContinue).programs) { Fail 'the user MSI left its marker' }
+if ([Environment]::GetEnvironmentVariable('Path', 'User') -like "*$userPrograms*") { Fail 'the user MSI left its folder in the user PATH' } else { Pass 'user PATH entry removed' }
 
 # 2. The system MSI: 0.0.1, then this version over it, then the same
 # version over that; the checks below are of the last.
@@ -251,6 +253,7 @@ $code = Exec 'netsh.exe' "advfirewall firewall show rule $rule" "$Logs\rule-remo
 if ($code -eq 0) { Fail 'the firewall rule is still there' } else { Pass 'firewall rule removed' }
 if (Test-Path (Join-Path $data 'state.json')) { Pass "$data kept" } else { Fail "$data\state.json is gone" }
 if (Test-Path $bwf) { Fail 'bwf.exe is still installed' }
+if ([Environment]::GetEnvironmentVariable('Path', 'Machine') -like "*$programs*") { Fail 'the system PATH still has the programs' } else { Pass 'system PATH entry removed' }
 ExpectNone $msiAgain 'system MSI uninstalled'
 
 if ($script:failed.Count -gt 0) {

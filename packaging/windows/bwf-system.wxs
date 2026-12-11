@@ -38,7 +38,10 @@
     expanded) and without start-bwfd: the tray is a client of the
     service (contracts §35.9).
   - A Start menu shortcut "bwf" for all users, the same command.
-  - PATH: the install directory is added to the system PATH.
+  - PATH: the install directory is added to the system PATH and removed
+    again by uninstall (Environment row "=-*PATH"). Permanent="yes"
+    below, because the pinned msitools inverts the attribute: see
+    bwf-user.wxs.
   - Upgrades: a fixed UpgradeCode of its own (not the user installer's)
     and a major upgrade, as bwf-user.wxs; an older version is refused.
   - Before an upgrade, a removal or a repair the trays of every account
@@ -112,7 +115,7 @@
           <Component Id="SystemPath" Guid="FDE54C82-9676-43EC-A77C-AF032EC633B4">
             <RegistryValue Root="HKLM" Key="Software\Backup With Friends\bwf" Name="system"
                            Type="integer" Value="1" KeyPath="yes"/>
-            <Environment Id="PATH" Name="PATH" Value="[INSTALLDIR]" Permanent="no" Part="last"
+            <Environment Id="PATH" Name="PATH" Value="[INSTALLDIR]" Permanent="yes" Part="last"
                          Action="set" System="yes"/>
           </Component>
         </Directory>

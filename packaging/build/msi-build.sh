@@ -58,7 +58,15 @@ echo "$wc" >"$t/wordcount.txt"
 
 # msiinfo export writes CRLF line ends.
 table() { msiinfo export "$msi" "$1" | tr -d '\r' >"$t/$1.txt"; }
-for tb in Property Upgrade CustomAction InstallExecuteSequence LaunchCondition AppSearch RegLocator Registry; do table "$tb"; done
+for tb in Property Upgrade CustomAction InstallExecuteSequence LaunchCondition AppSearch RegLocator Registry Environment; do table "$tb"; done
+
+# PATH: set on install, appended, and removed on uninstall. The name's
+# "-" is what removes it; "*" makes it the system variable. The pinned
+# msitools writes "-" only for Permanent="yes" (the .wxs explains why it
+# says so); this catches an msitools that no longer inverts it.
+want_env=$([ "$KIND" = user ] && echo '=-PATH' || echo '=-*PATH')
+awk -F '\t' -v n="$want_env" '$2 == n && $3 == "[~];[INSTALLDIR]" {f = 1} END {exit !f}' "$t/Environment.txt" ||
+	{ echo "the MSI's PATH row is not $want_env (removed on uninstall); flip Permanent in packaging/windows/bwf-$KIND.wxs if msitools changed:" >&2; cat "$t/Environment.txt" >&2; exit 1; }
 
 # The ProductVersion is the one asked for, and the Upgrade table has the
 # three rows a major upgrade needs: an older version (attribute 1:

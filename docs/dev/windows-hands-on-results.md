@@ -74,11 +74,16 @@ system.msi  Name =*PATH   Value [~];[INSTALLDIR]
 
 `packaging/windows/bwf-user.wxs` and `bwf-system.wxs` line 115 say
 `Permanent="no" Part="last" Action="set"`. In the Environment table a
-value is removed at uninstall only when the name carries the `-` prefix
-(WiX writes `=-PATH` / `=-*PATH` for this), so wixl does not translate
-`Permanent="no"`. The handoff expects the folder to be removed. Both MSIs
-need the `-` flag (in the wxs if wixl offers a way, or by post-processing
-the table, or with WiX; see the WiX research item).
+value is removed at uninstall only when the name carries the `-` prefix.
+The pinned wixl (msitools 0.106) inverts `Permanent`: it writes `-` only
+for `Permanent="yes"` (fixed upstream after 0.106, msitools commit
+28ad4bc529).
+
+**Fixed after this pass** (DECISIONS.md, "MSI PATH removed on
+uninstall"): the wxs files say `Permanent="yes"`, `msi-build.sh` checks
+for `=-PATH` / `=-*PATH`, and `windows-service.ps1` checks both PATHs
+after uninstall. A copy of this run's `user.msi` with the row set to
+`=-PATH` removed the folder from the user PATH on this PC.
 
 ### 3. `bwf status` names the per-user socket when the service is stopped (B5)
 

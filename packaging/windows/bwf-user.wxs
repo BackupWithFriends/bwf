@@ -21,7 +21,14 @@
     removes it; uninstalling removes it.
   - A Start menu shortcut "bwf" to the tray with the flag start-bwfd.
   - PATH: the install directory is added to the user's PATH (HKCU
-    Environment), so that bwf works in a new terminal.
+    Environment), so that bwf works in a new terminal, and removed again
+    by uninstall: the Environment row's name must be "=-PATH" (the "-"
+    removes it). The pinned msitools (0.106) writes that "-" only for
+    Permanent="yes", the opposite of WiX (fixed upstream after 0.106 by
+    msitools commit 28ad4bc529), so the element below says
+    Permanent="yes". packaging/build/msi-build.sh checks the name; when
+    the pin moves to an msitools with the fix, that check fails and the
+    attribute goes back to Permanent="no".
   - Upgrades: a fixed UpgradeCode and a major upgrade, so a newer version
     replaces an older one. The ProductVersion is MAJOR.MINOR.PATCH of
     VERSION, or 0.0.N (N commits) for a build with no release tag in its
@@ -108,11 +115,13 @@
               <RegistryValue Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="bwf-tray"
                              Type="string" Value="&quot;[INSTALLDIR]bwf-tray.exe&quot; --start-bwfd" KeyPath="yes"/>
             </Component>
-            <!-- PATH: the install directory, at the end of the user's PATH. -->
+            <!-- PATH: the install directory, at the end of the user's PATH,
+                 removed on uninstall. Permanent="yes" because the pinned
+                 wixl inverts it (see the comment at the top). -->
             <Component Id="UserPath" Guid="0F3C85B7-BDD3-4D8B-8A9D-2593DF8B5E4F">
               <RegistryValue Root="HKCU" Key="Software\Backup With Friends\bwf" Name="path"
                              Type="integer" Value="1" KeyPath="yes"/>
-              <Environment Id="PATH" Name="PATH" Value="[INSTALLDIR]" Permanent="no" Part="last"
+              <Environment Id="PATH" Name="PATH" Value="[INSTALLDIR]" Permanent="yes" Part="last"
                            Action="set" System="no"/>
             </Component>
           </Directory>
