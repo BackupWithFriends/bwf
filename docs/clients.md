@@ -525,8 +525,9 @@ folders and tick the ones to back up. Each folder shows its size
 ("about 12 GB in 8,000 files", "counting…" while it is counted). The
 buttons **Photos**, **Documents** and **Home folder** add those folders
 (Home folder also leaves out caches, the trash, browser caches and
-`node_modules`); **Docker volumes** adds Podman's or Docker's volumes on
-Linux when they exist. Under the list, the size of what you chose and,
+`node_modules`); **Docker volumes** (Linux only: Docker Desktop keeps its
+volumes inside its own virtual machine on Windows and macOS) adds
+Podman's or Docker's volumes when they exist. Under the list, the size of what you chose and,
 when this computer has made a large backup before, how long the first
 backup may take. You can still type paths in the list.
 

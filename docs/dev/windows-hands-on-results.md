@@ -170,15 +170,22 @@ recreated by a normal user ("A required privilege is not held by the
 client"): before, that failed every whole restore of Documents; now each
 is a warning, and a folder that fails no longer stops the others.
 
-### 8. Smaller findings (second pass) - open
+### 8. Smaller findings (second pass) - fixed
 
-- The Start menu entry "bwf" has a generic icon, not bwf's.
+- The Start menu entry "bwf" has a generic icon, not bwf's (fixed:
+  bwf-tray.exe carries bwf's icon; measured).
 - The notification is labelled "bwf-tray.exe" with a generic icon (no
-  application identity for the toast).
-- A restore's restic errors are not in `bwfd.log`.
+  application identity for the toast) (fixed: it is headed "Backup With
+  Friends", from the exe's FileDescription, and shows bwf's icon;
+  measured).
+- A restore's restic errors are not in `bwfd.log` (fixed: a client's
+  restore logs "restore done" or "restore failed" with the error, and
+  every restore logs its warnings).
 - The restore page shows restic's warning line as is, with doubled
-  backslashes.
-- The client's folder step offers "Docker volumes" on Windows.
+  backslashes (fixed: Windows' `\\?\` prefix is taken out and Go-quoted
+  paths are unquoted).
+- The client's folder step offers "Docker volumes" on Windows (fixed: not
+  on Windows and macOS clients).
 - `bwf doctor` told an administrator to start bwf from the Start menu when
   the system service was stopped (fixed: it names the service and
   `sc start bwfd`).

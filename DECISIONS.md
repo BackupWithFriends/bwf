@@ -1646,3 +1646,9 @@ Departs from "the files land under the target with their full original path" (re
 ### Signed installers on the backlog (owner decision 2026-12-11)
 
 Windows Authenticode signing and macOS Developer ID signing and notarisation wait until a certificate or signing service is arranged; releases ship unsigned meanwhile, and the guides keep their SmartScreen and Gatekeeper steps. The how-to stays in `docs/building.md` §9 and the options in `docs/dev/releasing.md`.
+
+## bwf-tray.exe's icon and name from a committed resource object (2026-12-11)
+
+- Windows took the Start menu entry's icon and the notifications' header ("bwf-tray.exe") from the program file, which had neither an icon nor a version resource (hands-on finding 8).
+- `cmd/bwf-tray/rsrc_windows_{amd64,arm64}.syso` are generated from `ok.svg` by bwf's own code (standard library only, like the tray icons) and committed; a test checks them against the generator and reads them back from a built exe. Considered and not chosen: a resource compiler or a module (go-winres, rsrc) as a build dependency.
+- The version resource has no version numbers: the release builds from a read-only source tree, and the version is already the MSI's and `bwf-tray --version`'s. The MSI's major upgrade removes the old product before it installs files (MajorUpgrade's default schedule), so file versions do not decide what an upgrade installs. .NET's FileVersionInfo (PowerShell's `VersionInfo`) shows no strings without a FileVersion string; Windows' own API, Explorer and notifications read them (measured).

@@ -17690,6 +17690,21 @@ func NewAutostart(exe string, args []string) Autostart // the OS's implementatio
   with the nonzero rule and strokes polylines as round-capped segments,
   at 16×16 samples per pixel, and encodes with `image/png` and its own
   ICO writer. Standard library only.
+- **bwf-tray.exe's own icon and name.** `go generate ./cmd/bwf-tray`
+  runs `gen_winres.go`, which writes `rsrc_windows_{amd64,arm64}.syso`
+  (committed; `icongen.TrayWindowsResource`, standard library only): a
+  COFF object with `ok.svg` as the program's icon (16, 24, 32, 48 and 64
+  px DIB frames and a 256 px PNG frame) and a version resource whose
+  FileDescription and ProductName are "Backup With Friends" (no version
+  numbers: the version is the MSI's and `bwf-tray --version`'s). The Go
+  linker links it into `bwf-tray.exe`. Measured on Windows 11: the Start
+  menu shows the icon, and notifications are headed "Backup With
+  Friends" (they said "bwf-tray.exe"); a notification's body shows the
+  program's icon (`NIIF_USER | NIIF_LARGE_ICON`, from its resource;
+  Windows' info icon if it cannot be loaded), and its header shows the
+  tray icon of the moment. `TestWindowsResource` checks the committed
+  files against the generator and reads the resources back from a
+  built exe for both arches.
 - `icons.PNG(State)` and `icons.ICO(State)` return the embedded bytes.
   macOS uses the colour PNGs through `SetIcon` (not template icons, so
   the state colour shows; for the owner).
