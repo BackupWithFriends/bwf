@@ -33,7 +33,8 @@ publishes nothing.
    code does not start them (DECISIONS.md, "Owner decision: CI only for
    the work being tested (2026-12-10)"), so start both by hand on the
    branch that holds the commit, and wait for both to be green, the
-   informational `windows-service` and `macos-service` jobs included:
+   `windows-service` and `macos-service` jobs included (informational on
+   a branch, required on a tag):
 
    ```sh
    gh workflow run windows.yml --ref main
@@ -47,7 +48,8 @@ publishes nothing.
    jobs have `continue-on-error`, so a run whose service job failed still
    ends "success". Check that the runs' commit is the one to release. The tag starts all
    three workflows again when it is pushed (path filters do not apply to
-   tags); those runs must pass too.
+   tags); those runs must pass too, and on a tag the service jobs are
+   required: a failed one fails its run (owner decision 2026-12-11).
 
 ## 2. Tag
 

@@ -285,7 +285,7 @@ func TestWindowsSmokeScript(t *testing.T) {
 
 // TestWindowsServiceJob: both MSIs on a real Windows (contracts §35.10):
 // built by the release script on ubuntu, installed, upgraded and removed
-// on windows-latest, informational, whenever windows.yml runs but for a
+// on windows-latest, required on a v* tag and informational otherwise, whenever windows.yml runs but for a
 // pull request; the steps and the script's checks in their order.
 func TestWindowsServiceJob(t *testing.T) {
 	win := read(t, ".github/workflows/windows.yml")
@@ -303,13 +303,13 @@ func TestWindowsServiceJob(t *testing.T) {
 		"name: Collect the MSIs and build their variants", "actions/upload-artifact@")
 	inOrder(t, "windows-service", run, "actions/checkout@", "actions/setup-go@", "actions/download-artifact@",
 		"name: Build the runas helper", "name: Install the MSIs and check the bwfd service", "name: Upload logs")
-	for _, want := range []string{"runs-on: ubuntu-latest", cond, "continue-on-error: true", "fetch-depth: 0",
+	for _, want := range []string{"runs-on: ubuntu-latest", cond, "continue-on-error: ${{ !startsWith(github.ref, 'refs/tags/v') }}", "fetch-depth: 0",
 		"scripts/release.sh --only msi --arch amd64", `grep -Eq '^ok +[0-9]+s +msi$'`, "test/winsvc/msi-variants.sh", "name: windows-msis"} {
 		if !strings.Contains(build, want) {
 			t.Errorf("windows-service-msi lacks %q", want)
 		}
 	}
-	for _, want := range []string{"needs: windows-service-msi", "runs-on: windows-latest", "continue-on-error: true",
+	for _, want := range []string{"needs: windows-service-msi", "runs-on: windows-latest", "continue-on-error: ${{ !startsWith(github.ref, 'refs/tags/v') }}",
 		"actions/download-artifact", "./test/winsvc/runas", "test/winsvc/windows-service.ps1", "if: always()", "windows-service-logs"} {
 		if !strings.Contains(run, want) {
 			t.Errorf("windows-service lacks %q", want)

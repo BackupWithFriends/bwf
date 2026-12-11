@@ -132,8 +132,8 @@ jobs:
   # packages built from this checkout with packaging/macos/build-pkg.sh
   # (test/macsvc/inputs.sh lays the checkout out as the release's macOS
   # inputs), the system package installed and checked, then uninstalled.
-  # Informational (continue-on-error) until it has passed once; then the
-  # owner makes it required. Whenever this workflow runs (a macOS change
+  # Required on a release tag (v*), informational otherwise (owner
+  # decision 2026-12-11). Whenever this workflow runs (a macOS change
   # pushed, a tag, by hand) but not for a pull request: a pull request's
   # branch is a branch of this private repository, pushed, and its push
   # run has this job already; a second run would only spend minutes (push
@@ -144,7 +144,7 @@ jobs:
     if: github.event_name != 'pull_request'
     runs-on: macos-latest
     timeout-minutes: 30
-    continue-on-error: true
+    continue-on-error: ${{ !startsWith(github.ref, 'refs/tags/v') }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5

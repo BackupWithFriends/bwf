@@ -16,7 +16,7 @@ func TestMacOSServiceJob(t *testing.T) {
 	}
 	inOrder(t, "macos-service", job, "actions/checkout@", "actions/setup-go@", "name: Build both macOS packages",
 		"name: Install the system package and check the bwfd LaunchDaemon", "name: Upload logs")
-	for _, want := range []string{"runs-on: macos-latest", cond, "continue-on-error: true", "test/macsvc/inputs.sh",
+	for _, want := range []string{"runs-on: macos-latest", cond, "continue-on-error: ${{ !startsWith(github.ref, 'refs/tags/v') }}", "test/macsvc/inputs.sh",
 		"packaging/macos/build-pkg.sh", "test/macsvc/macos-service.sh", "-macos-system.pkg", "-macos-user.pkg", "if: always()", "macos-service-logs"} {
 		if !strings.Contains(job, want) {
 			t.Errorf("macos-service lacks %q", want)

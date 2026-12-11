@@ -221,9 +221,9 @@ jobs:
             ${{ runner.temp }}/bwfdata/bwfd.log
           if-no-files-found: ignore
 
-  # Both MSIs on a real Windows (contracts §35.10). Informational
-  # (continue-on-error) until it has passed once; then the owner makes it
-  # required. Whenever this workflow runs (a Windows change pushed, a
+  # Both MSIs on a real Windows (contracts §35.10). Required on a
+  # release tag (v*), informational otherwise (owner decision
+  # 2026-12-11). Whenever this workflow runs (a Windows change pushed, a
   # tag, by hand) but not for a pull request: a pull request's branch is
   # a branch of this private repository, pushed, and its push run has
   # these jobs already; a second run would only spend minutes (push and
@@ -234,7 +234,7 @@ jobs:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 40
-    continue-on-error: true
+    continue-on-error: ${{ !startsWith(github.ref, 'refs/tags/v') }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -270,7 +270,7 @@ jobs:
     needs: windows-service-msi
     runs-on: windows-latest
     timeout-minutes: 20
-    continue-on-error: true
+    continue-on-error: ${{ !startsWith(github.ref, 'refs/tags/v') }}
     env:
       CGO_ENABLED: "0"
     steps:
