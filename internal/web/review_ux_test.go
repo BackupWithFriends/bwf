@@ -282,12 +282,24 @@ func TestRestorePagesExplain(t *testing.T) {
 	b := e.browser()
 	e.login(b)
 	f := b.Get("/sets/" + setID + "/restore")
-	if !strings.Contains(f.Body, "full original paths") {
+	if !strings.Contains(f.Body, "goes into it under its own name") {
 		t.Error("the restore form does not say where the files go")
 	}
-	p := b.Submit(f, "restore-form", url.Values{"target": {"/restore/here"}})
-	if !strings.Contains(p.Body, "No progress figures") || !strings.Contains(p.Body, "full original paths") {
-		t.Error("the running restore page does not explain progress or paths")
+	// "Show where the files go": each folder with its destination, which
+	// can be changed or cleared.
+	pl := b.Submit(f, "restore-form", url.Values{"target": {"/restore/here"}, "action": {"plan"}})
+	if e.api.lastRestore.Plan != true || !strings.Contains(pl.Body, `id="restore-folders"`) ||
+		!strings.Contains(pl.Body, `value="/restore/here/music"`) {
+		t.Fatalf("the plan is not shown: %+v\n%s", e.api.lastRestore, pl.Body)
+	}
+	// A changed destination is sent as the folder's own; one left as it
+	// was follows the target, also when the target changes.
+	p := b.Submit(pl, "restore-form", url.Values{"target": {"/restore/new"}, "dest": {"/restore/here/photos", "/mnt/music"}, "action": {"restore"}})
+	if got := e.api.lastRestore; got.Plan || got.Target != "/restore/new" || len(got.Destinations) != 1 || got.Destinations["/srv/music"] != "/mnt/music" {
+		t.Errorf("restore request %+v", got)
+	}
+	if !strings.Contains(p.Body, "No progress figures") || !strings.Contains(p.Body, `<table id="restore-folders">`) {
+		t.Error("the running restore page does not explain progress or list the folders")
 	}
 	if strings.Contains(p.Body, "<dd>local</dd>") || !strings.Contains(p.Body, "<dd>this server</dd>") {
 		t.Error("the restore page shows the raw source value")

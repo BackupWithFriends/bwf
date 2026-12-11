@@ -67,7 +67,7 @@
 <section aria-labelledby="h-def">
 <h2 id="h-def">Definition</h2>
 <dl>
-{{if ne .Source "device"}}<dt>Folders</dt><dd>{{range .Sources}}<code>{{.}}</code><br>{{end}}</dd>
+{{if ne .Source "device"}}<dt>Folders</dt><dd>{{range .Sources}}<code>{{.}}</code><br>{{end}}{{range restoreClashes .Sources}}<span class="warning-text restore-clash">{{.}}</span><br>{{end}}</dd>
 {{if .Excludes}}<dt>Left out</dt><dd>{{range .Excludes}}<code>{{.}}</code><br>{{end}}</dd>{{end}}{{end}}
 <dt>Goes to</dt><dd>{{if .AllFriends}}all friends, including friends added later{{else if .Destinations}}the friends listed above{{else}}this server only{{end}}</dd>
 {{if ne .Source "device"}}<dt>Schedule</dt><dd>every {{every .Schedule.IntervalS}}, from {{.Schedule.At}}, with up to {{days .Schedule.JitterS}} random delay{{if .Paused}}; paused{{end}}</dd>{{end}}

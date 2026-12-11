@@ -93,6 +93,8 @@ type fakeAPI struct {
 	// restoreState is the state GET /v1/restores/{id} reports.
 	restoreState string
 	restoreFrom  string // the job's From; empty: "local"
+	// lastRestore is the last POST /v1/sets/{ref}/restore body.
+	lastRestore localapi.RestoreRequest
 	// importResult, when set, is the answer of POST /v1/recovery/import.
 	importResult *localapi.RecoveryStatus
 	// fetchState is the state GET /v1/fetches/{id} reports.
@@ -464,12 +466,28 @@ func (f *fakeAPI) handler() http.Handler {
 			{ID: "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789", Time: time.Now().Add(-time.Hour), Paths: []string{xssPath}, TagsLabel: xssLabel},
 		}})
 	})
-	h("POST /v1/sets/{ref}/restore", func(w http.ResponseWriter, r *http.Request, _ string) {
+	h("POST /v1/sets/{ref}/restore", func(w http.ResponseWriter, r *http.Request, body string) {
+		var req localapi.RestoreRequest
+		json.Unmarshal([]byte(body), &req)
+		f.lastRestore = req
+		if req.Plan {
+			// Two folders: one follows the target, the other may have a
+			// destination of its own.
+			def := req.Target + "/" + "photos"
+			other, ok := req.Destinations["/srv/music"]
+			if !ok {
+				other = req.Target + "/music"
+			}
+			f.reply(w, localapi.RestoreJob{SetID: setID, State: localapi.RestorePlanned, Target: req.Target, Folders: []localapi.RestoreFolder{
+				{From: xssPath, To: def, Default: def}, {From: "/srv/music", To: other, Default: req.Target + "/music"}}})
+			return
+		}
 		f.reply(w, localapi.RestoreJob{ID: jobID, SetID: setID, State: "running"})
 	})
 	h("GET /v1/restores/{id}", func(w http.ResponseWriter, r *http.Request, _ string) {
 		from := cmp.Or(f.restoreFrom, "local")
 		job := localapi.RestoreJob{ID: r.PathValue("id"), SetID: setID, From: from, Snapshot: "latest", Target: xssPath,
+			Folders: []localapi.RestoreFolder{{From: xssPath, To: "/restore/here/" + xssName}},
 			State: f.restoreState, StartedAt: time.Now(), Warnings: []string{xssAlert}}
 		if job.State != "running" {
 			job.EndedAt = time.Now()

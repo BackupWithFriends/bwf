@@ -4,6 +4,7 @@
 {{template "default-submit"}}
 <p><label for="sources">Folders to back up (one full path per line)</label><br>
 <textarea id="sources" name="sources" rows="4" required autocapitalize="none" spellcheck="false">{{.Sources}}</textarea></p>
+{{range restoreClashes .Sources}}<p class="warning-text restore-clash">{{.}}</p>{{end}}
 {{template "folder-tools" .FormExtras}}
 <p><label for="excludes">Leave out (restic patterns, one per line; optional)</label><br>
 <textarea id="excludes" name="excludes" rows="4" autocapitalize="none" spellcheck="false">{{.Excludes}}</textarea></p>

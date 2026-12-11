@@ -120,7 +120,9 @@ func (s *Server) funcs() template.FuncMap {
 	return template.FuncMap{
 		"bytes": localapi.FormatQuota,
 		// Where restic restores a path under a target (contracts §19.10).
-		"restoredUnder": restoredUnder,
+		"restoredAs": restoredAs,
+		// Notes on folders a restore would rename (contracts §19.10).
+		"restoreClashes": restoreClashes,
 		// The example target folder of this computer's system.
 		"restoreInto": func() string { return thisRestoreExample().Into },
 		// A folder's size in the picker (contracts §32).

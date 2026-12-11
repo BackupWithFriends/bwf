@@ -154,3 +154,17 @@
 {{/* free-space: the free space on this server, and the confirmation of an offer above it. Its arguments: the spaceInfo and whether to ask. */}}
 {{define "free-space"}}{{with .Free}}<p class="muted">Free on this server now: {{.}}.</p>{{end}}{{end}}
 {{define "over-free"}}<p><input id="{{.}}" name="over_free" type="checkbox" value="1"> <label for="{{.}}">Offer it anyway (I will add space before my friend needs it)</label></p>{{end}}
+
+{{/* restore-folders: where each backed-up folder of a restore goes
+(contracts §19.10), as editable rows; the data is []restoreFolderRow. */}}
+{{define "restore-folders"}}{{if .}}
+<fieldset id="restore-folders"><legend>Where each folder goes</legend>
+<p>Each backed-up folder goes into the folder above, under its own name. Change a destination to put that folder somewhere else (a new or empty folder), or clear it to leave the folder out.</p>
+{{range $i, $f := .}}<p class="restore-folder"><label for="dest-{{$i}}"><code>{{$f.From}}</code> goes to</label><br>
+<input type="hidden" name="folder" value="{{$f.From}}"><input type="hidden" name="default" value="{{$f.Default}}">
+<input id="dest-{{$i}}" name="dest" type="text" value="{{$f.To}}" placeholder="left out" autocapitalize="none" spellcheck="false"></p>
+{{end}}</fieldset>
+{{end}}{{end}}
+
+{{/* restore-buttons: check where the files go, or restore. */}}
+{{define "restore-buttons"}}<p><button type="submit" name="action" value="plan" class="secondary">Show where the files go</button> <button type="submit" name="action" value="restore">Restore</button></p>{{end}}

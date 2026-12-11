@@ -1,15 +1,16 @@
 {{define "content"}}{{with .Data}}
-<p>Restore files from your server into a folder on this computer. The folder must be a full path that is empty or does not exist; nothing is overwritten. The files are put under it with their full original paths: restoring into {{.Example.Into}} puts {{.Example.File}} at {{.Example.At}}.</p>
+<p>Restore files from your server into a folder on this computer. Each backed-up folder goes into it under its own name: restoring into {{.Example.Into}} puts {{.Example.Folder}} at {{.Example.At}}. Each of those must be new or empty; nothing is overwritten. "Show where the files go" lists them before anything is restored, and lets you send a folder somewhere else.</p>
 <form id="device-restore-form" method="post" action="/restore"{{if $.Error}} aria-describedby="form-error"{{end}}>
 {{template "csrf" $}}
 <p><label for="snapshot">Snapshot ("latest" or a snapshot ID)</label><br>
 <input id="snapshot" name="snapshot" type="text" required value="{{.Snapshot}}" autocapitalize="none" spellcheck="false"></p>
-<p><label for="target">Restore into (an empty or new folder, full path)</label><br>
+<p><label for="target">Restore into (a full path)</label><br>
 <input id="target" name="target" type="text" required value="{{.Target}}" autocapitalize="none" spellcheck="false"></p>
 <p><label for="include">Only these paths (one per line; optional)</label><br>
 <textarea id="include" name="include" rows="3" autocapitalize="none" spellcheck="false">{{.Include}}</textarea></p>
 {{if .NeedForce}}<p><label><input type="checkbox" name="force" value="1"> I understand: restore there anyway, although the files are lost when the container is recreated</label></p>
 {{end}}
-<p><button type="submit">Restore</button></p>
+{{template "restore-folders" .Folders}}
+{{template "restore-buttons"}}
 </form>
 {{end}}{{end}}

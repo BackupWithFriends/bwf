@@ -689,6 +689,9 @@ type restoreFormData struct {
 	// NeedForce: the target is in a container and not on a mounted folder;
 	// the form offers the "I understand" tick.
 	NeedForce bool
+	// Folders: where each backed-up folder goes, after "Show where the
+	// files go" (contracts §19.10).
+	Folders []restoreFolderRow
 }
 
 // copyHolders lists the friends that hold a copy of set: its
@@ -775,7 +778,10 @@ func (s *Server) restorePost(w http.ResponseWriter, r *http.Request, c *reqCtx) 
 		return
 	}
 	include := splitLines(d.Include)
-	req := localapi.RestoreRequest{From: d.From, Snapshot: d.Snapshot, Target: d.Target, Force: r.PostFormValue("force") != ""}
+	var dests map[string]string
+	d.Folders, dests = formFolders(r)
+	req := localapi.RestoreRequest{From: d.From, Snapshot: d.Snapshot, Target: d.Target, Force: r.PostFormValue("force") != "",
+		Destinations: dests, Plan: r.PostFormValue("action") == "plan"}
 	if len(include) > 0 {
 		req.Include = include
 	}
@@ -785,6 +791,11 @@ func (s *Server) restorePost(w http.ResponseWriter, r *http.Request, c *reqCtx) 
 		fail(apiMessage(err))
 		return
 	}
+	if job.State == localapi.RestorePlanned {
+		d.Folders = planRows(job.Folders)
+		fail(http.StatusOK, "")
+		return
+	}
 	s.restores.add(id, job.ID)
 	s.redirect(w, r, "/restores/"+job.ID)
 }
@@ -792,8 +803,7 @@ func (s *Server) restorePost(w http.ResponseWriter, r *http.Request, c *reqCtx) 
 // restoreJobData is a restore job with what the page says about it.
 type restoreJobData struct {
 	localapi.RestoreJob
-	FromName string   // "this server" or the friend's name
-	Sources  []string // the set's folders: the files are under Target + each
+	FromName string // "this server" or the friend's name
 }
 
 func (s *Server) restoreJobPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
@@ -825,18 +835,12 @@ func (s *Server) restoreJobPage(w http.ResponseWriter, r *http.Request, c *reqCt
 		p.Nav = "snapshots"
 		d.FromName = "your server"
 		if self, err := s.api.DeviceSelf(ctx); err == nil {
-			d.Sources = self.Sources
 			if self.Box.Name != "" {
 				d.FromName = self.Box.Name
 			}
 		}
 	case job.From != "local":
 		d.FromName = job.From
-		fallthrough
-	default:
-		if set, err := s.api.Set(ctx, job.SetID); err == nil {
-			d.Sources = set.Sources
-		}
 	}
 	p.Data = d
 	s.render(w, http.StatusOK, "restore_job.html", p)
