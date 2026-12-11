@@ -37,6 +37,7 @@
 | B6 same version again | pass | `system-again.msi`: no files-in-use or restart dialog, service stopped and running again afterwards, same server key, tray closed |
 | B7 downgrade and user.msi refused | pass | "A newer version of bwf is already installed." and "bwf is already installed for all users; uninstall it first." |
 | C1-C5 standard account | skipped | the agent cannot type into the elevated terminal or sign in as another account; the owner chose to skip. CI's `windows-service.ps1` covers the access rules |
+| C1-C4 standard account, second pass (2026-12-11, in a VM) | pass, deviation | done as `bwfci` with `runas` from the administrator's desktop instead of a second sign-in. C1: the tray shows the status and "Status only: an administrator of this computer manages bwf", no Open, Stop or Start. C2: `bwf status` works; `bwf invite --quota 1G` answers "Only an administrator of this computer can do this." and exits 1. C3: `%ProgramData%\bwf` admits only SYSTEM and Administrators (`cmd` prints "File Not Found" for the listing it may not read). C4: not applicable, the tray offers no pages. C5: account deleted |
 | D uninstall system MSI | **fail**, finding 2 | UAC prompt, then service, firewall rule, `%ProgramFiles%\bwf`, Start menu entry and HKLM autostart gone, `%ProgramData%\bwf` kept; **`C:\Program Files\bwf\` stays in the system `PATH`** |
 
 ## Findings
@@ -123,6 +124,54 @@ open it elevated.
 
 **Fixed after this pass:** when the tray's account cannot open the log,
 the line reads "Log (for an administrator, elevated): PATH".
+
+### 5. The firewall prompt of the per-user install (second pass)
+
+The first start of a per-user `bwfd.exe` brings Windows Firewall's "Do you
+want to allow public and private networks to access this app?" (publisher
+"Unknown": the build is unsigned). **Cancel** makes two inbound **Block**
+rules for that `bwfd.exe`. Measured in the VM with those rules: the client
+connected to its server, backed up 1 GB, restored, survived a restart and
+an MSI upgrade, and was still connected after 25 minutes; the server saw
+it each minute. A client only makes connections out to its server, and the
+firewall lets the answers in. The guide (05) now shows the prompt and says
+that either answer works and Cancel is the safer one. Not changed in the
+product: a per-user install cannot add a rule, and the system install adds
+its own.
+
+### 6. A restore on Windows was reported as failed (second pass) - fixed
+
+restic 0.18 restores `C:\Users`' permissions onto the restored `C\Users`
+(read only for normal users) and then cannot set that folder's timestamp:
+"ignoring error for \C\Users: failed to restore timestamp ...: Access is
+denied", exit 1, "There were 1 errors". Every file was restored, but bwf
+showed the restore as failed. Fixed: such errors are warnings; any other
+per-item error still fails a restore, and its message names the first.
+The restore page also showed `C:\tC:\Users\me` as an example path
+(fixed: `C:\t\C\Users\me`), and the restore form's example was a Linux
+path on Windows (fixed).
+
+### 7. The user cannot delete a restored folder (second pass) - open
+
+The same restored `C\Users` keeps `C:\Users`' protected DACL, so
+deleting the restore's folder as the user who restored it fails with
+"Access is denied". The user owns the folders, so `icacls FOLDER /reset /T`
+as that user fixes it (measured). A fix in bwf would reset the restored
+tree's permissions to inherited after a restore on a Windows client: a
+change of what a restore keeps, so it waits for the owner's decision.
+
+### 8. Smaller findings (second pass) - open
+
+- The Start menu entry "bwf" has a generic icon, not bwf's.
+- The notification is labelled "bwf-tray.exe" with a generic icon (no
+  application identity for the toast).
+- A restore's restic errors are not in `bwfd.log`.
+- The restore page shows restic's warning line as is, with doubled
+  backslashes.
+- The client's folder step offers "Docker volumes" on Windows.
+- `bwf doctor` told an administrator to start bwf from the Start menu when
+  the system service was stopped (fixed: it names the service and
+  `sc start bwfd`).
 
 ### Observations, not failures
 
