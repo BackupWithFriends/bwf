@@ -1631,3 +1631,7 @@ In the Windows 11 VM, with the per-user MSI against a test server (report:
 - **Firewall prompt of the per-user install: documented, not changed.** Cancel makes inbound Block rules for `bwfd.exe`; a client still connects, backs up and restores, since it only makes connections out. Guide 05 shows the prompt and recommends Cancel. A per-user install cannot add a rule; the system MSI adds its own.
 - **A restore whose only restic errors are timestamps succeeds, with the lines as warnings.** restic 0.18 on Windows cannot set the timestamp of a restored `C\Users` after giving it `C:\Users`' permissions; every file is restored. Any other per-item error still fails the restore, and the message now names the first one (`internal/restic`).
 - **Open, for the owner:** the restored `C\Users` keeps `C:\Users`' protected DACL, so the user cannot delete the restore's folder without `icacls /reset`. Resetting the restored tree to inherited permissions after a client restore on Windows would fix it, but changes what a restore keeps.
+
+### Signed installers on the backlog (owner decision 2026-12-11)
+
+Windows Authenticode signing and macOS Developer ID signing and notarisation wait until a certificate or signing service is arranged; releases ship unsigned meanwhile, and the guides keep their SmartScreen and Gatekeeper steps. The how-to stays in `docs/building.md` §9 and the options in `docs/dev/releasing.md`.

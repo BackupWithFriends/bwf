@@ -245,7 +245,7 @@ when this page was written; check each before deciding.
    Release (free, holds files up to 2 GB each, gives the checksum and tag a
    page), the project's own web server (`deploy/` already deploys the site),
    or both. A container registry for the images is separate.
-2. **Windows code signing (Authenticode).** Unsigned MSIs show a SmartScreen
+2. **Windows code signing (Authenticode).** *Backlog (owner, 2026-12-11): releases ship unsigned until a certificate or signing service is arranged.* Unsigned MSIs show a SmartScreen
    warning ("Windows protected your PC") and, for a new file, may need "More
    info, Run anyway". Facts: a certificate from a recognised authority is
    needed; since 2023 the certificate authorities must keep the private key
@@ -259,7 +259,7 @@ when this page was written; check each before deciding.
    individuals in some countries; SignPath has a free programme for open
    source projects, with conditions). The steps are in `docs/building.md`
    section 9 (`signtool`, or `osslsigncode` on Linux).
-3. **macOS Developer ID and notarisation.** Unsigned packages are blocked by
+3. **macOS Developer ID and notarisation.** *Backlog (owner, 2026-12-11): as item 2.* Unsigned packages are blocked by
    Gatekeeper ("cannot be opened because the developer cannot be verified");
    a user can open one through System Settings, Privacy and Security. Facts:
    a Developer ID certificate and notarisation need the Apple Developer
