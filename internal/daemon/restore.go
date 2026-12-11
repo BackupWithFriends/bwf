@@ -372,8 +372,15 @@ func (d *Daemon) handleRestore(_ http.ResponseWriter, r *http.Request) (any, err
 	}
 	// Pin the snapshot (a backup may finish while the folders restore)
 	// and lay the restore out from the folders it holds.
+	// A local listing reads without a lock (as GET .../snapshots does), so
+	// that a running backup or retention does not refuse it; the restore
+	// itself still waits for the set.
+	lr := repo
+	if p == nil {
+		lr.NoLock = true
+	}
 	c, cc := context.WithTimeout(r.Context(), resticTimeout)
-	snaps, err := rr.Snapshots(c, repo)
+	snaps, err := rr.Snapshots(c, lr)
 	cc()
 	if err != nil {
 		return nil, conflict("listing the snapshots: " + err.Error())
