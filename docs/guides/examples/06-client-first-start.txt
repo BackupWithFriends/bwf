@@ -5,24 +5,24 @@ $ bwf connect status
 Connection: connecting (waiting for the server)
   server  Server A
   client  Alex's laptop
-  words   towel turtle marble tunnel penguin sheep
-  expires 2026-12-12 11:47 CST
+  words   onion palace jar helmet pilot bench
+  expires 2026-12-12 14:06 CST
 Connecting to Server A: it connects as soon as Server A is online. If it does not, ask the server for a new code and start again: bwf connect --cancel
 
 $ bwf status
 This client: bwf on my-computer.example.lan
-  public key      omsYmz1yoGnfu2NPO2KmtCS0fOj+rOpb+kr8TTkEfDk=
+  public key      sNB5/Z4g9dQCSGEH8Krsdpku61XTh5bUf9PLVb9qGz4=
   UDP port        41820
   software        bwf/0.0.0-dev
 
 Server: Server A (connected at 192.168.1.10:41820)
   link             connected
   folders          
-  schedule         every day, starting between 13:01 and 14:01
+  schedule         every day, starting between 10:05 and 11:05
   state            idle
   next run         not planned
   last success     never
-  on the server    0 snapshots, 0 B (as of 2026-12-11 10:38 CST)
+  on the server    0 snapshots, 0 B (as of 2026-12-11 12:56 CST)
   copy             Server B: waiting
 warning: Choose the folders to back up: open bwf, or run bwf backup to see the suggested folders.
 No folders are backed up yet. Suggested for this computer:

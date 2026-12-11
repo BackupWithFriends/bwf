@@ -2,11 +2,11 @@ $ bwf backup
 Server: Server A (connected at 192.168.1.10:41820)
   link             connected
   folders          
-  schedule         every day, starting between 13:01 and 14:01
+  schedule         every day, starting between 10:05 and 11:05
   state            idle
   next run         not planned
   last success     never
-  on the server    0 snapshots, 0 B (as of 2026-12-11 10:38 CST)
+  on the server    0 snapshots, 0 B (as of 2026-12-11 12:56 CST)
   copy             Server B: waiting
 warning: Choose the folders to back up: open bwf, or run bwf backup to see the suggested folders.
 No folders are backed up yet. Suggested for this computer:
@@ -24,11 +24,11 @@ Server: Server A (connected at 192.168.1.10:41820)
   link             connected
   folders          /home/alex
   excludes         *.tmp
-  schedule         every 12h, starting between 13:01 and 14:01
+  schedule         every 12h, starting between 10:05 and 11:05
   state            running
-  next run         2026-12-11 13:48 CST
+  next run         2026-12-11 22:53 CST
   last success     never
-  on the server    0 snapshots, 0 B (as of 2026-12-11 10:38 CST)
+  on the server    0 snapshots, 0 B (as of 2026-12-11 12:56 CST)
   copy             Server B: waiting
 
 $ bwf backup show
@@ -36,10 +36,10 @@ Server: Server A (connected at 192.168.1.10:41820)
   link             connected
   folders          /home/alex
   excludes         *.tmp
-  schedule         every 12h, starting between 13:01 and 14:01
+  schedule         every 12h, starting between 10:05 and 11:05
   state            running
-  next run         2026-12-11 13:48 CST
+  next run         2026-12-11 22:53 CST
   last success     never
-  on the server    0 snapshots, 0 B (as of 2026-12-11 10:38 CST)
+  on the server    0 snapshots, 0 B (as of 2026-12-11 12:56 CST)
   copy             Server B: waiting
 

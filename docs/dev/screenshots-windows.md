@@ -57,7 +57,7 @@ captured on Linux by the screenshot script.
 | `win-14b-backup-schedule.png` | the same page, scrolled down | the schedule and "Paused" (the page does not fit in one window) |
 | `win-15-snapshots.png` | "Restore files…" | the list of backups by date |
 | `win-16-browse.png` | open the newest backup | a folder inside it, with a file or folder ticked |
-| `win-17-restore-form.png` | choose Restore | the restore form with the target folder |
+| `win-17-restore-form.png` | type the folder, choose Show where the files go | the restore form with the target folder and where each folder goes |
 | `win-18-restore-done.png` | after the restore | the finished restore page |
 | `win-19-powershell.png` | any time after connecting | PowerShell with `bwf status` and `bwf doctor` |
 | `win-20-tray-stopped.png` | after "Stop bwf" | the tray menu with "Start bwf" (then choose Start bwf again) |
@@ -88,9 +88,7 @@ Give the agent this section, the list above, and a connection code.
 >    small file into a new folder `%USERPROFILE%\Desktop\bwf-restore-test`.
 > 6. At the end: quit the tray, delete `%LOCALAPPDATA%\bwf` and `%APPDATA%\bwf`,
 >    rename both `bwf-real` back to `bwf`, delete `bwf-progress-test.bin` and
->    `bwf-restore-test` (if Windows refuses with "Access is denied", first run
->    `icacls %USERPROFILE%\Desktop\bwf-restore-test /reset /T /Q`: the
->    restored `C\Users` keeps the permissions of `C:\Users`), and start
+>    `bwf-restore-test`, and start
 >    "bwf" from the Start menu. Check that
 >    the tray shows the original server again.
 > 7. Report the list of files taken, any that could not be taken and why,

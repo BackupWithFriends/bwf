@@ -1630,7 +1630,17 @@ In the Windows 11 VM, with the per-user MSI against a test server (report:
 
 - **Firewall prompt of the per-user install: documented, not changed.** Cancel makes inbound Block rules for `bwfd.exe`; a client still connects, backs up and restores, since it only makes connections out. Guide 05 shows the prompt and recommends Cancel. A per-user install cannot add a rule; the system MSI adds its own.
 - **A restore whose only restic errors are timestamps succeeds, with the lines as warnings.** restic 0.18 on Windows cannot set the timestamp of a restored `C\Users` after giving it `C:\Users`' permissions; every file is restored. Any other per-item error still fails the restore, and the message now names the first one (`internal/restic`).
-- **Open, for the owner:** the restored `C\Users` keeps `C:\Users`' protected DACL, so the user cannot delete the restore's folder without `icacls /reset`. Resetting the restored tree to inherited permissions after a client restore on Windows would fix it, but changes what a restore keeps.
+- **The restored `C\Users` the user could not delete: decided below** ("Restores laid out by backed-up folder").
+
+### Restores laid out by backed-up folder, with destinations (owner decision 2026-12-11)
+
+Departs from "the files land under the target with their full original path" (restic's default, contracts §19.12 before). The owner asked that permissions and ownership be restored, and that a person can delete what they restored; the full-path layout made the folders above each backed-up folder (`C`, `C\Users`, `C\Users\me`) and gave the restored `C\Users` the real `C:\Users`' permissions. Now (contracts §19.12.1):
+
+- Each backed-up folder goes to `TARGET/<its name>` (a clash gets ` (2)`), or to a destination of its own (`--to FOLDER=DEST`, `destinations`; empty leaves it out). Nothing above it is created, so all that is restored is backed-up data with its own saved permissions, and owner where Windows lets the restoring account set it (the system service; a per-user client owns what it restores).
+- restic restores each folder from its parent with an include of the folder, into a staging folder beside the destination, and bwf renames it into place (restic's `SNAPSHOT:/sub` form restores a folder's contents only, without the folder's own metadata; measured on Linux and Windows).
+- The restore forms show where each folder goes before anything runs ("Show where the files go", `--plan`), and the backup settings pages note folders whose names clash.
+- A folder that fails does not stop the others; a link Windows does not let the user create is a warning, as a timestamp is.
+- Considered and not chosen: restoring relative to the common parent of the picked items (still creates `Users\me` when a backup mixes `C:\Users\me\Documents` with `C:\iisdata`), and resetting the restored tree's permissions (loses what was backed up).
 
 ### Signed installers on the backlog (owner decision 2026-12-11)
 

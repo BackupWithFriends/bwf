@@ -1,19 +1,19 @@
 $ bwf set create --label Documents --source /srv/documents --to "Server B" --every 24h
-Backup set "Documents" created (ID 16988061837a341cf3403caf2488719c).
-  id                 16988061837a341cf3403caf2488719c
+Backup set "Documents" created (ID 4b97232373feccb8e344d2571c563232).
+  id                 4b97232373feccb8e344d2571c563232
   label              Documents
   sources            /srv/documents
   goes to            Server B
-    Server B         since 2026-12-11 10:38 CST; copy: waiting
-  schedule           daily at 01:39 (+30m0s)
+    Server B         since 2026-12-11 12:56 CST; copy: waiting
+  schedule           daily at 02:14 (+30m0s)
   keeps              7 daily, 4 weekly, 12 monthly, 3 yearly
   paused             no
-  created            2026-12-11 10:38 CST
-  local repository   /var/lib/bwf/sets/16988061837a341cf3403caf2488719c/repo
+  created            2026-12-11 12:56 CST
+  local repository   /var/lib/bwf/sets/4b97232373feccb8e344d2571c563232/repo
   backup             idle
   last run           never
   last success       never
-  next run           2026-12-12 02:06 CST
+  next run           2026-12-12 02:28 CST
   snapshots          0 (0 B on disk)
 
 $ bwf set edit Documents --exclude "*.tmp" --keep-daily 14
@@ -23,27 +23,27 @@ Backup set "Documents" changed:
 
 $ bwf set list
 ID        LABEL          SOURCES         GOES TO      SCHEDULE                 PAUSED
-a42a63d6  Photos         /srv/photos     all friends  daily at 04:29 (+30m0s)  no
-b08c180c  Alex's laptop                  Server B     daily at 12:00 (+30m0s)  no
-7790f7ef  Sam's laptop                   Server B     daily at 12:00 (+30m0s)  no
-16988061  Documents      /srv/documents  Server B     daily at 01:39 (+30m0s)  no
+3f11008b  Photos         /srv/photos     all friends  daily at 04:14 (+30m0s)  no
+357f34c6  Alex's laptop                  Server B     daily at 12:00 (+30m0s)  no
+b0392ef1  Sam's laptop                   Server B     daily at 12:00 (+30m0s)  no
+4b972323  Documents      /srv/documents  Server B     daily at 02:14 (+30m0s)  no
 
 $ bwf set show Documents
 Documents
-  id                 16988061837a341cf3403caf2488719c
+  id                 4b97232373feccb8e344d2571c563232
   label              Documents
   sources            /srv/documents
   excludes           *.tmp
   goes to            Server B
-    Server B         since 2026-12-11 10:38 CST; copy: waiting
-  schedule           daily at 01:39 (+30m0s)
+    Server B         since 2026-12-11 12:56 CST; copy: waiting
+  schedule           daily at 02:14 (+30m0s)
   keeps              14 daily, 4 weekly, 12 monthly, 3 yearly
   paused             no
-  created            2026-12-11 10:38 CST
-  local repository   /var/lib/bwf/sets/16988061837a341cf3403caf2488719c/repo
+  created            2026-12-11 12:56 CST
+  local repository   /var/lib/bwf/sets/4b97232373feccb8e344d2571c563232/repo
   backup             idle
   last run           never
   last success       never
-  next run           2026-12-12 02:06 CST
+  next run           2026-12-12 02:28 CST
   snapshots          0 (0 B on disk)
 

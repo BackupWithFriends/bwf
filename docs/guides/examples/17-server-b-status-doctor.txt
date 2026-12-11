@@ -1,7 +1,7 @@
 $ bwf status
 This server: Server B
-  public key      Duetx3NJgrZ6/t4fPrMuGCPFYzoTkAjPs9Zy3cgTr0E=
-  tunnel address  fd24:794b:5293:96ac:d07:cb4:23a1:6423
+  public key      u30+T/fuugW2Qr3MFnKmv7R+LCYXfleX2nrNZF0J4Vc=
+  tunnel address  fd15:2d30:1324:ffa7:84ff:22b1:f242:4d26
   UDP port        41820
   meeting point   https://rendezvous.example.org (flag)
   software        bwf/0.0.0-dev
@@ -10,7 +10,7 @@ Backup sets: 0 (0 with friends)
 
 Friends:
   NAME      CONNECTION  LAST SEEN             MY DATA THERE  THEIR DATA HERE    REPOSITORY
-  Server A  connected   2026-12-11 10:41 CST  0 B of 10 GB   703.5 MB of 10 GB  rest:http://127.0.0.1:8431/
+  Server A  connected   2026-12-11 12:59 CST  0 B of 10 GB   703.5 MB of 10 GB  rest:http://127.0.0.1:8431/
 
 Server A: warning: Your repository on Server A is not initialised yet: run restic -r rest:http://127.0.0.1:8431/ init.
 

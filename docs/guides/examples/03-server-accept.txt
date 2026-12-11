@@ -2,7 +2,7 @@ $ bwf accept --quota 10G
 bwf1:EXAMPLE-INVITE@rendezvous.example.org
 ^D
 Paired with Server A.
-Verification phrase: raven falcon pumpkin goose blanket temple
+Verification phrase: garlic fox comet tomato torch peanut
   (compare it with your friend, for example on the phone; it should be the same on both servers)
 They store 10 GB for you; you store 10 GB for them.
 
@@ -12,8 +12,8 @@ Connected. Your restic repository on Server A:
 
 $ bwf status
 This server: Server B
-  public key      Duetx3NJgrZ6/t4fPrMuGCPFYzoTkAjPs9Zy3cgTr0E=
-  tunnel address  fd24:794b:5293:96ac:d07:cb4:23a1:6423
+  public key      u30+T/fuugW2Qr3MFnKmv7R+LCYXfleX2nrNZF0J4Vc=
+  tunnel address  fd15:2d30:1324:ffa7:84ff:22b1:f242:4d26
   UDP port        41820
   meeting point   https://rendezvous.example.org (flag)
   software        bwf/0.0.0-dev
@@ -22,30 +22,30 @@ Backup sets: 0 (0 with friends)
 
 Friends:
   NAME      CONNECTION  LAST SEEN             MY DATA THERE  THEIR DATA HERE  REPOSITORY
-  Server A  connected   2026-12-11 10:37 CST  0 B of 10 GB   0 B of 10 GB     rest:http://127.0.0.1:8431/
+  Server A  connected   2026-12-11 12:55 CST  0 B of 10 GB   0 B of 10 GB     rest:http://127.0.0.1:8431/
 
 Server A: warning: Your repository on Server A is not initialised yet: run restic -r rest:http://127.0.0.1:8431/ init.
 
 $ bwf friend "Server A"
 Server A
-  id                   9a0372038638913b80530df21ed0a1b7
+  id                   bcb6355fe3e5c7248f12623dd40f0620
   connection           connected
-  last handshake       2026-12-11 10:37 CST
+  last handshake       2026-12-11 12:55 CST
   address              192.168.1.10:41820
-  last reply           2026-12-11 10:37 CST
-  verification phrase  raven falcon pumpkin goose blanket temple
-  recovery identity    Server A registered its recovery identity here on 2026-12-11 10:37 CST
+  last reply           2026-12-11 12:55 CST
+  verification phrase  garlic fox comet tomato torch peanut
+  recovery identity    Server A registered its recovery identity here on 2026-12-11 12:56 CST
   your identity there  registered: Server A can check your recovery sheet if this server is lost
   they store for us    10 GB
   we store for them    10 GB
   stored here          0 B
   forwarder            127.0.0.1:8431
-  public key           PIvy7ROgPt62TwSNxkb9IfeTkBTDfocw2YjtY2oS8jU=
-  tunnel address       fd73:ddd:a589:674f:658:94f2:7249:dfbb
+  public key           96Z3L9CoQk7CX2xN+t4ZqP1jkVcbJ1Ny7Sq97nzzn1I=
+  tunnel address       fd15:4b6e:18f7:7769:cc41:57d3:1bf9:a5a6
   friend software      bwf/0.0.0-dev
 
 My data on Server A:
-  (reported 2026-12-11 10:37 CST)
+  (reported 2026-12-11 12:56 CST)
   repository default
     used               0 B of 10 GB
     files              0 of 152587

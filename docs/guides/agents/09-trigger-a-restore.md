@@ -83,24 +83,30 @@ bwf restore Photos --from FRIEND --snapshot latest --timeout 2h \
 - `--wait` follows the job to its end. With no `--timeout DURATION` it has
   **no deadline**; at the deadline it exits with status **124** and the
   restore goes on. Without `--wait`, `restore` prints `Restore ID started
-  from X into DIR (stop it with: bwf restore --cancel ID)` and `--json`
+  from X (stop it with: bwf restore --cancel ID):` and a line per folder,
+  `FOLDER  ->  DEST`, and `--json`
   prints the job. See the job later with `bwf restore status [ID] [--json]`
   (the last 20 jobs, newest first; bwfd forgets them when it restarts).
 - The job (`RestoreJob`): `id`, `set_id`, `from`, `snapshot`, `target`,
-  `state` (`running`, `done`, `failed`), `started_at`, `ended_at`, `error`,
-  `files`, `bytes`, `warnings[]`.
-- Success text: `Restored N files (SIZE) from FROM into DIR.` FROM (and X
+  `folders[]` (`from`, `to`), `state` (`running`, `done`, `failed`),
+  `started_at`, `ended_at`, `error`, `files`, `bytes`, `warnings[]`.
+- Success text: the folder lines, then `Restored N files (SIZE) from
+  FROM.` FROM (and X
   above) is in words: `this server`, `FRIEND`, or on a client `the
   server`; `--json` keeps the API's `from` (`local`, the friend's name, `box`).
 - Stop a restore: `bwf restore --cancel JOB` (the files restored so far stay
   in the target). Only if the human asks.
 
-The files land under the target **with their full original path**:
-restoring `/srv/photos` into `/restore/photos-1` gives
-`/restore/photos-1/srv/photos/...`. In Docker they belong to user 65532 and
-the new folder can be opened only by that user; the human takes them over
-with `sudo chown -R "$USER" /srv/bwf-restore/photos-1`. A package restore
-is owned by the account `bwf`.
+Each backed-up folder lands in the target **under its own name**
+(contracts §19.12.1): restoring the set of `/srv/photos` into
+`/restore/photos-1` gives `/restore/photos-1/photos/...`. Two folders with
+the same name: the second is `NAME (2)`. `--to FOLDER=DEST` sends one
+folder elsewhere (a new or empty folder; `FOLDER=` leaves it out), and
+`--plan` prints where each would go without restoring. In Docker they
+belong to user 65532 and the new folder can be opened only by that user;
+the human takes them over with `sudo chown -R "$USER"
+/srv/bwf-restore/photos-1`. A package restore is owned by the account
+`bwf`.
 
 ## Steps: restore on a client
 

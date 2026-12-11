@@ -631,11 +631,11 @@ task "9. Trigger a restore"
 mkdir -p "$WORK/restore"
 newtx server-restore "Server A: bwf restore SET --target DIR, and from a friend's copy with --from"
 run a restore Photos --target "$WORK/restore/photos" --wait
-plain ls "$WORK/restore/photos$WORK/srv/photos"
+plain ls "$WORK/restore/photos/photos"
 run a snapshots Photos --from "Server B"
 run a restore Photos --from "Server B" --target "$WORK/restore/from-server-b" --wait
 page a "/sets/$PHID/snapshots" server-snapshots "The snapshots page of a set"
-page a "/sets/$PHID/restore" server-restore-form "The restore form: where from, which snapshot, the new folder" from=local target="$WORK/restore/web"
+post a "/sets/$PHID/restore" server-restore-form "The restore form after Show where the files go: each backed-up folder and where it lands" from=local snapshot=latest target="$WORK/restore/web" action=plan >/dev/null
 RJOB=$(post a "/sets/$PHID/restore" - "" from=local snapshot=latest target="$WORK/restore/web")
 sleep 6
 page a "$RJOB" server-restore-done "The page of a finished restore"
@@ -648,10 +648,10 @@ run l1 snapshots
 SNAP=$(bw l1 snapshots --json | python3 -c 'import json,sys; d=json.load(sys.stdin); d=d if isinstance(d,list) else d.get("snapshots"); print(d[0]["id"][:8])')
 run l1 ls "$SNAP" "$WORK/home/alex"
 run l1 restore --target "$WORK/home/alex/restored" --wait
-plain ls "$WORK/home/alex/restored$WORK/home/alex"
+plain ls "$WORK/home/alex/restored/alex"
 page l1 /snapshots client-snapshots "The client's Snapshots page"
 page l1 "/snapshots/$SNAP?path=$WORK/home/alex/Documents" client-browse "Browsing one snapshot: the Documents folder, with one file ticked" include="$WORK/home/alex/Documents/letter-1.odt"
-page l1 /restore client-restore-form "The restore form (a new folder to restore into)" target="$WORK/home/alex/restored-web"
+post l1 /restore client-restore-form "The restore form after Show where the files go" snapshot=latest target="$WORK/home/alex/restored-web" action=plan >/dev/null
 LJOB=$(post l1 /restore - "" snapshot=latest target="$WORK/home/alex/restored-web")
 sleep 8
 page l1 "$LJOB" client-restore-done "The page of a finished restore on the client"

@@ -49,11 +49,13 @@ Without `--from`, it lists this server's copy.
 
 Choose **Restore this** (or **Restore** on the set's page). Choose where
 to read from ("this server" or a friend's server), the snapshot ("latest",
-or an ID), and the new folder. "Only these paths" restores part of it:
-one full path per line, as it was in the backup. Then choose
-**Restore**.
+or an ID), and the folder to restore into. "Only these paths" restores
+part of it: one full path per line, as it was in the backup. **Show where
+the files go** lists each backed-up folder and where it will land (in
+your folder, under its own name); change one to put that folder somewhere
+else, or clear it to leave it out. Then choose **Restore**.
 
-![The form Restore Photos: Restore from this server, snapshot latest, Restore into /srv/restore/web, and Only these paths empty](../img/34-server-restore-form.png)
+![The form Restore Photos after Show where the files go: Restore from this server, snapshot latest, Restore into /srv/restore/web, and /srv/photos goes to /srv/restore/web/photos](../img/34-server-restore-form.png)
 
 Read a **friend's copy** after you lost your own disk, or once in a while
 to check that their copy works.
@@ -62,18 +64,23 @@ Or in a terminal:
 
 ```
 $ bwf restore Photos --target /srv/restore/photos --wait
-Restored 6 files (2 MB) from this server into /srv/restore/photos.
+Restoring from this server:
+  /srv/photos  ->  /srv/restore/photos/photos
+Restored 6 files (2 MB) from this server.
 ```
 
 and from a friend's copy:
 
 ```
 $ bwf restore Photos --from "Server B" --target /srv/restore/from-server-b --wait
-Restored 6 files (2 MB) from Server B into /srv/restore/from-server-b.
+Restoring from Server B:
+  /srv/photos  ->  /srv/restore/from-server-b/photos
+Restored 6 files (2 MB) from Server B.
 ```
 
 Add `--snapshot ID` for an older backup, and `--include PATH` (once per
-path) for part of it. Without `--wait`, `bwf restore status` shows the
+path) for part of it. `--plan` shows where each folder would go without
+restoring; `--to /srv/photos=/srv/elsewhere` sends one folder elsewhere. Without `--wait`, `bwf restore status` shows the
 restore later.
 
 A client's backups can be restored on the server too, by the set's name:
@@ -83,16 +90,16 @@ A client's backups can be restored on the server too, by the set's name:
 
 When it is done, the page says so:
 
-![The finished restore: Done, from this server, snapshot latest, into /srv/restore/web, 6 files, 2 MB, and where the files are](../img/35-server-restore-done.png)
+![The finished restore: Done, from this server, snapshot latest, 6 files, 2 MB, and /srv/photos restored into /srv/restore/web/photos](../img/35-server-restore-done.png)
 
-![The finished restore from a friend's copy: From Server B, into /srv/restore/web-from-server-b](../img/36-server-restore-from-friend.png)
+![The finished restore from a friend's copy: From Server B, /srv/photos restored into /srv/restore/web-from-server-b/photos](../img/36-server-restore-from-friend.png)
 
-The files keep their **full original path** under the new folder.
-Restoring `/srv/photos` into `/srv/restore/photos` puts the photos in
-`/srv/restore/photos/srv/photos`:
+Each backed-up folder comes back **under its own name** in the folder you
+chose. Restoring the set of `/srv/photos` into `/srv/restore/photos` puts
+the photos in `/srv/restore/photos/photos`:
 
 ```
-$ ls /srv/restore/photos/srv/photos
+$ ls /srv/restore/photos/photos
 IMG_0001.jpg
 IMG_0002.jpg
 IMG_0003.jpg
@@ -132,30 +139,38 @@ folder you are in.
 
 ### 3. Choose where the files go
 
-Type a **new or empty folder** of this computer, as a full path, and choose
-**Restore**.
+Type a folder of this computer, as a full path. Choose **Show where the
+files go** to see where each backed-up folder will land (each goes into
+your folder under its own name, which must be new or empty). Change a
+destination there to put that folder somewhere else, or clear it to leave
+the folder out. Then choose **Restore**.
 
-![The client's form Restore files: snapshot latest, Restore into /home/alex/restored-web, and Only these paths](../img/39-client-restore-form.png)
+![The client's form Restore files after Show where the files go: Restore into /home/alex/restored-web, and /home/alex goes to /home/alex/restored-web/alex](../img/39-client-restore-form.png)
 
 <!-- screenshot from docs/dev/screenshots-windows.md -->
-![The restore form on Windows with the target folder](../img/win-17-restore-form.png)
+![The restore form on Windows after Show where the files go: Desktop, Documents and Pictures each go to C:\Users\Public\restored under their own names](../img/win-17-restore-form.png)
 
 When it is done:
 
-![The finished restore on the client: Done, from Server A, into /home/alex/restored-web, 6 files, and where the files are](../img/40-client-restore-done.png)
+![The finished restore on the client: Done, from Server A, 6 files, and /home/alex restored into /home/alex/restored-web/alex](../img/40-client-restore-done.png)
 
 <!-- screenshot from docs/dev/screenshots-windows.md -->
-![The finished restore page on Windows](../img/win-18-restore-done.png)
+![The finished restore page on Windows: Done, each backed-up folder and where it was restored, and warnings for links Windows did not let the user recreate](../img/win-18-restore-done.png)
 
 ## What you should see
 
 - The restore page says **Done**, with the number of files and their
-  size; in a terminal, `Restored N files (...) ... into FOLDER.`
-- The files are in the folder you chose, under their full original path.
+  size, and where each folder went; in a terminal, a line per folder
+  (`FOLDER  ->  WHERE`) and `Restored N files (...) from ...`.
+- The files are in the folder you chose, each backed-up folder under its
+  own name.
+- On Windows, a restore of Documents also warns that 3 links were not
+  restored: "My Music", "My Pictures" and "My Videos" are hidden links
+  that only an administrator may create. Your files are all there.
 
-The files keep their full path under the folder: restoring into
-`/home/alex/restored` puts `/home/alex/Documents` at
-`/home/alex/restored/home/alex/Documents`.
+Restoring into `/home/alex/restored` puts the backed-up folder
+`/home/alex` at `/home/alex/restored/alex`; on Windows, restoring into
+`C:\restore` puts `C:\Users\alex\Documents` at `C:\restore\Documents`.
 
 Or in a terminal (from
 [examples/15-client-restore.txt](../examples/15-client-restore.txt)):
@@ -163,19 +178,21 @@ Or in a terminal (from
 ```
 $ bwf snapshots
 ID        TIME                  PATHS
-f9db61c6  2026-12-09 13:32 CST  /home/alex
-8a28764a  2026-12-09 13:32 CST  /home/alex
-bdf3607d  2026-12-09 13:31 CST  /home/alex
+6cee78ec  2026-12-11 12:58 CST  /home/alex
+ae20b119  2026-12-11 12:58 CST  /home/alex
+4d12f3a8  2026-12-11 12:56 CST  /home/alex
 
-$ bwf ls f9db61c6 /home/alex
-Desktop/      2026-12-09 13:30 CST
-Documents/    2026-12-09 13:31 CST
-Pictures/     2026-12-09 13:31 CST
+$ bwf ls 6cee78ec /home/alex
+Desktop/      2026-12-11 12:55 CST
+Documents/    2026-12-11 12:58 CST
+Pictures/     2026-12-11 12:56 CST
 
 $ bwf restore --target /home/alex/restored --wait
-Restored 6 files (700.9 MB) from the server into /home/alex/restored.
+Restoring from the server:
+  /home/alex  ->  /home/alex/restored/alex
+Restored 6 files (700.9 MB) from the server.
 
-$ ls /home/alex/restored/home/alex
+$ ls /home/alex/restored/alex
 Desktop
 Documents
 Pictures
@@ -193,17 +210,22 @@ restored folder, after you have looked at them. For example, to put one
 letter back:
 
 ```sh
-cp ~/restored/home/alex/Documents/letter-1.odt ~/Documents/
+cp ~/restored/alex/Documents/letter-1.odt ~/Documents/
 ```
 
+A folder that is gone from its place can also go straight back: give it
+its old place as its destination (it must not exist, or be empty).
+
 Copying a whole folder back replaces newer files with older ones. Compare
-first (`diff -rq ~/restored/home/alex/Documents ~/Documents` lists what
+first (`diff -rq ~/restored/alex/Documents ~/Documents` lists what
 differs), and keep the restored folder until you are sure.
 
 ## If something goes wrong
 
-- **`target: the directory is not empty; restore into a new or empty
-  directory`.** Choose a new folder name, such as `photos-2`.
+- **`destination of /srv/photos: the directory is not empty; restore into
+  a new or empty directory`.** The folder would land where something
+  already is. Choose another folder to restore into, such as `photos-2`,
+  or give that folder a destination of its own.
 - **`target: must be an absolute path`.** Give the full path, starting
   with `/` (or `C:\` on Windows).
 - **`reading the copy on Server B: ...`.** Your friend's server is not

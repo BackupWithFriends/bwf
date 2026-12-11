@@ -1,7 +1,9 @@
 $ bwf restore Photos --target /srv/restore/photos --wait
-Restored 6 files (2 MB) from this server into /srv/restore/photos.
+Restoring from this server:
+  /srv/photos  ->  /srv/restore/photos/photos
+Restored 6 files (2 MB) from this server.
 
-$ ls /srv/restore/photos/srv/photos
+$ ls /srv/restore/photos/photos
 IMG_0001.jpg
 IMG_0002.jpg
 IMG_0003.jpg
@@ -12,10 +14,12 @@ IMG_0006.jpg
 $ bwf snapshots Photos --from "Server B"
 Snapshots (Server B):
   ID        TIME                  LABEL   PATHS
-  6b8d0afb  2026-12-11 10:37 CST  Photos  /srv/photos
-  01f7dd88  2026-12-11 10:40 CST  Photos  /srv/photos
-  ae3a2b18  2026-12-11 10:40 CST  Photos  /srv/photos
+  b543d696  2026-12-11 12:56 CST  Photos  /srv/photos
+  cb5b9f4a  2026-12-11 12:58 CST  Photos  /srv/photos
+  e6f2fba7  2026-12-11 12:58 CST  Photos  /srv/photos
 
 $ bwf restore Photos --from "Server B" --target /srv/restore/from-server-b --wait
-Restored 6 files (2 MB) from Server B into /srv/restore/from-server-b.
+Restoring from Server B:
+  /srv/photos  ->  /srv/restore/from-server-b/photos
+Restored 6 files (2 MB) from Server B.
 

@@ -5846,6 +5846,65 @@ while `tunnelUp`). No password is involved.
   and sets were removed from state with its pairing kept, and the offline
   path works from a copied directory.
 
+#### 19.12.1 Restore layout: by backed-up folder, with destinations (owner decision 2026-12-11)
+
+Replaces "the files land under the target with their full original
+path" for every restore: a set's on a server, a client's on its server,
+from the local copy or a friend's.
+
+- **Layout.** Each folder the snapshot lists (its `paths`) becomes one
+  folder in the target, named after its last part: `C:\Users\me\Documents`
+  into `C:\restore` is `C:\restore\Documents`; `/srv/photos` into
+  `/restore` is `/restore/photos`; a drive (`D:\`) is `D`, `/` is `root`.
+  A name already taken, ignoring case, gets ` (2)`, ` (3)`, ... in the
+  snapshot's order. A folder inside another listed folder comes back as
+  part of that one. No folder above a backed-up folder is created.
+- **Destinations.** `RestoreRequest.destinations` and
+  `DeviceRestoreRequest.destinations` (`{"<folder as the snapshot lists
+  it>": "<abs dir>"}`) give a folder a place of its own; `""` leaves it
+  out. A folder without one goes to `target/<its name>`; `target` may be
+  omitted when every folder has a destination. Every destination is
+  checked as a target was: absolute, outside the data directory, new or
+  an empty directory, mounted in a container unless `force`. No two may
+  be the same or one inside another (ignoring case on Windows and macOS).
+  The target itself may hold other things. An unknown folder, or every
+  folder left out, is `400`.
+- **Includes.** `include` paths are absolute, in either form (`C:\x` or
+  restic's `/C/x`). Each goes to the folder it is in; one above a folder
+  takes all of it. Folders no include touches are not restored; an
+  include in no folder is `400`.
+- **Plan.** `"plan": true` lays the restore out and checks it without
+  running: the answer is a `RestoreJob` with `state` `"planned"`, the
+  snapshot's full id, and `folders` (left-out ones too, with `to` `""`,
+  and each with `default`, where it goes without a destination). CLI
+  `--plan`; the web forms' "Show where the files go".
+- **Job.** `RestoreJob.folders` `[{from, to}]` lists the folders restored
+  in the snapshot's order. `files` and `bytes` count what is in the
+  destinations afterwards.
+- **How.** The snapshot is resolved to its id once (a backup may finish
+  during the restore). Per folder, restic restores `<id>:<parent>` with
+  `--include /<name>[/...]` into `.bwf-restore-<job>-<n>` beside the
+  destination, and the folder is renamed into place: it keeps its own
+  saved permissions and times (measured on Windows with restic 0.18.1,
+  owner and DACL as saved; restic's `<id>:C:\...` form is refused there,
+  `<id>:/C/...` works). The staging folder is removed. After a failure or
+  a cancel, what was restored is still moved into the destination.
+- **Errors.** A folder that fails does not stop the others; the job
+  fails with each folder's error. A cancel stops the rest. restic's
+  per-item errors that only say a directory's timestamp could not be set,
+  or that a link may not be created by this user (Windows: "A required
+  privilege is not held by the client"; every Documents folder holds the
+  hidden junctions My Music, My Pictures and My Videos), are warnings,
+  with one line that says why for links. Messages name the destination,
+  not the staging folder.
+- **Folder lists.** The set page, the set form and the client's Backup
+  page say when two folders share a name and a restore renames the
+  second; `bwf set create`, `bwf set edit` and the client's folder
+  settings print the same on standard error (`note: ...`).
+- CLI: `bwf restore [SET] ... --target DIR [--to FOLDER=DEST]...
+  [--plan]`; the started, waiting and status texts list each folder and
+  where it goes.
+
 ### 19.13 Delayed deletion, hold and freeze [S3: reserved]
 
 **Superseded by §21** (owner confirmed the shape on 2026-12-05). The
@@ -7689,8 +7748,9 @@ sections above and listed here for `DECISIONS.md` (numbers continue
     set page with what can be done (§19.10's wording).
 37. "Copies only grow" (`mirrors_grow`) is a note on the set page, not a
     warning banner.
-38. Restore pages say that files keep their full original paths under
-    the target, name the source ("this box", "<friend>'s box"), and say
+38. Restore pages say where each backed-up folder goes (§19.12.1; before
+    2026-12-11: that files kept their full original paths under the
+    target), name the source ("this box", "<friend>'s box"), and say
     that no progress figures are shown; the set page lists the last 5
     restores started through the UI (in the UI's memory: the local API
     has no list of jobs). A friend that still holds a copy of a set the

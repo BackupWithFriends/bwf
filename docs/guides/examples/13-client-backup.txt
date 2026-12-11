@@ -1,21 +1,21 @@
 $ bwf backup now --wait
-Backing up: 203.8 MB of 700.9 MB (29%), 5 of 6 files, about a minute left
-Backup ok: snapshot 9ee73e91, 1 new files, 700 MB added.
+Backing up: 193.1 MB of 700.9 MB (27%), 5 of 6 files, about a minute left
+Backup ok: snapshot ae20b119, 1 new files, 700 MB added.
 
 $ bwf backup show
 Server: Server A (connected at 192.168.1.10:41820)
   link             connected
   folders          /home/alex
   excludes         *.tmp
-  schedule         every 12h, starting between 13:01 and 14:01
+  schedule         every 12h, starting between 10:05 and 11:05
   state            idle
-  next run         2026-12-11 13:48 CST
-  last success     2026-12-11 10:40 CST
-  on the server    2 snapshots, 701 MB (as of 2026-12-11 10:40 CST)
+  next run         2026-12-11 22:53 CST
+  last success     2026-12-11 12:58 CST
+  on the server    2 snapshots, 701.1 MB (as of 2026-12-11 12:58 CST)
   copy             Server B: idle
 
 $ bwf backup history
 STARTED               KIND  RESULT  SNAPSHOT  NEW FILES  ADDED     ERROR
-2026-12-11 10:40 CST  now   ok      9ee73e91  1          700 MB
-2026-12-11 10:38 CST  now   ok      05b97e32  6          905.3 KB
+2026-12-11 12:58 CST  now   ok      ae20b119  1          700 MB
+2026-12-11 12:56 CST  now   ok      4d12f3a8  6          905.3 KB
 

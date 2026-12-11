@@ -949,10 +949,12 @@ waiting after that long, exit status 124; the restore goes on, and `bwf
 restore status` shows it). `--snapshot ID` restores an
 older backup (see `bwf snapshots Photos --from FRIEND`), `--include PATH`
 only part of one. Without `--from`, or with `--from local`, it reads the
-copy on your own server. The files land under the target with their full
-path: `/restore` in the container is the folder `/srv/bwf-restore` of your
-computer (the `-v /srv/bwf-restore:/restore` of section 2.2), so here they
-are in `/srv/bwf-restore/photos/srv/photos/...`.
+copy on your own server. Each backed-up folder lands in the target under
+its own name: `/restore` in the container is the folder `/srv/bwf-restore`
+of your computer (the `-v /srv/bwf-restore:/restore` of section 2.2), so
+here the photos are in `/srv/bwf-restore/photos/photos/...`. `--plan`
+shows where each folder would go first; `--to /srv/photos=/restore/other`
+sends one folder elsewhere.
 
 The restored files belong to the container's user 65532, and the folder
 `photos` that the restore made can be opened by that user only. On Linux,

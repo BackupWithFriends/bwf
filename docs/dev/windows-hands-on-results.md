@@ -151,14 +151,24 @@ The restore page also showed `C:\tC:\Users\me` as an example path
 (fixed: `C:\t\C\Users\me`), and the restore form's example was a Linux
 path on Windows (fixed).
 
-### 7. The user cannot delete a restored folder (second pass) - open
+### 7. The user cannot delete a restored folder (second pass) - fixed
 
 The same restored `C\Users` keeps `C:\Users`' protected DACL, so
 deleting the restore's folder as the user who restored it fails with
 "Access is denied". The user owns the folders, so `icacls FOLDER /reset /T`
-as that user fixes it (measured). A fix in bwf would reset the restored
-tree's permissions to inherited after a restore on a Windows client: a
-change of what a restore keeps, so it waits for the owner's decision.
+as that user fixes it (measured).
+
+Fixed by the owner's decision of the same day: a restore is laid out by
+backed-up folder (contracts §19.12.1), so `C\Users` is never created.
+Measured with the new build in the VM: a whole restore of Desktop,
+Documents and Pictures into `C:\Users\Public\rt3` gave `rt3\Desktop`,
+`rt3\Documents` and `rt3\Pictures`, each with its own saved permissions
+and time; no timestamp error; both test restores could be deleted by the
+user. The same run found that every Documents folder's hidden junctions
+(My Music, My Pictures, My Videos), and the VM's Desktop link, cannot be
+recreated by a normal user ("A required privilege is not held by the
+client"): before, that failed every whole restore of Documents; now each
+is a warning, and a folder that fails no longer stops the others.
 
 ### 8. Smaller findings (second pass) - open
 

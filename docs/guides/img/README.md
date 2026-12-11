@@ -106,13 +106,13 @@ lines are not what a real pair shows.
 
 * `examples/14-server-restore.txt`: Server A: bwf restore SET --target DIR, and from a friend's copy with --from
 * `img/33-server-snapshots.png`: The snapshots page of a set
-* `img/34-server-restore-form.png`: The restore form: where from, which snapshot, the new folder
+* `img/34-server-restore-form.png`: The restore form after Show where the files go: each backed-up folder and where it lands
 * `img/35-server-restore-done.png`: The page of a finished restore
 * `img/36-server-restore-from-friend.png`: The page of a finished restore from a friend's copy
 * `examples/15-client-restore.txt`: Alex's laptop: bwf snapshots, bwf ls, bwf restore
 * `img/37-client-snapshots.png`: The client's Snapshots page
 * `img/38-client-browse.png`: Browsing one snapshot: the Documents folder, with one file ticked
-* `img/39-client-restore-form.png`: The restore form (a new folder to restore into)
+* `img/39-client-restore-form.png`: The restore form after Show where the files go
 * `img/40-client-restore-done.png`: The page of a finished restore on the client
 
 ### 10. Status and doctor

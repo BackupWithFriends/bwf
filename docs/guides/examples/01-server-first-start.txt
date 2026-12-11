@@ -2,7 +2,7 @@ $ bwf web open
 Opened bwf in your browser: choose a password there (the link works once, for 60 seconds).
 
 $ bwf recovery status
-Household key created 2026-12-11 10:37 CST.
+Household key created 2026-12-11 12:55 CST.
 The recovery sheet has never been shown: bwf recovery show
 Not confirmed: bwf recovery confirm
 
@@ -10,14 +10,14 @@ warning: Your recovery sheet is not confirmed. Without it, nobody can read your 
 
 # (the recovery sheet itself is not shown here: it holds the household key)
 $ bwf recovery status
-Household key created 2026-12-11 10:37 CST.
-Recovery sheet last shown 2026-12-11 10:37 CST.
-Confirmed 2026-12-11 10:37 CST.
+Household key created 2026-12-11 12:55 CST.
+Recovery sheet last shown 2026-12-11 12:55 CST.
+Confirmed 2026-12-11 12:55 CST.
 
 $ bwf status
 This server: Server A
-  public key      PIvy7ROgPt62TwSNxkb9IfeTkBTDfocw2YjtY2oS8jU=
-  tunnel address  fd73:ddd:a589:674f:658:94f2:7249:dfbb
+  public key      96Z3L9CoQk7CX2xN+t4ZqP1jkVcbJ1Ny7Sq97nzzn1I=
+  tunnel address  fd15:4b6e:18f7:7769:cc41:57d3:1bf9:a5a6
   UDP port        41820
   meeting point   https://rendezvous.example.org (flag)
   software        bwf/0.0.0-dev
