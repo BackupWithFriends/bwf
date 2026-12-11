@@ -19,6 +19,7 @@ func TestRunWarningsAndRestoreCancel(t *testing.T) {
 	bin := restictest.Fake(t, `case "$1" in version) echo "restic 0.18.0 compiled with go1.24.0 on linux/amd64"; exit 0;; esac
 cat >/dev/null
 repo="$2"; shift 2
+while [ "$1" = "--no-lock" ] || [ "$1" = "--no-cache" ]; do shift; done
 case "$1" in
 init) mkdir -p "$repo/snapshots"; echo cfg > "$repo/config";;
 backup) id=$(printf '%064d' $$); echo x > "$repo/snapshots/$id"; echo '{"message_type":"summary","snapshot_id":"'$id'"}';;
