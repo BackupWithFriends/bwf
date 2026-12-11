@@ -345,7 +345,7 @@ func testPackage(t *testing.T, k pkgKind) {
 	s.must("install -d -o bwf -g bwf /srv/restore")
 	bwf("restore", "Home", "--target", "/srv/restore/data", "--wait")
 	sums := "find . -type f -exec sha256sum {} + | sort"
-	if a, b := s.must("cd /srv/data && "+sums), s.must("cd /srv/restore/data/srv/data && "+sums); a != b {
+	if a, b := s.must("cd /srv/data && "+sums), s.must("cd /srv/restore/data/data && "+sums); a != b {
 		t.Errorf("restored files differ:\n%s\n---\n%s", a, b)
 	}
 	aliceHome := s.must("getent passwd alice | cut -d: -f6") // under /home (ProtectHome=read-only)

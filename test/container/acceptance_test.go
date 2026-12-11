@@ -667,8 +667,8 @@ func TestAcceptance(t *testing.T) {
 	// Restore from the friend with the guide's command: the files land
 	// in the host folder mounted at /restore.
 	must(t, 10*time.Minute, "", sa.apply(t, g.cmd(t, gRestore))...)
-	// restic restores the snapshot's full paths under the target.
-	got := treeDigest(t, filepath.Join(restoredOnHost(t, sa, "photos"), "srv", "photos"))
+	// Each backed-up folder lands under its own name (contracts §19.12.1).
+	got := treeDigest(t, filepath.Join(restoredOnHost(t, sa, "photos"), "photos"))
 	want := treeDigest(t, src)
 	if len(got) != len(want) {
 		t.Errorf("restored %d entries, want %d", len(got), len(want))

@@ -5882,13 +5882,22 @@ from the local copy or a friend's.
   in the snapshot's order. `files` and `bytes` count what is in the
   destinations afterwards.
 - **How.** The snapshot is resolved to its id once (a backup may finish
-  during the restore). Per folder, restic restores `<id>:<parent>` with
-  `--include /<name>[/...]` into `.bwf-restore-<job>-<n>` beside the
-  destination, and the folder is renamed into place: it keeps its own
-  saved permissions and times (measured on Windows with restic 0.18.1,
-  owner and DACL as saved; restic's `<id>:C:\...` form is refused there,
-  `<id>:/C/...` works). The staging folder is removed. After a failure or
-  a cancel, what was restored is still moved into the destination.
+  during the restore; a local set's list is read without a lock). Per
+  folder, restic restores `<id>:<parent>` with `--include /<name>[/...]`,
+  so the folder itself comes back with its own saved metadata (restic's
+  `<id>:<folder>` form restores only its contents; measured on Linux).
+  When the destination keeps the folder's name, restic restores straight
+  into the destination's parent (it leaves the parent's own metadata
+  alone; measured). Otherwise it restores into `.bwf-restore-<job>-<n>`
+  beside the destination and the folder is renamed into place (a folder
+  restored read-only gets the owner's write bit for the move, which Linux
+  needs, and its mode back), and the staging folder is removed; after a
+  failure or a cancel what was restored is still moved. Measured on
+  Windows with restic 0.18.1 as a normal user: each folder's DACL and time
+  come back as saved, and the user can delete the restore; `<id>:C:\...`
+  is refused there, `<id>:/C/...` works. The owner is set only where the
+  restoring account may set it (restic's rule); a restore by the system
+  service has not been measured yet.
 - **Errors.** A folder that fails does not stop the others; the job
   fails with each folder's error. A cancel stops the rest. restic's
   per-item errors that only say a directory's timestamp could not be set,
