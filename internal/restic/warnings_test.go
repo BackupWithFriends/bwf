@@ -207,6 +207,15 @@ func TestRestoreTimestampErrorIsAWarning(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "There were 2 errors; the first: ") {
 		t.Fatalf("another error: %v", err)
 	}
+	// Links a normal user may not create on Windows (Documents' hidden
+	// junctions; measured): the restore succeeds, with a warning that
+	// says why.
+	const link = `ignoring error for \Documents\My Music: symlink C:\Users\me\Music \\?\C:\t\Documents\My Music: A required privilege is not held by the client.`
+	r = &Restic{Path: restictest.Fake(t, "cat >/dev/null\nprintf '%s\\n' '"+link+"' >&2\nprintf '%s\\n' '"+ts+"' >&2\necho 'Fatal: There were 2 errors' >&2\nexit 1\n")}
+	warns, err = r.RestoreWithWarnings(ctx, repo, "latest", `C:\t`, nil)
+	if err != nil || !slices.Contains(warns, link) || !strings.Contains(warns[len(warns)-1], "1 link(s) were not restored") {
+		t.Fatalf("a link error: %v %q", err, warns)
+	}
 	// Another exit code is a failure even with only timestamp lines.
 	r = &Restic{Path: restictest.Fake(t, "cat >/dev/null\nprintf '%s\\n' '"+ts+"' >&2\necho 'Fatal: wrong password or no key found' >&2\nexit 12\n")}
 	if _, err := r.RestoreWithWarnings(ctx, repo, "latest", `C:\t`, nil); err == nil {

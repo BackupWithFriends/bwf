@@ -682,10 +682,14 @@ func (r *Restic) RestoreWithWarnings(ctx context.Context, repo Repo, snapshot, t
 	}
 	ec := &errCollector{}
 	code, err := r.runWith(ctx, "restore", repo, nil, ec, args...)
-	if err != nil && !(code == 1 && ec.onlyTimestampErrors()) {
+	if err != nil && !(code == 1 && ec.onlyToleratedErrors()) {
 		return nil, err
 	}
-	return ec.warningLines(), nil
+	w := ec.warningLines()
+	if n := ec.linkCount(); n > 0 {
+		w = append(w, fmt.Sprintf("%d link(s) were not restored: Windows lets only an administrator, or a computer in Developer Mode, create them. The files they pointed to are not affected (Documents' hidden \"My Music\", \"My Pictures\" and \"My Videos\" are such links).", n))
+	}
+	return w, nil
 }
 
 // timestampError is how restic (0.18 on Windows, measured) reports a
@@ -694,14 +698,27 @@ func (r *Restic) RestoreWithWarnings(ctx context.Context, repo Repo, snapshot, t
 // restored C\Users cannot be written. The files are all restored.
 const timestampError = ": failed to restore timestamp of "
 
-// onlyTimestampErrors reports whether restic reported per-item errors,
-// each was a timestamp it could not set, and its fatal line only counts
-// them ("There were N errors"): the restore of the data
-// succeeded, and the errors are kept as warnings.
-func (c *errCollector) onlyTimestampErrors() bool {
+// linkPrivilegeError is how restic (0.18.1 on Windows, measured) reports
+// a symbolic link (or a junction, which it backs up as one) that a normal
+// user may not create: "symlink TARGET LINK: A required privilege is not
+// held by the client." Documents holds three such hidden junctions on
+// every Windows computer.
+const linkPrivilegeError = "A required privilege is not held by the client"
+
+// onlyToleratedErrors reports whether restic reported per-item errors,
+// each was a timestamp it could not set or a link it was not allowed to
+// create, and its fatal line only counts them ("There were N errors"):
+// the restore of the data succeeded, and the errors are kept as warnings.
+func (c *errCollector) onlyToleratedErrors() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.items > 0 && c.items == c.timestampItems && strings.HasPrefix(c.fatal, "There were ")
+	return c.items > 0 && c.items == c.timestampItems+c.linkItems && strings.HasPrefix(c.fatal, "There were ")
+}
+
+func (c *errCollector) linkCount() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.linkItems
 }
 
 // errCollector keeps the end of restic's standard error and the messages
@@ -719,6 +736,9 @@ type errCollector struct {
 	// timestampItems counts the items whose only error was their
 	// timestamp (timestampError).
 	timestampItems int
+	// linkItems counts the links restic was not allowed to create
+	// (linkPrivilegeError).
+	linkItems int
 	// missing are the sources a backup skipped as not existing.
 	missing []string
 	// warnings are the lines that say something was skipped although
@@ -795,8 +815,11 @@ func (c *errCollector) line(s string) {
 		if c.firstItem == "" {
 			c.firstItem = truncate(item, 500)
 		}
-		if strings.Contains(item, timestampError) {
+		switch {
+		case strings.Contains(item, timestampError):
 			c.timestampItems++
+		case strings.Contains(item, ": symlink ") && strings.Contains(item, linkPrivilegeError):
+			c.linkItems++
 		}
 		c.warn(s)
 	} else if strings.HasPrefix(s, "Ignoring ") || strings.HasPrefix(s, "error: ") {
