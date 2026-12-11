@@ -1,5 +1,5 @@
 // Package restoreplan lays a restore out by backed-up folder (contracts
-// §19.10): each folder a snapshot holds becomes one folder in the target,
+// §19.12.1): each folder a snapshot holds becomes one folder in the target,
 // named after its last part, unless a destination of its own is given.
 // No folder above a backed-up folder is created, so everything restored
 // is backed-up data with its own saved permissions.

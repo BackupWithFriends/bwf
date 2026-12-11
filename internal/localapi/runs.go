@@ -203,7 +203,7 @@ type RestoreRequest struct {
 	Force bool `json:"force,omitempty"`
 	// Destinations give a backed-up folder (as the snapshot lists it) a
 	// destination of its own instead of Target\<name>; "" leaves the
-	// folder out (contracts §19.10).
+	// folder out (contracts §19.12.1).
 	Destinations map[string]string `json:"destinations,omitempty"`
 	// Plan only lays the restore out and checks it: the answer is a job in
 	// state "planned" with its Folders, and nothing is restored.

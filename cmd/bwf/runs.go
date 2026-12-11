@@ -157,7 +157,7 @@ func (c *cli) snapshots(g globals, args []string) error {
 // --target DIR [--to FOLDER=DEST]... [--include PATH]... [--plan] [--wait]
 // [--json]`, and `bwf restore --cancel JOB` to stop a running restore.
 // Each backed-up folder goes to DIR\<its name>, or to its --to
-// destination (contracts §19.10).
+// destination (contracts §19.12.1).
 func (c *cli) restore(g globals, args []string) error {
 	fs := c.newFlagSet("restore", &g)
 	asJSON := fs.Bool("json", false, "print JSON")

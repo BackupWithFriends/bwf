@@ -690,7 +690,7 @@ type restoreFormData struct {
 	// the form offers the "I understand" tick.
 	NeedForce bool
 	// Folders: where each backed-up folder goes, after "Show where the
-	// files go" (contracts §19.10).
+	// files go" (contracts §19.12.1).
 	Folders []restoreFolderRow
 }
 

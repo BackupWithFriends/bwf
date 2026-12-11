@@ -15,7 +15,7 @@ import (
 	"github.com/backupwithfriends/bwf/internal/restoreplan"
 )
 
-// A restore is laid out by backed-up folder (contracts §19.10,
+// A restore is laid out by backed-up folder (contracts §19.12.1,
 // restoreplan): each folder goes to its own destination, restic restores
 // the folder's parent with an include of the folder into a staging folder
 // beside the destination, and the folder is then renamed into place. A

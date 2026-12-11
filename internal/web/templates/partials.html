@@ -156,7 +156,7 @@
 {{define "over-free"}}<p><input id="{{.}}" name="over_free" type="checkbox" value="1"> <label for="{{.}}">Offer it anyway (I will add space before my friend needs it)</label></p>{{end}}
 
 {{/* restore-folders: where each backed-up folder of a restore goes
-(contracts §19.10), as editable rows; the data is []restoreFolderRow. */}}
+(contracts §19.12.1), as editable rows; the data is []restoreFolderRow. */}}
 {{define "restore-folders"}}{{if .}}
 <fieldset id="restore-folders"><legend>Where each folder goes</legend>
 <p>Each backed-up folder goes into the folder above, under its own name. Change a destination to put that folder somewhere else (a new or empty folder), or clear it to leave the folder out.</p>

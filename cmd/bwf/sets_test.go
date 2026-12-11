@@ -308,7 +308,7 @@ func TestCLIImports(t *testing.T) {
 		// bwf service account (contracts §35.3): the LaunchDaemon's
 		// property list (the standard library only).
 		"github.com/backupwithfriends/bwf/internal/launchd": true,
-		// The note on folders a restore renames (contracts §19.10): pure,
+		// The note on folders a restore renames (contracts §19.12.1): pure,
 		// the standard library only.
 		"github.com/backupwithfriends/bwf/internal/restoreplan": true,
 	}

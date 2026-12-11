@@ -390,7 +390,7 @@ func (c *cli) setEdit(g globals, args []string) error {
 }
 
 // noteClashes says, on standard error, which folders a restore would
-// rename because an earlier folder has their name (contracts §19.10).
+// rename because an earlier folder has their name (contracts §19.12.1).
 func (c *cli) noteClashes(sources []string) {
 	for _, cl := range restoreplan.Clashes(sources) {
 		fmt.Fprintf(c.errw, "note: %s and %s have the same name: a restore calls the second one %q.\n", cl.First, cl.Second, cl.Name)

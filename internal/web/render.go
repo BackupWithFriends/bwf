@@ -119,9 +119,9 @@ func (s *Server) parseTemplates() error {
 func (s *Server) funcs() template.FuncMap {
 	return template.FuncMap{
 		"bytes": localapi.FormatQuota,
-		// Where restic restores a path under a target (contracts §19.10).
+		// Where a restore puts a backed-up folder by default (contracts §19.12.1).
 		"restoredAs": restoredAs,
-		// Notes on folders a restore would rename (contracts §19.10).
+		// Notes on folders a restore would rename (contracts §19.12.1).
 		"restoreClashes": restoreClashes,
 		// The example target folder of this computer's system.
 		"restoreInto": func() string { return thisRestoreExample().Into },

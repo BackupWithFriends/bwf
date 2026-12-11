@@ -11,7 +11,7 @@ import (
 )
 
 // restoredAs is where a restore into target puts the backed-up folder
-// src by default (contracts §19.10): under target by its own name (a
+// src by default (contracts §19.12.1): under target by its own name (a
 // drive by its letter), never by its full original path.
 func restoredAs(target, src string) string {
 	name := strings.TrimRight(strings.ReplaceAll(src, `\`, "/"), "/")
