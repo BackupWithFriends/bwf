@@ -56,7 +56,8 @@ you need not install restic.
   starts the tray only, the user service starts `bwfd`.
 - **Windows (`-user.msi`):** installs for your account only, without
   administrator rights, into `%LocalAppData%\Programs\bwf`, adds that
-  folder to your `PATH` and starts the tray at login. The tray starts
+  folder to your `PATH` and starts the tray now (opening bwf's first page
+  in your browser the first time) and at login. The tray starts
   `bwfd` when none is running (its output goes to
   `%LocalAppData%\bwf\bwfd.log`). The installer is not signed:
   Windows SmartScreen warns; choose "More info", then "Run anyway".
