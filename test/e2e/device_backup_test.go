@@ -119,7 +119,7 @@ func TestDeviceBackupMirrorRestore(t *testing.T) {
 	}
 	whole := filepath.Join(t.TempDir(), "restored")
 	d.mustCLI("", "restore", "--snapshot", snapID, "--target", whole, "--wait")
-	compareTrees(t, src, filepath.Join(whole, src))
+	compareTrees(t, src, filepath.Join(whole, filepath.Base(src)))
 	// One file only.
 	var oneFile string
 	filepath.WalkDir(src, func(p string, de os.DirEntry, err error) error {
@@ -133,10 +133,11 @@ func TestDeviceBackupMirrorRestore(t *testing.T) {
 	part := filepath.Join(t.TempDir(), "one")
 	d.mustCLI("", "restore", "--target", part, "--include", oneFile, "--wait")
 	want, _ := os.ReadFile(oneFile)
-	if got, err := os.ReadFile(filepath.Join(part, oneFile)); err != nil || string(got) != string(want) {
+	if got, err := os.ReadFile(filepath.Join(part, filepath.Base(src), strings.TrimPrefix(oneFile, src))); err != nil || string(got) != string(want) {
 		t.Errorf("restoring one file: %v (%d vs %d bytes)", err, len(got), len(want))
 	}
-	// A restore target that is not empty is refused (§19.12 rules).
+	// A destination that is not empty is refused (§19.10, §19.12 rules):
+	// whole now holds the restored folder.
 	if _, _, code := d.cli("", "restore", "--target", whole, "--wait"); code == 0 {
 		t.Errorf("a restore into a directory that already has files succeeded")
 	}

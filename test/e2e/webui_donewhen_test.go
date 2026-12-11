@@ -249,7 +249,7 @@ func TestWebUIDoneWhen(t *testing.T) {
 		}
 		return s == "done"
 	})
-	compareTrees(t, srcA, filepath.Join(target, srcA))
+	compareTrees(t, srcA, filepath.Join(target, filepath.Base(srcA)))
 
 	// --- Secrets: nothing but the sheet page shows them, no URL has them,
 	// the logs have none (the setup token exactly once per box).

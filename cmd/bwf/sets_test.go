@@ -308,6 +308,9 @@ func TestCLIImports(t *testing.T) {
 		// bwf service account (contracts §35.3): the LaunchDaemon's
 		// property list (the standard library only).
 		"github.com/backupwithfriends/bwf/internal/launchd": true,
+		// The note on folders a restore renames (contracts §19.10): pure,
+		// the standard library only.
+		"github.com/backupwithfriends/bwf/internal/restoreplan": true,
 	}
 	for _, p := range strings.Fields(string(out)) {
 		if strings.HasPrefix(p, "github.com/backupwithfriends/bwf/") && !allowed[p] {

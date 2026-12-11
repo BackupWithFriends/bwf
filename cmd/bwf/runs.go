@@ -154,15 +154,20 @@ func (c *cli) snapshots(g globals, args []string) error {
 }
 
 // restore is `bwf restore SET [--from local|FRIEND] [--snapshot ID]
-// --target DIR [--include PATH]... [--wait] [--json]`, and `bwf restore
-// --cancel JOB` to stop a running restore.
+// --target DIR [--to FOLDER=DEST]... [--include PATH]... [--plan] [--wait]
+// [--json]`, and `bwf restore --cancel JOB` to stop a running restore.
+// Each backed-up folder goes to DIR\<its name>, or to its --to
+// destination (contracts §19.10).
 func (c *cli) restore(g globals, args []string) error {
 	fs := c.newFlagSet("restore", &g)
 	asJSON := fs.Bool("json", false, "print JSON")
 	cancelJob := fs.String("cancel", "", "stop the running restore with this job ID")
 	from := fs.String("from", "local", `"local" or a friend`)
 	snapshot := fs.String("snapshot", "latest", `"latest" or a snapshot ID`)
-	target := fs.String("target", "", "an absolute directory that does not exist or is empty")
+	target := fs.String("target", "", "the folder each backed-up folder is restored into, as DIR/<its name>")
+	plan := fs.Bool("plan", false, "only show where each folder would go")
+	var dests listFlag
+	fs.Var(&dests, "to", "FOLDER=DEST: restore this backed-up folder into DEST instead; FOLDER= leaves it out (repeatable)")
 	force := fs.Bool("force", false, "restore into a folder that is not mounted into the container, although the files are lost when it is recreated")
 	wait := fs.Bool("wait", false, "wait until the restore has ended")
 	tmo := timeoutFlag(fs)
@@ -172,7 +177,12 @@ func (c *cli) restore(g globals, args []string) error {
 	if err != nil {
 		return err
 	}
-	if len(pos) >= 1 && pos[0] == "status" && *target == "" && *cancelJob == "" {
+	destMap, err := parseDests(dests)
+	if err != nil {
+		return err
+	}
+	given := *target != "" || len(destMap) > 0
+	if len(pos) >= 1 && pos[0] == "status" && !given && *cancelJob == "" {
 		// bwf restore status [JOB]; a set that is called "status" is
 		// restored with --target, as every restore is.
 		if len(pos) > 2 {
@@ -201,13 +211,13 @@ func (c *cli) restore(g globals, args []string) error {
 			return printJSON(c.out, job)
 		}
 		if job.State == localapi.RestoreRunning {
-			fmt.Fprintf(c.out, "Restore %s is being stopped; the files restored so far stay in %s.\n", job.ID, job.Target)
+			fmt.Fprintf(c.out, "Restore %s is being stopped; the files restored so far stay in %s.\n", job.ID, jobPlaces(job))
 		} else {
 			fmt.Fprintf(c.out, "Restore %s had already ended (%s).\n", job.ID, job.State)
 		}
 		return nil
 	}
-	if len(pos) == 0 && *target != "" {
+	if len(pos) == 0 && given {
 		// A device restores from its one set on the box (§24.12).
 		if err := c.connect(g); err != nil {
 			return err
@@ -217,16 +227,24 @@ func (c *cli) restore(g globals, args []string) error {
 		if fromGiven {
 			return fmt.Errorf("this client restores only from its server, not from %s; --from is for a server. A friend's copy of this client's backups is restored on the server: bwf restore SET --from FRIEND --target DIR", *from)
 		}
-		return c.deviceRestore(*snapshot, *target, includes, *force, *wait, *asJSON, limit)
+		cx, cancel := ctx()
+		job, err := c.api.DeviceRestore(cx, localapi.DeviceRestoreRequest{Snapshot: *snapshot, Target: *target, Include: includes,
+			Force: *force, Destinations: destMap, Plan: *plan})
+		cancel()
+		if err != nil {
+			return err
+		}
+		return c.followRestore(job, *wait, *asJSON, limit)
 	}
-	if len(pos) != 1 || *target == "" {
-		return usagef("usage: bwf restore SET [--from local|FRIEND] [--snapshot ID] --target DIR [--include PATH]... [--force] [--wait [--timeout DURATION]] [--json]\n       bwf restore --cancel JOB\n       bwf restore status [JOB] [--json]")
+	if len(pos) != 1 || !given {
+		return usagef("usage: bwf restore SET [--from local|FRIEND] [--snapshot ID] --target DIR [--to FOLDER=DEST]... [--include PATH]... [--plan] [--force] [--wait [--timeout DURATION]] [--json]\n       bwf restore --cancel JOB\n       bwf restore status [JOB] [--json]")
 	}
 	if err := c.connect(g); err != nil {
 		return err
 	}
 	cx, cancel := ctx()
-	job, err := c.api.Restore(cx, pos[0], localapi.RestoreRequest{From: *from, Snapshot: *snapshot, Target: *target, Include: includes, Force: *force})
+	job, err := c.api.Restore(cx, pos[0], localapi.RestoreRequest{From: *from, Snapshot: *snapshot, Target: *target, Include: includes,
+		Force: *force, Destinations: destMap, Plan: *plan})
 	cancel()
 	if err != nil {
 		return err
@@ -267,7 +285,7 @@ func (c *cli) restoreStatus(g globals, pos []string, asJSON bool) error {
 	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "JOB\tSTATE\tFROM\tSTARTED\tTARGET")
 	for _, j := range l.Restores {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", j.ID, j.State, fromWords(j.From), formatTime(j.StartedAt), j.Target)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", j.ID, j.State, fromWords(j.From), formatTime(j.StartedAt), jobPlaces(j))
 	}
 	return tw.Flush()
 }
@@ -275,7 +293,14 @@ func (c *cli) restoreStatus(g globals, pos []string, asJSON bool) error {
 // printRestoreJob prints one restore job in words.
 func (c *cli) printRestoreJob(j localapi.RestoreJob) {
 	fmt.Fprintf(c.out, "Restore %s: %s\n", j.ID, j.State)
-	fmt.Fprintf(c.out, "  from     %s\n  target   %s\n  started  %s\n", fromWords(j.From), j.Target, formatTime(j.StartedAt))
+	fmt.Fprintf(c.out, "  from     %s\n", fromWords(j.From))
+	for _, f := range j.Folders {
+		fmt.Fprintf(c.out, "  folder   %s -> %s\n", f.From, f.To)
+	}
+	if len(j.Folders) == 0 {
+		fmt.Fprintf(c.out, "  target   %s\n", j.Target)
+	}
+	fmt.Fprintf(c.out, "  started  %s\n", formatTime(j.StartedAt))
 	if !j.EndedAt.IsZero() {
 		fmt.Fprintf(c.out, "  ended    %s\n", formatTime(j.EndedAt))
 	}
@@ -294,12 +319,25 @@ func (c *cli) printRestoreJob(j localapi.RestoreJob) {
 // end.
 func (c *cli) followRestore(job localapi.RestoreJob, wait, asJSON bool, limit waitLimit) error {
 	var err error
+	if job.State == localapi.RestorePlanned {
+		if asJSON {
+			return printJSON(c.out, job)
+		}
+		fmt.Fprintf(c.out, "Restoring snapshot %s from %s would put:\n", shortID(job.Snapshot), fromWords(job.From))
+		c.printFolders(job)
+		return nil
+	}
 	if !wait {
 		if asJSON {
 			return printJSON(c.out, job)
 		}
-		fmt.Fprintf(c.out, "Restore %s started from %s into %s (stop it with: bwf restore --cancel %s).\n", job.ID, fromWords(job.From), job.Target, job.ID)
+		fmt.Fprintf(c.out, "Restore %s started from %s (stop it with: bwf restore --cancel %s):\n", job.ID, fromWords(job.From), job.ID)
+		c.printFolders(job)
 		return nil
+	}
+	if !asJSON {
+		fmt.Fprintf(c.out, "Restoring from %s:\n", fromWords(job.From))
+		c.printFolders(job)
 	}
 	for job.State == localapi.RestoreRunning {
 		if limit.expired() {
@@ -322,7 +360,7 @@ func (c *cli) followRestore(job localapi.RestoreJob, wait, asJSON bool, limit wa
 		return errors.New("the restore failed: " + job.Error)
 	}
 	if !asJSON {
-		fmt.Fprintf(c.out, "Restored %d files (%s) from %s into %s.\n", job.Files, localapi.FormatQuota(uint64(max(job.Bytes, 0))), fromWords(job.From), job.Target)
+		fmt.Fprintf(c.out, "Restored %d files (%s) from %s.\n", job.Files, localapi.FormatQuota(uint64(max(job.Bytes, 0))), fromWords(job.From))
 		for _, w := range job.Warnings {
 			fmt.Fprintf(c.out, "warning: %s\n", w)
 		}
@@ -566,4 +604,47 @@ func (c *cli) printRun(s localapi.Set) {
 		}
 		fmt.Fprintf(c.out, "  %s: %s\n", prefix, w.Message)
 	}
+}
+
+// printFolders prints where each backed-up folder of a restore goes.
+func (c *cli) printFolders(j localapi.RestoreJob) {
+	w := 0
+	for _, f := range j.Folders {
+		w = max(w, len(f.From))
+	}
+	for _, f := range j.Folders {
+		to := f.To
+		if to == "" {
+			to = "(left out)"
+		}
+		fmt.Fprintf(c.out, "  %-*s  ->  %s\n", w, f.From, to)
+	}
+}
+
+// jobPlaces is where a restore job puts its files.
+func jobPlaces(j localapi.RestoreJob) string {
+	if len(j.Folders) == 0 {
+		return j.Target
+	}
+	s := make([]string, len(j.Folders))
+	for i, f := range j.Folders {
+		s[i] = f.To
+	}
+	return strings.Join(s, ", ")
+}
+
+// parseDests reads --to FOLDER=DEST flags.
+func parseDests(l []string) (map[string]string, error) {
+	if len(l) == 0 {
+		return nil, nil
+	}
+	m := map[string]string{}
+	for _, v := range l {
+		k, d, ok := strings.Cut(v, "=")
+		if !ok || k == "" {
+			return nil, usagef("--to %s: give FOLDER=DEST (the folder as the snapshot lists it), or FOLDER= to leave it out", v)
+		}
+		m[k] = d
+	}
+	return m, nil
 }

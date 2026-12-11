@@ -367,6 +367,9 @@ type DeviceRestoreRequest struct {
 	Target   string   `json:"target"`
 	Include  []string `json:"include,omitempty"`
 	Force    bool     `json:"force,omitempty"` // see RestoreRequest.Force
+	// Destinations and Plan: see RestoreRequest.
+	Destinations map[string]string `json:"destinations,omitempty"`
+	Plan         bool              `json:"plan,omitempty"`
 }
 
 // ---- Client, box role

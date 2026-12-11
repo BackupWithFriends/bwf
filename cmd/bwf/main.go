@@ -141,12 +141,16 @@ Commands:
   snapshots SET [--from local|FRIEND] [--json]
                                      the set's snapshots, here or on a friend
   restore SET [--from local|FRIEND] [--snapshot ID] --target DIR
-          [--include PATH]... [--wait [--timeout DURATION]] [--json]
-                                     restore a snapshot (default the latest)
-                                     into a new or empty directory; from a
-                                     friend it reads their copy, read-only; in a
-                                     container the folder must be mounted into it
-                                     (--force: restore there anyway)
+          [--to FOLDER=DEST]... [--include PATH]... [--plan]
+          [--wait [--timeout DURATION]] [--json]
+                                     restore a snapshot (default the latest):
+                                     each backed-up folder goes to DIR/<its
+                                     name>, or to its --to DEST, which must be
+                                     new or empty (--plan: only show where);
+                                     from a friend it reads their copy,
+                                     read-only; in a container the folder must
+                                     be mounted into it (--force: restore there
+                                     anyway)
   restore --cancel JOB               stop a running restore
   restore status [JOB] [--json]      the restores bwfd remembers (the last 20, until
                                      it restarts), or one
@@ -228,9 +232,11 @@ On a client (bwfd --mode client):
   backup history [--json]            the last 50 runs
   snapshots [--json]                 the client's snapshots on the server
   ls SNAPSHOT [PATH] [--json]        one directory level of a snapshot
-  restore [--snapshot ID] --target DIR [--include PATH]...
-          [--wait [--timeout DURATION]] [--json]
-                                     restore from the server (never from a friend)
+  restore [--snapshot ID] --target DIR [--to FOLDER=DEST]...
+          [--include PATH]... [--plan] [--wait [--timeout DURATION]] [--json]
+                                     restore from the server (never from a
+                                     friend): each backed-up folder goes to
+                                     DIR/<its name>, or to its --to DEST
   restore status [JOB] [--json]      restores started on this computer
 
   doctor [--fix [--yes]] [--json]    check that bwf works: bwfd, restic, the server

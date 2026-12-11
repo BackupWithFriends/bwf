@@ -33,6 +33,7 @@ import (
 	"github.com/backupwithfriends/bwf/internal/pairing"
 	"github.com/backupwithfriends/bwf/internal/rendezvous"
 	"github.com/backupwithfriends/bwf/internal/restic"
+	"github.com/backupwithfriends/bwf/internal/restoreplan"
 	"github.com/backupwithfriends/bwf/internal/state"
 	"github.com/backupwithfriends/bwf/internal/tunnel"
 )
@@ -1827,12 +1828,14 @@ func (d *Daemon) handleDeviceRestore(_ http.ResponseWriter, r *http.Request) (an
 	if req.Snapshot != "latest" && !validSnapshotID(req.Snapshot) {
 		return nil, badRequest("snapshot: latest or a snapshot id")
 	}
-	target, err := d.checkTarget(req.Target, req.Force)
-	if err != nil {
-		return nil, err
+	if req.Target != "" && !filepath.IsAbs(req.Target) {
+		return nil, badRequest("target: must be an absolute path")
 	}
-	includes, err := restoreIncludes(req.Include, runtime.GOOS == "windows")
-	if err != nil {
+	target := req.Target
+	if target != "" {
+		target = filepath.Clean(target)
+	}
+	if _, err := restoreIncludes(req.Include, runtime.GOOS == "windows"); err != nil {
 		return nil, err
 	}
 	if !d.boxConnected() {
@@ -1842,13 +1845,41 @@ func (d *Daemon) handleDeviceRestore(_ http.ResponseWriter, r *http.Request) (an
 	if l == nil || l.State != state.LinkActive {
 		return nil, conflict("this computer is not connected with a server")
 	}
-	id, err := state.NewID()
+	// Pin the snapshot and lay the restore out from its folders.
+	var snap restic.Snapshot
+	err := d.withReadSession(r.Context(), func(rr *restic.Restic, se *session) error {
+		snaps, err := rr.Snapshots(r.Context(), se.repo)
+		if err != nil {
+			return err
+		}
+		snap, err = pickSnapshot(snaps, req.Snapshot)
+		return err
+	})
+	if err != nil {
+		var ae *apiError
+		if errors.As(err, &ae) {
+			return nil, err
+		}
+		return nil, conflict("listing the snapshots: " + err.Error())
+	}
+	plan, err := d.planRestore(snap, target, req.Include, req.Destinations, req.Force)
 	if err != nil {
 		return nil, err
 	}
 	from := "box"
+	if !req.Plan {
+		plan = restoreplan.Restored(plan)
+	}
+	if req.Plan {
+		return localapi.RestoreJob{SetID: l.SetID, From: from, Snapshot: snap.ID, Target: target,
+			Folders: jobFolders(plan, true), State: localapi.RestorePlanned}, nil
+	}
+	id, err := state.NewID()
+	if err != nil {
+		return nil, err
+	}
 	job := &localapi.RestoreJob{ID: id, SetID: l.SetID, From: from, Snapshot: req.Snapshot, Target: target,
-		State: localapi.RestoreRunning, StartedAt: d.now().UTC()}
+		Folders: jobFolders(plan, false), State: localapi.RestoreRunning, StartedAt: d.now().UTC()}
 	ctx, cancel := context.WithCancel(d.runCtx)
 	d.restores.mu.Lock()
 	if j := d.restores.running(from); j != nil {
@@ -1866,18 +1897,21 @@ func (d *Daemon) handleDeviceRestore(_ http.ResponseWriter, r *http.Request) (an
 	}
 	out := *job
 	d.restores.mu.Unlock()
-	d.event(evDevice, "", "", "Restoring snapshot %s into %s.", req.Snapshot, target)
+	d.event(evDevice, "", "", "Restoring snapshot %s into %s.", snap.ShortID, restorePlaces(plan))
 	if !d.spawn(func() {
 		defer cancel()
 		var warnings []string
 		err := d.withReadSession(ctx, func(rr *restic.Restic, se *session) error {
-			w, err := rr.RestoreWithWarnings(ctx, se.repo, req.Snapshot, target, includes)
+			run := func(ctx context.Context, snapshot, target string, includes []string) ([]string, error) {
+				return rr.RestoreWithWarnings(ctx, se.repo, snapshot, target, includes)
+			}
+			w, err := runPlan(ctx, run, id, snap.ID, plan)
 			for _, x := range w {
 				warnings = append(warnings, se.redact(x))
 			}
 			return err
 		})
-		files, bytes := treeSize(target)
+		files, bytes := restoreTotals(plan)
 		d.restores.mu.Lock()
 		delete(d.restores.cancel, id)
 		job.EndedAt, job.Files, job.Bytes, job.Warnings = d.now().UTC(), files, bytes, warnings
@@ -1890,7 +1924,7 @@ func (d *Daemon) handleDeviceRestore(_ http.ResponseWriter, r *http.Request) (an
 			job.State = localapi.RestoreDone
 		}
 		d.restores.mu.Unlock()
-		d.event(evDevice, "", "", "Restore into %s ended (%d files).", target, files)
+		d.event(evDevice, "", "", "Restore into %s ended (%d files).", restorePlaces(plan), files)
 	}) {
 		cancel()
 		return nil, conflict("bwfd is stopping")

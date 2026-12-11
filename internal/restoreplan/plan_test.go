@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func winJoin(dir, name string) string { return strings.TrimRight(dir, `\`) + `\` + name }
+func winJoin(e ...string) string { return strings.TrimRight(e[0], `\`) + `\` + e[1] }
 
 func req(paths []string, target string) Request {
 	return Request{Paths: paths, Target: target, Join: winJoin, Escape: func(s string) string { return s }}
@@ -101,7 +101,8 @@ func TestPlanDestinations(t *testing.T) {
 		t.Fatalf("override: %+v %v", short(fs), err)
 	}
 	r.Destinations = map[string]string{`C:\iisdata`: ""}
-	if fs, err = Plan(r); err != nil || len(fs) != 1 || fs[0].Base != "Documents" {
+	if fs, err = Plan(r); err != nil || len(fs) != 2 || fs[1].To != "" || fs[1].Default != `C:\restore\iisdata` ||
+		len(Restored(fs)) != 1 || Restored(fs)[0].Base != "Documents" {
 		t.Fatalf("left out: %+v %v", short(fs), err)
 	}
 	// Every folder with its own destination: no target needed.
@@ -138,7 +139,7 @@ func TestRootsNamesAndNesting(t *testing.T) {
 	if roots[2].Parent != "/" || roots[2].Base != "E" {
 		t.Fatalf("drive root: %+v", roots[2])
 	}
-	if c := Clashes(paths); len(c) != 1 || c[0] != [2]string{`C:\a\data`, `D:\b\Data`} {
+	if c := Clashes(paths); len(c) != 1 || c[0] != (Clash{`C:\a\data`, `D:\b\Data`, "Data (2)"}) {
 		t.Fatalf("clashes %v", c)
 	}
 	if c := Clashes([]string{"/srv/a", "/srv/b"}); c != nil {
@@ -147,7 +148,7 @@ func TestRootsNamesAndNesting(t *testing.T) {
 }
 
 func TestPlanPOSIX(t *testing.T) {
-	r := Request{Paths: []string{"/srv/photos", "/home/me"}, Target: "/restore", Join: pjoin,
+	r := Request{Paths: []string{"/srv/photos", "/home/me"}, Target: "/restore", Join: path.Join,
 		Escape: func(s string) string { return s }, Includes: []string{"/home/me/notes/a.txt"}}
 	fs, err := Plan(r)
 	want := []got{{"/home/me", "/restore/me", "/home", "me", []string{"/me/notes/a.txt"}}}
@@ -155,11 +156,9 @@ func TestPlanPOSIX(t *testing.T) {
 		t.Fatalf("%+v %v", short(fs), err)
 	}
 	// / itself: restored as it is, includes stay absolute.
-	r = Request{Paths: []string{"/"}, Target: "/restore", Join: pjoin, Escape: func(s string) string { return s }}
+	r = Request{Paths: []string{"/"}, Target: "/restore", Join: path.Join, Escape: func(s string) string { return s }}
 	fs, err = Plan(r)
 	if err != nil || fs[0].Parent != "" || fs[0].To != "/restore/root" || fs[0].Includes != nil {
 		t.Fatalf("root: %+v %v", short(fs), err)
 	}
 }
-
-func pjoin(dir, name string) string { return path.Join(dir, name) }

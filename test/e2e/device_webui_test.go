@@ -337,7 +337,7 @@ func TestDeviceWebFlows(t *testing.T) {
 			return ""
 		})
 		want, _ := os.ReadFile(oneFile)
-		if got, err := os.ReadFile(filepath.Join(target, oneFile)); err != nil || string(got) != string(want) {
+		if got, err := os.ReadFile(filepath.Join(target, filepath.Base(src), filepath.Base(oneFile))); err != nil || string(got) != string(want) {
 			t.Errorf("the restored file differs or is missing: %v", err)
 		}
 	}

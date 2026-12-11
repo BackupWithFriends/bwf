@@ -25,8 +25,11 @@ type Folder struct {
 	Tree string
 	// Name is its name in the target (Documents, or "data (2)").
 	Name string
-	// To is the destination: target joined with Name, or the override.
+	// To is the destination: Default, or the override; "" when the
+	// folder is left out (it stays in the plan so a form can show it).
 	To string
+	// Default is target joined with Name ("" without a target).
+	Default string
 	// Parent and Base split Tree: restic restores Parent with an
 	// include of /Base, so Base itself and its metadata come back. Parent
 	// is "" when Tree is the snapshot's root ("/"): it is restored as is.
@@ -113,10 +116,16 @@ func Roots(paths []string) []Folder {
 	return out
 }
 
-// Clashes lists the folders whose names clash: for each folder renamed
-// in a restore ("data (2)"), the folder it is renamed for and itself.
-func Clashes(paths []string) [][2]string {
-	var out [][2]string
+// Clash is a folder that a restore renames because an earlier folder has
+// its name (ignoring case).
+type Clash struct {
+	First, Second string // the folders, as the snapshot lists them
+	Name          string // what Second is called in the target ("data (2)")
+}
+
+// Clashes lists the folders a restore renames.
+func Clashes(paths []string) []Clash {
+	var out []Clash
 	roots := Roots(paths)
 	for i, f := range roots {
 		if f.Name == baseName(f.Tree) {
@@ -124,7 +133,7 @@ func Clashes(paths []string) [][2]string {
 		}
 		for _, g := range roots[:i] {
 			if strings.EqualFold(baseName(g.Tree), baseName(f.Tree)) {
-				out = append(out, [2]string{g.From, f.From})
+				out = append(out, Clash{First: g.From, Second: f.From, Name: f.Name})
 				break
 			}
 		}
@@ -146,13 +155,15 @@ type Request struct {
 	Destinations map[string]string
 	// Join joins Target and a name on the restoring computer
 	// (filepath.Join).
-	Join func(dir, name string) string
+	Join func(elem ...string) string
 	// Escape turns a snapshot path into a restic --include pattern.
 	Escape func(string) string
 }
 
 // Plan lays a restore out: the folders to restore, each with its
-// destination and restic includes, in the snapshot's order.
+// destination and restic includes, in the snapshot's order. A folder left
+// out by an empty destination is in the plan with To "" (Restored drops
+// it).
 func Plan(req Request) ([]Folder, error) {
 	roots := Roots(req.Paths)
 	if len(roots) == 0 {
@@ -203,15 +214,15 @@ func Plan(req Request) ([]Folder, error) {
 		if len(incs) > 0 && !whole[i] && len(want[i]) == 0 {
 			continue
 		}
-		to, given := req.Destinations[f.From]
-		if given && to == "" {
-			continue
+		if req.Target != "" {
+			f.Default = req.Join(req.Target, f.Name)
 		}
+		to, given := req.Destinations[f.From]
 		if !given {
 			if req.Target == "" {
 				return nil, fmt.Errorf("give a target, or a destination for %s", f.From)
 			}
-			to = req.Join(req.Target, f.Name)
+			to = f.Default
 		}
 		f.To = to
 		rel := func(t string) string {
@@ -231,10 +242,21 @@ func Plan(req Request) ([]Folder, error) {
 		}
 		out = append(out, f)
 	}
-	if len(out) == 0 {
+	if len(Restored(out)) == 0 {
 		return nil, errors.New("nothing to restore: every folder is left out")
 	}
 	return out, nil
+}
+
+// Restored is a plan without the folders left out.
+func Restored(fs []Folder) []Folder {
+	var out []Folder
+	for _, f := range fs {
+		if f.To != "" {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 func froms(fs []Folder) string {

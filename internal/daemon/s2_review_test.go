@@ -60,8 +60,17 @@ backup)
 check)
   if [ -f "$log/checkfail" ]; then echo '{"message_type":"exit_error","code":1,"message":"Fatal: repository contains errors"}' >&2; exit 1; fi;;
 restore)
-  [ -f "$log/slowrestore" ] && { trap 'kill $! 2>/dev/null; exit 130' INT; sleep 60 & wait; };;
-snapshots) echo '[]';;
+  [ -f "$log/slowrestore" ] && { trap 'kill $! 2>/dev/null; exit 130' INT; sleep 60 & wait; }
+  # Restore the include (the folder, under the target) with one file.
+  tgt= inc=
+  while [ $# -gt 0 ]; do case "$1" in --target) tgt=$2; shift;; --include) inc=$2; shift;; esac; shift; done
+  mkdir -p "$tgt$inc" && echo x > "$tgt$inc/f";;
+snapshots)
+  # Each snapshot file, as a snapshot of /data.
+  sep= ; printf '['
+  for f in "$repo"/snapshots/*; do [ -f "$f" ] || continue
+    printf '%s{"id":"%s","time":"2026-01-01T00:00:00Z","paths":["/data"]}' "$sep" "$(basename "$f")"; sep=,
+  done; echo ']';;
 esac
 exit 0
 `)

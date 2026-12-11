@@ -17,6 +17,7 @@ import (
 	"github.com/backupwithfriends/bwf/internal/household"
 	"github.com/backupwithfriends/bwf/internal/localapi"
 	"github.com/backupwithfriends/bwf/internal/restic"
+	"github.com/backupwithfriends/bwf/internal/restoreplan"
 	"github.com/backupwithfriends/bwf/internal/state"
 )
 
@@ -343,14 +344,12 @@ func (d *Daemon) handleRestore(_ http.ResponseWriter, r *http.Request) (any, err
 	if !validSnapshotRef(req.Snapshot) {
 		return nil, badRequest(`snapshot: give "latest" or a snapshot id`)
 	}
-	target, err := d.checkTarget(req.Target, req.Force)
-	if err != nil {
-		return nil, err
+	if req.Target != "" && !filepath.IsAbs(req.Target) {
+		return nil, badRequest("target: must be an absolute path")
 	}
-	for _, inc := range req.Include {
-		if !filepath.IsAbs(inc) {
-			return nil, badRequest("include: give absolute paths, as in the snapshot")
-		}
+	target := req.Target
+	if target != "" {
+		target = filepath.Clean(target)
 	}
 	rr, err := d.resticFor(r.Context())
 	if err != nil {
@@ -371,12 +370,35 @@ func (d *Daemon) handleRestore(_ http.ResponseWriter, r *http.Request) (any, err
 			return nil, err
 		}
 	}
+	// Pin the snapshot (a backup may finish while the folders restore)
+	// and lay the restore out from the folders it holds.
+	c, cc := context.WithTimeout(r.Context(), resticTimeout)
+	snaps, err := rr.Snapshots(c, repo)
+	cc()
+	if err != nil {
+		return nil, conflict("listing the snapshots: " + err.Error())
+	}
+	snap, err := pickSnapshot(snaps, req.Snapshot)
+	if err != nil {
+		return nil, err
+	}
+	plan, err := d.planRestore(snap, target, req.Include, req.Destinations, req.Force)
+	if err != nil {
+		return nil, err
+	}
+	if !req.Plan {
+		plan = restoreplan.Restored(plan)
+	}
+	if req.Plan {
+		return localapi.RestoreJob{SetID: b.ID, From: from, Snapshot: snap.ID, Target: target,
+			Folders: jobFolders(plan, true), State: localapi.RestorePlanned}, nil
+	}
 	id, err := state.NewID()
 	if err != nil {
 		return nil, err
 	}
 	job := &localapi.RestoreJob{
-		ID: id, SetID: b.ID, From: from, Snapshot: req.Snapshot, Target: target,
+		ID: id, SetID: b.ID, From: from, Snapshot: req.Snapshot, Target: target, Folders: jobFolders(plan, false),
 		State: localapi.RestoreRunning, StartedAt: d.now().UTC(),
 	}
 	ctx, cancel := context.WithCancel(d.runCtx)
@@ -397,14 +419,13 @@ func (d *Daemon) handleRestore(_ http.ResponseWriter, r *http.Request) (any, err
 	out := *job
 	d.restores.mu.Unlock()
 
-	includes := make([]string, 0, len(req.Include))
-	for _, inc := range req.Include {
-		includes = append(includes, restic.EscapePattern(filepath.Clean(inc)))
+	run := func(ctx context.Context, snapshot, target string, includes []string) ([]string, error) {
+		return rr.RestoreWithWarnings(ctx, repo, snapshot, target, includes)
 	}
 	label, setID, local := b.Label, b.ID, p == nil
 	bset, pair := *b, p
-	d.log.Info("restore started", "set_id", setID, "label", label, "from", from, "snapshot", req.Snapshot, "target", target)
-	d.event(evRestore, "", "", "Restoring %q (snapshot %s) from %s into %s.", label, req.Snapshot, from, target)
+	d.log.Info("restore started", "set_id", setID, "label", label, "from", from, "snapshot", snap.ID, "into", restorePlaces(plan))
+	d.event(evRestore, "", "", "Restoring %q (snapshot %s) from %s into %s.", label, snap.ShortID, from, restorePlaces(plan))
 	started := d.spawn(func() {
 		defer cancel()
 		var err error
@@ -412,7 +433,7 @@ func (d *Daemon) handleRestore(_ http.ResponseWriter, r *http.Request) (any, err
 		if local {
 			l := d.live(setID)
 			l.op.Lock()
-			warnings, err = rr.RestoreWithWarnings(ctx, repo, req.Snapshot, target, includes)
+			warnings, err = runPlan(ctx, run, id, snap.ID, plan)
 			l.op.Unlock()
 		} else {
 			// "latest" on a friend is the newest snapshot it serves: say
@@ -427,10 +448,10 @@ func (d *Daemon) handleRestore(_ http.ResponseWriter, r *http.Request) (any, err
 				cc()
 			}
 			var rw []string
-			rw, err = rr.RestoreWithWarnings(ctx, repo, req.Snapshot, target, includes)
+			rw, err = runPlan(ctx, run, id, snap.ID, plan)
 			warnings = append(warnings, rw...)
 		}
-		files, bytes := treeSize(target)
+		files, bytes := restoreTotals(plan)
 		d.restores.mu.Lock()
 		delete(d.restores.cancel, id)
 		job.EndedAt, job.Files, job.Bytes, job.Warnings = d.now().UTC(), files, bytes, warnings
@@ -451,7 +472,7 @@ func (d *Daemon) handleRestore(_ http.ResponseWriter, r *http.Request) (any, err
 			return
 		}
 		d.log.Info("restore done", "set_id", setID, "label", label, "from", from, "files", files, "bytes", bytes)
-		d.event(evRestore, "", "", "Restored %q from %s into %s (%d files).", label, from, target, files)
+		d.event(evRestore, "", "", "Restored %q from %s into %s (%d files).", label, from, restorePlaces(plan), files)
 	})
 	if !started {
 		d.restores.mu.Lock()

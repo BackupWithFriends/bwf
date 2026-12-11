@@ -27,7 +27,7 @@ var completionFlags = map[string][]string{
 	"ls":            {"json"},
 	"recovery":      {"from", "json", "to"},
 	"replace":       {"cancel", "confirm", "decline", "json", "without-proof"},
-	"restore":       {"cancel", "force", "from", "include", "json", "snapshot", "target", "timeout", "wait"},
+	"restore":       {"cancel", "force", "from", "include", "json", "plan", "snapshot", "target", "timeout", "to", "wait"},
 	"set create":    {"all-friends", "at", "every", "exclude", "home-only", "jitter", "json", "keep", "keep-daily", "keep-monthly", "keep-weekly", "keep-yearly", "label", "paused", "preset", "source", "to"},
 	"set delete":    {"json", "purge-friends"},
 	"set edit":      {"all-friends", "at", "every", "exclude", "home-only", "jitter", "json", "keep", "keep-daily", "keep-monthly", "keep-weekly", "keep-yearly", "label", "no-excludes", "pause", "paused", "preset", "resume", "source", "to"},

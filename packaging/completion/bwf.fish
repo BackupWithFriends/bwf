@@ -140,9 +140,11 @@ complete -c bwf -n '__fish_seen_subcommand_from restore' -l force
 complete -c bwf -n '__fish_seen_subcommand_from restore' -l from
 complete -c bwf -n '__fish_seen_subcommand_from restore' -l include
 complete -c bwf -n '__fish_seen_subcommand_from restore' -l json
+complete -c bwf -n '__fish_seen_subcommand_from restore' -l plan
 complete -c bwf -n '__fish_seen_subcommand_from restore' -l snapshot
 complete -c bwf -n '__fish_seen_subcommand_from restore' -l target
 complete -c bwf -n '__fish_seen_subcommand_from restore' -l timeout
+complete -c bwf -n '__fish_seen_subcommand_from restore' -l to
 complete -c bwf -n '__fish_seen_subcommand_from restore' -l wait
 complete -c bwf -n '__fish_seen_subcommand_from recovery; and not __fish_seen_subcommand_from status init show confirm import remote-sets adopt password' -a 'status init show confirm import remote-sets adopt password'
 complete -c bwf -n '__fish_seen_subcommand_from recovery' -l from

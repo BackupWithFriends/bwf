@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/restoreplan"
 )
 
 // Backup sets and the recovery sheet on the command line (contracts
@@ -259,6 +260,7 @@ func (c *cli) setCreate(g globals, args []string) error {
 		return printJSON(c.out, s)
 	}
 	fmt.Fprintf(c.out, "Backup set %q created (ID %s).\n", s.Label, s.ID)
+	c.noteClashes(s.Sources)
 	c.printSet(s)
 	if !s.AllFriends && len(s.Destinations) == 0 {
 		fmt.Fprintln(c.out, "\nThis set is home only: it goes to no friend. Add friends with: bwf set edit "+shortRef(s)+" --to NAME")
@@ -383,7 +385,16 @@ func (c *cli) setEdit(g globals, args []string) error {
 	for _, ch := range changes {
 		fmt.Fprintln(c.out, "  "+ch)
 	}
+	c.noteClashes(after.Sources)
 	return nil
+}
+
+// noteClashes says, on standard error, which folders a restore would
+// rename because an earlier folder has their name (contracts §19.10).
+func (c *cli) noteClashes(sources []string) {
+	for _, cl := range restoreplan.Clashes(sources) {
+		fmt.Fprintf(c.errw, "note: %s and %s have the same name: a restore calls the second one %q.\n", cl.First, cl.Second, cl.Name)
+	}
 }
 
 func (c *cli) setDelete(g globals, args []string) error {

@@ -417,7 +417,8 @@ func TestS2RealResticMirrorRestore(t *testing.T) {
 		t.Fatalf("restores: %+v %v", l, err)
 	}
 	// Refused targets.
-	for _, target := range []string{"rel/dir", filepath.Join(a.cfg.DataDir, "x"), src} {
+	// filepath.Dir(src): the folder would go to src, which is not empty.
+	for _, target := range []string{"rel/dir", filepath.Join(a.cfg.DataDir, "x"), filepath.Dir(src)} {
 		if _, err := a.api.Restore(ctx, set.ID, localapi.RestoreRequest{Target: target}); !hasCode(err, http.StatusBadRequest) {
 			t.Errorf("restore into %s: %v", target, err)
 		}
@@ -600,10 +601,7 @@ func TestRunnerRetentionAndChecks(t *testing.T) {
 // restic keeps the whole path under the target, and on Windows it turns
 // the volume "C:" into a directory "C" (target\C\Users\...).
 func restoredAt(target, src string) string {
-	if vol := filepath.VolumeName(src); vol != "" {
-		return filepath.Join(target, strings.TrimSuffix(vol, ":"), src[len(vol):])
-	}
-	return filepath.Join(target, src)
+	return filepath.Join(target, filepath.Base(src))
 }
 
 // jsonString is s as a JSON string literal (a Windows path has

@@ -201,6 +201,23 @@ type RestoreRequest struct {
 	// Force accepts a target inside a container that is not on a mounted
 	// folder (the files vanish when the container is recreated).
 	Force bool `json:"force,omitempty"`
+	// Destinations give a backed-up folder (as the snapshot lists it) a
+	// destination of its own instead of Target\<name>; "" leaves the
+	// folder out (contracts §19.10).
+	Destinations map[string]string `json:"destinations,omitempty"`
+	// Plan only lays the restore out and checks it: the answer is a job in
+	// state "planned" with its Folders, and nothing is restored.
+	Plan bool `json:"plan,omitempty"`
+}
+
+// RestoreFolder is one backed-up folder of a restore and where it goes.
+type RestoreFolder struct {
+	From string `json:"from"` // as the snapshot lists it
+	// To is where it goes; in a plan, "" for a folder left out.
+	To string `json:"to"`
+	// Default is where it goes without a destination of its own
+	// (target/<its name>); "" without a target.
+	Default string `json:"default,omitempty"`
 }
 
 // Restore job states.
@@ -208,22 +225,27 @@ const (
 	RestoreRunning = "running"
 	RestoreDone    = "done"
 	RestoreFailed  = "failed"
+	// RestorePlanned is the answer to a request with Plan: nothing ran.
+	RestorePlanned = "planned"
 )
 
 // RestoreJob is a restore in progress or finished (POST /v1/sets/{ref}/restore,
 // GET /v1/restores/{id}). Jobs live in memory only.
 type RestoreJob struct {
-	ID        string    `json:"id"`
-	SetID     string    `json:"set_id"`
-	From      string    `json:"from"`
-	Snapshot  string    `json:"snapshot"`
-	Target    string    `json:"target"`
-	State     string    `json:"state"`
-	StartedAt time.Time `json:"started_at"`
-	EndedAt   time.Time `json:"ended_at,omitzero"`
-	Error     string    `json:"error,omitempty"`
-	Files     int64     `json:"files"`
-	Bytes     int64     `json:"bytes"`
+	ID       string `json:"id"`
+	SetID    string `json:"set_id"`
+	From     string `json:"from"`
+	Snapshot string `json:"snapshot"`
+	Target   string `json:"target"`
+	// Folders are the backed-up folders restored, each into its own
+	// destination, in the snapshot's order.
+	Folders   []RestoreFolder `json:"folders,omitempty"`
+	State     string          `json:"state"`
+	StartedAt time.Time       `json:"started_at"`
+	EndedAt   time.Time       `json:"ended_at,omitzero"`
+	Error     string          `json:"error,omitempty"`
+	Files     int64           `json:"files"`
+	Bytes     int64           `json:"bytes"`
 	// Warnings of a restore that succeeded: what restic left out or could
 	// not write, and, from a friend, a newest snapshot there that is older
 	// than the one this box sent.

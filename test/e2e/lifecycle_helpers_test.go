@@ -574,5 +574,5 @@ func (b *box) restoreAndCheck(setRef, from, src string) {
 	b.w.t.Helper()
 	target := restoreTarget(b.w.t)
 	b.mustCLI("", "restore", setRef, "--from", from, "--target", target, "--wait")
-	compareTrees(b.w.t, src, filepath.Join(target, src))
+	compareTrees(b.w.t, src, filepath.Join(target, filepath.Base(src)))
 }

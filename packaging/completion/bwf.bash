@@ -93,7 +93,7 @@ _bwf() {
         ;;
     restore)
         subs="status"
-        flags="--data --socket --cancel --force --from --include --json --snapshot --target --timeout --wait"
+        flags="--data --socket --cancel --force --from --include --json --plan --snapshot --target --timeout --to --wait"
         ;;
     recovery)
         subs="status init show confirm import remote-sets adopt password"

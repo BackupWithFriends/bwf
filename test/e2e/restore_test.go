@@ -83,7 +83,7 @@ func TestRestoreLocalAndFriend(t *testing.T) {
 		if strings.Contains(out, setPassword(t, a.householdKey(), id)) {
 			t.Fatalf("restore output leaks: %s", out)
 		}
-		compareTrees(t, src, filepath.Join(target, src))
+		compareTrees(t, src, filepath.Join(target, filepath.Base(src)))
 	}
 
 	// An older snapshot, from the friend, restores the older tree.
@@ -92,13 +92,13 @@ func TestRestoreLocalAndFriend(t *testing.T) {
 	oldest := snaps[0]["id"].(string)
 	target := restoreTarget(t)
 	a.mustCLI("", "restore", "Restorable", "--from", b.name, "--snapshot", oldest, "--target", target, "--wait")
-	compareTrees(t, v1, filepath.Join(target, src))
+	compareTrees(t, v1, filepath.Join(target, filepath.Base(src)))
 
 	// --include: one file only.
 	target = restoreTarget(t)
 	one := filepath.Join(src, "third.bin")
 	a.mustCLI("", "restore", id, "--from", "local", "--target", target, "--include", one, "--wait")
-	got, err := os.ReadFile(filepath.Join(target, one))
+	got, err := os.ReadFile(filepath.Join(target, filepath.Base(src), "third.bin"))
 	want, _ := os.ReadFile(one)
 	if err != nil || string(got) != string(want) {
 		t.Errorf("--include did not restore %s: %v", one, err)
@@ -114,9 +114,11 @@ func TestRestoreLocalAndFriend(t *testing.T) {
 		t.Errorf("--include restored %d files, want 1", files)
 	}
 
-	// Refusals: non-empty target, target inside the data directory.
+	// Refusals: a destination that is not empty (the target may hold
+	// other things, §19.10), target inside the data directory.
 	busy := t.TempDir()
-	os.WriteFile(filepath.Join(busy, "x"), []byte("x"), 0o600)
+	os.MkdirAll(filepath.Join(busy, filepath.Base(src)), 0o700)
+	os.WriteFile(filepath.Join(busy, filepath.Base(src), "x"), []byte("x"), 0o600)
 	if _, e, code := a.cli("", "restore", id, "--from", "local", "--target", busy, "--wait"); code == 0 {
 		t.Errorf("restore into a non-empty directory succeeded (stderr %q)", e)
 	}
@@ -147,7 +149,7 @@ func TestRestoreLocalAndFriend(t *testing.T) {
 		}
 		return dump(j)
 	})
-	compareTrees(t, src, filepath.Join(target, src))
+	compareTrees(t, src, filepath.Join(target, filepath.Base(src)))
 
 	// Read only: B's copy is as before (locks aside).
 	if m := missingFrom(mirrorBefore, objectNames(remote)); len(m) > 0 {
@@ -339,7 +341,7 @@ func TestRestoreHouseholdRecovery(t *testing.T) {
 	// The family's photos, back from B, byte for byte.
 	target := restoreTarget(t)
 	a.mustCLI("", "restore", "Photos", "--from", b.name, "--target", target, "--wait")
-	compareTrees(t, src, filepath.Join(target, src))
+	compareTrees(t, src, filepath.Join(target, filepath.Base(src)))
 	if code, _ := a.apiText(http.MethodGet, "/v1/sets/"+idPhotos+"/snapshots?from="+b.name, nil); code != 200 {
 		t.Errorf("GET snapshots from the friend = %d", code)
 	}

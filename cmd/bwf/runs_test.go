@@ -23,6 +23,7 @@ case "$1" in
 init) mkdir -p "$repo/snapshots"; echo cfg > "$repo/config";;
 backup) id=$(printf '%064d' $$); echo x > "$repo/snapshots/$id"; echo '{"message_type":"summary","snapshot_id":"'$id'"}';;
 restore) trap 'kill $! 2>/dev/null; exit 130' INT; sleep 60 & wait;;
+snapshots) for f in "$repo"/snapshots/*; do echo '[{"id":"'$(basename "$f")'","time":"2026-01-01T00:00:00Z","paths":["/data"]}]'; break; done;;
 esac
 exit 0
 `)
