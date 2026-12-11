@@ -197,7 +197,7 @@ func TestRestoreTimestampErrorIsAWarning(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a timestamp error failed the restore: %v", err)
 	}
-	if !slices.Contains(warns, ts) {
+	if !slices.Contains(warns, `ignoring error for \C\Users: failed to restore timestamp of "C:\t\C\Users": Access is denied.`) {
 		t.Errorf("warnings %q lack the timestamp line", warns)
 	}
 
@@ -213,12 +213,27 @@ func TestRestoreTimestampErrorIsAWarning(t *testing.T) {
 	const link = `ignoring error for \Documents\My Music: symlink C:\Users\me\Music \\?\C:\t\Documents\My Music: A required privilege is not held by the client.`
 	r = &Restic{Path: restictest.Fake(t, "cat >/dev/null\nprintf '%s\\n' '"+link+"' >&2\nprintf '%s\\n' '"+ts+"' >&2\necho 'Fatal: There were 2 errors' >&2\nexit 1\n")}
 	warns, err = r.RestoreWithWarnings(ctx, repo, "latest", `C:\t`, nil)
-	if err != nil || !slices.Contains(warns, link) || !strings.Contains(warns[len(warns)-1], "1 link(s) were not restored") {
+	if err != nil || !slices.Contains(warns, strings.Replace(link, `\\?\`, "", 1)) || !strings.Contains(warns[len(warns)-1], "1 link(s) were not restored") {
 		t.Fatalf("a link error: %v %q", err, warns)
 	}
 	// Another exit code is a failure even with only timestamp lines.
 	r = &Restic{Path: restictest.Fake(t, "cat >/dev/null\nprintf '%s\\n' '"+ts+"' >&2\necho 'Fatal: wrong password or no key found' >&2\nexit 12\n")}
 	if _, err := r.RestoreWithWarnings(ctx, repo, "latest", `C:\t`, nil); err == nil {
 		t.Fatal("exit 12 succeeded")
+	}
+}
+
+// TestLongPathPrefix: Windows' \\?\ prefix is taken out of restic's lines.
+func TestLongPathPrefix(t *testing.T) {
+	var c errCollector
+	c.line(`ignoring error for \Desktop\Shared: symlink \\host.lan\Data \\?\C:\r\Desktop\Shared: A required privilege is not held by the client.`)
+	c.line(`ignoring error for \x: open \\?\UNC\srv\share\x: Access is denied.`)
+	got := c.warningLines()
+	want := []string{
+		`ignoring error for \Desktop\Shared: symlink \\host.lan\Data C:\r\Desktop\Shared: A required privilege is not held by the client.`,
+		`ignoring error for \x: open \\srv\share\x: Access is denied.`,
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") || c.linkCount() != 1 {
+		t.Errorf("got %q (links %d)", got, c.linkCount())
 	}
 }
