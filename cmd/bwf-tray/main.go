@@ -5,6 +5,8 @@
 // API socket and to nothing else; quitting it does not stop bwfd.
 package main
 
+//go:generate go run gen_winres.go
+
 import (
 	"context"
 	"errors"

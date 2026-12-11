@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -27,7 +28,13 @@ const (
 	nimModify            = 0x1
 	nifInfo              = 0x10
 	niifInfo             = 0x1
+	niifUser             = 0x4
+	niifLargeIcon        = 0x20
 	niifRespectQuietTime = 0x80
+
+	imageIcon     = 1
+	lrDefaultSize = 0x40
+	appIconID     = 1 // the icon group in rsrc_windows_*.syso
 )
 
 // notifyIconData is NOTIFYICONDATAW in full (976 bytes on 64-bit
@@ -54,7 +61,23 @@ var (
 	shell32           = windows.NewLazySystemDLL("shell32.dll")
 	procFindWindowExW = user32.NewProc("FindWindowExW")
 	procShellNotify   = shell32.NewProc("Shell_NotifyIconW")
+	procLoadImageW    = user32.NewProc("LoadImageW")
 )
+
+// appIcon is bwf's icon at the system's large icon size, from this
+// program's resources (gen_winres.go), for the notification's body; 0 if
+// it cannot be loaded.
+var appIcon = sync.OnceValue(func() windows.Handle {
+	if procLoadImageW.Find() != nil {
+		return 0
+	}
+	var mod windows.Handle
+	if windows.GetModuleHandleEx(0, nil, &mod) != nil {
+		return 0
+	}
+	h, _, _ := procLoadImageW.Call(uintptr(mod), appIconID, imageIcon, 0, 0, lrDefaultSize)
+	return windows.Handle(h)
+})
 
 // trayWindow is this process's top-level window of the library's class.
 func trayWindow() (windows.HWND, error) {
@@ -94,6 +117,10 @@ func (balloonNotifier) Notify(title, body string) error {
 	copy(nid.Info[:len(nid.Info)-1], utf16Cut(body, len(nid.Info)-1))
 	copy(nid.InfoTitle[:len(nid.InfoTitle)-1], utf16Cut(title, len(nid.InfoTitle)-1))
 	nid.InfoFlags = niifInfo | niifRespectQuietTime
+	if icon := appIcon(); icon != 0 {
+		nid.InfoFlags = niifUser | niifLargeIcon | niifRespectQuietTime
+		nid.BalloonIcon = icon
+	}
 	if r, _, err := procShellNotify.Call(nimModify, uintptr(unsafe.Pointer(&nid))); r == 0 {
 		return fmt.Errorf("Shell_NotifyIconW: %w", err)
 	}

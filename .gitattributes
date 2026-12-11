@@ -3,3 +3,5 @@
 # fixtures) byte for byte, and a Windows checkout with core.autocrlf would
 # otherwise turn them into CRLF.
 * text=auto eol=lf
+# Linker objects (cmd/bwf-tray/rsrc_windows_*.syso): bytes, not text.
+*.syso binary
