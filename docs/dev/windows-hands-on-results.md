@@ -84,6 +84,8 @@ uninstall"): the wxs files say `Permanent="yes"`, `msi-build.sh` checks
 for `=-PATH` / `=-*PATH`, and `windows-service.ps1` checks both PATHs
 after uninstall. A copy of this run's `user.msi` with the row set to
 `=-PATH` removed the folder from the user PATH on this PC.
+CI run 48775898229 then built both MSIs from the fixed files and
+checked that their uninstalls remove the user and system PATH entries.
 
 ### 3. `bwf status` names the per-user socket when the service is stopped (B5)
 
