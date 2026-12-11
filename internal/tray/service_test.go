@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -207,4 +208,30 @@ func TestStatusOnly(t *testing.T) {
 		m := h.waitModel("the notice", func(m Model) bool { return m.Items[ItemNotice].Title == localapi.AdminOnlyText })
 		check(t, m)
 	})
+}
+
+// TestServiceUnitLogHint: the log line says when this account may not
+// open the log (Windows hands-on finding 4).
+func TestServiceUnitLogHint(t *testing.T) {
+	dir := t.TempDir()
+	log := filepath.Join(dir, "bwfd.log")
+	if err := os.WriteFile(log, []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	u := NewServiceUnit(nil, log)
+	if got := u.LogHint(); got != "Log: "+log {
+		t.Errorf("readable: %q", got)
+	}
+	if got := NewServiceUnit(nil, filepath.Join(dir, "missing.log")).LogHint(); got != "Log: "+filepath.Join(dir, "missing.log") {
+		t.Errorf("missing: %q", got)
+	}
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("a mode-0 file is readable here")
+	}
+	if err := os.Chmod(log, 0); err != nil {
+		t.Fatal(err)
+	}
+	if got := u.LogHint(); got != "Log (for an administrator, elevated): "+log {
+		t.Errorf("not readable: %q", got)
+	}
 }

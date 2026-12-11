@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"time"
 
 	"github.com/backupwithfriends/bwf/internal/bwfdlog"
@@ -138,7 +140,17 @@ func (u *ServiceUnit) Failure(context.Context) (UnitFailure, error) {
 }
 
 // LogHint is the menu's line about where the log is.
-func (u *ServiceUnit) LogHint() string { return "Log: " + u.logPath }
+// When this account may not open the log (a system install's log is for
+// administrators; on Windows an administrator's tray without elevation
+// cannot open it either), the line says so.
+func (u *ServiceUnit) LogHint() string {
+	if f, err := os.Open(u.logPath); err != nil && errors.Is(err, fs.ErrPermission) {
+		return "Log (for an administrator, elevated): " + u.logPath
+	} else if err == nil {
+		f.Close()
+	}
+	return "Log: " + u.logPath
+}
 
 // NotByUnit is the notice when bwfd still answers after the service
 // stopped: another bwfd answers on the socket.

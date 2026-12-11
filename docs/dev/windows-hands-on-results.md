@@ -106,6 +106,13 @@ it is stopped, the message points at a per-user path that has nothing to
 do with this install. Expected something like "the bwf service is
 stopped" or the service's socket path.
 
+**Fixed after this pass:** with the system install on the computer
+(`%ProgramFiles%\bwf\bwfd.exe`; on macOS the LaunchDaemon's plist) and
+no per-user `bwfd`, the CLI names the system socket even while the
+service is stopped, and says: "the bwf service (bwfd) is stopped (no
+socket at ...). Start it with "Start bwf" in the tray, or as an
+administrator: sc start bwfd".
+
 ### 4. The tray points at a log a non-elevated administrator cannot open (B5)
 
 The tray shows `Log: C:\ProgramData\bwf\logs\bwfd.log` (screenshot
@@ -113,6 +120,9 @@ The tray shows `Log: C:\ProgramData\bwf\logs\bwfd.log` (screenshot
 elevation is denied (`Test-Path` in a normal terminal: access denied).
 Minor: the hint could say it needs an administrator, or the tray could
 open it elevated.
+
+**Fixed after this pass:** when the tray's account cannot open the log,
+the line reads "Log (for an administrator, elevated): PATH".
 
 ### Observations, not failures
 
