@@ -23937,8 +23937,16 @@ As built (2026-12-11):
   Windows' own folders (Default, Default User, All Users, ProgramData,
   Windows, Program Files: measured, a server's documents preset listed
   `C:\Users\Default\Documents`).
-- Measured on Windows 11: the server's documents preset. Not measured:
-  a system install's client (the VM ran a server), a Mac.
+- Measured on Windows 11 with the system MSI: the server's documents
+  preset (C:\Users\Public, and each account's, Documents; no Default
+  or ProgramData after the fix) and its picker (`C:\Users`, `C:\`);
+  a system install's client (`bwfd --service --mode client` on an
+  empty data folder): its suggestions are both accounts' Documents,
+  Desktop and Pictures with their Temp and INetCache excluded, and
+  `bwf backup edit --suggested` takes them. Not run on a Mac.
+- Noted, not changed: two accounts' folders share a name, so a restore
+  of everything calls the second one "Documents (2)" (§19.12.1); `bwf
+  backup edit --suggested` says so.
 
 
 ### 35.8 `bwf doctor` additions
