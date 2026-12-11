@@ -165,7 +165,7 @@ func TestACMEIssueTLSALPN(t *testing.T) {
 	if !found {
 		t.Errorf("allowed hosts %v lack %s", a.srv.Info().AllowedHosts, acmeName)
 	}
-	if _, ok := a.srv.hostAllowed(acmeName + ":8420"); !ok {
+	if _, ok := a.srv.hostAllowed(acmeName+":8420", false); !ok {
 		t.Error("the Host check refuses the Let's Encrypt name")
 	}
 	if w := a.srv.ACMEWarning(); w != "" {

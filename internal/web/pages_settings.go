@@ -676,7 +676,7 @@ func (s *Server) settingsPasswordPost(w http.ResponseWriter, r *http.Request, c 
 	}
 	s.sessions.revokeOthers(c.sess)
 	s.sessions.voidLinks()
-	nc := s.signIn(w, c)
+	nc := s.signIn(w, r, c)
 	s.event("The web UI admin password was changed.")
 	s.flash(nc, "The admin password was changed. Every other browser was signed out.")
 	s.redirect(w, r, "/settings")

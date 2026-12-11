@@ -52,7 +52,7 @@ func (s *Server) buildHandler() http.Handler {
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		setSecurityHeaders(w.Header())
-		host, ok := s.hostAllowed(r.Host)
+		host, ok := s.hostAllowed(r.Host, s.reqPlain(r))
 		if !ok {
 			// Before sessions: a refused request never creates or reads
 			// one.
@@ -74,7 +74,7 @@ func (s *Server) refererCheck(next http.Handler) http.Handler {
 		unsafe := r.Method != http.MethodGet && r.Method != http.MethodHead
 		if origins := r.Header.Values("Origin"); unsafe && len(origins) > 0 {
 			for _, o := range origins {
-				if !strings.EqualFold(o, s.scheme()+"://"+r.Host) {
+				if !strings.EqualFold(o, s.reqScheme(r)+"://"+r.Host) {
 					s.renderError(w, r, nil, http.StatusForbidden, "This request came from another site and was refused.")
 					return
 				}
@@ -83,7 +83,7 @@ func (s *Server) refererCheck(next http.Handler) http.Handler {
 		if unsafe && r.Header.Get("Sec-Fetch-Site") == "" && r.Header.Get("Origin") == "" {
 			if ref := r.Header.Get("Referer"); ref != "" {
 				u, err := url.Parse(ref)
-				if err != nil || u.Scheme != s.scheme() || !strings.EqualFold(u.Host, r.Host) {
+				if err != nil || u.Scheme != s.reqScheme(r) || !strings.EqualFold(u.Host, r.Host) {
 					s.renderError(w, r, nil, http.StatusForbidden, "This request came from another site and was refused.")
 					return
 				}
@@ -185,9 +185,10 @@ func (s *Server) checkBody(w http.ResponseWriter, r *http.Request, sess *session
 // each also with .local, and settings.web.allowed_hosts. Over plain HTTP
 // (a device on loopback, §25.1.2) only localhost and loopback IP literals:
 // the pages are for this computer only, and a DNS-rebinding page sends its
-// own name. The port is never compared. It returns the normalised host
-// (for the refusal page).
-func (s *Server) hostAllowed(hostport string) (string, bool) {
+// own name. The port is never compared. plain is the request's mode
+// (reqPlain): a box's loopback plain-HTTP request has the plain rules too.
+// It returns the normalised host (for the refusal page).
+func (s *Server) hostAllowed(hostport string, plain bool) (string, bool) {
 	host := hostport
 	if h, _, err := net.SplitHostPort(hostport); err == nil {
 		host = h
@@ -199,7 +200,10 @@ func (s *Server) hostAllowed(hostport string) (string, bool) {
 	}
 	// A DNS-rebinding page can only send a name, never an IP literal.
 	if ip, err := netip.ParseAddr(host); err == nil {
-		return host, !s.plain || (ip.Zone() == "" && ip.Unmap().IsLoopback())
+		return host, !plain || (ip.Zone() == "" && ip.Unmap().IsLoopback())
+	}
+	if plain {
+		return host, host == "localhost"
 	}
 	for _, a := range s.allowList() {
 		if host == a {

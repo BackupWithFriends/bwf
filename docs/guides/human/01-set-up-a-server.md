@@ -249,8 +249,10 @@ The web page **Diagnostics** shows the same list:
   within 60 seconds.
 - **Forgot the password?** Set a new one on the server:
   `bwf web password` (it reads the password from what you type).
-- **The browser warns about the certificate.** Expected. Compare the
-  fingerprint with `bwf web`, and accept it once.
+- **The browser warns about the certificate.** Expected in a browser on
+  another computer. Compare the fingerprint with `bwf web`, and accept it
+  once. (`bwf web open` on the server itself uses plain HTTP on
+  `127.0.0.1` and shows no warning.)
 
 More in [the user guide, section 9](../../user-guide.md#9-troubleshooting).
 

@@ -405,7 +405,13 @@ request forgery, and rate-limits sign-in attempts (plan §15.9; §20.5,
 §20.6). Sessions expire after 30 minutes idle, 12 hours at most, and all
 end when the password changes (§20.6). The self-signed certificate means
 your browser cannot tell your server from an impostor on the LAN unless you
-compare the fingerprint (`bwf web`). Anyone on the LAN can attempt to
+compare the fingerprint (`bwf web`). A browser on the server itself
+(connecting from loopback to loopback, as the tray's "Open bwf" does) is
+served plain HTTP instead, like a client's UI: the password and the
+session cookie cross the loopback interface unencrypted, readable only with
+administrator rights, and that browser sends the cookie to other web
+servers on `127.0.0.1` it visits (§25.1.3; a session made over plain HTTP
+is not accepted over HTTPS, nor the reverse). Anyone on the LAN can attempt to
 guess the password (rate-limited) or flood the port. **Do not forward
 TCP 8420 from the internet** unless you also use a trusted certificate
 and a strong password. The one-time sign-in link works only from

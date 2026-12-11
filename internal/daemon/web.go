@@ -176,6 +176,10 @@ func (d *Daemon) startWeb(ctx context.Context) (stop func()) {
 		ACMEHTTPClient: d.webACMEHTTPClient(),
 		Role:           role,
 		PlainHTTP:      plain,
+		// An HTTPS UI also serves this computer's own browser over plain
+		// HTTP on loopback, so a sign-in link opens without a certificate
+		// warning (DECISIONS.md "Plain HTTP on loopback for servers").
+		LocalPlainHTTP: !plain,
 	})
 	if err != nil {
 		d.log.Error("web UI: cannot start", "err", err)

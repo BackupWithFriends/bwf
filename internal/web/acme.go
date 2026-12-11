@@ -338,7 +338,7 @@ func (s *Server) acmeHTTPChallenge(req *http.Request) (*http.Response, bool) {
 	if h == nil {
 		return nil, false
 	}
-	host, _ := s.hostAllowed(req.Host) // lowercase, no port, no trailing dot
+	host, _ := s.hostAllowed(req.Host, false) // lowercase, no port, no trailing dot
 	if host != domain {
 		return nil, false
 	}

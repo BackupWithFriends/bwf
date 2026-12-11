@@ -63,6 +63,9 @@ type session struct {
 	sheetGrantAt    time.Time // when the session last passed the sheet's gate
 	grantChallenges int       // challenges asked for since then
 	challengeID     string    // the confirmation challenge given to this session
+	// plain: made over plain HTTP; used only over plain HTTP (and an
+	// HTTPS session only over HTTPS), see sessionOf.
+	plain bool
 }
 
 type sessionStore struct {
@@ -190,7 +193,7 @@ func (st *sessionStore) get(cookie string) *session {
 // for a session opened by a one-time sign-in link, in which no password
 // was typed (contracts §26.8.3 step 7). The least recently used session
 // is evicted beyond the cap.
-func (st *sessionStore) create(authAt time.Time) (*session, string) {
+func (st *sessionStore) create(authAt time.Time, plain bool) (*session, string) {
 	cookie := randomToken()
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -211,6 +214,7 @@ func (st *sessionStore) create(authAt time.Time) (*session, string) {
 		lastSeenAt:    now,
 		authAt:        authAt,
 		csrf:          randomToken(),
+		plain:         plain,
 	}
 	st.byID[sess.key] = sess
 	cp := *sess
@@ -389,11 +393,12 @@ func csrfOK(sess *session, token string) bool {
 	return sess != nil && token != "" && subtle.ConstantTimeCompare([]byte(sess.csrf), []byte(token)) == 1
 }
 
-// sessionCookie is the server's session cookie name: __Host-bwf_session
-// over HTTPS, bwf_session over plain HTTP (contracts §25.1.2). Only this
-// name is read, so a cookie of the other mode is ignored.
-func (s *Server) sessionCookie() string {
-	if s.plain {
+// sessionCookie is the session cookie name for r: __Host-bwf_session
+// over HTTPS, bwf_session over plain HTTP (contracts §25.1.2; a box's
+// loopback plain HTTP too). Only this name is read, so a cookie of the
+// other mode is ignored.
+func (s *Server) sessionCookie(r *http.Request) string {
+	if s.reqPlain(r) {
 		return plainCookieName
 	}
 	return cookieName
@@ -402,28 +407,39 @@ func (s *Server) sessionCookie() string {
 // setCookie sends the session cookie: HttpOnly, SameSite=Strict,
 // host-only, for /, without Expires (a browser-session cookie). Over
 // HTTPS it is also Secure, and the __Host- prefix makes the browser
-// refuse it otherwise. Over plain HTTP (a device on loopback) it cannot be
+// refuse it otherwise. Over plain HTTP (on loopback) it cannot be
 // Secure: a browser drops a Secure cookie set over HTTP.
-func (s *Server) setCookie(w http.ResponseWriter, value string) {
+func (s *Server) setCookie(w http.ResponseWriter, r *http.Request, value string) {
 	http.SetCookie(w, &http.Cookie{
-		Name: s.sessionCookie(), Value: value, Path: "/",
-		Secure: !s.plain, HttpOnly: true, SameSite: http.SameSiteStrictMode,
+		Name: s.sessionCookie(r), Value: value, Path: "/",
+		Secure: !s.reqPlain(r), HttpOnly: true, SameSite: http.SameSiteStrictMode,
 	})
 }
 
 // clearCookie expires the session cookie.
-func (s *Server) clearCookie(w http.ResponseWriter) {
+func (s *Server) clearCookie(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
-		Name: s.sessionCookie(), Value: "", Path: "/", MaxAge: -1,
-		Secure: !s.plain, HttpOnly: true, SameSite: http.SameSiteStrictMode,
+		Name: s.sessionCookie(r), Value: "", Path: "/", MaxAge: -1,
+		Secure: !s.reqPlain(r), HttpOnly: true, SameSite: http.SameSiteStrictMode,
 	})
 }
 
-// sessionOf returns the request's live session, or nil.
+// newSession makes a signed-in session in r's mode (plain or HTTPS).
+func (s *Server) newSession(r *http.Request, authAt time.Time) (*session, string) {
+	return s.sessions.create(authAt, s.reqPlain(r))
+}
+
+// sessionOf returns the request's live session, or nil. A signed-in
+// session is used only in the mode it was made in: a box's plain-HTTP
+// session (loopback) never signs in an HTTPS request, nor the reverse.
 func (s *Server) sessionOf(r *http.Request) *session {
-	c, err := r.Cookie(s.sessionCookie())
+	c, err := r.Cookie(s.sessionCookie(r))
 	if err != nil {
 		return nil
 	}
-	return s.sessions.get(c.Value)
+	sess := s.sessions.get(c.Value)
+	if sess != nil && sess.authenticated && sess.plain != s.reqPlain(r) {
+		return nil
+	}
+	return sess
 }

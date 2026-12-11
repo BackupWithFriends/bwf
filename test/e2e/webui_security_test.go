@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -536,16 +537,31 @@ func TestWebUISecurity(t *testing.T) {
 
 	// --- TLS and plain HTTP: the fingerprint equals /v1/web's (the pin
 	// above already checks it on every request); plain HTTP on the TLS port
-	// redirects to https; a restart keeps the certificate and drops sessions.
+	// from this computer with a loopback Host is served (DECISIONS.md
+	// "Plain HTTP on loopback for servers"), with any other Host it
+	// redirects to https; a restart keeps the certificate and drops
+	// sessions.
 	hostport := strings.TrimPrefix(base, "https://")
+	_, port, _ := net.SplitHostPort(hostport)
 	hc := &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	pr, err := hc.Get("http://" + hostport + "/login")
 	if err != nil {
 		t.Fatalf("plain HTTP: %v", err)
 	}
 	pr.Body.Close()
-	if pr.StatusCode != 302 || pr.Header.Get("Location") != "https://"+hostport+"/login" && pr.Header.Get("Location") != "https://"+hostport+"/" {
-		t.Errorf("plain HTTP: %d Location %q, want 302 to https://%s/", pr.StatusCode, pr.Header.Get("Location"), hostport)
+	if cs := pr.Cookies(); pr.StatusCode != 200 || len(cs) != 1 || cs[0].Name != "bwf_session" || cs[0].Secure {
+		t.Errorf("plain HTTP from loopback: %d, cookies %v, want 200 and bwf_session", pr.StatusCode, cs)
+	}
+	if req, _ := http.NewRequest(http.MethodGet, "http://"+hostport+"/", nil); req != nil {
+		req.Host = net.JoinHostPort("192.0.2.1", port)
+		r2, err := hc.Do(req)
+		if err != nil {
+			t.Fatalf("plain HTTP with a LAN Host: %v", err)
+		}
+		r2.Body.Close()
+		if want := "https://" + req.Host + "/"; r2.StatusCode != 302 || r2.Header.Get("Location") != want {
+			t.Errorf("plain HTTP with a LAN Host: %d Location %q, want 302 to %s", r2.StatusCode, r2.Header.Get("Location"), want)
+		}
 	}
 	if req, _ := http.NewRequest(http.MethodGet, "http://"+hostport+"/", nil); req != nil {
 		req.Host = "evil.example"

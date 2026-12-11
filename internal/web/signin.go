@@ -162,7 +162,13 @@ func (s *Server) linkOrigin() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return s.scheme() + "://" + host, nil
+	scheme := s.scheme()
+	if s.localPlain {
+		// A box's link opens over its loopback plain HTTP: no
+		// certificate warning (Config.LocalPlainHTTP).
+		scheme = "http"
+	}
+	return scheme + "://" + host, nil
 }
 
 // loopbackHost turns a listening address into the host:port of a loopback
@@ -394,6 +400,8 @@ func (s *Server) signinPage(w http.ResponseWriter, r *http.Request, _ *reqCtx) {
 		refuse(refusedExpired)
 		return
 	}
+	// The transport itself: a box's local plain-HTTP connection has no
+	// TLS, its TLS connections always have.
 	scheme := "http"
 	if r.TLS != nil {
 		scheme = "https"
@@ -422,8 +430,8 @@ func (s *Server) signinPage(w http.ResponseWriter, r *http.Request, _ *reqCtx) {
 	// "password just entered" credit: actions that need the password
 	// still ask for it.
 	s.sessions.delete(s.sessionOf(r))
-	sess, cookie := s.sessions.create(time.Time{})
-	s.setCookie(w, cookie)
+	sess, cookie := s.newSession(r, time.Time{})
+	s.setCookie(w, r, cookie)
 	s.log.Info("web UI sign-in with a one-time link", "from", from)
 	// 8. 200 with an immediate refresh, not a 303: the refresh is a
 	// navigation the page starts, so the new SameSite=Strict cookie is
@@ -456,7 +464,7 @@ func (s *Server) useSetupLink(w http.ResponseWriter, r *http.Request, link signI
 	s.sessions.dropGrant(old)
 	sess, cookie := s.sessions.newAnon()
 	s.sessions.addGrant(sess.key, setupGrant{until: s.now().Add(SetupGrantLifetime), next: link.next})
-	s.setCookie(w, cookie)
+	s.setCookie(w, r, cookie)
 	s.log.Info("web UI: a one-time setup link was used", "from", from)
 	p := s.newPage(&reqCtx{sess: sess}, "Choose a password", "")
 	p.RefreshTo = "/setup"
@@ -513,7 +521,7 @@ func (s *Server) refuseSignIn(w http.ResponseWriter, r *http.Request, reason, fr
 		s.redirect(w, r, "/")
 		return
 	}
-	c := s.ensureAnon(w, &reqCtx{sess: sess})
+	c := s.ensureAnon(w, r, &reqCtx{sess: sess})
 	if s.firstRun() {
 		// No password yet: the setup page with the token field.
 		s.renderSetup(w, http.StatusForbidden, c, false, "", setupRefusalText)

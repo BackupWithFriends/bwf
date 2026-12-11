@@ -91,6 +91,16 @@ type Config struct {
 	// a loopback address may set it (New refuses it otherwise; a test's
 	// Listener is not checked).
 	PlainHTTP bool
+	// LocalPlainHTTP (a box serving HTTPS): a connection whose both ends
+	// are loopback addresses and that does not start a TLS handshake is
+	// served the pages over plain HTTP/1.1 instead of being redirected to
+	// https (DECISIONS.md "Plain HTTP on loopback for servers"), so that
+	// a browser on this computer opens a sign-in link without a
+	// certificate warning. Only for a Host of localhost or a loopback IP
+	// literal; any other Host is redirected as before. Such a request
+	// gets the plain mode's cookie (bwf_session) and Host rules. Ignored
+	// with PlainHTTP.
+	LocalPlainHTTP bool
 
 	// Test hooks; zero values mean production.
 
@@ -160,15 +170,18 @@ const (
 
 // Server is the web UI. Make it with New and serve it with Run.
 type Server struct {
-	cfg      Config
-	device   bool // Config.Role is RoleDevice: the device's route table
-	plain    bool // Config.PlainHTTP: plain HTTP on loopback (contracts §25.1)
-	log      *slog.Logger
-	api      *localapi.Client
-	admin    AdminStore
-	now      func() time.Time
-	kdf      KDFParams
-	hostname string // lowercase
+	cfg    Config
+	device bool // Config.Role is RoleDevice: the device's route table
+	plain  bool // Config.PlainHTTP: plain HTTP on loopback (contracts §25.1)
+	// localPlain: Config.LocalPlainHTTP on an HTTPS server: loopback
+	// connections without TLS are served plain (reqPlain).
+	localPlain bool
+	log        *slog.Logger
+	api        *localapi.Client
+	admin      AdminStore
+	now        func() time.Time
+	kdf        KDFParams
+	hostname   string // lowercase
 
 	cert       atomic.Pointer[certificate] // the self-signed or own certificate (tls.go)
 	certMu     sync.Mutex                  // serialises renewals
@@ -227,16 +240,17 @@ func New(cfg Config) (*Server, error) {
 		}
 	}
 	s := &Server{
-		cfg:      cfg,
-		device:   cfg.Role == RoleDevice,
-		plain:    cfg.PlainHTTP,
-		log:      cfg.Logger,
-		api:      cfg.API,
-		admin:    cfg.Admin,
-		now:      cfg.Now,
-		kdf:      DefaultKDF,
-		hashSem:  make(chan struct{}, 1),
-		failLogs: map[string]failLog{},
+		cfg:        cfg,
+		device:     cfg.Role == RoleDevice,
+		plain:      cfg.PlainHTTP,
+		localPlain: cfg.LocalPlainHTTP && !cfg.PlainHTTP,
+		log:        cfg.Logger,
+		api:        cfg.API,
+		admin:      cfg.Admin,
+		now:        cfg.Now,
+		kdf:        DefaultKDF,
+		hashSem:    make(chan struct{}, 1),
+		failLogs:   map[string]failLog{},
 	}
 	if s.log == nil {
 		s.log = slog.New(slog.DiscardHandler)
@@ -310,6 +324,25 @@ func (s *Server) scheme() string {
 	return "https"
 }
 
+// localPlainKey marks the context of a connection the local plain-HTTP
+// server accepted (Config.LocalPlainHTTP).
+type localPlainKey struct{}
+
+// reqPlain reports whether r came over plain HTTP: always on a plain
+// server; on an HTTPS server only through the local plain-HTTP server,
+// whose connections are marked (never inferred from r.TLS).
+func (s *Server) reqPlain(r *http.Request) bool {
+	return s.plain || (s.localPlain && r.Context().Value(localPlainKey{}) != nil)
+}
+
+// reqScheme is the URL scheme r came over: "http" or "https".
+func (s *Server) reqScheme(r *http.Request) string {
+	if s.reqPlain(r) {
+		return "http"
+	}
+	return "https"
+}
+
 // isLoopbackAddr reports whether a host:port names a loopback IP literal
 // (127.0.0.0/8 or ::1). A copy of state.IsLoopbackListen (this package
 // imports no state package).
@@ -371,7 +404,27 @@ func (s *Server) Run(ctx context.Context) error {
 	s.logListening(ln.Addr())
 
 	pl := newProtoListener(ln, s)
-	errc := make(chan error, 1)
+	errc := make(chan error, 2)
+	var localSrv *http.Server
+	if s.localPlain {
+		// Plain HTTP/1.1 for loopback connections (Config.LocalPlainHTTP),
+		// with the same limits; its connections are marked.
+		localSrv = &http.Server{
+			Handler:           s.localPlainHandler(),
+			ReadHeaderTimeout: srv.ReadHeaderTimeout,
+			ReadTimeout:       srv.ReadTimeout,
+			WriteTimeout:      srv.WriteTimeout,
+			IdleTimeout:       srv.IdleTimeout,
+			MaxHeaderBytes:    srv.MaxHeaderBytes,
+			ErrorLog:          discardLog,
+			ConnContext: func(ctx context.Context, _ net.Conn) context.Context {
+				return context.WithValue(ctx, localPlainKey{}, true)
+			},
+		}
+		localSrv.Protocols = new(http.Protocols)
+		localSrv.Protocols.SetHTTP1(true)
+		go func() { errc <- localSrv.Serve(pl.local()) }()
+	}
 	if s.plain {
 		// Plain HTTP/1.1 on loopback (contracts §25.1.1): the connection
 		// limits of the listener stay, nothing is sniffed for TLS.
@@ -406,8 +459,14 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 	shutCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	_ = srv.Shutdown(shutCtx)
+	if localSrv != nil {
+		_ = localSrv.Shutdown(shutCtx)
+	}
 	cancel()
 	srv.Close()
+	if localSrv != nil {
+		localSrv.Close()
+	}
 	pl.Close()
 	s.setListening("")
 	return nil

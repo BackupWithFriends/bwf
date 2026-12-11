@@ -1103,12 +1103,12 @@ recent connection events. In Docker: `docker exec bwf bwf diagnose`.
 - **Sign-in link refused ("Open bwf" shows the password page).** In
   Docker this always happens: use the password. On a server, the link works
   only in a browser of the same account that asked for it, on the server's
-  own machine, within 60 seconds, once. With HTTPS the browser's
-  certificate warning may take longer than a minute to click through; try
-  again after the browser has remembered the exception.
-- **The browser warns about the certificate.** Expected: the server's
-  certificate is its own. Compare the fingerprint with `bwf web`, and
-  accept it once. Or get a trusted certificate (`bwf web acme`).
+  own machine, within 60 seconds, once.
+- **The browser warns about the certificate.** Expected from another
+  computer: the server's certificate is its own. Compare the fingerprint
+  with `bwf web`, and accept it once. Or get a trusted certificate (`bwf
+  web acme`). On the server itself, "Open bwf" and `bwf web open` use
+  plain HTTP on `127.0.0.1` and show no warning.
 - **No admin password yet / lost the setup token.** On the server itself,
   run `bwf web open` (or choose "Open bwf" in the tray): you only choose
   the password. Or `bwf web token` prints the token while no password

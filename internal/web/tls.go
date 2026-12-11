@@ -21,6 +21,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -305,11 +306,14 @@ type protoListener struct {
 	ln    net.Listener
 	s     *Server
 	conns chan net.Conn
-	sem   chan struct{}
-	done  chan struct{}
-	once  sync.Once
-	errMu sync.Mutex
-	err   error
+	// plainConns: loopback connections without TLS, for the local
+	// plain-HTTP server (Server.localPlain).
+	plainConns chan net.Conn
+	sem        chan struct{}
+	done       chan struct{}
+	once       sync.Once
+	errMu      sync.Mutex
+	err        error
 
 	perMu     sync.Mutex
 	perSource map[string]int // open connections by sourceKey
@@ -317,11 +321,12 @@ type protoListener struct {
 
 func newProtoListener(ln net.Listener, s *Server) *protoListener {
 	p := &protoListener{
-		ln:    ln,
-		s:     s,
-		conns: make(chan net.Conn),
-		sem:   make(chan struct{}, maxConns),
-		done:  make(chan struct{}),
+		ln:         ln,
+		s:          s,
+		conns:      make(chan net.Conn),
+		plainConns: make(chan net.Conn),
+		sem:        make(chan struct{}, maxConns),
+		done:       make(chan struct{}),
 
 		perSource: map[string]int{},
 	}
@@ -413,6 +418,14 @@ func (p *protoListener) classify(c *countedConn) {
 		}
 		return
 	}
+	if p.s.localPlain && loopbackConn(c) {
+		select {
+		case p.plainConns <- pc:
+		case <-p.done:
+			pc.Close()
+		}
+		return
+	}
 	p.s.servePlainHTTP(pc)
 	pc.Close()
 }
@@ -429,6 +442,73 @@ func (p *protoListener) Accept() (net.Conn, error) {
 		}
 		return nil, net.ErrClosed
 	}
+}
+
+// local is the listener of the loopback plain-HTTP connections.
+func (p *protoListener) local() net.Listener { return localListener{p} }
+
+type localListener struct{ p *protoListener }
+
+func (l localListener) Accept() (net.Conn, error) {
+	select {
+	case c := <-l.p.plainConns:
+		return c, nil
+	case <-l.p.done:
+		return nil, net.ErrClosed
+	}
+}
+func (l localListener) Close() error   { return l.p.Close() }
+func (l localListener) Addr() net.Addr { return l.p.ln.Addr() }
+
+// loopbackConn reports whether both ends of c are loopback TCP addresses
+// (IPv4-mapped addresses unmapped). Anything else counts as the network.
+func loopbackConn(c net.Conn) bool {
+	lo := func(a net.Addr) bool {
+		t, ok := a.(*net.TCPAddr)
+		if !ok {
+			return false
+		}
+		ip, ok := netip.AddrFromSlice(t.IP)
+		return ok && t.Zone == "" && ip.Unmap().IsLoopback()
+	}
+	return lo(c.LocalAddr()) && lo(c.RemoteAddr())
+}
+
+// localPlainHandler serves the local plain-HTTP connections: a Let's
+// Encrypt HTTP-01 validation first (as servePlainHTTP), then the pages
+// for a Host of localhost or a loopback IP literal; any other Host (a
+// reverse proxy or port forwarder on this computer passing a name) is
+// redirected to https as before, or refused.
+func (s *Server) localPlainHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if resp, ok := s.acmeHTTPChallenge(r); ok {
+			for k, v := range resp.Header {
+				w.Header()[k] = v
+			}
+			w.WriteHeader(resp.StatusCode)
+			if resp.Body != nil {
+				_, _ = io.Copy(w, resp.Body)
+			}
+			return
+		}
+		if _, ok := s.hostAllowed(r.Host, true); ok {
+			s.handler.ServeHTTP(w, r)
+			return
+		}
+		setSecurityHeaders(w.Header())
+		w.Header().Set("Cache-Control", "no-store")
+		host, ok := s.hostAllowed(r.Host, false)
+		if ok && validHostHeader(r.Host) {
+			w.Header().Set("Location", "https://"+r.Host+"/")
+			w.WriteHeader(http.StatusFound)
+			return
+		}
+		var buf bytes.Buffer
+		_ = s.standalone.ExecuteTemplate(&buf, "host_refused.html", hostRefusedData{Host: host})
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusMisdirectedRequest)
+		_, _ = w.Write(buf.Bytes())
+	})
 }
 
 func (p *protoListener) Close() error {
@@ -487,7 +567,7 @@ func (s *Server) servePlainHTTP(c net.Conn) {
 	setSecurityHeaders(resp.Header)
 	resp.Header.Set("Cache-Control", "no-store")
 	resp.Header.Set("Connection", "close")
-	host, ok := s.hostAllowed(req.Host)
+	host, ok := s.hostAllowed(req.Host, false)
 	if ok && validHostHeader(req.Host) {
 		resp.StatusCode = http.StatusFound
 		resp.Header.Set("Location", "https://"+req.Host+"/")

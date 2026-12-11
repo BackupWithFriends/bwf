@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -106,8 +107,10 @@ func TestWebSignInLinkDevice(t *testing.T) {
 	}
 }
 
-// TestWebSignInLinkBox: a box on 127.0.0.1 gets an https link; the UI off
-// is web_off.
+// TestWebSignInLinkBox: a box's link is http://127.0.0.1:PORT, served on
+// the HTTPS port's loopback plain HTTP (DECISIONS.md "Plain HTTP on
+// loopback for servers"): refused over HTTPS without being used up,
+// accepted over plain HTTP with the plain cookie; the UI off is web_off.
 func TestWebSignInLinkBox(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -121,12 +124,28 @@ func TestWebSignInLinkBox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(link.URL, strings.TrimSuffix(ws.URLs[0], "/")+"/signin?token=") || !strings.HasPrefix(link.URL, "https://127.0.0.1:") {
-		t.Fatal("a server's link is not https://127.0.0.1:PORT/signin")
+	plainBase := "http://" + strings.TrimPrefix(ws.URLs[0], "https://")
+	if !strings.HasPrefix(ws.URLs[0], "https://127.0.0.1:") || !strings.HasPrefix(link.URL, strings.TrimSuffix(plainBase, "/")+"/signin?token=") {
+		t.Fatal("a server's link is not http://127.0.0.1:PORT/signin")
 	}
 	br := webtest.NewBrowser(t, ws.URLs[0], ws.CertSHA256)
-	if p := br.Get(link.URL); p.Status != http.StatusOK {
-		t.Fatalf("the server's link: %d", p.Status)
+	if p := br.Get("https://" + strings.TrimPrefix(link.URL, "http://")); p.Status != http.StatusForbidden {
+		t.Fatalf("the link over HTTPS: %d", p.Status)
+	}
+	plain := webtest.NewBrowser(t, plainBase, "")
+	if p := plain.Get(link.URL); p.Status != http.StatusOK {
+		t.Fatalf("the server's link over loopback plain HTTP: %d", p.Status)
+	}
+	u, _ := url.Parse(plainBase)
+	names := []string{}
+	for _, c := range plain.HTTPClient().Jar.Cookies(u) {
+		names = append(names, c.Name)
+	}
+	if !slices.Equal(names, []string{"bwf_session"}) {
+		t.Fatalf("cookies over loopback plain HTTP: %v", names)
+	}
+	if p := plain.Get("/"); p.Status != http.StatusOK || strings.Contains(p.URL, "/login") {
+		t.Fatalf("signed in over plain HTTP: %d %s", p.Status, p.URL)
 	}
 
 	off := w.newBox("Off", func(c *Config) { c.WebKDF = &webTestKDF })

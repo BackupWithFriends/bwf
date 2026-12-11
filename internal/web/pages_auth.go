@@ -63,21 +63,21 @@ func (s *Server) charge(w http.ResponseWriter, r *http.Request, c *reqCtx) (stri
 // ensureAnon returns the request's session, making an anonymous one (and
 // setting its cookie) when there is none, so that the form can carry a
 // CSRF token.
-func (s *Server) ensureAnon(w http.ResponseWriter, c *reqCtx) *reqCtx {
+func (s *Server) ensureAnon(w http.ResponseWriter, r *http.Request, c *reqCtx) *reqCtx {
 	if c.sess != nil {
 		return c
 	}
 	sess, cookie := s.sessions.newAnon()
-	s.setCookie(w, cookie)
+	s.setCookie(w, r, cookie)
 	return &reqCtx{sess: sess}
 }
 
 // signIn replaces the request's session by a new signed-in one (new cookie
 // and CSRF token: no session fixation).
-func (s *Server) signIn(w http.ResponseWriter, c *reqCtx) *reqCtx {
+func (s *Server) signIn(w http.ResponseWriter, r *http.Request, c *reqCtx) *reqCtx {
 	s.sessions.delete(c.sess)
-	sess, cookie := s.sessions.create(s.now())
-	s.setCookie(w, cookie)
+	sess, cookie := s.newSession(r, s.now())
+	s.setCookie(w, r, cookie)
 	return &reqCtx{sess: sess}
 }
 
@@ -108,7 +108,7 @@ func (s *Server) renderSetup(w http.ResponseWriter, status int, c *reqCtx, grant
 // setupPage is GET /setup in S0: the password form for a session with a
 // live setup grant (contracts §28.2.4), else the token form.
 func (s *Server) setupPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
-	c = s.ensureAnon(w, c)
+	c = s.ensureAnon(w, r, c)
 	switch _, st := s.sessions.grantOf(c.sess); st {
 	case grantLive:
 		s.renderSetup(w, http.StatusOK, c, true, "", "")
@@ -177,7 +177,7 @@ func (s *Server) setupPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 	s.limits.succeeded(src)
 	s.event("The web UI admin password was set.")
 	s.log.Info("web UI sign-in", "from", src)
-	s.signIn(w, c)
+	s.signIn(w, r, c)
 	s.redirect(w, r, "/welcome")
 }
 
@@ -219,7 +219,7 @@ func (s *Server) setupWithGrant(w http.ResponseWriter, r *http.Request, c *reqCt
 	src := sourceKey(r.RemoteAddr)
 	s.event("The web UI admin password was set.")
 	s.log.Info("web UI admin password set after a one-time setup link", "from", src)
-	s.signIn(w, c)
+	s.signIn(w, r, c)
 	next := g.next
 	if next == "" {
 		next = "/welcome"
@@ -234,7 +234,7 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 		s.redirect(w, r, "/")
 		return
 	}
-	c = s.ensureAnon(w, c)
+	c = s.ensureAnon(w, r, c)
 	p := s.newPage(c, "Sign in", "")
 	p.Script = true // app.js keeps an invite link's fragment through the sign-in (contracts §34)
 	s.render(w, http.StatusOK, "login.html", p)
@@ -260,7 +260,7 @@ func (s *Server) loginPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 	}
 	s.limits.succeeded(src)
 	s.log.Info("web UI sign-in", "from", src)
-	s.signIn(w, c)
+	s.signIn(w, r, c)
 	// An invite link brought the person here from /accept (contracts §34):
 	// app.js added next=/accept and the fragment to the form's address,
 	// and the browser carries the fragment through this redirect. No other
@@ -284,7 +284,7 @@ func (s *Server) afterSignIn() string {
 
 func (s *Server) logoutPost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
 	s.sessions.delete(c.sess)
-	s.clearCookie(w)
+	s.clearCookie(w, r)
 	s.log.Info("web UI sign-out", "from", sourceKey(r.RemoteAddr))
 	s.redirect(w, r, "/login")
 }

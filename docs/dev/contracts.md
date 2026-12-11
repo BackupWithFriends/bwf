@@ -6202,6 +6202,8 @@ existing module (one `DECISIONS.md` line).
 ### 20.2 Transport: HTTPS with a self-signed certificate (decision)
 
 > **Superseded in part by §25.1:** a device bound to loopback serves plain HTTP (no certificate); a box, and a device started with `--web-allow-remote`, keep this section.
+>
+> **Superseded in part on 2026-12-11** (owner decision, DECISIONS.md "Plain HTTP on loopback for servers"): an HTTPS UI also serves plain HTTP/1.1 to a connection whose both ends are loopback TCP addresses and which does not start a TLS handshake, for a `Host` of `localhost` or a loopback IP literal (any other `Host` gets the 302 or 421 below, an HTTP-01 validation is answered first). Such a request has §25.1.2's rules: cookie `bwf_session` without `Secure`, `Host` and origin checks with `http`. A signed-in session is used only in the mode it was made in. The one-time sign-in link (§26.8) names `http://127.0.0.1:PORT/`, so the tray's "Open bwf" and `bwf web open` on the server open without a certificate warning. `GET /v1/web` and the suggested URLs stay `https`. Package: `web.Config.LocalPlainHTTP`, set by the daemon for every HTTPS UI.
 
 **Decision: the web UI speaks only HTTPS**, with a certificate bwfd
 creates on first start, on every bind address including loopback.
