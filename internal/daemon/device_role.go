@@ -1846,21 +1846,18 @@ func (d *Daemon) handleDeviceRestore(_ http.ResponseWriter, r *http.Request) (an
 		return nil, conflict("this computer is not connected with a server")
 	}
 	// Pin the snapshot and lay the restore out from its folders.
-	var snap restic.Snapshot
+	var snaps []restic.Snapshot
 	err := d.withReadSession(r.Context(), func(rr *restic.Restic, se *session) error {
-		snaps, err := rr.Snapshots(r.Context(), se.repo)
-		if err != nil {
-			return err
-		}
-		snap, err = pickSnapshot(snaps, req.Snapshot)
+		var err error
+		snaps, err = rr.Snapshots(r.Context(), se.repo)
 		return err
 	})
 	if err != nil {
-		var ae *apiError
-		if errors.As(err, &ae) {
-			return nil, err
-		}
 		return nil, conflict("listing the snapshots: " + err.Error())
+	}
+	snap, err := pickSnapshot(snaps, req.Snapshot)
+	if err != nil {
+		return nil, err
 	}
 	plan, err := d.planRestore(snap, target, req.Include, req.Destinations, req.Force)
 	if err != nil {

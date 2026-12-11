@@ -152,9 +152,12 @@ func runPlan(ctx context.Context, run restoreRun, jobID, id string, fs []restore
 	return warnings, nil
 }
 
-// restoreFolder restores one folder into f.To through a staging folder
-// beside it, then renames it into place. After a failure or a cancel what
-// was restored is still moved into f.To.
+// restoreFolder restores one folder into f.To. When f.To keeps the
+// folder's own name (the usual case), restic restores straight into its
+// parent (it leaves the parent's own metadata alone; measured). Otherwise
+// it restores into a staging folder beside f.To and the folder is renamed
+// into place; after a failure or a cancel what was restored is still
+// moved into f.To.
 func restoreFolder(ctx context.Context, run restoreRun, jobID, id string, f restoreplan.Folder, i int) ([]string, error) {
 	if f.Parent == "" { // the snapshot's root itself (a backup of /)
 		return run(ctx, id, f.To, f.Includes)
@@ -163,7 +166,7 @@ func restoreFolder(ctx context.Context, run restoreRun, jobID, id string, f rest
 	if f.Parent != "/" {
 		src = id + ":" + f.Parent
 	}
-	// An empty destination that exists makes way for the rename.
+	// An empty destination that exists makes way for the restored folder.
 	if fi, err := os.Lstat(f.To); err == nil && fi.IsDir() {
 		if err := os.Remove(f.To); err != nil {
 			return nil, fmt.Errorf("destination %s: %w", f.To, err)
@@ -172,6 +175,13 @@ func restoreFolder(ctx context.Context, run restoreRun, jobID, id string, f rest
 	dir := filepath.Dir(f.To)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("destination %s: %w", f.To, err)
+	}
+	if filepath.Base(f.To) == f.Base {
+		w, err := run(ctx, src, dir, f.Includes)
+		if _, serr := os.Lstat(f.To); serr != nil && err == nil {
+			err = errors.New("nothing in the snapshot matched what was asked for")
+		}
+		return w, err
 	}
 	stage := filepath.Join(dir, fmt.Sprintf(".bwf-restore-%s-%d", jobID, i))
 	w, err := run(ctx, src, stage, f.Includes)
@@ -183,15 +193,34 @@ func restoreFolder(ctx context.Context, run restoreRun, jobID, id string, f rest
 	if err != nil && strings.Contains(err.Error(), got) {
 		err = errors.New(strings.ReplaceAll(err.Error(), got, f.To))
 	}
-	if _, serr := os.Lstat(got); serr == nil {
-		if rerr := os.Rename(got, f.To); rerr != nil {
+	if fi, serr := os.Lstat(got); serr == nil {
+		if rerr := moveRestored(got, f.To, fi); rerr != nil {
 			return w, fmt.Errorf("moving the restored folder into %s: %v (it is in %s)", f.To, rerr, got)
 		}
 	} else if err == nil {
 		err = errors.New("nothing in the snapshot matched what was asked for")
 	}
-	os.Remove(stage) // empty now; left when the rename failed
+	os.Remove(stage) // empty now; left when the move failed
 	return w, err
+}
+
+// moveRestored renames a restored folder into place. Moving a directory
+// to another parent needs write permission on it (to update its ".."), so
+// a folder restored read-only gets the owner's write bit for the move and
+// its mode back after it.
+func moveRestored(from, to string, fi os.FileInfo) error {
+	err := os.Rename(from, to)
+	if err == nil || !errors.Is(err, os.ErrPermission) || !fi.IsDir() || fi.Mode().Perm()&0o200 != 0 {
+		return err
+	}
+	if cerr := os.Chmod(from, fi.Mode().Perm()|0o200); cerr != nil {
+		return err
+	}
+	if err := os.Rename(from, to); err != nil {
+		os.Chmod(from, fi.Mode().Perm())
+		return err
+	}
+	return os.Chmod(to, fi.Mode().Perm())
 }
 
 // restoreTotals adds up the files and bytes restored into each folder.
