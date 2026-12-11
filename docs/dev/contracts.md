@@ -5898,6 +5898,16 @@ from the local copy or a friend's.
   is refused there, `<id>:/C/...` works. The owner is set only where the
   restoring account may set it (restic's rule); a restore by the system
   service has not been measured yet.
+- **Edges.** A destination that is an empty directory bwf cannot remove
+  (a mount point, such as a container's `/restore`) gets the folder's
+  contents (restic's `<id>:<folder>` form; the mount point keeps its own
+  metadata). The staging folders in use are listed in
+  `restore-staging.json` in the data directory; at its next start, bwfd
+  moves what a killed restore staged into its destination when that is
+  still free (and says where the files are when not), logs it and adds an
+  event. A destination's folder may be given in either path form
+  (`C:\x` or `/C/x`), and on Windows and macOS ignoring case; giving one
+  twice is `400`.
 - **Errors.** A folder that fails does not stop the others; the job
   fails with each folder's error. A cancel stops the rest. restic's
   per-item errors that only say a directory's timestamp could not be set,

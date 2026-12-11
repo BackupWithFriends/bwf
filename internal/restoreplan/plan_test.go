@@ -162,3 +162,33 @@ func TestPlanPOSIX(t *testing.T) {
 		t.Fatalf("root: %+v %v", short(fs), err)
 	}
 }
+
+// TestPlanDestinationKeys: a destination's folder may be given in either
+// path form, and ignoring case when the system's names do; twice is an
+// error. SubIncludes are relative to the folder itself.
+func TestPlanDestinationKeys(t *testing.T) {
+	paths := []string{`C:\Users\me\Documents`}
+	r := req(paths, `C:\restore`)
+	r.Destinations = map[string]string{"/C/Users/me/Documents": `D:\x`}
+	if fs, err := Plan(r); err != nil || fs[0].To != `D:\x` {
+		t.Fatalf("restic form: %+v %v", short(fs), err)
+	}
+	r.Destinations = map[string]string{`c:\users\ME\documents`: `D:\x`}
+	if _, err := Plan(r); err == nil {
+		t.Fatal("a case difference matched without FoldCase")
+	}
+	r.FoldCase = true
+	if fs, err := Plan(r); err != nil || fs[0].To != `D:\x` {
+		t.Fatalf("fold case: %+v %v", short(fs), err)
+	}
+	r.Destinations = map[string]string{`C:\Users\me\Documents`: `D:\x`, "/C/Users/me/Documents": `D:\y`}
+	if _, err := Plan(r); err == nil || !strings.Contains(err.Error(), "given twice") {
+		t.Fatalf("twice: %v", err)
+	}
+	r = req(paths, `C:\restore`)
+	r.Includes = []string{`C:\Users\me\Documents\taxes\a.pdf`}
+	fs, err := Plan(r)
+	if err != nil || len(fs[0].SubIncludes) != 1 || fs[0].SubIncludes[0] != "/taxes/a.pdf" {
+		t.Fatalf("sub includes: %+v %v", fs, err)
+	}
+}

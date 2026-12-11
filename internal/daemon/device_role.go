@@ -1902,7 +1902,7 @@ func (d *Daemon) handleDeviceRestore(_ http.ResponseWriter, r *http.Request) (an
 			run := func(ctx context.Context, snapshot, target string, includes []string) ([]string, error) {
 				return rr.RestoreWithWarnings(ctx, se.repo, snapshot, target, includes)
 			}
-			w, err := runPlan(ctx, run, id, snap.ID, plan)
+			w, err := runPlan(ctx, run, id, snap.ID, plan, &d.restores.staged)
 			for _, x := range w {
 				warnings = append(warnings, se.redact(x))
 			}

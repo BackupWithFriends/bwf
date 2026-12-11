@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/backupwithfriends/bwf/internal/localapi"
 	"github.com/backupwithfriends/bwf/internal/restic"
@@ -61,8 +63,9 @@ func (d *Daemon) planRestore(snap restic.Snapshot, target string, includes []str
 	windows := runtime.GOOS == "windows"
 	fs, err := restoreplan.Plan(restoreplan.Request{
 		Paths: snap.Paths, Includes: includes, Target: target, Destinations: dests,
-		Join:   filepath.Join,
-		Escape: func(p string) string { return includePattern(p, windows) },
+		FoldCase: windows || runtime.GOOS == "darwin",
+		Join:     filepath.Join,
+		Escape:   func(p string) string { return includePattern(p, windows) },
 	})
 	if err != nil {
 		return nil, badRequest(err.Error())
@@ -122,13 +125,13 @@ type restoreRun func(ctx context.Context, snapshot, target string, includes []st
 // what it can of a folder and reports the rest); a cancel does. What was
 // restored stays. Warnings and errors name their folder when there is
 // more than one.
-func runPlan(ctx context.Context, run restoreRun, jobID, id string, fs []restoreplan.Folder) ([]string, error) {
+func runPlan(ctx context.Context, run restoreRun, jobID, id string, fs []restoreplan.Folder, j *stagingJournal) ([]string, error) {
 	var warnings, failed []string
 	for i, f := range fs {
 		if err := ctx.Err(); err != nil {
 			return warnings, err
 		}
-		w, err := restoreFolder(ctx, run, jobID, id, f, i)
+		w, err := restoreFolder(ctx, run, jobID, id, f, i, j)
 		for _, x := range w {
 			if len(fs) > 1 {
 				x = f.From + ": " + x
@@ -158,7 +161,7 @@ func runPlan(ctx context.Context, run restoreRun, jobID, id string, fs []restore
 // it restores into a staging folder beside f.To and the folder is renamed
 // into place; after a failure or a cancel what was restored is still
 // moved into f.To.
-func restoreFolder(ctx context.Context, run restoreRun, jobID, id string, f restoreplan.Folder, i int) ([]string, error) {
+func restoreFolder(ctx context.Context, run restoreRun, jobID, id string, f restoreplan.Folder, i int, j *stagingJournal) ([]string, error) {
 	if f.Parent == "" { // the snapshot's root itself (a backup of /)
 		return run(ctx, id, f.To, f.Includes)
 	}
@@ -167,9 +170,16 @@ func restoreFolder(ctx context.Context, run restoreRun, jobID, id string, f rest
 		src = id + ":" + f.Parent
 	}
 	// An empty destination that exists makes way for the restored folder.
+	// One that cannot go (a mount point, such as a container's /restore)
+	// gets the folder's contents: restic's <id>:<folder> form, so the
+	// mount point keeps its own metadata.
 	if fi, err := os.Lstat(f.To); err == nil && fi.IsDir() {
 		if err := os.Remove(f.To); err != nil {
-			return nil, fmt.Errorf("destination %s: %w", f.To, err)
+			w, err := run(ctx, id+":"+f.Tree, f.To, f.SubIncludes)
+			if ents, _ := os.ReadDir(f.To); len(ents) == 0 && err == nil {
+				err = errors.New("nothing in the snapshot matched what was asked for")
+			}
+			return w, err
 		}
 	}
 	dir := filepath.Dir(f.To)
@@ -184,8 +194,10 @@ func restoreFolder(ctx context.Context, run restoreRun, jobID, id string, f rest
 		return w, err
 	}
 	stage := filepath.Join(dir, fmt.Sprintf(".bwf-restore-%s-%d", jobID, i))
-	w, err := run(ctx, src, stage, f.Includes)
 	got := filepath.Join(stage, f.Base)
+	j.add(stagedFolder{Stage: stage, Got: got, To: f.To})
+	defer j.done(stage)
+	w, err := run(ctx, src, stage, f.Includes)
 	// restic names the staging folder; the person knows the destination.
 	for j := range w {
 		w[j] = strings.ReplaceAll(w[j], got, f.To)
@@ -239,4 +251,98 @@ func restorePlaces(fs []restoreplan.Folder) string {
 		s[i] = f.To
 	}
 	return strings.Join(s, ", ")
+}
+
+// stagedFolder is a restore's staging folder, kept in the data directory
+// while it exists, so that a bwfd that was killed during a restore moves
+// what it restored into place at its next start.
+type stagedFolder struct {
+	Stage string `json:"stage"`
+	Got   string `json:"got"` // the restored folder inside Stage
+	To    string `json:"to"`
+}
+
+// stagingJournal is the list of staging folders in use
+// (restore-staging.json). A nil journal keeps nothing (tests).
+type stagingJournal struct {
+	mu   sync.Mutex
+	path string
+	list []stagedFolder
+}
+
+func (j *stagingJournal) add(f stagedFolder) {
+	if j == nil {
+		return
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.list = append(j.list, f)
+	j.save()
+}
+
+func (j *stagingJournal) done(stage string) {
+	if j == nil {
+		return
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.list = slices.DeleteFunc(j.list, func(f stagedFolder) bool { return f.Stage == stage })
+	j.save()
+}
+
+// save writes the list (j.mu held); an empty list removes the file.
+func (j *stagingJournal) save() {
+	if len(j.list) == 0 {
+		os.Remove(j.path)
+		return
+	}
+	b, _ := json.Marshal(j.list)
+	tmp := j.path + ".tmp"
+	if os.WriteFile(tmp, b, 0o600) == nil {
+		os.Rename(tmp, j.path)
+	}
+}
+
+// recoverStaging is run when bwfd starts: each staging folder an
+// interrupted restore left is moved into its destination (as a cancelled
+// restore's files are) when the destination is still free, and removed
+// when empty. It returns what it did, for the log.
+func (j *stagingJournal) recoverStaging() []string {
+	b, err := os.ReadFile(j.path)
+	if err != nil {
+		return nil
+	}
+	var list []stagedFolder
+	if json.Unmarshal(b, &list) != nil {
+		os.Remove(j.path)
+		return nil
+	}
+	var out []string
+	for _, f := range list {
+		fi, err := os.Lstat(f.Got)
+		switch {
+		case err != nil:
+		case pathFree(f.To):
+			if err := moveRestored(f.Got, f.To, fi); err != nil {
+				out = append(out, fmt.Sprintf("an interrupted restore left its files in %s: %v", f.Got, err))
+				continue
+			}
+			out = append(out, "an interrupted restore's files were moved into "+f.To)
+		default:
+			out = append(out, fmt.Sprintf("an interrupted restore left its files in %s (%s is taken)", f.Got, f.To))
+			continue
+		}
+		os.Remove(f.Stage)
+	}
+	os.Remove(j.path)
+	return out
+}
+
+// pathFree: p does not exist, or is an empty directory (removed here).
+func pathFree(p string) bool {
+	fi, err := os.Lstat(p)
+	if errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	return err == nil && fi.IsDir() && os.Remove(p) == nil
 }

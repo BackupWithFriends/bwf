@@ -731,6 +731,13 @@ func (d *Daemon) serve(ctx, runCtx context.Context, cancelRun context.CancelFunc
 		"role", roleName(st))
 
 	d.event(evStarted, "", "", "bwfd started on UDP port %d.", tun.LocalPort())
+	// A restore interrupted by a stop left a staging folder: its files
+	// go into place, as a cancelled restore's do (contracts §19.12.1).
+	d.restores.staged.path = filepath.Join(d.cfg.DataDir, "restore-staging.json")
+	for _, m := range d.restores.staged.recoverStaging() {
+		d.log.Warn(m)
+		d.event(evRestore, "", "", "%s", m)
+	}
 	if d.cfg.Ready != nil {
 		d.cfg.Ready()
 	}

@@ -37,6 +37,9 @@ type Folder struct {
 	// Includes are the restic --include patterns, relative to Parent
 	// (always under /Base): /Base alone for the whole folder.
 	Includes []string
+	// SubIncludes are the same patterns relative to the folder itself
+	// (for restic's <id>:<Tree> form); none for the whole folder.
+	SubIncludes []string
 }
 
 // TreePath is a snapshot path as restic's tree holds it: a Windows path
@@ -151,8 +154,12 @@ type Request struct {
 	// Target is the folder the destinations go into by default.
 	Target string
 	// Destinations override a folder's destination, keyed by the folder
-	// as the snapshot lists it (Folder.From); "" leaves it out.
+	// as the snapshot lists it (Folder.From; either path form, C:\x or
+	// /C/x); "" leaves it out.
 	Destinations map[string]string
+	// FoldCase matches Destinations' folders ignoring case (Windows and
+	// macOS, whose file names do).
+	FoldCase bool
 	// Join joins Target and a name on the restoring computer
 	// (filepath.Join).
 	Join func(elem ...string) string
@@ -169,14 +176,30 @@ func Plan(req Request) ([]Folder, error) {
 	if len(roots) == 0 {
 		return nil, errors.New("the snapshot lists no folders")
 	}
-	byFrom := map[string]int{}
-	for i, f := range roots {
-		byFrom[f.From] = i
+	key := func(p string) string {
+		t, ok := TreePath(p)
+		if !ok {
+			t = p
+		}
+		if req.FoldCase {
+			t = strings.ToLower(t)
+		}
+		return t
 	}
-	for k := range req.Destinations {
-		if _, ok := byFrom[k]; !ok {
+	byKey := map[string]int{}
+	for i, f := range roots {
+		byKey[key(f.From)] = i
+	}
+	dests := map[int]string{}
+	for k, v := range req.Destinations {
+		i, ok := byKey[key(k)]
+		if !ok {
 			return nil, fmt.Errorf("destination for %s: the snapshot has no such folder (it has %s)", k, froms(roots))
 		}
+		if _, dup := dests[i]; dup {
+			return nil, fmt.Errorf("destination for %s: given twice", roots[i].From)
+		}
+		dests[i] = v
 	}
 	// Includes: each goes to the folder it is in; one above a folder
 	// takes that whole folder.
@@ -217,7 +240,7 @@ func Plan(req Request) ([]Folder, error) {
 		if req.Target != "" {
 			f.Default = req.Join(req.Target, f.Name)
 		}
-		to, given := req.Destinations[f.From]
+		to, given := dests[i]
 		if !given {
 			if req.Target == "" {
 				return nil, fmt.Errorf("give a target, or a destination for %s", f.From)
@@ -238,6 +261,7 @@ func Plan(req Request) ([]Folder, error) {
 		} else {
 			for _, t := range want[i] {
 				f.Includes = append(f.Includes, req.Escape(rel(t)))
+				f.SubIncludes = append(f.SubIncludes, req.Escape(strings.TrimPrefix(t, f.Tree)))
 			}
 		}
 		out = append(out, f)

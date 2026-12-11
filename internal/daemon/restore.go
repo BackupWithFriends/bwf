@@ -42,6 +42,9 @@ type restoreState struct {
 	jobs []*localapi.RestoreJob // oldest first
 	// cancel stops a running job, by job id.
 	cancel map[string]context.CancelFunc
+	// staged lists the staging folders in use (restore_layout.go); its
+	// path is set when bwfd starts.
+	staged stagingJournal
 }
 
 // running returns the running job reading from the same place (the local
@@ -440,7 +443,7 @@ func (d *Daemon) handleRestore(_ http.ResponseWriter, r *http.Request) (any, err
 		if local {
 			l := d.live(setID)
 			l.op.Lock()
-			warnings, err = runPlan(ctx, run, id, snap.ID, plan)
+			warnings, err = runPlan(ctx, run, id, snap.ID, plan, &d.restores.staged)
 			l.op.Unlock()
 		} else {
 			// "latest" on a friend is the newest snapshot it serves: say
@@ -455,7 +458,7 @@ func (d *Daemon) handleRestore(_ http.ResponseWriter, r *http.Request) (any, err
 				cc()
 			}
 			var rw []string
-			rw, err = runPlan(ctx, run, id, snap.ID, plan)
+			rw, err = runPlan(ctx, run, id, snap.ID, plan, &d.restores.staged)
 			warnings = append(warnings, rw...)
 		}
 		files, bytes := restoreTotals(plan)

@@ -76,7 +76,7 @@ func TestRunPlan(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := &fakeRun{}
-	w, err := runPlan(context.Background(), f.run, "job1", "snap1", plan)
+	w, err := runPlan(context.Background(), f.run, "job1", "snap1", plan, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestRunPlanReadOnlyFolder(t *testing.T) {
 		os.MkdirAll(dir, 0o700)
 		return nil, os.Chmod(dir, 0o555)
 	}
-	if _, err := runPlan(context.Background(), run, "j", "s", plan); err != nil {
+	if _, err := runPlan(context.Background(), run, "j", "s", plan, nil); err != nil {
 		t.Fatal(err)
 	}
 	fi, err := os.Stat(filepath.Join(top, "other"))
@@ -144,7 +144,7 @@ func TestRunPlanFailure(t *testing.T) {
 	})
 	stage := filepath.Join(top, ".bwf-restore-j-0", "one")
 	f := &fakeRun{fail: errors.New("boom at " + filepath.Join(stage, "link"))}
-	_, err := runPlan(context.Background(), f.run, "j", "s", plan)
+	_, err := runPlan(context.Background(), f.run, "j", "s", plan, nil)
 	want := "/a/one: boom at " + filepath.Join(top, "first", "link") + "; /a/two: boom at " + filepath.Join(top, ".bwf-restore-j-0", "one", "link")
 	if err == nil || err.Error() != want || len(f.calls) != 2 {
 		t.Fatalf("err %v\nwant %s\ncalls %v", err, want, f.calls)
@@ -158,13 +158,13 @@ func TestRunPlanFailure(t *testing.T) {
 	for _, dest := range []map[string]string{nil, {"/a/two": filepath.Join(t.TempDir(), "renamed")}} {
 		fresh, _ := restoreplan.Plan(restoreplan.Request{Paths: []string{"/a/two"}, Target: t.TempDir(), Destinations: dest,
 			Join: filepath.Join, Escape: func(s string) string { return s }})
-		if _, err := runPlan(context.Background(), empty, "k", "s", fresh); err == nil || !strings.Contains(err.Error(), "nothing in the snapshot matched") {
+		if _, err := runPlan(context.Background(), empty, "k", "s", fresh, nil); err == nil || !strings.Contains(err.Error(), "nothing in the snapshot matched") {
 			t.Fatalf("nothing restored (%v): %v", dest, err)
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := runPlan(ctx, (&fakeRun{}).run, "c", "s", plan); !errors.Is(err, context.Canceled) {
+	if _, err := runPlan(ctx, (&fakeRun{}).run, "c", "s", plan, nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled: %v", err)
 	}
 }
@@ -191,5 +191,84 @@ func TestPlanRestoreDestinations(t *testing.T) {
 	fs, err := a.d.planRestore(snap, filepath.Join(top, "new"), nil, nil, false)
 	if err != nil || len(fs) != 2 || fs[1].To != filepath.Join(top, "new", "two") {
 		t.Errorf("plan: %+v %v", fs, err)
+	}
+}
+
+// TestStagingJournal: while a folder is staged, the journal names it; a
+// bwfd killed then moves the restored files into place at its next start
+// (or says where they are when the destination is taken).
+func TestStagingJournal(t *testing.T) {
+	top := t.TempDir()
+	j := &stagingJournal{path: filepath.Join(top, "restore-staging.json")}
+	plan, _ := restoreplan.Plan(restoreplan.Request{Paths: []string{"/a/one"}, Target: top,
+		Destinations: map[string]string{"/a/one": filepath.Join(top, "renamed")},
+		Join:         filepath.Join, Escape: func(s string) string { return s }})
+	var during []byte
+	run := func(_ context.Context, _, target string, includes []string) ([]string, error) {
+		during, _ = os.ReadFile(j.path)
+		return (&fakeRun{}).run(context.Background(), "", target, includes)
+	}
+	if _, err := runPlan(context.Background(), run, "j", "s", plan, j); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(during), ".bwf-restore-j-0") {
+		t.Errorf("the journal during the restore: %s", during)
+	}
+	if _, err := os.Stat(j.path); !os.IsNotExist(err) {
+		t.Errorf("the journal stays after the restore: %v", err)
+	}
+
+	// As a killed bwfd leaves it.
+	stage := filepath.Join(top, ".bwf-restore-k-0")
+	os.MkdirAll(filepath.Join(stage, "two"), 0o700)
+	os.WriteFile(filepath.Join(stage, "two", "f"), []byte("x"), 0o600)
+	stage2 := filepath.Join(top, ".bwf-restore-k-1")
+	os.MkdirAll(filepath.Join(stage2, "three"), 0o700)
+	os.MkdirAll(filepath.Join(top, "taken", "x"), 0o700)
+	j.list = []stagedFolder{
+		{Stage: stage, Got: filepath.Join(stage, "two"), To: filepath.Join(top, "two")},
+		{Stage: stage2, Got: filepath.Join(stage2, "three"), To: filepath.Join(top, "taken")},
+	}
+	j.save()
+	j2 := &stagingJournal{path: j.path}
+	msgs := j2.recoverStaging()
+	if len(msgs) != 2 || !strings.Contains(msgs[0], "moved into") || !strings.Contains(msgs[1], "is taken") {
+		t.Errorf("messages %q", msgs)
+	}
+	if _, err := os.Stat(filepath.Join(top, "two", "f")); err != nil {
+		t.Error("not moved into place:", err)
+	}
+	if _, err := os.Stat(stage); !os.IsNotExist(err) {
+		t.Error("the staging folder stays")
+	}
+	if _, err := os.Stat(j.path); !os.IsNotExist(err) {
+		t.Error("the journal stays")
+	}
+}
+
+// TestRunPlanUnremovableDestination: an empty destination that cannot be
+// removed (a mount point; here, in a folder one cannot write) gets the
+// folder's contents, from restic's <id>:<folder> form.
+func TestRunPlanUnremovableDestination(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX modes")
+	}
+	top := t.TempDir()
+	mnt := filepath.Join(top, "locked", "mnt")
+	os.MkdirAll(mnt, 0o700)
+	os.Chmod(filepath.Join(top, "locked"), 0o555)
+	defer os.Chmod(filepath.Join(top, "locked"), 0o700)
+	plan, _ := restoreplan.Plan(restoreplan.Request{Paths: []string{"/srv/photos"}, Target: top,
+		Destinations: map[string]string{"/srv/photos": mnt}, Includes: []string{"/srv/photos/2025/a.jpg"},
+		Join: filepath.Join, Escape: func(s string) string { return s }})
+	f := &fakeRun{}
+	if _, err := runPlan(context.Background(), f.run, "j", "s", plan, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.calls) != 1 || f.calls[0] != "s:/srv/photos -> "+mnt+" /2025/a.jpg" {
+		t.Errorf("calls %v", f.calls)
+	}
+	if _, err := os.Stat(filepath.Join(mnt, "2025", "a.jpg", "f")); err != nil {
+		t.Error(err)
 	}
 }
