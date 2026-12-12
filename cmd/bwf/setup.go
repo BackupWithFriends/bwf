@@ -98,6 +98,12 @@ func (c *cli) setup(g globals, args []string) error {
 		return errors.New("bwf setup is for a server; this computer is a client. Connect it to your server with: bwf connect CODE")
 	}
 	s := &setupIn{c: c, in: bufio.NewReader(c.stdin)}
+	if st.RoleChoice {
+		client, err := c.setupRole(s)
+		if err != nil || client {
+			return err
+		}
+	}
 	fmt.Fprintln(c.out, "Setting up this server. Press Enter at any question to skip it; run bwf setup again to come back.")
 	c.setupSummary(st)
 
@@ -118,6 +124,34 @@ func (c *cli) setup(g globals, args []string) error {
 	c.setupSummary(st)
 	fmt.Fprintln(c.out, "\nThe rest is in the web page: bwf web open")
 	return nil
+}
+
+// setupRole asks a new system install whether this computer is a
+// server or a client (contracts §35.7), as the web wizard's first step
+// does, and makes it a client when asked (bwf service role client). It
+// reports whether it did; Enter and the end of input keep the server.
+func (c *cli) setupRole(s *setupIn) (client bool, err error) {
+	fmt.Fprintln(c.out, "bwf is installed for all the accounts of this computer. Is this computer:")
+	fmt.Fprintln(c.out, "  1. a server: it keeps backups, your friends' and those of your other computers")
+	fmt.Fprintln(c.out, "  2. a client: it backs up its accounts' folders to a server you already have")
+	for {
+		a := s.ask("Answer 1 or 2 [1]: ")
+		switch strings.ToLower(a) {
+		case "", "1", "server":
+			fmt.Fprintln(c.out)
+			return false, nil
+		case "2", "client":
+			cx, cancel := ctx()
+			defer cancel()
+			if _, err := c.api.SetRole(cx, "device"); err != nil {
+				return false, err
+			}
+			fmt.Fprintln(c.out, "This computer is now a client: bwfd is starting again as one.")
+			fmt.Fprintln(c.out, `In a few seconds, connect it to your server: on the server's web page open Clients and "Add a client" (or run bwf client add NAME there) for a code, then run bwf connect CODE here.`)
+			return true, nil
+		}
+		fmt.Fprintln(c.out, "Please answer 1 or 2.")
+	}
 }
 
 func (c *cli) setupStatus() (localapi.Status, error) {

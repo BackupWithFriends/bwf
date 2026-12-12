@@ -31,6 +31,11 @@ type Status struct {
 	// Role is "box" or "device" (contracts §24.11.1); absent from an
 	// older daemon, which is a box.
 	Role string `json:"role,omitempty"`
+	// RoleChoice is true while a system install may still choose to be
+	// a client (contracts §35.7): the first-run wizard and bwf setup ask
+	// first whether this computer is a server or a client (POST
+	// /v1/role).
+	RoleChoice bool `json:"role_choice,omitempty"`
 	// Box role: the enrolled devices and the pending enrolments; never
 	// null on a box.
 	Devices           []Device    `json:"devices,omitempty"`

@@ -160,21 +160,33 @@ func runDaemon(ctx context.Context, cfg daemon.Config, level slog.Level, w io.Wr
 		cfg.Logger.Warn("BWF_TEST_ACME_DIRECTORY or BWF_TEST_ACME_ROOTS is set: the web UI uses a test certificate authority; do not use this in production")
 	}
 
-	d, err := daemon.New(cfg)
-	if err != nil {
-		var rm *daemon.RoleMismatchError
-		if errors.As(err, &rm) {
-			printFatal(w, err)
-			return daemon.ExitStatusRoleMismatch
+	for {
+		d, err := daemon.New(cfg)
+		if err != nil {
+			var rm *daemon.RoleMismatchError
+			if errors.As(err, &rm) {
+				printFatal(w, err)
+				return daemon.ExitStatusRoleMismatch
+			}
+			fmt.Fprintln(w, "bwfd:", err)
+			return 1
 		}
-		fmt.Fprintln(w, "bwfd:", err)
-		return 1
+		err = d.Run(ctx)
+		// The role chosen over the local API (contracts §35.7): bwfd
+		// starts again at once in this process, so that a service
+		// stays running.
+		var re *daemon.RestartError
+		if errors.As(err, &re) {
+			cfg.Mode, cfg.ModeSource = re.Mode, daemon.ModeChoice
+			cfg.Logger.Info("starting again in the chosen role", "role", re.Mode)
+			continue
+		}
+		if err != nil {
+			fmt.Fprintln(w, "bwfd:", err)
+			return 1
+		}
+		return 0
 	}
-	if err := d.Run(ctx); err != nil {
-		fmt.Fprintln(w, "bwfd:", err)
-		return 1
-	}
-	return 0
 }
 
 // printFatal prints an error that ends the process: its first line after

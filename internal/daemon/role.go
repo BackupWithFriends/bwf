@@ -69,6 +69,13 @@ func (d *Daemon) checkRole(store *state.Store, existed bool) error {
 			d.convertedToDevice = true
 			return nil
 		}
+		if d.cfg.ModeSource == ModeChoice {
+			// The server stopped being empty between the choice and the
+			// restart: it stays a server.
+			d.log.Warn("the client role was chosen, but this server is no longer empty; it stays a server")
+			d.cfg.Mode = ""
+			return nil
+		}
 	}
 	return &RoleMismatchError{Dir: d.cfg.DataDir, Summary: (state.Summary{}).FromState(st), Started: d.modeStarted()}
 }

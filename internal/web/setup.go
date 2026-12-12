@@ -66,6 +66,7 @@ func (s *Server) firstRun() bool { return s.admin.Admin().PasswordHash == "" }
 
 // Wizard steps (contracts §20.7).
 const (
+	stepRole    = "/welcome/role" // a new system install only (§35.7)
 	stepName    = "/welcome/name"
 	stepFolders = "/welcome/folders"
 	stepSheet   = "/welcome/sheet"

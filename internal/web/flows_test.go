@@ -352,3 +352,48 @@ func userCertificatePEM(t *testing.T) []byte {
 	}
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 }
+
+// TestRoleChoiceWizard: a new system install's wizard asks first whether
+// this computer is a server or a client (contracts §35.7). Server goes
+// on to the name; client asks the daemon and ends on a page that says
+// how to open bwf again.
+func TestRoleChoiceWizard(t *testing.T) {
+	e := newEnv(t, envOpts{noAdmin: true, empty: true})
+	e.api.mu.Lock()
+	e.api.status.RoleChoice = true
+	e.api.mu.Unlock()
+	b := e.browser()
+	p := b.Submit(b.Get("/setup"), "setup-form", url.Values{"token": {e.setupToken()}, "password": {testPassword}, "password2": {testPassword}})
+	if !strings.HasSuffix(p.URL, "/welcome/role") {
+		t.Fatalf("after setup: %s", p.URL)
+	}
+	if h := p.Attr("role-server", "href"); h != "/welcome/name" {
+		t.Errorf("the server choice leads to %q", h)
+	}
+	if p := b.Get("/welcome/name"); p.Status != 200 {
+		t.Errorf("the name step after choosing server: %d", p.Status)
+	}
+	p = b.Submit(b.Get("/welcome/role"), "role-form", nil)
+	if p.Status != 200 {
+		t.Fatalf("client: %d %s", p.Status, p.URL)
+	}
+	if txt, ok := p.ByID("role-client-done"); !ok || !strings.Contains(txt, "now a client") {
+		t.Errorf("client page: %q", txt)
+	}
+	var role []string
+	for _, c := range e.api.Calls() {
+		if c.Method == "POST" && c.Path == "/v1/role" {
+			role = append(role, c.Body)
+		}
+	}
+	if len(role) != 1 || !strings.Contains(role[0], `"role":"device"`) {
+		t.Errorf("POST /v1/role calls: %q", role)
+	}
+	// Without the choice the step is not shown.
+	e.api.mu.Lock()
+	e.api.status.Role = "box"
+	e.api.mu.Unlock()
+	if p := b.Get("/welcome/role"); strings.HasSuffix(p.URL, "/welcome/role") {
+		t.Errorf("the role step without role_choice stayed at %s", p.URL)
+	}
+}

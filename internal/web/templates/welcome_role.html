@@ -1,0 +1,13 @@
+{{define "content"}}
+<p>bwf is installed for all the accounts of this computer. What is this computer for?</p>
+<h2>A server</h2>
+<p>It keeps backups: your friends', and those of your other computers. Choose this for a computer that stays on.</p>
+<p><a class="button" id="role-server" href="/welcome/name">This computer is a server</a></p>
+<h2>A client</h2>
+<p>It backs up its accounts' Documents, Desktop and Pictures to a server you already have, a home server running bwf.</p>
+<form id="role-form" method="post" action="/welcome/role">
+{{template "csrf" $}}
+<input type="hidden" name="role" value="client">
+<p><button type="submit" class="secondary">This computer is a client</button></p>
+</form>
+{{end}}

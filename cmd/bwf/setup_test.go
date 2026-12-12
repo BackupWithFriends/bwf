@@ -171,3 +171,42 @@ func TestSetupRefuses(t *testing.T) {
 		t.Errorf("client: %d %q", code, errs)
 	}
 }
+
+// TestSetupRoleChoice: a new system install asks first whether this
+// computer is a server or a client (contracts §35.7). 2 makes it a
+// client and ends setup; Enter goes on as a server.
+func TestSetupRoleChoice(t *testing.T) {
+	withTerminal(t, true)
+	withStdoutTerminal(t, true)
+	f, env := setupFake(t, nil, localapi.RecoveryStatus{}, []localapi.Set{})
+	f.Set("GET /v1/status", 200, localapi.Status{Role: "box", RoleChoice: true, Sets: []localapi.Set{}})
+	f.Set("POST /v1/role", 200, localapi.RoleResponse{Role: "device", Restarting: true})
+	code, out, errs := runCLI(t, env, "3\n2\n", "setup")
+	if code != 0 {
+		t.Fatalf("exit %d\n%s\n%s", code, out, errs)
+	}
+	if b := setupCalls(f, "POST", "/v1/role"); len(b) != 1 || !strings.Contains(b[0], `"role":"device"`) {
+		t.Errorf("role calls: %q", b)
+	}
+	for _, want := range []string{"Is this computer:", "Please answer 1 or 2.", "now a client", "bwf connect CODE"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "Step 1 of 4") {
+		t.Errorf("setup went on after the client choice:\n%s", out)
+	}
+
+	f2, env2 := setupFake(t, nil, localapi.RecoveryStatus{}, []localapi.Set{})
+	f2.Set("GET /v1/status", 200, localapi.Status{Role: "box", RoleChoice: true, Sets: []localapi.Set{}})
+	code, out, errs = runCLI(t, env2, "\n", "setup")
+	if code != 0 {
+		t.Fatalf("server: exit %d\n%s\n%s", code, out, errs)
+	}
+	if b := setupCalls(f2, "POST", "/v1/role"); len(b) != 0 {
+		t.Errorf("Enter called POST /v1/role: %q", b)
+	}
+	if !strings.Contains(out, "Setting up this server.") {
+		t.Errorf("Enter did not go on as a server:\n%s", out)
+	}
+}

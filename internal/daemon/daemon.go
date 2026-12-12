@@ -320,6 +320,9 @@ type Daemon struct {
 	dev             deviceSide        // device role: the link, its runs (device_role.go)
 	// convertedToDevice: New converted an empty box state (--mode device).
 	convertedToDevice bool
+	// restartAs is the role chosen over the local API (POST /v1/role,
+	// role_choice.go); when set, Run returns a *RestartError.
+	restartAs atomic.Value // string
 	// stopReq is closed (once, stopOnce) when POST /v1/shutdown asks the
 	// daemon to stop (shutdown.go).
 	stopReq  chan struct{}
@@ -763,7 +766,11 @@ func (d *Daemon) serve(ctx, runCtx context.Context, cancelRun context.CancelFunc
 	case err = <-fatal:
 		d.log.Error("fatal error; stopping", "err", err)
 	}
-	return d.shutdown(apiSrv, stopWeb, cancelRun, err)
+	err = d.shutdown(apiSrv, stopWeb, cancelRun, err)
+	if mode, _ := d.restartAs.Load().(string); err == nil && mode != "" && ctx.Err() == nil {
+		return &RestartError{Mode: mode}
+	}
+	return err
 }
 
 // startBoxRole starts a box's workers.

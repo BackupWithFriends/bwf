@@ -75,6 +75,8 @@ func (s *Server) routes(mux *http.ServeMux) {
 // boxRoutes registers the box role's own pages.
 func (s *Server) boxRoutes(h func(string, access, handlerFunc)) {
 	h("GET /welcome", accessAdmin, s.welcomePage)
+	h("GET /welcome/role", accessAdmin, s.welcomeRolePage)
+	h("POST /welcome/role", accessAdmin, s.welcomeRolePost)
 	h("GET /welcome/name", accessAdmin, s.welcomeNamePage)
 	h("POST /welcome/name", accessAdmin, s.welcomeNamePost)
 	h("GET /welcome/folders", accessAdmin, s.welcomeFoldersPage)

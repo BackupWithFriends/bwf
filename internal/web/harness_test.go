@@ -246,6 +246,11 @@ func (f *fakeAPI) handler() http.Handler {
 			fn(w, r, body)
 		})
 	}
+	// The role choice of a new system install (contracts §35.7).
+	h("POST /v1/role", func(w http.ResponseWriter, r *http.Request, _ string) {
+		f.status.Role, f.status.RoleChoice = "device", false
+		f.reply(w, localapi.RoleResponse{Role: "device", Restarting: true})
+	})
 	// A device's enrolment (contracts §24.11.3, §28.1.3): the link is
 	// f.status.Device.Link; forget and cancel end it.
 	h("GET /v1/enrol", func(w http.ResponseWriter, r *http.Request, _ string) {

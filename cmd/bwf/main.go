@@ -256,6 +256,9 @@ On a client (bwfd --mode client):
                                      NAME, run it as NAME (it restarts bwfd). macOS: root
                                      or an account, with sudo. Windows: LocalSystem only
                                      (to move bwfd back to it), as an administrator
+  service role [client]              a system install: whether this computer is a server
+                                     or a client; with client, make a new, empty server
+                                     a client (it restarts bwfd), as an administrator
   completion bash|zsh|fish|powershell
                                      print a script that completes commands,
                                      subcommands and flags (see docs/user-guide.md)

@@ -94,6 +94,7 @@ var apiTiers = map[string]apiTier{
 	"POST /v1/web/logout-all":                 tierAdmin,
 	"POST /v1/web/signin-link":                tierAdmin,
 	"POST /v1/shutdown":                       tierAdmin,
+	"POST /v1/role":                           tierAdmin,
 	// Devices (contracts §24.11): the box's routes and the device's.
 	"GET /v1/devices":                          tierAdmin,
 	"POST /v1/devices":                         tierAdmin,

@@ -144,7 +144,7 @@ _bwf() {
         flags="--data --socket --json"
         ;;
     service)
-        subs="account"
+        subs="account role"
         flags="--data --socket"
         ;;
     completion)

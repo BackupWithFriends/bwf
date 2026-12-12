@@ -18,7 +18,7 @@ $script:bwfSubs = @{
     'client' = @('add', 'confirm', 'cancel', 'dismiss', 'list', 'show', 'rename', 'edit', 'revoke')
     'connect' = @('status')
     'backup' = @('now', 'edit', 'history')
-    'service' = @('account')
+    'service' = @('account', 'role')
     'completion' = @('bash', 'zsh', 'fish', 'powershell')
 }
 $script:bwfFlags = @{

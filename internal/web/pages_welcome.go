@@ -20,7 +20,56 @@ func (s *Server) welcomePage(w http.ResponseWriter, r *http.Request, c *reqCtx) 
 		s.apiError(w, r, c, err, "/")
 		return
 	}
+	if st.RoleChoice {
+		s.redirect(w, r, stepRole)
+		return
+	}
 	s.redirect(w, r, s.wizard(st).next())
+}
+
+// welcomeRolePage asks a new system install whether this computer is a
+// server or a client (contracts §35.7), before the wizard's first step.
+// Server goes on to the name; the question is asked until the server is
+// named.
+func (s *Server) welcomeRolePage(w http.ResponseWriter, r *http.Request, c *reqCtx) {
+	ctx, cancel := apiCtx(r, apiDefault)
+	defer cancel()
+	st, err := s.api.Status(ctx)
+	if err != nil {
+		s.apiError(w, r, c, err, "/")
+		return
+	}
+	if !st.RoleChoice {
+		s.redirect(w, r, "/welcome")
+		return
+	}
+	p := s.newPage(c, "Server or client?", "")
+	p.SetupUnfinished = false
+	s.render(w, http.StatusOK, "welcome_role.html", p)
+}
+
+// welcomeRolePost makes this computer a client (POST /v1/role). bwfd
+// then starts again as a client, whose web UI listens elsewhere: the
+// answer is a last page that says how to open it again.
+func (s *Server) welcomeRolePost(w http.ResponseWriter, r *http.Request, c *reqCtx) {
+	if r.PostFormValue("role") != "client" {
+		s.redirect(w, r, stepName)
+		return
+	}
+	ctx, cancel := apiCtx(r, apiDefault)
+	defer cancel()
+	res, err := s.api.SetRole(ctx, "device")
+	if err != nil {
+		s.apiError(w, r, c, err, stepRole)
+		return
+	}
+	if !res.Restarting {
+		s.redirect(w, r, "/")
+		return
+	}
+	p := s.newPage(c, "This computer is a client", "")
+	p.SetupUnfinished = false
+	s.render(w, http.StatusOK, "welcome_role_client.html", p)
 }
 
 type welcomeNameData struct {

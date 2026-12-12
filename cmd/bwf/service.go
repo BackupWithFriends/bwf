@@ -115,8 +115,11 @@ func (c *cli) service(g globals, args []string) error {
 	if err != nil {
 		return err
 	}
+	if len(pos) > 0 && pos[0] == "role" {
+		return c.serviceRole(g, pos[1:])
+	}
 	if len(pos) == 0 || pos[0] != "account" {
-		return usagef("service: give account [NAME]")
+		return usagef("service: give account [NAME] or role [client]")
 	}
 	if len(pos) > 2 {
 		// The account's name only: a password is never an argument.
@@ -326,4 +329,58 @@ func (h *svcHost) windowsAccount(c *cli, args []string) error {
 	}
 	fmt.Fprintf(c.out, "bwfd now runs as %s.\n", name)
 	return nil
+}
+
+// serviceRole is bwf service role [client] (contracts §35.7): without an
+// argument it prints this computer's role, and whether it may still
+// become a client; with client it makes an empty server of a system
+// install a client (POST /v1/role), and bwfd restarts as one.
+func (c *cli) serviceRole(g globals, args []string) error {
+	if len(args) > 1 {
+		return usagef("service role takes one word: client")
+	}
+	if err := c.connect(g); err != nil {
+		return err
+	}
+	cx, cancel := ctx()
+	defer cancel()
+	if len(args) == 0 {
+		st, err := c.api.Status(cx)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(c.out, roleWord(st.Role))
+		if st.RoleChoice {
+			fmt.Fprintln(c.out, "This server is empty and can still become a client: bwf service role client")
+		}
+		return nil
+	}
+	var role string
+	switch strings.ToLower(args[0]) {
+	case "client", "device":
+		role = "device"
+	case "server", "box":
+		role = "box"
+	default:
+		return usagef("service role: give client (or server), not %q", args[0])
+	}
+	r, err := c.api.SetRole(cx, role)
+	if err != nil {
+		return err
+	}
+	if !r.Restarting {
+		fmt.Fprintf(c.out, "This computer is already a %s.\n", roleWord(r.Role))
+		return nil
+	}
+	fmt.Fprintln(c.out, "This computer is now a client: bwfd is starting again as one.")
+	fmt.Fprintln(c.out, `In a few seconds, connect it to your server: on the server's web page open Clients and "Add a client" (or run bwf client add NAME there) for a code, then run bwf connect CODE here.`)
+	return nil
+}
+
+// roleWord is the people's word for a local API role.
+func roleWord(role string) string {
+	if role == "device" {
+		return "client"
+	}
+	return "server"
 }

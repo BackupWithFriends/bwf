@@ -139,6 +139,7 @@ func TestSystemInstallTiers(t *testing.T) {
 		"web":      func() error { _, err := user.Web(ctx); return err },
 		"device":   func() error { _, err := user.DeviceSelf(ctx); return err }, // the other role's: 403, not 409
 		"shutdown": func() error { _, err := user.Shutdown(ctx); return err },
+		"role":     func() error { _, err := user.SetRole(ctx, "device"); return err },
 	} {
 		var ae *localapi.APIError
 		if err := call(); !errors.As(err, &ae) || ae.Status != 403 || ae.Code != localapi.CodeAdminOnly || ae.Message != localapi.AdminOnlyText {

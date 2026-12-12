@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/backupwithfriends/bwf/internal/launchd"
+	"github.com/backupwithfriends/bwf/internal/localapi"
+	"github.com/backupwithfriends/bwf/internal/localapi/localapitest"
 )
 
 // fakeLaunchd records launchctl calls; a job is loaded after bootstrap
@@ -255,6 +257,45 @@ func TestServiceAccountWindows(t *testing.T) {
 		if code != 1 || f.acct != `NT SERVICE\bwfd` || f.dacl != "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;S-1-5-80-1-2-3-4-5)" ||
 			!strings.Contains(errs, `left on NT SERVICE\bwfd`) || f.calls[len(f.calls)-1] != "start" {
 			t.Errorf("%s fails: %d %q %+v", step, code, errs, f)
+		}
+	}
+}
+
+// TestServiceRole: bwf service role prints the role and whether it may
+// still change; bwf service role client asks for it (contracts §35.7)
+// and passes a refusal on.
+func TestServiceRole(t *testing.T) {
+	f := localapitest.New(t)
+	env := map[string]string{"BWF_SOCKET": f.Socket}
+	f.Set("GET /v1/status", 200, localapi.Status{Role: "box", RoleChoice: true})
+	code, out, errs := runCLI(t, env, "", "service", "role")
+	if code != 0 || !strings.HasPrefix(out, "server\n") || !strings.Contains(out, "bwf service role client") {
+		t.Errorf("role: %d %q %q", code, out, errs)
+	}
+	f.Set("GET /v1/status", 200, localapi.Status{Role: "device"})
+	if code, out, _ := runCLI(t, env, "", "service", "role"); code != 0 || out != "client\n" {
+		t.Errorf("role of a client: %d %q", code, out)
+	}
+
+	f.Set("POST /v1/role", 200, localapi.RoleResponse{Role: "device", Restarting: true})
+	code, out, errs = runCLI(t, env, "", "service", "role", "client")
+	if code != 0 || !strings.Contains(out, "now a client") || !strings.Contains(out, "bwf connect CODE") {
+		t.Errorf("role client: %d %q %q", code, out, errs)
+	}
+	if c := f.Calls(); len(c) == 0 || c[len(c)-1].Body == "" || !strings.Contains(c[len(c)-1].Body, `"role":"device"`) {
+		t.Errorf("the request: %+v", c)
+	}
+	f.Set("POST /v1/role", 200, localapi.RoleResponse{Role: "device"})
+	if code, out, _ := runCLI(t, env, "", "service", "role", "client"); code != 0 || out != "This computer is already a client.\n" {
+		t.Errorf("client again: %d %q", code, out)
+	}
+	f.Set("POST /v1/role", 409, localapi.ErrorBody{Error: localapi.CodeConflict, Message: "This server already holds 1 friend: only an empty server can become a client."})
+	if code, _, errs := runCLI(t, env, "", "service", "role", "client"); code != 1 || !strings.Contains(errs, "only an empty server") {
+		t.Errorf("refused: %d %q", code, errs)
+	}
+	for _, args := range [][]string{{"service", "role", "laptop"}, {"service", "role", "client", "now"}} {
+		if code, _, _ := runCLI(t, env, "", args...); code != 2 {
+			t.Errorf("%q: exit %d, want 2", args, code)
 		}
 	}
 }

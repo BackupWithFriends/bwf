@@ -170,6 +170,7 @@ func (d *Daemon) apiRoutes(handle func(string, func(http.ResponseWriter, *http.R
 	handle("POST /v1/web/logout-all", d.handleWebLogoutAll)
 	handle("POST /v1/web/signin-link", d.handleWebSignInLink)
 	handle("POST /v1/shutdown", d.handleShutdown)
+	handle("POST /v1/role", d.handleRole)
 	// Devices (contracts §24.11): the box's and the device's routes;
 	// roleGate answers 409 wrong_role for the other role's.
 	d.deviceBoxRoutes(handle)
@@ -247,6 +248,7 @@ func (d *Daemon) handleStatus(_ http.ResponseWriter, r *http.Request) (any, erro
 		s.PendingInvites = append(s.PendingInvites, pendingInfo(pi))
 	}
 	s.Role = roleName(st)
+	s.RoleChoice = d.roleChoice(st)
 	if st.IsDevice() {
 		// A device has no partners, invites or sets of its own (§24.11.1).
 		ds := d.deviceSelf()

@@ -81,7 +81,7 @@ type errorData struct {
 // partials.html into its own template.
 var pageTemplates = []string{
 	"error.html", "setup.html", "login.html", "signin_done.html",
-	"welcome_name.html", "welcome_folders.html", "welcome_sheet.html", "welcome_friend.html",
+	"welcome_role.html", "welcome_role_client.html", "welcome_name.html", "welcome_folders.html", "welcome_sheet.html", "welcome_friend.html",
 	"dashboard.html", "friends.html", "friend.html",
 	"invite_new.html", "invite_created.html", "invite.html", "accept.html", "accept_link.html",
 	"sets.html", "set.html", "set_form.html", "set_delete.html", "snapshots.html", "restore_form.html", "restore_job.html",

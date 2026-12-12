@@ -200,5 +200,5 @@ complete -c bwf -n '__fish_seen_subcommand_from doctor' -l fix
 complete -c bwf -n '__fish_seen_subcommand_from doctor' -l json
 complete -c bwf -n '__fish_seen_subcommand_from doctor' -l yes
 complete -c bwf -n '__fish_seen_subcommand_from diagnose' -l json
-complete -c bwf -n '__fish_seen_subcommand_from service; and not __fish_seen_subcommand_from account' -a 'account'
+complete -c bwf -n '__fish_seen_subcommand_from service; and not __fish_seen_subcommand_from account role' -a 'account role'
 complete -c bwf -n '__fish_seen_subcommand_from completion; and not __fish_seen_subcommand_from bash zsh fish powershell' -a 'bash zsh fish powershell'

@@ -358,8 +358,7 @@ func (s *State) ConvertToDevice() bool {
 	if s.Role == RoleDevice {
 		return true
 	}
-	if len(s.Pairings) > 0 || len(s.PendingInvites) > 0 || len(s.Sets) > 0 || len(s.Devices) > 0 ||
-		len(s.PendingEnrolments) > 0 || !s.Recovery.HouseholdKey.IsZero() || len(s.SetPurges) > 0 {
+	if !s.EmptyBox() {
 		return false
 	}
 	s.Role = RoleDevice
@@ -376,6 +375,14 @@ func (s *State) ConvertToDevice() bool {
 	s.AlertOutbox = nil
 	s.RetiredBlobs = nil
 	return true
+}
+
+// EmptyBox reports whether this is a box state that ConvertToDevice
+// would convert: a box with no friends, invites, sets, devices,
+// enrolments, household key or set purges.
+func (s *State) EmptyBox() bool {
+	return s.Role != RoleDevice && len(s.Pairings) == 0 && len(s.PendingInvites) == 0 && len(s.Sets) == 0 &&
+		len(s.Devices) == 0 && len(s.PendingEnrolments) == 0 && s.Recovery.HouseholdKey.IsZero() && len(s.SetPurges) == 0
 }
 
 // cloneDevices deep-copies the v8 slices and pointers.

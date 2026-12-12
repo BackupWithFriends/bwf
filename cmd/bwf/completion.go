@@ -48,7 +48,7 @@ var completionCommands = []compCommand{
 	{name: "ls"},
 	{name: "doctor"},
 	{name: "diagnose"},
-	{name: "service", subs: []string{"account"}},
+	{name: "service", subs: []string{"account", "role"}},
 	{name: "version"},
 	{name: "help"},
 	{name: "completion", subs: []string{"bash", "zsh", "fish", "powershell"}},
