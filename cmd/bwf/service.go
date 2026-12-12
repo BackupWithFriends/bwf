@@ -62,9 +62,10 @@ type winOps struct {
 	setDACL func(path, sddl string) error
 }
 
-// Windows accounts bwf service account sets (contracts §35.3): the
-// virtual account has no password; an account with one is set in
-// services.msc.
+// Windows accounts (contracts §35.3): bwf service account sets only
+// LocalSystem. The virtual account is recognised so that bwfd can be
+// moved back from it: as it, bwfd could tell no administrator from
+// another account (measured) and read no other account's folders.
 const (
 	winLocalSystem    = "LocalSystem"
 	winVirtualAccount = `NT SERVICE\bwfd`
@@ -258,8 +259,9 @@ func writeRootFile(path, content string) error {
 }
 
 // windowsAccount is bwf service account on Windows (contracts §35.3): it
-// prints the account, or switches bwfd between LocalSystem and its
-// virtual account. bwfd sets its data directory's DACL at each start and
+// prints the account, or moves bwfd back to LocalSystem from another
+// account (set in services.msc or by an earlier bwf). bwfd sets its data
+// directory's DACL at each start and
 // cannot start when that fails, so the new account gets full control of
 // the directory before it runs bwfd; any step that fails puts the old
 // account and DACL back and starts bwfd again.
@@ -277,8 +279,8 @@ func (h *svcHost) windowsAccount(c *cli, args []string) error {
 		return nil
 	}
 	name := winAccountName(args[0])
-	if name == "" {
-		return usagef("give %s or %q; for an account with a password, use services.msc (the bwfd service, Log On)", winLocalSystem, winVirtualAccount)
+	if name != winLocalSystem {
+		return usagef("on Windows bwfd runs as %s only: as another account it cannot tell administrators from other accounts (so bwf could only show the status) or read other accounts' folders", winLocalSystem)
 	}
 	if !w.elevated() {
 		return fmt.Errorf("run it as an administrator (a terminal started with \"Run as administrator\"): bwf service account %q", name)
@@ -322,13 +324,6 @@ func (h *svcHost) windowsAccount(c *cli, args []string) error {
 	if err := w.start(); err != nil {
 		return undo("starting bwfd as "+name, err)
 	}
-	fmt.Fprintf(c.out, "bwfd now runs as %s. What it cannot read is listed by bwf doctor and in each backup's warnings.\n", name)
-	if name != winLocalSystem {
-		// Measured on Windows 11: an account that is neither LocalSystem
-		// nor an administrator cannot open another account's process to
-		// read its token, so bwfd takes every caller for a standard
-		// account (contracts §35.4).
-		fmt.Fprintf(c.out, "Note: as %s, bwfd cannot tell administrators from other accounts, so bwf can only show the status until it runs as %s again (bwf service account %s).\n", name, winLocalSystem, winLocalSystem)
-	}
+	fmt.Fprintf(c.out, "bwfd now runs as %s.\n", name)
 	return nil
 }

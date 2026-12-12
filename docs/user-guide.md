@@ -672,13 +672,11 @@ service account root` goes back. `bwf service account` prints the
 current one. What that account cannot read, bwf cannot back up:
 `bwf doctor` and each backup's warnings say so.
 
-On Windows, in a terminal started with "Run as administrator", `bwf
-service account "NT SERVICE\bwfd"` runs `bwfd` as its own virtual
-account (no password; it reads only what is open to every account)
-instead of LocalSystem, and `bwf service account LocalSystem` goes
-back. For an account with a password, set it in `services.msc` (the
-bwfd service, Log On) and give that account the folder
-`%ProgramData%\bwf`.
+On Windows `bwfd` runs as LocalSystem, which can read every account's
+folders and tell an administrator's `bwf` from anyone else's. Under any
+other account it cannot, so `bwf` could only show the status: `bwf
+doctor` warns about that, and `bwf service account LocalSystem`, in a
+terminal started with "Run as administrator", moves `bwfd` back.
 
 **Removing.**
 

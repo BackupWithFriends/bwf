@@ -75,6 +75,10 @@ func windowsServiceCheck(w *winOps) localapi.DoctorCheck {
 	case st != "running":
 		ck.Status, ck.Message = localapi.DoctorFail, "The bwfd service is "+st+" (account "+acct+")"
 		ck.Fix = "As an administrator: sc start bwfd"
+	case winAccountName(acct) != winLocalSystem:
+		// Measured with NT SERVICE\bwfd (contracts §35.3).
+		ck.Status, ck.Message = localapi.DoctorWarn, "The bwfd service runs as "+acct+": it may not tell administrators from other accounts, so bwf can only show the status, nor read every account's folders"
+		ck.Fix = "As an administrator: bwf service account LocalSystem"
 	default:
 		ck.Status, ck.Message = localapi.DoctorOK, "The bwfd service runs as "+acct
 	}

@@ -23679,6 +23679,8 @@ As built (slice 3, macOS):
     the data directory (§35.5), and starts the service. Accounts with a
     password (`DOMAIN\user`, with "Log on as a service") come later,
     because CI cannot test them; documented with `services.msc` for now.
+    *(Amended 2026-12-11, owner: Windows is LocalSystem only; see "As
+    built" below.)*
   - macOS: `NAME` is `root` or an existing user name; it sets
     `UserName` in the plist, chowns the data directory to that user
     (mode 0700), and boots the daemon out and in again.
@@ -23691,24 +23693,29 @@ As built (slice 3; Windows 2026-12-11):
 - `bwf service account [NAME]` on macOS as below. On other systems than
   Windows and macOS it is a usage error (exit 2) pointing to `User=` in
   `bwfd.service`.
-- Windows: NAME is `LocalSystem` or `NT SERVICE\bwfd` (any case); any
-  other name is a usage error that points to `services.msc`. It needs
-  an elevated terminal. Steps: stop the service and wait; set the data
+- Windows (owner, 2026-12-11: "LocalSystem only"): NAME is `LocalSystem`
+  (any case, also `SYSTEM`, `NT AUTHORITY\SYSTEM`); any other name, the
+  virtual account too, is a usage error that says why. The command
+  moves bwfd back to LocalSystem from an account set in `services.msc`
+  or by an earlier build. It needs an elevated terminal. Steps: stop the service and wait; set the data
   folder's DACL for the new account (`DataDirSDDL`, now in
   `internal/localapi`: bwfd sets it at each start and cannot start
   without the right to); set the account (`UpdateConfig`, no password);
   start the service and wait until it runs. A failing step puts the old
   account and DACL back and starts bwfd again. Measured on Windows 11
-  with the system MSI: both switches work and bwfd starts as each.
-- **Known gap, measured: the virtual account cannot recognise
-  administrators.** bwfd decides a caller by opening its process and
-  reading its token (§35.4); an account that is neither LocalSystem nor
-  an administrator may not open another account's process, so every
-  caller is taken for a standard account and bwf can only show the
-  status ("Only an administrator of this computer can do this", also
-  for an elevated administrator). `bwf service account LocalSystem`
-  still works (it talks to the service manager), and the command says
-  so when it switches. Owner decision pending.
+  with the system MSI (before LocalSystem only): both switches worked.
+- **Why LocalSystem only (measured):** bwfd decides a caller by opening
+  its process and reading its token (§35.4); an account that is neither
+  LocalSystem nor an administrator may not open another account's
+  process, so as `NT SERVICE\bwfd` every caller was taken for a
+  standard account and bwf could only show the status ("Only an
+  administrator of this computer can do this", also for an elevated
+  administrator). That account also cannot read other accounts'
+  folders. `bwf doctor`'s `service` line warns when bwfd runs as any
+  account but LocalSystem, with `bwf service account LocalSystem` as
+  the fix. bwfd still accepts its service SID in the data folder's
+  DACL (§35.8 `protection`), so such a setup is reported, not broken
+  further.
 - NAME is one argument (a short account name: letters, digits, `_`,
   `.`, `-`, not starting with `-` or `.`); anything more is a usage
   error, so a password can never be given. It needs root ("run it with

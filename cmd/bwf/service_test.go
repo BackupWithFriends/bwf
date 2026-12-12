@@ -211,45 +211,49 @@ func (f *fakeSCM) ops() *winOps {
 }
 
 // TestServiceAccountWindows: bwf service account on Windows (contracts
-// §35.3) prints the account; switches between LocalSystem and the
-// virtual account, giving the new account the data folder before bwfd
-// runs as it; refuses other names and a terminal that is not elevated;
-// and on any failure puts the old account and DACL back and starts bwfd.
+// §35.3) prints the account; moves bwfd back to LocalSystem from another
+// account, giving LocalSystem the data folder before bwfd runs as it;
+// refuses any other name (the virtual account too) and a terminal that
+// is not elevated; and on any failure puts the old account and DACL back
+// and starts bwfd.
 func TestServiceAccountWindows(t *testing.T) {
 	newHost := func(f *fakeSCM) *svcHost {
 		return &svcHost{goos: "windows", dataDir: t.TempDir(), win: f.ops()}
 	}
-	f := &fakeSCM{acct: "LocalSystem", elevated: true}
+	f := &fakeSCM{acct: `NT SERVICE\bwfd`, elevated: true}
 	h := newHost(f)
-	if code, out, _ := runSvc(h, "service", "account"); code != 0 || out != "LocalSystem\n" {
+	if code, out, _ := runSvc(h, "service", "account"); code != 0 || out != "NT SERVICE\\bwfd\n" {
 		t.Fatalf("show: %d %q", code, out)
 	}
-	if code, _, errs := runSvc(h, "service", "account", `DOMAIN\someone`); code != 2 || !strings.Contains(errs, "services.msc") {
-		t.Errorf("an account with a password: %d %q", code, errs)
+	for _, name := range []string{`DOMAIN\someone`, `nt service\BWFD`} {
+		if code, _, errs := runSvc(h, "service", "account", name); code != 2 || !strings.Contains(errs, "LocalSystem only") || len(f.calls) != 0 {
+			t.Errorf("%s: %d %q %v", name, code, errs, f.calls)
+		}
 	}
-	code, out, errs := runSvc(h, "service", "account", `nt service\BWFD`)
-	if code != 0 || f.acct != `NT SERVICE\bwfd` || !strings.Contains(out, `now runs as NT SERVICE\bwfd`) {
+	code, out, errs := runSvc(h, "service", "account", "localsystem")
+	if code != 0 || f.acct != "LocalSystem" || !strings.Contains(out, "now runs as LocalSystem") {
 		t.Fatalf("switch: %d %q %q %+v", code, out, errs, f)
 	}
 	if got := strings.Join(f.calls, ","); got != "stop,dacl,account,start" {
 		t.Errorf("steps %s", got)
 	}
-	if f.dacl != "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;S-1-5-80-1-2-3-4-5)" {
+	if f.dacl != "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)" {
 		t.Errorf("DACL %s", f.dacl)
 	}
-	if code, out, _ := runSvc(h, "service", "account", "NT SERVICE\\bwfd"); code != 0 || !strings.Contains(out, "already") {
+	if code, out, _ := runSvc(h, "service", "account", "LocalSystem"); code != 0 || !strings.Contains(out, "already") {
 		t.Errorf("again: %d %q", code, out)
 	}
 	f.elevated = false
+	f.acct = `NT SERVICE\bwfd`
 	if code, _, errs := runSvc(h, "service", "account", "LocalSystem"); code != 1 || !strings.Contains(errs, "administrator") {
 		t.Errorf("not elevated: %d %q", code, errs)
 	}
 
 	for _, step := range []string{"dacl", "account", "start"} {
-		f := &fakeSCM{acct: "LocalSystem", elevated: true, fail: step}
-		code, _, errs := runSvc(newHost(f), "service", "account", `NT SERVICE\bwfd`)
-		if code != 1 || f.acct != "LocalSystem" || f.dacl != "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)" ||
-			!strings.Contains(errs, "left on LocalSystem") || f.calls[len(f.calls)-1] != "start" {
+		f := &fakeSCM{acct: `NT SERVICE\bwfd`, elevated: true, fail: step}
+		code, _, errs := runSvc(newHost(f), "service", "account", "LocalSystem")
+		if code != 1 || f.acct != `NT SERVICE\bwfd` || f.dacl != "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;S-1-5-80-1-2-3-4-5)" ||
+			!strings.Contains(errs, `left on NT SERVICE\bwfd`) || f.calls[len(f.calls)-1] != "start" {
 			t.Errorf("%s fails: %d %q %+v", step, code, errs, f)
 		}
 	}

@@ -254,8 +254,8 @@ On a client (bwfd --mode client):
                                      and list recent connection events
   service account [NAME]             a system install: the account bwfd runs as; with
                                      NAME, run it as NAME (it restarts bwfd). macOS: root
-                                     or an account, with sudo. Windows: LocalSystem or
-                                     "NT SERVICE\bwfd", as an administrator
+                                     or an account, with sudo. Windows: LocalSystem only
+                                     (to move bwfd back to it), as an administrator
   completion bash|zsh|fish|powershell
                                      print a script that completes commands,
                                      subcommands and flags (see docs/user-guide.md)

@@ -85,8 +85,11 @@ func TestDoctorSystemChecks(t *testing.T) {
 	runs["netsh"] = "Rule Name:                            bwf (bwfd)\n"
 	runs["powercfg"] = powercfgOut
 	got := c.doctorSystem(doctorHooks{goos: "windows", run: run}, "box")
-	want := []string{"service ok The bwfd service runs as NT SERVICE\\bwfd", "firewall ok", "sleep warn This computer sleeps after 30m0s"}
+	want := []string{"service warn The bwfd service runs as NT SERVICE\\bwfd: it may not tell administrators", "firewall ok", "sleep warn This computer sleeps after 30m0s"}
 	checkChecks(t, "windows", got, want)
+	f.acct = "LocalSystem"
+	got = c.doctorSystem(doctorHooks{goos: "windows", run: run}, "box")
+	checkChecks(t, "windows LocalSystem", got, []string{"service ok The bwfd service runs as LocalSystem", "firewall ok", "sleep warn"})
 	state = "stopped"
 	runs["netsh"] = "No rules match the specified criteria.\n"
 	got = c.doctorSystem(doctorHooks{goos: "windows", run: run}, "device")
