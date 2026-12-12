@@ -13477,6 +13477,8 @@ version 1. Enrolment has its own version list (`[1]`, §24.3.4).
     `device`, the box-only settings are reset to their device defaults
     (§24.14), an Info log line and an event (kind `device`) say so. This
     covers a laptop on which `bwfd` was first started without the flag.
+    A system install converts the same way while it runs, when an
+    administrator chooses the client role (`POST /v1/role`, §35.7).
     Nothing converts a device back to a box (start a new data directory).
 - `GET /v1/status` answers `role` (§24.11). An older daemon has no
   `role`: the CLI then treats it as a box.
@@ -23963,6 +23965,37 @@ As built (2026-12-11):
 - Two accounts' folders share a name: a restore of everything puts them
   in `alex\Documents` and `sam\Documents` (§19.12.1, changed for this);
   `bwf backup edit --suggested` says so.
+
+As built (2026-12-12), the role choice:
+- A system install still starts a new data directory as a server (an
+  empty box state): "no role" is a server that may still become a
+  client. `GET /v1/status` answers `role_choice: true` while bwfd runs
+  with `--service` and without `--mode`, the state is an empty box (as
+  `--mode client`'s conversion requires, §24.2.1) and the wizard's first
+  step was not done (`wizard_named_at` unset).
+- `POST /v1/role` `{"role": "device"}` (administrators only, §35.4)
+  converts it: refused (409 conflict, with the reason) outside a system
+  install, with `--mode`, or on a server that is not empty; `{"role":
+  "box"}` on a server and the role it already has answer `{"role": ...}`
+  and change nothing; a client never becomes a server. On success the
+  answer is `{"role": "device", "restarting": true}`, then bwfd stops as
+  for `POST /v1/shutdown` and starts again at once in the same process
+  with `--mode client`'s conversion (the service stays running: the
+  service manager never sees it stop). Should the server have stopped
+  being empty in between, it starts again as a server with a warning.
+  Later starts (no `--mode`) read the role from the state.
+- The web wizard: while `role_choice` is true, `/welcome` leads to
+  `/welcome/role` (after the password, before "Name this server"):
+  "This computer is a server" goes on to the name, "This computer is a
+  client" posts the choice and ends on a page that says to open bwf
+  again from the tray (the client's web UI listens on loopback at
+  another port) and connect it with a code from the server.
+- `bwf setup` asks first ("1. a server", "2. a client"; Enter keeps
+  the server) and stops after the client choice; `bwf service role`
+  prints `server` or `client` (and whether it may still change), `bwf
+  service role client` asks for it.
+- The tray's "Set up bwf" item is not built: the administrator's tray
+  shows "Open bwf", whose first link is the setup link (§26.8).
 
 
 ### 35.8 `bwf doctor` additions

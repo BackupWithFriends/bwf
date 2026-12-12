@@ -12,6 +12,10 @@ with that user's `bwfd` running in client mode.
 - Windows / macOS: `bwf ...` (`bwf.exe` on Windows); the tray starts
   `bwfd`
 - Archive: `bwf --data DIR ...` with `bwfd --mode client` running
+- All-users install (Windows `-system.msi`, macOS `-system.pkg`): one
+  client for the whole computer; `bwf ...` from an administrator's
+  account (anyone else gets `admin_only`). A new one is an empty server
+  until it is made a client: see the preconditions.
 
 A client never runs in Docker; do not run this on a server (the answer
 is a wrong-role error).
@@ -25,7 +29,12 @@ bwf connect status --json
 ```
 
 - `status --json`: `role` is `"device"`. On a server it is `"box"`: wrong
-  machine, stop.
+  machine, stop. Except `"box"` with `role_choice` `true`: a new
+  all-users install that may still become a client. Ask the human
+  whether this computer is a client (one-way: a client never becomes a
+  server). If yes: `bwf service role client`, then repeat `bwf status
+  --json` until it answers with `role` `"device"` (bwfd restarts, a few
+  seconds; errors meanwhile are expected), and go on.
 - `doctor --json`: `bwfd` `ok`, `restic` `ok`. A new client shows
   `link` `todo` ("Not connected to a server yet"); that is fine and does not
   fail the exit code.

@@ -51,6 +51,16 @@ through. **Cancel** is the safer choice: bwf does not need the exception.
 Access** (System Settings, Privacy & Security, Full Disk Access), so that
 it can read Documents, Desktop and Pictures.
 
+**A computer shared by several people.** The all-users installers
+(`bwf-VERSION-windows-amd64-system.msi`, `bwf-VERSION-macos-system.pkg`)
+back up every account's Documents, Desktop and Pictures as one client;
+they need an administrator (user guide, [section
+4.2.1](../../user-guide.md#421-windows-a-server-or-a-computer-shared-by-several-people)).
+After you
+choose bwf's password, it asks whether this computer is a server or a
+client: choose **This computer is a client**. bwf then starts again as
+a client; open it again from the tray (Open bwf) and go on at step 3.
+
 **Linux.** Install the package (`sudo apt install ./bwf_VERSION_ARCH.deb`
 or `sudo dnf install ./bwf-VERSION-1.ARCH.rpm`). Then, as yourself
 (without `sudo`), start bwf now and at every login:

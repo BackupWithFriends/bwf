@@ -578,8 +578,19 @@ account sees the status only: its tray shows how backups go and hides
 the rest, and `bwf` answers "Only an administrator of this computer can
 do this." to anything but `bwf status`.
 
-You choose whether this computer is a server or a client the first time
-you open bwf (an administrator). Removing "bwf (all users)" in Settings,
+**Server or client.** The first time an administrator opens bwf, after
+choosing the password, bwf asks what this computer is for. A server
+keeps backups: your friends', and those of your other computers. A
+client backs up every account's Documents, Desktop and Pictures to a
+server you already have: bwf then starts again as a client, at a new
+address, so open it again from the tray and connect it with a code from
+your server. In a terminal, `bwf setup` asks the same, and `bwf service
+role client` makes a new server a client (`bwf service role` says which
+it is). Only a new, empty server can become a client, and a client
+never becomes a server again: to start over, remove bwf and
+`%ProgramData%\bwf`.
+
+Removing "bwf (all users)" in Settings,
 Apps, Installed apps stops and removes the service and the firewall rule
 and keeps `%ProgramData%\bwf`. To move from the user installer to this
 one, remove the user install first, then install this one and restore
@@ -655,8 +666,12 @@ status`. From a Terminal an administrator can also stop it with `sudo
 launchctl kill 15 system/com.backupwithfriends.bwfd` and start it with
 `sudo launchctl kickstart system/com.backupwithfriends.bwfd`.
 
-You choose whether this Mac is a server or a client the first time you
-open bwf (an administrator).
+**Server or client.** As on Windows (above), the first time an
+administrator opens bwf it asks whether this Mac is a server or a
+client, and `bwf setup` and `bwf service role client` do the same from
+a Terminal. A client backs up every account's Documents,
+Desktop and Pictures once `bwfd` has Full Disk Access (below). Not yet
+tried on a real Mac.
 
 **Full Disk Access.** As a LaunchDaemon, `bwfd` cannot read Documents,
 Desktop, Pictures and other protected folders of any account until an

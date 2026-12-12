@@ -1671,3 +1671,11 @@ Windows Authenticode signing and macOS Developer ID signing and notarisation wai
 - **The deploy builds the site from the deployed revision** (`install.sh` used to copy `deploy/site` from the working tree). `scripts/test.sh full` builds it when Hugo is installed.
 - **When it goes live:** at the first release, unless the owner says otherwise; until then the guides would tell people to install something they cannot download, and the links to the repository would not open.
 
+
+## A system install chooses server or client at first run (2026-12-12)
+
+- Built contracts §35.7's choice, which was missing: a system install always started as a server, and a client needed `--mode client` added to the service's command line by hand.
+- **"No role" is an empty server**, not a third state: a new data directory starts as a server, as before, and may become a client while it is still empty (`role_choice` in the status; `POST /v1/role`), with the conversion that `--mode client` already did (§24.2.1). No state field or schema change, and a server in use is never asked after an upgrade (it holds something, or its wizard was named).
+- **bwfd restarts in its own process** after the choice (`daemon.RestartError`, cmd/bwfd's loop), so that the service manager never sees it stop: a stop with status 0 would leave the service stopped, and a failure would use up its restarts and delay. The client's web UI listens elsewhere (loopback, its own port), so the wizard's last page says to open bwf again from the tray.
+- **Where it is asked:** a step before "Name this server" in the web wizard, the first question of `bwf setup`, and the plain command `bwf service role [client]` for scripts and agents.
+- **Not built:** a client back to a server (nothing asked for it; remove bwf and its data), and the tray's separate "Set up bwf" item (its "Open bwf" already opens the setup link the first time).
