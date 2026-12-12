@@ -23988,8 +23988,9 @@ As built (2026-12-12), the role choice:
   `/welcome/role` (after the password, before "Name this server"):
   "This computer is a server" goes on to the name, "This computer is a
   client" posts the choice and ends on a page that says to open bwf
-  again from the tray (the client's web UI listens on loopback at
-  another port) and connect it with a code from the server.
+  again from the tray (the restart ends the web UI's sessions, and a
+  client's web UI listens on loopback only, from 8420 on, §24.13) and
+  connect it with a code from the server.
 - `bwf setup` asks first ("1. a server", "2. a client"; Enter keeps
   the server) and stops after the client choice; `bwf service role`
   prints `server` or `client` (and whether it may still change), `bwf
@@ -24004,7 +24005,9 @@ As built (2026-12-12), the role choice:
   the client's connect page, signed in; with a code from the test
   server it connected and its folder step suggested both accounts'
   Documents, Desktop and Pictures. A later service restart kept the
-  client role. `bwf setup` and `bwf service role client` make the same
+  client role, and a running tray (started as the login entry starts
+  it) stayed up and showed the client's menu: it takes the role from
+  each status it polls. `bwf setup` and `bwf service role client` make the same
   call and were tested with a fake only. Not run on a Mac.
 
 

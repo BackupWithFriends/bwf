@@ -19,8 +19,8 @@ type RoleResponse struct {
 	// has restarted.
 	Role string `json:"role"`
 	// Restarting is true when the role changed: bwfd restarts in a few
-	// seconds, and the local API and web UI are away meanwhile (the web
-	// UI's address changes: a client's listens on loopback only).
+	// seconds, and the local API and web UI are away meanwhile; the web
+	// UI's sessions end, and a client's web UI listens on loopback only.
 	Restarting bool `json:"restarting,omitempty"`
 }
 

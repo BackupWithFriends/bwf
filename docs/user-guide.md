@@ -582,9 +582,9 @@ do this." to anything but `bwf status`.
 choosing the password, bwf asks what this computer is for. A server
 keeps backups: your friends', and those of your other computers. A
 client backs up every account's Documents, Desktop and Pictures to a
-server you already have: bwf then starts again as a client, at a new
-address, so open it again from the tray and connect it with a code from
-your server. In a terminal, `bwf setup` asks the same, and `bwf service
+server you already have: bwf then starts again as a client, whose page
+opens on this computer only, so open it again from the tray and connect
+it with a code from your server. In a terminal, `bwf setup` asks the same, and `bwf service
 role client` makes a new server a client (`bwf service role` says which
 it is). Only a new, empty server can become a client, and a client
 never becomes a server again: to start over, remove bwf and
