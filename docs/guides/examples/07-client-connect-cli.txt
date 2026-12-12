@@ -1,7 +1,7 @@
 $ bwf connect bwfdev1:EXAMPLE-CONNECTION-CODE@rendezvous.example.org
 Server: Server A
 This computer is called: Sam's laptop
-Words: nest buffalo snail castle broom teapot (the server shows the same on this computer's page)
+Words: orbit ruler crane duck tooth canyon (the server shows the same on this computer's page)
 This computer joined Server A and connects by itself within a minute or two. Check with: bwf connect status
 Then choose the folders to back up: run bwf backup to see the suggested folders.
 
@@ -9,24 +9,24 @@ $ bwf connect status
 Connection: connecting (waiting for the server)
   server  Server A
   client  Sam's laptop
-  words   nest buffalo snail castle broom teapot
-  expires 2026-12-12 14:06 CST
+  words   orbit ruler crane duck tooth canyon
+  expires 2026-12-12 22:05 CST
 Connecting to Server A: it connects as soon as Server A is online. If it does not, ask the server for a new code and start again: bwf connect --cancel
 
 $ bwf status
 This client: bwf on my-computer.example.lan
-  public key      8mx4g8+xp0tM82METFbIWMEL+6x4vPBT0BjbBaCDBSA=
+  public key      DjeJ6tpw11KpnRkexpk60poTSeFPS5iK50StejqiZxg=
   UDP port        41820
   software        bwf/0.0.0-dev
 
 Server: Server A (connected at 192.168.1.10:41820)
   link             connected
   folders          
-  schedule         every day, starting between 11:32 and 12:32
+  schedule         every day, starting between 10:06 and 11:06
   state            idle
   next run         not planned
   last success     never
-  on the server    0 snapshots, 0 B (as of 2026-12-11 12:56 CST)
+  on the server    0 snapshots, 0 B (as of 2026-12-11 20:55 CST)
   copy             Server B: waiting
 warning: Choose the folders to back up: open bwf, or run bwf backup to see the suggested folders.
 No folders are backed up yet. Suggested for this computer:

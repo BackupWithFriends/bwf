@@ -1,13 +1,13 @@
 $ bwf snapshots
 ID        TIME                  PATHS
-6cee78ec  2026-12-11 12:58 CST  /home/alex
-ae20b119  2026-12-11 12:58 CST  /home/alex
-4d12f3a8  2026-12-11 12:56 CST  /home/alex
+f7298444  2026-12-11 20:58 CST  /home/alex
+9833f995  2026-12-11 20:58 CST  /home/alex
+1de7b0af  2026-12-11 20:55 CST  /home/alex
 
-$ bwf ls 6cee78ec /home/alex
-Desktop/      2026-12-11 12:55 CST
-Documents/    2026-12-11 12:58 CST
-Pictures/     2026-12-11 12:56 CST
+$ bwf ls f7298444 /home/alex
+Desktop/      2026-12-11 20:55 CST
+Documents/    2026-12-11 20:58 CST
+Pictures/     2026-12-11 20:55 CST
 
 $ bwf restore --target /home/alex/restored --wait
 Restoring from the server:

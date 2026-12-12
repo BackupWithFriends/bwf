@@ -1,9 +1,9 @@
 $ bwf invite --quota 10G
-Send this invite to your friend (it works once, until 2026-12-12 12:55 CST):
+Send this invite to your friend (it works once, until 2026-12-12 20:55 CST):
 
 bwf1:EXAMPLE-INVITE@rendezvous.example.org
 
-You offer 10 GB. Invite ID: 9aac9214f381dbbde8e2cb78dadab282 (cancel with: bwf invite --cancel 9aac9214f381dbbde8e2cb78dadab282)
+You offer 10 GB. Invite ID: 840c3924ed26e8b33512a5e80fc2549e (cancel with: bwf invite --cancel 840c3924ed26e8b33512a5e80fc2549e)
 
 Or send this link; its page tells your friend what the invite is and what to do:
 
@@ -11,5 +11,5 @@ https://backupwithfriends.com/i#bwf1:EXAMPLE-INVITE@rendezvous.example.org
 
 A message ready to send (bwf invite --message prints only this):
 
-Would you back up with me? Backup With Friends (bwf) lets our home servers keep an encrypted copy of each other's backups: neither of us can read the other's files. My server offers you 10 GB of space. This invite works once and expires on 2026-12-12 12:55 CST. Open this link to see what it means and what to do: https://backupwithfriends.com/i#bwf1:EXAMPLE-INVITE@rendezvous.example.org If you already run a bwf server, paste this invite into it (Friends, Accept an invite, or: bwf accept -): bwf1:EXAMPLE-INVITE@rendezvous.example.org Once we are paired, let's call each other and compare the six words our servers show.
+Would you back up with me? Backup With Friends (bwf) lets our home servers keep an encrypted copy of each other's backups: neither of us can read the other's files. My server offers you 10 GB of space. This invite works once and expires on 2026-12-12 20:55 CST. Open this link to see what it means and what to do: https://backupwithfriends.com/i#bwf1:EXAMPLE-INVITE@rendezvous.example.org If you already run a bwf server, paste this invite into it (Friends, Accept an invite, or: bwf accept -): bwf1:EXAMPLE-INVITE@rendezvous.example.org Once we are paired, let's call each other and compare the six words our servers show.
 

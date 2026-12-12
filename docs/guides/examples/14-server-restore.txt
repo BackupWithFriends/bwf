@@ -14,9 +14,9 @@ IMG_0006.jpg
 $ bwf snapshots Photos --from "Server B"
 Snapshots (Server B):
   ID        TIME                  LABEL   PATHS
-  b543d696  2026-12-11 12:56 CST  Photos  /srv/photos
-  cb5b9f4a  2026-12-11 12:58 CST  Photos  /srv/photos
-  e6f2fba7  2026-12-11 12:58 CST  Photos  /srv/photos
+  6cb41e03  2026-12-11 20:55 CST  Photos  /srv/photos
+  0ecc867e  2026-12-11 20:57 CST  Photos  /srv/photos
+  b8e3fe07  2026-12-11 20:57 CST  Photos  /srv/photos
 
 $ bwf restore Photos --from "Server B" --target /srv/restore/from-server-b --wait
 Restoring from Server B:
