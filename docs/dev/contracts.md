@@ -23996,6 +23996,16 @@ As built (2026-12-12), the role choice:
   service role client` asks for it.
 - The tray's "Set up bwf" item is not built: the administrator's tray
   shows "Open bwf", whose first link is the setup link (§26.8).
+- Measured on Windows 11 with the system MSI (the service's command line
+  untouched: `bwfd.exe --service`): after the password the wizard showed
+  "Server or client?"; "This computer is a client" ended on its page
+  while the same bwfd process (same process id) started again as a
+  client, the service running throughout; `bwf web open` then opened
+  the client's connect page, signed in; with a code from the test
+  server it connected and its folder step suggested both accounts'
+  Documents, Desktop and Pictures. A later service restart kept the
+  client role. `bwf setup` and `bwf service role client` make the same
+  call and were tested with a fake only. Not run on a Mac.
 
 
 ### 35.8 `bwf doctor` additions
