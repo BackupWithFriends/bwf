@@ -38,8 +38,8 @@ cd bwf-VERSION-macos-inputs
 BWF_MACOS_SIGN_IDENTITY="Backup With Friends code signing" sh packaging/macos/build-pkg.sh
 ```
 
-Run it in Terminal on the Mac's screen (over SSH the login keychain is
-locked: `errSecInternalComponent`). Without `BWF_MACOS_SIGN_IDENTITY`
+Run it in Terminal on the Mac's screen (over SSH `codesign` failed with
+`errSecInternalComponent`). Without `BWF_MACOS_SIGN_IDENTITY`
 the app is signed ad-hoc: it works, but macOS asks the user for the
 folders again after each update. A fully unsigned app cannot reach a
 server on the local network (docs/building.md §8).
@@ -82,6 +82,7 @@ account's); uninstalling keeps it and the logs.
   says what was measured). Not tried: Apple silicon, opening the
   installers from Finder, the firewall entry (the firewall was off), a
   non-administrator's tray, a reboot, Full Disk Access granted to
-  `bwf.app`.
+  `bwf.app`, the Local Network question for a signed app on a Mac
+  that was never asked.
 - The packages are not Developer ID signed; the system package's
   firewall entry may still make macOS ask once.

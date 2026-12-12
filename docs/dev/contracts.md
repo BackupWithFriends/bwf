@@ -19243,8 +19243,10 @@ Measured on macOS 26 (Intel, a virtual machine; 2026-12-12):
   Pictures is backed up); the backup waits until they are answered. The
   grants are kept by the app's designated requirement: with the
   project's certificate (`identifier "com.backupwithfriends.bwf" and
-  certificate leaf = H"…"`) an update keeps them; ad-hoc (`cdhash`)
-  loses them at every update, and the questions come again.
+  certificate leaf = H"…"`) an update keeps them, also on a Mac that
+  does not trust the certificate (measured with its trust removed);
+  ad-hoc (`cdhash`) loses them at every update, and the questions come
+  again.
 - **Full Disk Access (system package).** Without it a backup leaves the
   protected folders out with a warning ("operation not permitted"), and
   `bwf doctor` fails its check. After that refused backup macOS lists

@@ -308,8 +308,8 @@ certificate (section 9):
 BWF_MACOS_SIGN_IDENTITY="Backup With Friends code signing" sh packaging/macos/build-pkg.sh
 ```
 
-Run it in Terminal on the Mac's screen: over SSH the login keychain is
-locked and `codesign` fails with `errSecInternalComponent`. Without the
+Run it in Terminal on the Mac's screen: over SSH `codesign` failed with
+`errSecInternalComponent` (the login keychain could not be used there). Without the
 variable the app is signed ad-hoc, which needs no key: it works, but
 macOS forgets the user's answers about folders at each update. A fully
 unsigned app cannot reach a server on the local network at all (macOS

@@ -23,13 +23,21 @@
 #
 # Then: BWF_MACOS_SIGN_IDENTITY="Backup With Friends code signing" sh packaging/macos/build-pkg.sh
 set -eu
+umask 077
 DIR=${1:?usage: make-signing-cert.sh DIR}
 NAME="Backup With Friends code signing"
 KC="$HOME/Library/Keychains/login.keychain-db"
-[ ! -e "$DIR/bwf-code-signing.p12" ] || { echo "$DIR/bwf-code-signing.p12 exists; keep using it" >&2; exit 1; }
+[ ! -e "$DIR/bwf-code-signing.p12" ] || { echo "$DIR/bwf-code-signing.p12 exists; keep using it (to put it in this Mac's keychain, see \"On another Mac\" at the top of this script)" >&2; exit 1; }
+# A second certificate of the same name would leave codesign choosing
+# between two identities, and a build signed by the new one would make
+# every user answer macOS's questions again.
+if security find-certificate -c "$NAME" "$KC" >/dev/null 2>&1; then
+	echo "your login keychain already has a certificate called \"$NAME\"; keep using it (or delete it in Keychain Access first)" >&2
+	exit 1
+fi
 mkdir -p "$DIR"
 TMP=$(mktemp -d)
-trap 'rm -rf "$TMP"' EXIT
+trap 'rm -rf "$TMP"; [ ! -t 0 ] || stty echo' EXIT
 cat >"$TMP/cert.cnf" <<CNF
 [req]
 distinguished_name = dn
@@ -54,6 +62,8 @@ IFS= read -r P12PASS
 export P12PASS
 /usr/bin/openssl pkcs12 -export -inkey "$TMP/key.pem" -in "$DIR/bwf-code-signing.pem" \
 	-name "$NAME" -out "$DIR/bwf-code-signing.p12" -passout env:P12PASS
+# security import takes the passphrase only as an argument, so for that
+# moment it is visible in the process list of this Mac.
 security import "$DIR/bwf-code-signing.p12" -k "$KC" -P "$P12PASS" -T /usr/bin/codesign
 unset P12PASS
 echo "macOS now asks for your password to trust the certificate for code signing."
