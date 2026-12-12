@@ -1,0 +1,39 @@
+{{- /*
+  The URL of a link or image in a doc, written for GitHub: a path
+  relative to the Markdown file. A published doc gives its page, a
+  README.md its section; a picture or example under docs/guides is
+  served as it is; anything else (docs/dev, docs/design, deploy/...)
+  goes to the repository. A link to a doc that should be published but
+  is not fails the build.
+*/ -}}
+{{- $dest := .dest -}}
+{{- $url := $dest -}}
+{{- if not (or (findRE `^[a-z][a-z0-9+.-]*:` $dest) (hasPrefix $dest "#") (hasPrefix $dest "/")) -}}
+  {{- $frag := "" -}}
+  {{- $p := $dest -}}
+  {{- with findRESubmatch `^([^#]*)(#.*)$` $dest -}}{{- $p = index (index . 0) 1 -}}{{- $frag = index (index . 0) 2 -}}{{- end -}}
+  {{- $dir := .page.File.Dir -}}
+  {{- $isdir := strings.HasSuffix $p "/" -}}
+  {{- $p = path.Join $dir $p -}}
+  {{- if hasPrefix $p "../" -}}{{- errorf "%s: link %q leaves the repository" .page.File.Path $dest -}}{{- end -}}
+  {{- $repo := printf "%s%s" site.Params.repo $p -}}
+  {{- $published := and (hasPrefix $p "docs/") (not (hasPrefix $p "docs/dev/")) (not (hasPrefix $p "docs/design/")) -}}
+  {{- $asset := or (hasPrefix $p "docs/guides/img/") (hasPrefix $p "docs/guides/examples/") -}}
+  {{- $raw := eq $p "docs/guides/agents/SKILL.md" -}}
+  {{- if or $raw (and $asset (not (strings.HasSuffix $p ".md"))) -}}
+    {{- $url = printf "/%s%s" $p $frag -}}
+  {{- else if and $published (not $asset) (strings.HasSuffix $p ".md") -}}
+    {{- $lp := strings.TrimSuffix ".md" $p -}}
+    {{- if eq (path.Base $lp) "README" -}}{{- $lp = path.Dir $lp -}}{{- end -}}
+    {{- with site.GetPage (printf "/%s" $lp) -}}
+      {{- $url = printf "%s%s" .RelPermalink $frag -}}
+    {{- else -}}
+      {{- errorf "%s: link %q: no page for %s" $.page.File.Path $dest $p -}}
+    {{- end -}}
+  {{- else if $isdir -}}
+    {{- $url = printf "%s%s" (replace $repo "/blob/" "/tree/") $frag -}}
+  {{- else -}}
+    {{- $url = printf "%s%s" $repo $frag -}}
+  {{- end -}}
+{{- end -}}
+{{- return $url -}}

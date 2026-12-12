@@ -1,0 +1,53 @@
+# The docs pages of backupwithfriends.com, made from docs/ (website/build.sh).
+# The rest of the site (home page, invite page, style.css) is hand-written
+# in deploy/site; build.sh copies it under the docs.
+baseURL = "https://backupwithfriends.com/"
+locale = "en"
+title = "Backup With Friends"
+disableKinds = ["home", "taxonomy", "term", "rss", "404"]
+enableRobotsTXT = false
+# The guides' HTML comments (notes for whoever retakes a screenshot) are
+# dropped, as they should be; build.sh fails if any other HTML is, since
+# that is text a reader would not see.
+ignoreLogs = ["warning-goldmark-raw-html"]
+
+[params]
+repo = "https://github.com/BackupWithFriends/bwf/blob/main/"
+
+# No inline styles: the site's CSP allows style-src 'self' only.
+[markup.highlight]
+codeFences = false
+
+[module]
+[[module.mounts]]
+source = "content"
+target = "content"
+[[module.mounts]]
+source = "../docs"
+target = "content/docs"
+# docs/dev and docs/design are for developers and stay off the site;
+# a link to them goes to the repository (_partials/resolve.html).
+# SKILL.md is served as it is (its YAML is for agent tools, not Hugo).
+files = ["! dev/**", "! design/**", "! **/README.md", "! guides/img/**", "! guides/examples/**", "! guides/agents/SKILL.md"]
+[[module.mounts]]
+source = "../docs/guides/README.md"
+target = "content/docs/guides/_index.md"
+[[module.mounts]]
+source = "../docs/guides/agents/README.md"
+target = "content/docs/guides/agents/_index.md"
+[[module.mounts]]
+source = "../docs/guides/img"
+target = "static/docs/guides/img"
+files = ["! *.md"]
+[[module.mounts]]
+source = "../docs/guides/examples"
+target = "static/docs/guides/examples"
+[[module.mounts]]
+source = "../docs/guides/agents/SKILL.md"
+target = "static/docs/guides/agents/SKILL.md"
+[[module.mounts]]
+source = "static"
+target = "static"
+[[module.mounts]]
+source = "layouts"
+target = "layouts"

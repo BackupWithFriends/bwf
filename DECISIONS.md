@@ -1659,3 +1659,14 @@ Windows Authenticode signing and macOS Developer ID signing and notarisation wai
 - Measured in the Windows VM with two local builds of the system MSI: the per-user install refuses the system one until it is removed; an upgrade from the first build to the second replaced bwf-tray.exe; under LocalSystem, a backup and a restore through the service give back the saved owners (a folder owned by the user and one owned by Administrators); both account switches work.
 - **Open, for the owner: under `NT SERVICE\bwfd`, bwfd recognises no administrator** (contracts §35.3 "Known gap"). It reads a caller's token by opening its process, which only LocalSystem or an administrator may do for another account's process; so the virtual account leaves bwf with the status only. The command says so when it switches, and switching back works.
 - Not run on a Mac: the macOS doctor checks (Full Disk Access, the application firewall, pmset) and folders, tested with fakes and `GOOS=darwin go vet` only, as CI is unavailable until the first release.
+
+## The docs on the website (2026-12-11)
+
+- Owner: "Can we publish updated documentation to the website? Like the guides and screenshots? We should have a web repo probably?" Then, asked Hugo or our own generator: Hugo, in this repository.
+- **In this repository, not a web repo:** the guides, their screenshots (made from the code by `scripts/docs-screenshots.sh`) and the invite page describe one version of bwf, and `deploy/install.sh` already deploys the site; a separate repository would drift and need this one to make the pictures. To split later if people who do not touch the code edit the site.
+- **Hugo 0.170**, checked by `website/build.sh` (Hugo changes its Markdown and templates between releases). No theme: three templates that use the site's `style.css`. The Markdown stays in `docs/` and still reads well on GitHub: a link hook turns a link to a `.md` file into its page, a link into `docs/dev`, `docs/design` or outside `docs/` into the repository on GitHub, and a link to a doc with no page fails the build. `docs/guides/agents/SKILL.md` is served as it is (its YAML front matter is for agent tools; Hugo's parser refuses it).
+- **No inline styles or scripts** (the site's CSP is `style-src 'self'`): code is not highlighted.
+- **Raw HTML:** Hugo drops it without a trace, so `website/tools/rawhtml.py` fails the build on a `<word>` outside code in the Markdown (found one: `docs/protocol.md`, "already paired with <name>", now in backticks). The guides' HTML comments are dropped, as intended.
+- **The deploy builds the site from the deployed revision** (`install.sh` used to copy `deploy/site` from the working tree). `scripts/test.sh full` builds it when Hugo is installed.
+- **When it goes live:** at the first release, unless the owner says otherwise; until then the guides would tell people to install something they cannot download, and the links to the repository would not open.
+

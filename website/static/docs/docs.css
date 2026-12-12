@@ -1,0 +1,16 @@
+/* The docs pages: prose from Markdown, on top of /style.css. */
+.doc main { padding-top: 1rem; padding-bottom: 2rem; }
+.crumbs { font-size: .9rem; color: var(--muted); margin: .5rem 0 0; }
+.crumbs a { color: var(--muted); }
+.prose h1 { font-size: 1.9rem; line-height: 1.2; margin: 1rem 0 1rem; }
+.prose h2 { font-size: 1.35rem; margin: 2.2rem 0 .6rem; padding-top: .4rem; border-top: 1px solid var(--line); }
+.prose h3 { font-size: 1.1rem; margin: 1.6rem 0 .4rem; }
+.prose img { max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; display: block; margin: .8rem 0; }
+.prose code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .88em; background: var(--band); padding: .08em .3em; border-radius: 4px; }
+.prose pre { background: var(--band); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; overflow-x: auto; line-height: 1.45; }
+.prose pre code { background: none; padding: 0; font-size: .85rem; }
+.prose table { border-collapse: collapse; width: 100%; display: block; overflow-x: auto; font-size: .92rem; margin: 1rem 0; }
+.prose th, .prose td { border: 1px solid var(--line); padding: .35rem .6rem; text-align: left; vertical-align: top; }
+.prose th { background: var(--band); }
+.prose blockquote { margin: 1rem 0; padding: .2rem 1rem; border-left: 4px solid var(--amber-soft); background: var(--band); }
+.pages { padding-left: 1.2rem; }

@@ -4,14 +4,16 @@
 #
 # Usage: deploy/install.sh <ssh-host> [--rev <git-rev>] [--cert-email you@example.org]
 #
-# Run from the repository on a machine with Go. It builds bwf-rendezvous
+# Run from the repository on a machine with Go and Hugo (website/build.sh
+# names the version). It builds bwf-rendezvous and the website
 # from a committed revision (--rev, default HEAD; never the working tree),
 # copies it and the files
 # in deploy/ to the host, and installs them with sudo:
 #
 #   /usr/local/bin/bwf-rendezvous
 #   /etc/systemd/system/bwf-rendezvous.service
-#   /var/www/backupwithfriends.com/public/        (deploy/site)
+#   /var/www/backupwithfriends.com/public/        (deploy/site and the docs
+#                                                  pages, website/build.sh)
 #   /etc/nginx/sites-available/backupwithfriends.com.conf  (+ sites-enabled link)
 #
 # The first run installs an HTTP-only nginx site and asks certbot for one
@@ -55,6 +57,8 @@ git -C "$REPO" worktree add --detach -q "$WORK/src" "$REV"
 (cd "$WORK/src" && CGO_ENABLED=0 GOOS=linux GOARCH=$GOARCH go build -trimpath \
   -ldflags "-s -w -X github.com/backupwithfriends/bwf/internal/version.Version=0.0.0-$REV" \
   -o "$WORK/bwf-rendezvous" ./cmd/bwf-rendezvous)
+say "building the website at $REV (deploy/site and the docs pages)"
+"$WORK/src/website/build.sh" "$WORK/site"
 
 # --- copy ----------------------------------------------------------------
 STAGE=bwf-deploy-staging
@@ -62,7 +66,7 @@ say "copying to $HOST:~/$STAGE"
 ssh "$HOST" "rm -rf ~/$STAGE && mkdir -p ~/$STAGE"
 scp -q "$WORK/bwf-rendezvous" "$DEPLOY/systemd/bwf-rendezvous.service" \
   "$DEPLOY/nginx/$DOMAIN.conf" "$DEPLOY/nginx/$DOMAIN.bootstrap.conf" "$HOST:$STAGE/"
-scp -q -r "$DEPLOY/site" "$HOST:$STAGE/site"
+scp -q -r "$WORK/site" "$HOST:$STAGE/site"
 
 # --- install on the host -------------------------------------------------
 say "installing on $HOST"

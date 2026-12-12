@@ -1,0 +1,5 @@
+{{- /* A doc's title: its front matter's, else its first "# " heading. */ -}}
+{{- $t := .Title -}}
+{{- if not $t -}}{{- with findRESubmatch `(?m)^# (.+)$` .RawContent 1 -}}{{- $t = index (index . 0) 1 -}}{{- end -}}{{- end -}}
+{{- if not $t }}{{ with .File }}{{ $t = .BaseFileName }}{{ end }}{{ end -}}
+{{- return $t -}}

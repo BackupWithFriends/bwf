@@ -10,3 +10,8 @@
 /bwf-tray
 /bwf-rendezvous
 /bwf-spike
+
+# Hugo (website/build.sh)
+/website/public/
+/website/resources/
+.hugo_build.lock

@@ -105,7 +105,7 @@ Example: `bwf1:aaaqeayeaudaocajbifqydiob4@backupwithfriends.com`
     message "this invite has already been used or cancelled, or it has
     expired". If two boxes race, the second reply gets HTTP 409 and "this
     invite has already been used by another server". A box that is already
-    paired with the inviter gets "already paired with <name>", and a box
+    paired with the inviter gets `already paired with <name>`, and a box
     cannot accept its own invite.
   - **Expiry.** The inviting box stores the expiry (creation + 24 h),
     stops waiting at that moment, and deletes the mailbox. The rendezvous

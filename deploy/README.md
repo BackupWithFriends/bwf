@@ -31,7 +31,15 @@ on that host are not touched.
   `/i/` their own headers (the site's CSP plus `script-src 'self'`,
   `Referrer-Policy: no-referrer`); `install.sh` installs that config with
   the site, so deploy both together.
-- `install.sh`: builds and installs everything (below).
+- `../website/`: the docs pages, `https://backupwithfriends.com/docs/`.
+  Hugo makes them from `docs/` (not `docs/dev` or `docs/design`, whose
+  links go to the repository), with the site's own `style.css` and no
+  other resources. `website/build.sh OUT` builds the whole site (this
+  folder's `site/` plus the docs pages) and fails on a broken link;
+  `website/build.sh --serve` previews it at `http://127.0.0.1:1313/docs/`.
+- `install.sh`: builds and installs everything (below), the website from
+  the same revision as the rendezvous. It needs Hugo of the version
+  `website/build.sh` names.
 
 ## DNS (Porkbun)
 

@@ -1,0 +1,3 @@
+{{- $u := partial "resolve.html" (dict "page" .Page "dest" .Destination) -}}
+<img src="{{ $u }}" alt="{{ .PlainText }}" loading="lazy"{{ with .Title }} title="{{ . }}"{{ end }}>
+{{- /* chomp */ -}}

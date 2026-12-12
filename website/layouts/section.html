@@ -1,0 +1,10 @@
+{{ define "main" }}<article class="prose">
+{{ .Content }}
+{{- if .Params.list }}
+<ul class="pages">
+{{- range sort .Pages "File.BaseFileName" }}
+  <li><a href="{{ .RelPermalink }}">{{ partial "title.html" . }}</a></li>
+{{- end }}
+</ul>
+{{- end }}
+</article>{{ end }}

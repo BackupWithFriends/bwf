@@ -157,7 +157,18 @@ shellcheck_all() {
 	fi
 	shellcheck scripts/*.sh packaging/build/*.sh packaging/macos/*.sh packaging/macos/postinstall packaging/macos/preinstall \
 		packaging/macos/system-preinstall packaging/macos/system-postinstall test/macsvc/*.sh \
-		packaging/deb/postinst packaging/deb/prerm packaging/deb/postrm
+		packaging/deb/postinst packaging/deb/prerm packaging/deb/postrm website/build.sh
+}
+
+# The website: the docs pages build, with no broken link (website/build.sh).
+website_build() {
+	if ! command -v hugo >/dev/null; then
+		echo "hugo is not installed: skipped"
+		return 0
+	fi
+	local out
+	out=$(mktemp -d)
+	website/build.sh "$out" && rm -rf "$out"
 }
 
 builds() {
@@ -248,6 +259,7 @@ full)
 	step "go mod tidy -diff" go mod tidy -diff
 	step "tools module: vet and test" tools_module
 	step "shellcheck" shellcheck_all
+	step "website: docs pages and links" website_build
 	step "CGO_ENABLED=0 builds" builds
 	step "go list -deps: no tray libraries in bwfd and bwf" deps_check
 	race_all || FAILED=1
