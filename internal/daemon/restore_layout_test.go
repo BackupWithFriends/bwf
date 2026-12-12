@@ -276,3 +276,34 @@ func TestRunPlanUnremovableDestination(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// TestRunPlanSameNames: two folders with the same last part go to
+// target/<account>/<name>, each restored straight into the folder made
+// for it.
+func TestRunPlanSameNames(t *testing.T) {
+	top := t.TempDir()
+	out := filepath.Join(top, "out")
+	plan, err := restoreplan.Plan(restoreplan.Request{
+		Paths: []string{"/home/alex/Documents", "/home/sam/Documents"}, Target: out,
+		Join: filepath.Join, Escape: func(s string) string { return s },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeRun{}
+	if _, err := runPlan(context.Background(), f.run, "job1", "snap1", plan, nil); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"snap1:/home/alex -> " + filepath.Join(out, "alex") + " /Documents",
+		"snap1:/home/sam -> " + filepath.Join(out, "sam") + " /Documents",
+	}
+	if strings.Join(f.calls, "\n") != strings.Join(want, "\n") {
+		t.Errorf("runs:\n%s\nwant:\n%s", strings.Join(f.calls, "\n"), strings.Join(want, "\n"))
+	}
+	for _, p := range []string{filepath.Join(out, "alex", "Documents", "f"), filepath.Join(out, "sam", "Documents", "f")} {
+		if _, err := os.Stat(p); err != nil {
+			t.Error(err)
+		}
+	}
+}

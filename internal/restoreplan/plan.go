@@ -1,8 +1,10 @@
 // Package restoreplan lays a restore out by backed-up folder (contracts
 // §19.12.1): each folder a snapshot holds becomes one folder in the target,
-// named after its last part, unless a destination of its own is given.
-// No folder above a backed-up folder is created, so everything restored
-// is backed-up data with its own saved permissions.
+// named after its last part (folders that share it keep more of their
+// path: Names), unless a destination of its own is given. Only those
+// telling folders (alex in alex/Documents) are made above a backed-up
+// folder, so everything else restored is backed-up data with its own
+// saved permissions.
 //
 // The package is pure: the daemon checks each destination on disk and
 // runs restic (one run per folder, from the folder's parent, so the
@@ -23,7 +25,9 @@ type Folder struct {
 	From string
 	// Tree is its path in the snapshot's tree (/C/Users/me/Documents).
 	Tree string
-	// Name is its name in the target (Documents, or "data (2)").
+	// Name is its place in the target, "/"-separated: Documents, or
+	// tester/Documents when another folder is also called Documents
+	// (Roots).
 	Name string
 	// To is the destination: Default, or the override; "" when the
 	// folder is left out (it stays in the plan so a form can show it).
@@ -81,8 +85,7 @@ func under(p, q string) bool {
 
 // Roots are a snapshot's folders, in its order, without a folder that is
 // inside another (it is restored as part of that one) and without
-// repeats, each with its name in the target: a name already taken
-// (ignoring case) gets " (2)", " (3)", ...
+// repeats, each with its name in the target (Names).
 func Roots(paths []string) []Folder {
 	var trees []Folder
 	for _, p := range paths {
@@ -93,7 +96,6 @@ func Roots(paths []string) []Folder {
 		trees = append(trees, Folder{From: p, Tree: t})
 	}
 	var out []Folder
-	taken := map[string]bool{}
 	for i, f := range trees {
 		inside := false
 		for j, g := range trees {
@@ -105,43 +107,146 @@ func Roots(paths []string) []Folder {
 		if inside {
 			continue
 		}
-		name := baseName(f.Tree)
-		for n := 2; taken[strings.ToLower(name)]; n++ {
-			name = fmt.Sprintf("%s (%d)", baseName(f.Tree), n)
-		}
-		taken[strings.ToLower(name)] = true
-		f.Name = name
 		if f.Tree != "/" {
 			f.Parent, f.Base = path.Dir(f.Tree), path.Base(f.Tree)
 		}
 		out = append(out, f)
 	}
+	names := Names(out)
+	for i := range out {
+		out[i].Name = names[i]
+	}
 	return out
 }
 
-// Clash is a folder that a restore renames because an earlier folder has
-// its name (ignoring case).
-type Clash struct {
-	First, Second string // the folders, as the snapshot lists them
-	Name          string // what Second is called in the target ("data (2)")
-}
-
-// Clashes lists the folders a restore renames.
-func Clashes(paths []string) []Clash {
-	var out []Clash
-	roots := Roots(paths)
-	for i, f := range roots {
-		if f.Name == baseName(f.Tree) {
-			continue
+// Names are the folders' places in the target ("/"-separated): each
+// folder's last part (its drive letter for a drive, root for /). Folders
+// that share it (ignoring case) each take as many of their last parts as
+// it takes to tell them apart: C:\Users\alex\Documents and
+// C:\Users\sam\Documents are alex/Documents and sam/Documents. When a
+// place would then be inside another's (a folder called alex beside
+// alex/Documents), every shared name falls back to the snapshot's order
+// with " (2)", " (3)", ...
+func Names(fs []Folder) []string {
+	parts := make([][]string, len(fs))
+	for i, f := range fs {
+		if f.Tree == "/" {
+			parts[i] = []string{"root"}
+		} else {
+			parts[i] = strings.Split(strings.TrimPrefix(f.Tree, "/"), "/")
 		}
-		for _, g := range roots[:i] {
-			if strings.EqualFold(baseName(g.Tree), baseName(f.Tree)) {
-				out = append(out, Clash{First: g.From, Second: f.From, Name: f.Name})
+	}
+	last := func(i, k int) string {
+		p := parts[i]
+		if k > len(p) {
+			k = len(p)
+		}
+		return strings.Join(p[len(p)-k:], "/")
+	}
+	groups := map[string][]int{}
+	var order []string
+	for i := range fs {
+		b := strings.ToLower(last(i, 1))
+		if _, ok := groups[b]; !ok {
+			order = append(order, b)
+		}
+		groups[b] = append(groups[b], i)
+	}
+	names := make([]string, len(fs))
+	for _, b := range order {
+		g := groups[b]
+		for k := 1; ; k++ {
+			seen := map[string]bool{}
+			distinct, longer := true, false
+			for _, i := range g {
+				n := last(i, k)
+				names[i] = n
+				distinct = distinct && !seen[strings.ToLower(n)]
+				seen[strings.ToLower(n)] = true
+				longer = longer || k < len(parts[i])
+			}
+			if distinct || !longer {
 				break
 			}
 		}
 	}
-	return out
+	if !nested(names) {
+		return names
+	}
+	taken := map[string]bool{}
+	for i := range fs {
+		n := last(i, 1)
+		for c := 2; taken[strings.ToLower(n)]; c++ {
+			n = fmt.Sprintf("%s (%d)", last(i, 1), c)
+		}
+		taken[strings.ToLower(n)] = true
+		names[i] = n
+	}
+	return names
+}
+
+// nested: one name is another's or inside it (ignoring case).
+func nested(names []string) bool {
+	for i, a := range names {
+		for j, b := range names {
+			a, b := strings.ToLower(a), strings.ToLower(b)
+			if i != j && (a == b || strings.HasPrefix(b, a+"/")) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Clash is a group of folders with the same last part (ignoring case),
+// which a restore tells apart by name (Names).
+type Clash struct {
+	Folders []string // the folders, as the snapshot lists them
+	Names   []string // their places in a restore's target, in the folders' own style (alex\Documents)
+}
+
+// Clashes lists the folders that share a name, with where a restore puts
+// them.
+func Clashes(paths []string) []Clash {
+	var out []Clash
+	roots := Roots(paths)
+	at := map[string]int{}
+	for _, f := range roots {
+		b := strings.ToLower(baseName(f.Tree))
+		name := f.Name
+		if isDrive(f.From) {
+			name = strings.ReplaceAll(name, "/", `\`)
+		}
+		i, ok := at[b]
+		if !ok {
+			at[b] = len(out)
+			out = append(out, Clash{})
+			i = len(out) - 1
+		}
+		out[i].Folders = append(out[i].Folders, f.From)
+		out[i].Names = append(out[i].Names, name)
+	}
+	var clashes []Clash
+	for _, c := range out {
+		if len(c.Folders) > 1 {
+			clashes = append(clashes, c)
+		}
+	}
+	return clashes
+}
+
+// Sentence says where a clash's folders go: "C:\a\Docs and C:\b\Docs
+// have the same name: a restore puts them in a\Docs and b\Docs."
+func (c Clash) Sentence() string {
+	return fmt.Sprintf("%s have the same name: a restore puts them in %s.", and(c.Folders), and(c.Names))
+}
+
+// and joins "a", "a and b", "a, b and c".
+func and(s []string) string {
+	if len(s) < 2 {
+		return strings.Join(s, "")
+	}
+	return strings.Join(s[:len(s)-1], ", ") + " and " + s[len(s)-1]
 }
 
 // Request is what a restore asks for.
@@ -238,7 +343,7 @@ func Plan(req Request) ([]Folder, error) {
 			continue
 		}
 		if req.Target != "" {
-			f.Default = req.Join(req.Target, f.Name)
+			f.Default = req.Join(append([]string{req.Target}, strings.Split(f.Name, "/")...)...)
 		}
 		to, given := dests[i]
 		if !given {

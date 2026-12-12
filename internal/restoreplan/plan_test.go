@@ -133,13 +133,13 @@ func TestRootsNamesAndNesting(t *testing.T) {
 	for _, f := range roots {
 		names = append(names, f.Name)
 	}
-	if want := []string{"data", "Data (2)", "E"}; !reflect.DeepEqual(names, want) {
+	if want := []string{"a/data", "b/Data", "E"}; !reflect.DeepEqual(names, want) {
 		t.Fatalf("names %v, want %v", names, want)
 	}
 	if roots[2].Parent != "/" || roots[2].Base != "E" {
 		t.Fatalf("drive root: %+v", roots[2])
 	}
-	if c := Clashes(paths); len(c) != 1 || c[0] != (Clash{`C:\a\data`, `D:\b\Data`, "Data (2)"}) {
+	if c := Clashes(paths); len(c) != 1 || !reflect.DeepEqual(c[0], Clash{[]string{`C:\a\data`, `D:\b\Data`}, []string{`a\data`, `b\Data`}}) {
 		t.Fatalf("clashes %v", c)
 	}
 	if c := Clashes([]string{"/srv/a", "/srv/b"}); c != nil {
@@ -190,5 +190,42 @@ func TestPlanDestinationKeys(t *testing.T) {
 	fs, err := Plan(r)
 	if err != nil || len(fs[0].SubIncludes) != 1 || fs[0].SubIncludes[0] != "/taxes/a.pdf" {
 		t.Fatalf("sub includes: %+v %v", fs, err)
+	}
+}
+
+// TestNames: folders that share a last part take as many parts as tell
+// them apart; when one place would be inside another, " (2)" instead.
+func TestNames(t *testing.T) {
+	names := func(paths ...string) []string {
+		var out []string
+		for _, f := range Roots(paths) {
+			out = append(out, f.Name)
+		}
+		return out
+	}
+	for _, c := range []struct {
+		paths []string
+		want  []string
+	}{
+		{[]string{`C:\Users\alex\Documents`, `C:\Users\sam\Documents`, `C:\Users\alex\Pictures`},
+			[]string{"alex/Documents", "sam/Documents", "Pictures"}},
+		{[]string{"/a/x/docs", "/b/x/docs", "/c/y/docs"}, []string{"a/x/docs", "b/x/docs", "c/y/docs"}},
+		{[]string{"/x/docs", "/b/x/docs"}, []string{"x/docs", "b/x/docs"}},
+		{[]string{`C:\data`, `D:\data`}, []string{"C/data", "D/data"}},
+		{[]string{"/srv/alex", "/home/alex/docs", "/home/sam/docs"}, []string{"alex", "docs", "docs (2)"}},
+		{[]string{"/srv/Photos", "/mnt/photos"}, []string{"srv/Photos", "mnt/photos"}},
+	} {
+		if got := names(c.paths...); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%v: %v, want %v", c.paths, got, c.want)
+		}
+	}
+	plan, err := Plan(Request{Paths: []string{"/home/alex/docs", "/home/sam/docs"}, Target: "/restore",
+		Join: path.Join, Escape: func(s string) string { return s }})
+	if err != nil || plan[0].Default != "/restore/alex/docs" || plan[1].Default != "/restore/sam/docs" {
+		t.Errorf("plan %+v %v", plan, err)
+	}
+	if got := Clashes([]string{"/home/alex/docs", "/home/sam/docs"})[0].Sentence(); got !=
+		"/home/alex/docs and /home/sam/docs have the same name: a restore puts them in alex/docs and sam/docs." {
+		t.Errorf("sentence %q", got)
 	}
 }

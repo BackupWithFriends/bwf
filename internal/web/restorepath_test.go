@@ -52,7 +52,7 @@ func TestFormFolders(t *testing.T) {
 
 func TestRestoreClashes(t *testing.T) {
 	got := restoreClashes("C:\\a\\data\nD:\\b\\data\n")
-	if len(got) != 1 || got[0] != `C:\a\data and D:\b\data have the same name: a restore calls the second one "data (2)".` {
+	if len(got) != 1 || got[0] != `C:\a\data and D:\b\data have the same name: a restore puts them in a\data and b\data.` {
 		t.Errorf("%q", got)
 	}
 	if got := restoreClashes([]string{"/srv/a", "/srv/b"}); got != nil {

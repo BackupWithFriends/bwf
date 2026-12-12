@@ -100,7 +100,9 @@ bwf restore Photos --from FRIEND --snapshot latest --timeout 2h \
 Each backed-up folder lands in the target **under its own name**
 (contracts §19.12.1): restoring the set of `/srv/photos` into
 `/restore/photos-1` gives `/restore/photos-1/photos/...`. Two folders with
-the same name: the second is `NAME (2)`. `--to FOLDER=DEST` sends one
+the same name each keep as much of their path as tells them apart:
+`/home/alex/docs` and `/home/sam/docs` go to `TARGET/alex/docs` and
+`TARGET/sam/docs`. `--to FOLDER=DEST` sends one
 folder elsewhere (a new or empty folder; `FOLDER=` leaves it out), and
 `--plan` prints where each would go without restoring. In Docker they
 belong to user 65532 and the new folder can be opened only by that user;

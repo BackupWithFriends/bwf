@@ -96,7 +96,9 @@ When it is done, the page says so:
 
 Each backed-up folder comes back **under its own name** in the folder you
 chose. Restoring the set of `/srv/photos` into `/srv/restore/photos` puts
-the photos in `/srv/restore/photos/photos`:
+the photos in `/srv/restore/photos/photos`. Two backed-up folders with
+the same name, such as two people's Documents, each come back in a folder
+named after the one above them: `alex\Documents` and `sam\Documents`.
 
 ```
 $ ls /srv/restore/photos/photos

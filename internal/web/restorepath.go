@@ -90,7 +90,7 @@ func restoreClashes(v any) []string {
 	}
 	var out []string
 	for _, c := range restoreplan.Clashes(paths) {
-		out = append(out, c.First+" and "+c.Second+" have the same name: a restore calls the second one \""+c.Name+"\".")
+		out = append(out, c.Sentence())
 	}
 	return out
 }

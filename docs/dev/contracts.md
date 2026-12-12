@@ -5856,9 +5856,18 @@ from the local copy or a friend's.
   folder in the target, named after its last part: `C:\Users\me\Documents`
   into `C:\restore` is `C:\restore\Documents`; `/srv/photos` into
   `/restore` is `/restore/photos`; a drive (`D:\`) is `D`, `/` is `root`.
-  A name already taken, ignoring case, gets ` (2)`, ` (3)`, ... in the
-  snapshot's order. A folder inside another listed folder comes back as
-  part of that one. No folder above a backed-up folder is created.
+  Folders whose last parts are the same, ignoring case, each take as
+  many of their last parts as tell them apart (owner, 2026-12-11, after
+  a system install's client backed up two accounts' Documents):
+  `C:\Users\alex\Documents` and `C:\Users\sam\Documents` are
+  `alex\Documents` and `sam\Documents`; `C:\data` and `D:\data` are
+  `C\data` and `D\data`. The folders above them in the target
+  (`alex`, `C`) are made by the restore (mode 0700), not restored. If a
+  place would then be inside another one's (a folder called `alex`
+  beside `alex\Documents`), every shared name falls back to ` (2)`,
+  ` (3)`, ... in the snapshot's order. A folder inside another listed
+  folder comes back as part of that one. No other folder above a
+  backed-up folder is created.
 - **Destinations.** `RestoreRequest.destinations` and
   `DeviceRestoreRequest.destinations` (`{"<folder as the snapshot lists
   it>": "<abs dir>"}`) give a folder a place of its own; `""` leaves it
@@ -23944,9 +23953,9 @@ As built (2026-12-11):
   empty data folder): its suggestions are both accounts' Documents,
   Desktop and Pictures with their Temp and INetCache excluded, and
   `bwf backup edit --suggested` takes them. Not run on a Mac.
-- Noted, not changed: two accounts' folders share a name, so a restore
-  of everything calls the second one "Documents (2)" (§19.12.1); `bwf
-  backup edit --suggested` says so.
+- Two accounts' folders share a name: a restore of everything puts them
+  in `alex\Documents` and `sam\Documents` (§19.12.1, changed for this);
+  `bwf backup edit --suggested` says so.
 
 
 ### 35.8 `bwf doctor` additions
