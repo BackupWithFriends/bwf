@@ -367,11 +367,8 @@ func TestRoleChoiceWizard(t *testing.T) {
 	if !strings.HasSuffix(p.URL, "/welcome/role") {
 		t.Fatalf("after setup: %s", p.URL)
 	}
-	if h := p.Attr("role-server", "href"); h != "/welcome/name" {
-		t.Errorf("the server choice leads to %q", h)
-	}
-	if p := b.Get("/welcome/name"); p.Status != 200 {
-		t.Errorf("the name step after choosing server: %d", p.Status)
+	if p := b.Submit(p, "role-server-form", nil); p.Status != 200 || !strings.HasSuffix(p.URL, "/welcome/name") {
+		t.Errorf("the server choice: %d %s", p.Status, p.URL)
 	}
 	p = b.Submit(b.Get("/welcome/role"), "role-form", nil)
 	if p.Status != 200 {
