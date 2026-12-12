@@ -67,11 +67,11 @@ you need not install restic.
 - **macOS (`.pkg`):** installs `bwf.app` in Applications and the
   commands `bwf` and `bwfd` in `/usr/local/bin`, and starts the tray now
   and at your login. The tray starts `bwfd` when none is running (its
-  output goes to `~/Library/Application Support/bwf/bwfd.log`). Give
-  `bwf.app` Full Disk Access (System Settings, Privacy & Security) so
-  that it can read Documents, Desktop and the other protected folders;
-  if backups report "operation not permitted", add `bwfd` there too (in
-  `/Applications/bwf.app/Contents/MacOS`).
+  output goes to `~/Library/Application Support/bwf/bwfd.log`). macOS
+  asks you to allow bwf on the local network when it first connects to
+  your server, and to allow Desktop, Documents and Photos during the
+  first backup, which waits for your answers (user guide, section 4.3).
+  Needs macOS 13 or later.
 
 On Windows and macOS, `bwfd` runs while the tray started it: with "Start
 at login" off in the tray, backups run only after you open bwf. Quitting

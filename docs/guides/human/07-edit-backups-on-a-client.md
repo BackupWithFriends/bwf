@@ -129,9 +129,10 @@ While paused, the tray says **Backups paused** and "Next backup: paused
 
 - **A folder is missing.** A listed folder that does not exist is skipped,
   with a warning. Check the path.
-- **On macOS, "operation not permitted".** Give `bwf.app` Full Disk Access
-  (System Settings, Privacy & Security). If it goes on, add `bwfd` too (in
-  `/Applications/bwf.app/Contents/MacOS`).
+- **On macOS, "operation not permitted".** macOS kept the folder from bwf.
+  Installed just for you: allow bwf in System Settings, Privacy &
+  Security, Files & Folders (or Photos). Installed for all users: switch
+  on `bwfd` under Full Disk Access there (`bwf doctor` says how).
 - **"There is no folder to suggest on this computer; choose them with
   --source FOLDER".** Choose the folders yourself.
 - **`give --window, or --at and --jitter, not both`.** Use one way of

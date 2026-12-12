@@ -47,9 +47,11 @@ through. **Cancel** is the safer choice: bwf does not need the exception.
 
 **macOS.** Open the `.pkg`. It is not signed, so macOS asks you to confirm
 (System Settings, Privacy & Security, "Open Anyway"). It installs
-`bwf.app` and starts the icon in the menu bar. Give `bwf.app` **Full Disk
-Access** (System Settings, Privacy & Security, Full Disk Access), so that
-it can read Documents, Desktop and Pictures.
+`bwf.app` and starts the icon in the menu bar. When bwf first connects
+to your server, macOS asks whether bwf may find devices on local
+networks: choose **Allow**, or bwf cannot reach a server in your home.
+The first backup asks for Desktop, Documents and Photos the same way
+(user guide, [section 4.3](../../user-guide.md#43-macos)).
 
 **A computer shared by several people.** The all-users installers
 (`bwf-VERSION-windows-amd64-system.msi`, `bwf-VERSION-macos-system.pkg`)

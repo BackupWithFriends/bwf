@@ -13,10 +13,18 @@
 #
 # Usage, in the unpacked bwf-VERSION-macos-inputs directory:
 #
-#	sh packaging/macos/build-pkg.sh
+#	[BWF_MACOS_SIGN_IDENTITY=NAME] sh packaging/macos/build-pkg.sh
 #
-# Output (unsigned; sign-and-notarize.sh says how the owner signs them;
-# nothing is uploaded or installed):
+# bwf.app is signed with the code-signing identity NAME from the
+# keychain: the project's own certificate for a release
+# (make-signing-cert.sh), so that macOS keeps the user's permissions
+# (local network, folders) across updates. Without it, ad-hoc: the app
+# works, but macOS asks for the folders again after each update. A
+# fully unsigned app cannot reach the local network at all (macOS 26
+# refused it even after the user allowed it).
+#
+# Output (not Developer ID signed; sign-and-notarize.sh says how the
+# owner signs them; nothing is uploaded or installed):
 #   out/bwf-VERSION-macos-user.pkg    the per-user install (§27.11): the
 #                                     tray starts this user's bwfd
 #   out/bwf-VERSION-macos-system.pkg  the system install (§35): bwfd as a
@@ -99,6 +107,19 @@ app() {
 	cp "$WORK/bwf.icns" "$a/Contents/Resources/bwf.icns"
 }
 
+# sign_app APP: signs the programs in APP/Contents/MacOS, then APP,
+# inside out and without --deep (as sign-and-notarize.sh does), with
+# SIGN_ID. No timestamp: none is needed outside Developer ID.
+SIGN_ID=${BWF_MACOS_SIGN_IDENTITY:--}
+sign_app() {
+	main=$(plutil -extract CFBundleExecutable raw "$1/Contents/Info.plist")
+	for b in "$1"/Contents/MacOS/*; do
+		[ "$(basename "$b")" = "$main" ] || codesign --force --timestamp=none --sign "$SIGN_ID" "$b"
+	done
+	codesign --force --timestamp=none --sign "$SIGN_ID" "$1"
+	codesign --verify --strict "$1"
+}
+
 # pkg KIND ID TITLE: the component package of WORK/KIND/root with the
 # scripts in WORK/KIND/scripts, then the product archive (unsigned)
 # out/bwf-VERSION-macos-KIND.pkg.
@@ -112,7 +133,8 @@ pkg() {
 		--identifier "$2" --version "$SHORT" --install-location / "$k/bwf.pkg"
 	sed -e "s/@SHORTVERSION@/$SHORT/" -e "s/@PKGID@/$2/g" -e "s/@TITLE@/$3/" packaging/macos/distribution.xml.in >"$k/distribution.xml"
 	productbuild --distribution "$k/distribution.xml" --package-path "$k" "$OUT/bwf-$VERSION-macos-$1.pkg"
-	echo "built $OUT/bwf-$VERSION-macos-$1.pkg (unsigned)"
+	if [ "$SIGN_ID" = - ]; then how="app signed ad-hoc"; else how="app signed by $SIGN_ID"; fi
+	echo "built $OUT/bwf-$VERSION-macos-$1.pkg ($how; the package is unsigned)"
 }
 
 # 3. The user package (§27.11.1): the app with bwfd and restic, and links
@@ -123,6 +145,7 @@ ROOT="$WORK/user/root"
 app "$ROOT" user bwf-tray bwfd bwf restic
 # The uninstaller, where the user guide points to it.
 install -m 0755 packaging/macos/uninstall.sh "$ROOT/Applications/bwf.app/Contents/Resources/uninstall.sh"
+sign_app "$ROOT/Applications/bwf.app"
 mkdir -p "$ROOT/usr/local/bin"
 ln -s /Applications/bwf.app/Contents/MacOS/bwf "$ROOT/usr/local/bin/bwf"
 ln -s /Applications/bwf.app/Contents/MacOS/bwfd "$ROOT/usr/local/bin/bwfd"
@@ -142,6 +165,10 @@ pkg user com.backupwithfriends.bwf bwf
 #    and allows bwfd in the application firewall (§35.6).
 ROOT="$WORK/system/root"
 app "$ROOT" system bwf-tray bwf
+# Only the app: the helper's bwfd and restic stay unsigned (an
+# ad-hoc signature would make macOS forget bwfd's Full Disk Access at
+# each update; the root daemon needs no signature for the local network).
+sign_app "$ROOT/Applications/bwf.app"
 HELPER="$ROOT/Library/PrivilegedHelperTools/com.backupwithfriends.bwf"
 mkdir -p "$HELPER"
 chmod 0755 "$ROOT/Library" "$ROOT/Library/PrivilegedHelperTools" "$HELPER"

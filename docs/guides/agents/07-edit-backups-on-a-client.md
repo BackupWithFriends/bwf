@@ -100,9 +100,11 @@ bwf backup --json
 Check `sources`, `excludes`, `schedule`, `paused`, and that `run.state` is
 not `unavailable` and `run.missing_sources` is empty (a listed folder that
 does not exist is skipped with a warning). On macOS, the first backup of
-Desktop, Documents and Pictures makes the system ask the human to allow it,
-and bwf (and `bwfd`) may need Full Disk Access: `docs/clients.md`. Only the
-human can click that.
+Desktop, Documents and Pictures makes the system ask the human to allow
+each (Desktop, Documents, the Photos library), and the run stays
+`running` until they answer; a system install's `bwfd` needs Full Disk
+Access instead (`bwf doctor` names the fix). Only the human can click
+that.
 
 Other views: `bwf backup history --json` (last 50 runs: `kind`, `result`,
 `snapshot`, `files_new`, `bytes_added`, `error`, `warning`),
@@ -142,7 +144,8 @@ with no folders starts a backup each time it is the first save, so run it once.
 ## Human-in-the-loop
 
 Which folders (and what to leave out); accepting the suggestion; the
-schedule; OS permission prompts (macOS Full Disk Access, the first-run
-permission for Desktop and Documents); pausing. Never add a folder with
+schedule; OS permission prompts (macOS: local network on the first
+connection, Desktop, Documents and Photos on the first backup, Full Disk
+Access for a system install); pausing. Never add a folder with
 secrets the human did not name (for example `~/.ssh`): back up what they
 chose.

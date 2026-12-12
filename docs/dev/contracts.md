@@ -19189,6 +19189,12 @@ refuses another). Steps, each commented in the script:
    `bwf-tray`, `bwfd`, `bwf`, `restic` (the bundled rule finds
    `./restic`), `Contents/Resources/bwf.icns` (made with `iconutil` from
    the tray's ok icon), `Contents/Resources/` licences.
+   Then (2026-12-12) sign the app, inside out and without `--deep`:
+   each program in `Contents/MacOS`, then the bundle, with the identity
+   named in `BWF_MACOS_SIGN_IDENTITY` (the project's own certificate,
+   made once by `make-signing-cert.sh`), or ad-hoc (`-`) without it;
+   `codesign --verify --strict`. The system package's helper `bwfd` and
+   restic stay unsigned. See §27.11.2 for why.
 3. `pkgbuild --root` with `/Applications/bwf.app` and the symlinks
    `/usr/local/bin/bwf` and `/usr/local/bin/bwfd` into the app;
    `--scripts` with `postinstall`; `--identifier
@@ -19222,13 +19228,37 @@ the guide points.
 
 #### 27.11.2 Privacy permissions
 
-The guide (macOS part) tells the user to grant **Full Disk Access** to
-`bwf.app` (System Settings › Privacy & Security), because macOS blocks
-reading Documents, Desktop, Downloads, Mail and Photos otherwise, and
-that an unsigned app's grant may need repeating after each update.
-Whether a grant to the app covers `bwfd` and restic started by the tray
-is **not verified** (known gap; the guide says to also add `bwfd` if
-backups report "operation not permitted").
+Measured on macOS 26 (Intel, a virtual machine; 2026-12-12):
+
+- **Local network.** The first connection to a server on the local
+  network makes macOS ask "Allow "bwf" to find devices on local
+  networks?". With the app **fully unsigned**, `bwfd` still gets "no
+  route to host" after Allow, across restarts: a per-user install could
+  not reach a server in the same house. With any signature it works,
+  and the decision outlived reinstalls and re-signing (macOS seems to
+  keep it by bundle identifier). The root LaunchDaemon of the system
+  package is not subject to it.
+- **Folders (per-user package).** The first backup makes macOS ask, one
+  prompt each, for Desktop, Documents and the Photos library (when
+  Pictures is backed up); the backup waits until they are answered. The
+  grants are kept by the app's designated requirement: with the
+  project's certificate (`identifier "com.backupwithfriends.bwf" and
+  certificate leaf = H"…"`) an update keeps them; ad-hoc (`cdhash`)
+  loses them at every update, and the questions come again.
+- **Full Disk Access (system package).** Without it a backup leaves the
+  protected folders out with a warning ("operation not permitted"), and
+  `bwf doctor` fails its check. After that refused backup macOS lists
+  `bwfd` under Full Disk Access, switched off; switching it on takes
+  effect for the running `bwfd` and the restic it starts. The helper's
+  `bwfd` stays unsigned, so the grant is not tied to a build's hash.
+- Not measured: a grant of Full Disk Access to `bwf.app` (the guides
+  name it as an alternative for other protected places), and how an
+  unanswered folder prompt ends.
+
+The project's certificate is not an Apple certificate: Gatekeeper still
+names bwf an unidentified developer. Its key is kept by the owner,
+offline (docs/building.md §9); a Developer ID signature replaces it
+(§27.11.3) and costs every user one more round of these questions.
 
 #### 27.11.3 `sign-and-notarize.sh` (documented, not run)
 

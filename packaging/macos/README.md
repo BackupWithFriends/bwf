@@ -12,7 +12,7 @@ the system package there (`test/macsvc/macos-service.sh`).
 
 | File | What it is |
 |---|---|
-| `build-pkg.sh` | Builds `bwf-tray` (arm64 and amd64, cgo) from the source tarball with the pinned Go, makes universal binaries, assembles `bwf.app` for each package, and builds the two unsigned product archives. |
+| `build-pkg.sh` | Builds `bwf-tray` (arm64 and amd64, cgo) from the source tarball with the pinned Go, makes universal binaries, assembles `bwf.app` for each package, signs it (`BWF_MACOS_SIGN_IDENTITY`, else ad-hoc), and builds the two unsigned product archives. |
 | `Info.plist.in` | `bwf.app`'s Info.plist: a menu bar app (`LSUIElement`), macOS 13 or later (Go 1.27's minimum), `BWF_TRAY_START_BWFD=1` so that the tray starts `bwfd` (removed in the system package). |
 | `distribution.xml.in` | The product archive's distribution file (both packages). |
 | `preinstall` | User package, as root before the install: refuses to install over a system install. |
@@ -24,6 +24,7 @@ the system package there (`test/macsvc/macos-service.sh`).
 | `com.backupwithfriends.bwfd.plist` | The LaunchDaemon (`internal/launchd.DaemonPlist("root")`, byte for byte; `test/packaging` checks it). |
 | `com.backupwithfriends.bwf-tray.system.plist` | The tray's LaunchAgent in `/Library/LaunchAgents`, for every account: `--socket /var/run/bwf/bwfd.sock`, no `--start-bwfd`. |
 | `uninstall-system.sh` | System install: stops and removes the LaunchDaemon, the firewall entry, every account's tray and its agent, the programs; keeps the data and the logs. Installed as `/Library/PrivilegedHelperTools/com.backupwithfriends.bwf/uninstall.sh`. |
+| `make-signing-cert.sh` | Makes the project's own code-signing certificate, once, on the owner's Mac: the key in a passphrase-protected `.p12` kept offline, imported into the login keychain and trusted there for code signing. `build-pkg.sh` signs `bwf.app` with it. |
 | `sign-and-notarize.sh` | For the owner once an Apple Developer ID exists: signs, notarizes and staples both packages. Not run by the release. |
 
 ## Building
@@ -34,10 +35,16 @@ On a Mac with the Xcode command line tools and the Go version named in
 ```sh
 tar -xzf bwf-VERSION-macos-inputs.tar.gz
 cd bwf-VERSION-macos-inputs
-sh packaging/macos/build-pkg.sh
+BWF_MACOS_SIGN_IDENTITY="Backup With Friends code signing" sh packaging/macos/build-pkg.sh
 ```
 
-The packages are in `out/`. They are unsigned: macOS refuses to open
+Run it in Terminal on the Mac's screen (over SSH the login keychain is
+locked: `errSecInternalComponent`). Without `BWF_MACOS_SIGN_IDENTITY`
+the app is signed ad-hoc: it works, but macOS asks the user for the
+folders again after each update. A fully unsigned app cannot reach a
+server on the local network (docs/building.md §8).
+
+The packages are in `out/`. They are not Developer ID signed: macOS refuses to open
 them with a double click; right-click one, choose Open, and confirm
 (docs/user-guide.md, the macOS part).
 
@@ -71,11 +78,10 @@ account's); uninstalling keeps it and the logs.
 
 ## Known gaps
 
-- Whether macOS's Full Disk Access granted to `bwf.app` also covers
-  `bwfd` and restic started by the tray is not verified. The guide tells
-  the user to also add `bwfd` if backups report "operation not
-  permitted". For the system install, Full Disk Access must be granted
-  to `/Library/PrivilegedHelperTools/com.backupwithfriends.bwf/bwfd`
-  (not verified on a Mac either).
-- The packages are unsigned; the system package's firewall entry may
-  still make macOS ask once.
+- Tried on macOS 26, Intel, in a virtual machine (contracts §27.11.2
+  says what was measured). Not tried: Apple silicon, opening the
+  installers from Finder, the firewall entry (the firewall was off), a
+  non-administrator's tray, a reboot, Full Disk Access granted to
+  `bwf.app`.
+- The packages are not Developer ID signed; the system package's
+  firewall entry may still make macOS ask once.

@@ -628,16 +628,25 @@ sudo sh /Applications/bwf.app/Contents/Resources/uninstall.sh
 It stops your tray and `bwfd`, removes `bwf.app`, the commands in
 `/usr/local/bin` and the start-at-login entry. Your data stays in
 `~/Library/Application Support/bwf`; delete that folder yourself if you
-want it gone, after removing the client on your server. The macOS installer
-and this script have not yet been tried on a real Mac.
+want it gone, after removing the client on your server.
 
-**Full Disk Access.** macOS blocks reading Documents, Desktop, Downloads,
-Mail and Photos unless you allow it. Open System Settings, Privacy &
-Security, Full Disk Access, and add `bwf.app`. An unsigned app may have to
-be allowed again after an update. If backups report "operation not
-permitted", also add `bwfd`
-(`/Applications/bwf.app/Contents/MacOS/bwfd`). Whether the grant to the
-app covers the programs it starts has not been tried on a real Mac.
+**macOS asks first.** bwf needs your permission for a few things, and
+macOS asks for each once, in a small window:
+
+- "Allow "bwf" to find devices on local networks?" the first time bwf
+  connects to a server in your home: choose **Allow**, or bwf cannot
+  reach it. (Change it later in System Settings, Privacy & Security,
+  Local Network.)
+- "bwf would like to access files in your Desktop folder", then
+  Documents, then your Photo Library (when Pictures is backed up), during
+  the first backup: choose **Allow** (for Photos, **Allow Full Access**).
+  That backup waits until you answer, so be at the Mac for it. If you
+  chose Don't Allow, allow it later in System Settings, Privacy &
+  Security, Files & Folders (or Photos).
+
+An update keeps these answers. For other protected places (Mail,
+Messages) give `bwf.app` Full Disk Access in System Settings, Privacy &
+Security, Full Disk Access; that has not been tried yet.
 
 #### 4.3.1 macOS: a server, or a Mac shared by several people
 

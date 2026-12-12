@@ -262,8 +262,8 @@ are cross-built here as everywhere.
    --install`) and **Go 1.27.4** (the script refuses another version),
    unpack that tarball and run `packaging/macos/build-pkg.sh`. It builds
    `bwf-tray` for arm64 and amd64 with cgo and joins them (`lipo`),
-   makes `bwf.app` (a menu bar app with no Dock icon), and writes two
-   packages (contracts §35.1):
+   makes `bwf.app` (a menu bar app with no Dock icon), signs it (below),
+   and writes two packages (contracts §35.1):
    - `bwf-VERSION-macos-user.pkg`, the per-user install (formerly
      `bwf-VERSION-macos.pkg`): `bwf.app` holds the tray, `bwfd`, `bwf`
      and restic; the tray starts the user's own `bwfd`.
@@ -296,14 +296,33 @@ Release builds of the macOS packages need a Mac: `scripts/release.sh`
 does not build them. CI's `macos-service` job builds both on a GitHub
 macOS runner from the checkout (`test/macsvc/inputs.sh` lays it out as
 the inputs tarball) and installs and checks the system package there
-(`test/macsvc/macos-service.sh`); it has not been run on a person's
-Mac, and the packages are unsigned. Every step in the scripts is
-commented.
+(`test/macsvc/macos-service.sh`). Both were also built, installed and
+used on macOS 26 on an Intel Mac (a virtual machine; DECISIONS.md,
+2026-12-12). Every step in the scripts is commented.
+
+**Signing `bwf.app`.** `build-pkg.sh` signs the app with the identity
+named in `BWF_MACOS_SIGN_IDENTITY`; for a release, the project's own
+certificate (section 9):
+
+```
+BWF_MACOS_SIGN_IDENTITY="Backup With Friends code signing" sh packaging/macos/build-pkg.sh
+```
+
+Run it in Terminal on the Mac's screen: over SSH the login keychain is
+locked and `codesign` fails with `errSecInternalComponent`. Without the
+variable the app is signed ad-hoc, which needs no key: it works, but
+macOS forgets the user's answers about folders at each update. A fully
+unsigned app cannot reach a server on the local network at all (macOS
+refuses it even after the user allows it). The packages themselves are
+not signed, and the system package's `bwfd` and restic are left as
+built (the Go linker's own ad-hoc signature on Apple silicon, none on
+Intel).
 
 ## 9. Signing and notarisation (for the owner)
 
-The release is **unsigned**. Everything below needs accounts and keys that
-do not exist yet, and is done by hand, once, on the owner's machine.
+The release is **not signed by Apple or Microsoft**. Everything below
+needs accounts and keys that do not exist yet, except the project's own
+macOS certificate, and is done by hand, once, on the owner's machine.
 
 **Where keys must never be:** not in the repository, not in a
 Containerfile or build argument, not in an image layer, not in a log or a
@@ -312,6 +331,29 @@ script unless you are signing. Use a hardware token or the operating
 system's key store where you can. Sign the *finished* files from
 `dist/VERSION/`, then regenerate `SHA256SUMS` over the signed files
 (a signature changes a file's checksum) and sign `SHA256SUMS` itself.
+
+### macOS: the project's own certificate (now)
+
+Make it once, on the Mac that builds the packages:
+
+```
+sh packaging/macos/make-signing-cert.sh DIR
+```
+
+It makes "Backup With Friends code signing", a self-signed code-signing
+certificate valid for 20 years, writes `DIR/bwf-code-signing.p12` (the
+key, encrypted with a passphrase you choose) and `DIR/bwf-code-signing.pem`
+(the certificate, public), imports the key into your login keychain and
+trusts the certificate for code signing on this Mac (macOS asks for your
+password). Users never install it. Keep the `.p12` and its passphrase
+offline, like any signing key: whoever has it can make an app that macOS
+treats as bwf, with the permissions users gave bwf. Keep using the same
+one: a new certificate makes every user answer macOS's questions again.
+The script's comments say how to import it on another Mac.
+
+Gatekeeper does not trust it (only Apple's certificates count), so users
+still confirm opening the installer. A Developer ID signature (below)
+replaces it.
 
 ### macOS (Apple Developer ID, a Mac)
 
