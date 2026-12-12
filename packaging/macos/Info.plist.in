@@ -30,7 +30,7 @@
 	<key>LSUIElement</key>
 	<true/>
 	<key>LSMinimumSystemVersion</key>
-	<string>12.0</string>
+	<string>13.0</string>
 	<key>LSEnvironment</key>
 	<dict>
 		<key>BWF_TRAY_START_BWFD</key>

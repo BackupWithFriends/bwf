@@ -69,7 +69,7 @@ func fdaCheck(err error, sources []string) localapi.DoctorCheck {
 		if slices.ContainsFunc(sources, func(s string) bool { return s == "/Users" || strings.HasPrefix(s, "/Users/") }) {
 			ck.Status = localapi.DoctorFail
 		}
-		ck.Fix = "System Settings, Privacy & Security, Full Disk Access, \"+\", then Shift-Command-G and /Library/PrivilegedHelperTools/com.backupwithfriends.bwf/bwfd"
+		ck.Fix = "Open System Settings, Privacy & Security, Full Disk Access and switch on bwfd (macOS lists it once a backup was refused); if it is not listed, \"+\", then Shift-Command-G and /Library/PrivilegedHelperTools/com.backupwithfriends.bwf/bwfd"
 	default:
 		ck.Status, ck.Message = localapi.DoctorWarn, "Could not tell whether bwfd has Full Disk Access: "+err.Error()
 	}

@@ -13,7 +13,7 @@ the system package there (`test/macsvc/macos-service.sh`).
 | File | What it is |
 |---|---|
 | `build-pkg.sh` | Builds `bwf-tray` (arm64 and amd64, cgo) from the source tarball with the pinned Go, makes universal binaries, assembles `bwf.app` for each package, and builds the two unsigned product archives. |
-| `Info.plist.in` | `bwf.app`'s Info.plist: a menu bar app (`LSUIElement`), macOS 12 or later, `BWF_TRAY_START_BWFD=1` so that the tray starts `bwfd` (removed in the system package). |
+| `Info.plist.in` | `bwf.app`'s Info.plist: a menu bar app (`LSUIElement`), macOS 13 or later (Go 1.27's minimum), `BWF_TRAY_START_BWFD=1` so that the tray starts `bwfd` (removed in the system package). |
 | `distribution.xml.in` | The product archive's distribution file (both packages). |
 | `preinstall` | User package, as root before the install: refuses to install over a system install. |
 | `postinstall` | User package, as root after the install: writes the tray's LaunchAgent for the user at the console and starts it; on an upgrade it first stops the old tray and the `bwfd` it started. |

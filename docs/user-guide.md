@@ -602,7 +602,8 @@ it to your server again.
 The release provides the pieces and scripts to build the installers on a
 Mac (`packaging/macos/`, see `building.md`): `bwf-VERSION-macos-user.pkg`,
 just for you (this section), and `bwf-VERSION-macos-system.pkg`, for a
-server or a Mac shared by several people (4.3.1). The installers are
+server or a Mac shared by several people (4.3.1). bwf needs macOS 13
+(Ventura) or later. The installers are
 unsigned, so macOS asks you to confirm opening them (System Settings,
 Privacy & Security, "Open Anyway"). The user installer installs `bwf.app` in `/Applications` and the commands
 `bwf` and `bwfd` in `/usr/local/bin`, and starts the tray for the user who
@@ -670,15 +671,21 @@ launchctl kill 15 system/com.backupwithfriends.bwfd` and start it with
 administrator opens bwf it asks whether this Mac is a server or a
 client, and `bwf setup` and `bwf service role client` do the same from
 a Terminal. A client backs up every account's Documents,
-Desktop and Pictures once `bwfd` has Full Disk Access (below). Not yet
-tried on a real Mac.
+Desktop and Pictures once `bwfd` has Full Disk Access (below). `bwf
+service role client` has been tried on a Mac; the web page's question
+only on Windows.
 
 **Full Disk Access.** As a LaunchDaemon, `bwfd` cannot read Documents,
 Desktop, Pictures and other protected folders of any account until an
-administrator allows it: System Settings, Privacy & Security, Full Disk
-Access, "+", then Shift-Command-G and
-`/Library/PrivilegedHelperTools/com.backupwithfriends.bwf/bwfd`. No
-installer can do this for you. Not yet tried on a real Mac.
+administrator allows it. Until then a backup leaves those folders out
+with a warning ("operation not permitted"), and `bwf doctor` says that
+`bwfd` does not have Full Disk Access. After that first refused backup
+macOS lists `bwfd` in System Settings, Privacy & Security, Full Disk
+Access: switch it on (macOS asks for an administrator's password). If it
+is not listed: "+", then Shift-Command-G and
+`/Library/PrivilegedHelperTools/com.backupwithfriends.bwf/bwfd`. The
+next backup reads those folders; `bwfd` need not be restarted, and the
+grant covers the restic it starts. No installer can do this for you.
 
 **Another account for bwfd.** `sudo bwf service account NAME` runs
 `bwfd` as the existing account NAME instead of root (it gives that

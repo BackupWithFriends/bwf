@@ -10,7 +10,7 @@
     <title>@TITLE@</title>
     <options customize="never" require-scripts="false" hostArchitectures="arm64,x86_64"/>
     <domains enable_localSystem="true"/>
-    <os-version min="12.0"/>
+    <os-version min="13.0"/>
     <choices-outline>
         <line choice="default">
             <line choice="@PKGID@"/>

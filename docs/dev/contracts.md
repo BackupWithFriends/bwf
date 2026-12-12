@@ -19184,7 +19184,7 @@ refuses another). Steps, each commented in the script:
    (`CFBundleIdentifier com.backupwithfriends.bwf`,
    `CFBundleExecutable bwf-tray`, `CFBundleShortVersionString`
    MAJOR.MINOR.PATCH, `CFBundleVersion` VERSION, `LSUIElement true` (a
-   menu bar app without a Dock icon), `LSMinimumSystemVersion 12.0`,
+   menu bar app without a Dock icon), `LSMinimumSystemVersion 13.0`,
    `LSEnvironment` `BWF_TRAY_START_BWFD=1`), `Contents/MacOS/`
    `bwf-tray`, `bwfd`, `bwf`, `restic` (the bundled rule finds
    `./restic`), `Contents/Resources/bwf.icns` (made with `iconutil` from
