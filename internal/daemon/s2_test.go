@@ -560,7 +560,10 @@ func TestRunnerRetentionAndChecks(t *testing.T) {
 				l.rw.RLock()
 				t.Cleanup(l.rw.RUnlock)
 			}
-			if _, err := a.api.RunSet(ctx, set.ID); err != nil {
+			// The set was made 31 days old above, so it is due at once: the
+			// scheduler may start the same run (runSet) just before this
+			// request, which then answers 409. Either run is checked below.
+			if _, err := a.api.RunSet(ctx, set.ID); err != nil && !isStatus(err, http.StatusConflict) {
 				t.Fatal(err)
 			}
 			s := waitRun(t, a, set.ID, time.Time{})
