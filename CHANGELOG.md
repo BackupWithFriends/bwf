@@ -7,6 +7,10 @@ minor version may change things that a patch version would not).
 
 ## [Unreleased]
 
+### Changed
+- The Docker images carry `org.opencontainers.image.source`, the
+  repository's address, so the GitHub container registry links them to it.
+
 ## [0.1.0] - 2026-12-12
 
 The first release. Downloads, with their checksums, are on the

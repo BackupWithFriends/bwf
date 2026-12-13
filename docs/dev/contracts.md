@@ -18983,6 +18983,7 @@ LABEL org.opencontainers.image.title="bwf" \
       org.opencontainers.image.description="Backup With Friends box (bwfd)" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${COMMIT}" \
+      org.opencontainers.image.source="https://github.com/BackupWithFriends/bwf" \
       org.opencontainers.image.licenses="MIT AND BSD-2-Clause AND BSD-3-Clause AND Apache-2.0"
 ```
 

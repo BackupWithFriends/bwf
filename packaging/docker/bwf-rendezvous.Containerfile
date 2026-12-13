@@ -31,4 +31,5 @@ LABEL org.opencontainers.image.title="bwf-rendezvous" \
       org.opencontainers.image.description="Backup With Friends meeting point server" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${COMMIT}" \
+      org.opencontainers.image.source="https://github.com/BackupWithFriends/bwf" \
       org.opencontainers.image.licenses="MIT AND BSD-3-Clause"
