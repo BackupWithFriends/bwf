@@ -19,9 +19,10 @@ It has no accounts and no service that sees your data: a small public
 **meeting point** only helps two servers find each other, and you can run
 your own.
 
-It is free software, MIT-licensed. Status: version 1 is in release
-preparation; the installers are produced locally with `scripts/release.sh`. **No binaries
-or images are published yet**: build the files you need (see
+It is free software, MIT-licensed. **Download** the installers, packages
+and archives from the [releases page](https://github.com/BackupWithFriends/bwf/releases/latest);
+the server image is `ghcr.io/backupwithfriends/bwf`. Check the files with
+`sha256sum -c SHA256SUMS`. You can also build every file yourself (see
 [docs/building.md](docs/building.md)).
 
 ## The parts

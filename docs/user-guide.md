@@ -25,7 +25,7 @@ placeholders; replace them with your own value:
 
 | Placeholder | Replace it with |
 |---|---|
-| `IMAGE` | the image name that `docker load` printed, for example `localhost/bwf:1.2.3` |
+| `IMAGE` | the image name that `docker load` printed, for example `localhost/bwf:1.2.3`, or `ghcr.io/backupwithfriends/bwf:1.2.3` |
 | `INVITE` | the invite string your friend's server made (the guide shows how to pass it) |
 | `FRIEND` | the display name your friend's server has, as `bwf status` shows it |
 | `/srv/photos` | the folder you want to back up (the path is the same inside and outside the container) |
@@ -61,10 +61,12 @@ You need:
 - **restic 0.18.0 or newer.** The image and the packages bring their own
   (0.18.1). If you install from a plain archive, you provide restic.
 
-No release is published yet. Build the files you need with
-`scripts/release.sh` (see `building.md`); they land in `dist/VERSION/`.
-Every file there is listed with its SHA-256 in `dist/VERSION/SHA256SUMS`;
-check them with `sha256sum -c SHA256SUMS` before you use them.
+Download the files from the releases page,
+<https://github.com/BackupWithFriends/bwf/releases/latest>. Every file is
+listed with its SHA-256 in `SHA256SUMS` there; check the ones you
+downloaded with `sha256sum -c --ignore-missing SHA256SUMS` before you use
+them. Or build them yourself with `scripts/release.sh` (see
+`building.md`).
 
 ## 2. A server with Docker
 
@@ -79,6 +81,9 @@ docker load -i bwf-VERSION-linux-ARCH.docker.tar
 
 `docker load` prints the image name (`localhost/bwf:VERSION`, with any `+`
 in the version written as `-`). That is `IMAGE` in the rest of this guide.
+Or let Docker fetch the image itself: `IMAGE` is then
+`ghcr.io/backupwithfriends/bwf:VERSION`, for example
+`ghcr.io/backupwithfriends/bwf:0.1.0`, and `docker run` downloads it.
 The image is small: a minimal Debian-based base without a shell, `bwfd`,
 `bwf`, and restic. It runs as user 65532, not as root.
 
