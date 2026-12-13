@@ -23,6 +23,7 @@
       <a href="#laptops">Clients</a>
       <a href="#safe">Safety</a>
       <a href="#faq">Questions</a>
+      <a href="#download">Download</a>
       <a href="#status">Status</a>
       <a href="/docs/">Docs</a>
     </nav>
@@ -198,14 +199,41 @@
   </details>
 </section>
 
+<section id="download" class="wrap">
+  <h2>Download</h2>
+  <p>Version 0.1.0. Check each file against <a href="https://github.com/BackupWithFriends/bwf/releases/download/v0.1.0/SHA256SUMS">SHA256SUMS</a>
+  (<code>sha256sum -c --ignore-missing SHA256SUMS</code>). Every file is on the <a href="https://github.com/BackupWithFriends/bwf/releases/tag/v0.1.0">release page</a>.</p>
+  <div class="grid">
+    <div>
+      <h3>A server</h3>
+      <ul>
+        <li>Docker (amd64, arm64): <code>ghcr.io/backupwithfriends/bwf:0.1.0</code>, or the file <a href="https://github.com/BackupWithFriends/bwf/releases/download/v0.1.0/bwf-0.1.0.oci.tar">bwf-0.1.0.oci.tar</a></li>
+        <li>Debian and Ubuntu: <a href="https://github.com/BackupWithFriends/bwf/releases/download/v0.1.0/bwf_0.1.0_amd64.deb">amd64</a>, <a href="https://github.com/BackupWithFriends/bwf/releases/download/v0.1.0/bwf_0.1.0_arm64.deb">arm64</a></li>
+        <li>Fedora: <a href="https://github.com/BackupWithFriends/bwf/releases/download/v0.1.0/bwf-0.1.0-1.x86_64.rpm">x86_64</a>, <a href="https://github.com/BackupWithFriends/bwf/releases/download/v0.1.0/bwf-0.1.0-1.aarch64.rpm">aarch64</a></li>
+        <li>Windows: <a href="https://github.com/BackupWithFriends/bwf/releases/download/v0.1.0/bwf-0.1.0-windows-amd64-system.msi">bwf-0.1.0-windows-amd64-system.msi</a> (a Windows service)</li>
+        <li>A single program: <a href="https://github.com/BackupWithFriends/bwf/releases/download/v0.1.0/bwf-0.1.0-linux-amd64.tar.gz">Linux amd64</a>, <a href="https://github.com/BackupWithFriends/bwf/releases/download/v0.1.0/bwf-0.1.0-linux-arm64.tar.gz">Linux arm64</a></li>
+      </ul>
+    </div>
+    <div>
+      <h3>A client</h3>
+      <ul>
+        <li>Windows: <a href="https://github.com/BackupWithFriends/bwf/releases/download/v0.1.0/bwf-0.1.0-windows-amd64-user.msi">bwf-0.1.0-windows-amd64-user.msi</a> (just for you), or <a href="https://github.com/BackupWithFriends/bwf/releases/download/v0.1.0/bwf-0.1.0-windows-amd64-system.msi">bwf-0.1.0-windows-amd64-system.msi</a> (for all users, a shared computer)</li>
+        <li>macOS 13 or later: <a href="https://github.com/BackupWithFriends/bwf/releases/download/v0.1.0/bwf-0.1.0-macos-user.pkg">bwf-0.1.0-macos-user.pkg</a> (just for you), or <a href="https://github.com/BackupWithFriends/bwf/releases/download/v0.1.0/bwf-0.1.0-macos-system.pkg">bwf-0.1.0-macos-system.pkg</a> (for all users, a shared Mac)</li>
+        <li>Linux: the packages on the left; they start the client as a user service.</li>
+      </ul>
+    </div>
+  </div>
+  <p>The installers for Windows and macOS are not signed by Microsoft or Apple, so Windows and macOS will warn you before running them; the <a href="https://github.com/BackupWithFriends/bwf/blob/main/docs/user-guide.md">user guide</a> says how to open them. <a href="https://github.com/BackupWithFriends/bwf/releases/download/v0.1.0/bwf-0.1.0-src.tar.gz">Source code</a> and <a href="https://github.com/BackupWithFriends/bwf/releases/download/v0.1.0/BUILDINFO.txt">build record</a>.</p>
+</section>
+
 <section id="status" class="wrap">
   <h2>Where it stands</h2>
   <ul class="timeline">
     <li class="done"><strong>Built.</strong> Pairing, the tunnel, backups and restores, the recovery sheet, the web page, clients and the tray, and installers for every platform.</li>
     <li class="done"><strong>Tested between real homes.</strong> In December 2026 two servers on different networks and a Windows client backed up to each other through this meeting point, and every copy restored correctly. The bugs it found are fixed.</li>
-    <li><strong>Next: version 0.1.0.</strong> Testing on macOS and on more Windows computers, then the first release.</li>
+    <li class="done"><strong>Version 0.1.0.</strong> The first release, for Linux, Windows and macOS.</li>
   </ul>
-  <p>Backup With Friends is free software under the MIT licence. The source code, the protocol description and the threat model will be published with the first release.</p>
+  <p>Backup With Friends is free software under the MIT licence. The <a href="https://github.com/BackupWithFriends/bwf">source code</a>, the <a href="https://github.com/BackupWithFriends/bwf/blob/main/docs/protocol.md">protocol description</a> and the <a href="https://github.com/BackupWithFriends/bwf/blob/main/docs/threat-model.md">threat model</a> are on GitHub.</p>
 </section>
 
 <section id="server" class="wrap band">
