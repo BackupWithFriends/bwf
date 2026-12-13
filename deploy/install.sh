@@ -52,10 +52,23 @@ case $ARCH in
   aarch64) GOARCH=arm64 ;;
   *) echo "unsupported architecture $ARCH" >&2; exit 1 ;;
 esac
-say "building bwf-rendezvous at $REV for linux/$GOARCH"
+# The version as scripts/release.sh names it: the tag's version when the
+# revision is a release tag, else BASE+dev.N.gCOMMIT12.
+COMMIT=$(git -C "$REPO" rev-parse "$GITREV^{commit}")
+if TAG=$(git -C "$REPO" describe --tags --exact-match --match 'v[0-9]*.[0-9]*.[0-9]*' "$COMMIT" 2>/dev/null); then
+  VERSION=${TAG#v}
+else
+  BASE_TAG=$(git -C "$REPO" describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' "$COMMIT" 2>/dev/null || true)
+  if [ -n "$BASE_TAG" ]; then
+    VERSION="${BASE_TAG#v}+dev.$(git -C "$REPO" rev-list --count "$BASE_TAG..$COMMIT").g${COMMIT:0:12}"
+  else
+    VERSION="0.0.0+dev.$(git -C "$REPO" rev-list --count "$COMMIT").g${COMMIT:0:12}"
+  fi
+fi
+say "building bwf-rendezvous $VERSION for linux/$GOARCH"
 git -C "$REPO" worktree add --detach -q "$WORK/src" "$REV"
 (cd "$WORK/src" && CGO_ENABLED=0 GOOS=linux GOARCH=$GOARCH go build -trimpath \
-  -ldflags "-s -w -X github.com/backupwithfriends/bwf/internal/version.Version=0.0.0-$REV" \
+  -ldflags "-s -w -X github.com/backupwithfriends/bwf/internal/version.Version=$VERSION -X github.com/backupwithfriends/bwf/internal/version.Commit=$COMMIT" \
   -o "$WORK/bwf-rendezvous" ./cmd/bwf-rendezvous)
 say "building the website at $REV (deploy/site and the docs pages)"
 "$WORK/src/website/build.sh" "$WORK/site"
