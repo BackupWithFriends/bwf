@@ -293,23 +293,38 @@ are cross-built here as everywhere.
    logs in `/Library/Logs/bwf`.
 
 Release builds of the macOS packages need a Mac: `scripts/release.sh`
-does not build them. CI's `macos-service` job builds both on a GitHub
+does not build them; `scripts/release-macos.sh` does it on one, below. CI's `macos-service` job builds both on a GitHub
 macOS runner from the checkout (`test/macsvc/inputs.sh` lays it out as
 the inputs tarball) and installs and checks the system package there
 (`test/macsvc/macos-service.sh`). Both were also built, installed and
 used on macOS 26 on an Intel Mac (a virtual machine; DECISIONS.md,
 2026-12-12). Every step in the scripts is commented.
 
+**The Mac step of a release.** From the Linux machine, after
+`scripts/release.sh`:
+
+```
+scripts/release-macos.sh [--port N] BUILD-ACCOUNT@MAC dist/VERSION
+```
+
+It copies the inputs tarball to the Mac's build account over ssh, runs
+`build-pkg.sh` there with the project's signing keychain unlocked (and
+locks it again), checks that both apps are signed by the certificate in
+`packaging/macos/bwf-code-signing.pem` and that the packages hold none
+of the Mac's names, copies the packages into `dist/VERSION/macos/`, and
+rewrites `SHA256SUMS` and the end of `BUILDINFO.txt`. Nothing is
+uploaded. The build account is a standard (not administrator) account
+that holds the signing keychain (section 9); nobody has to be logged in
+at the Mac's screen. `--cert PEM` tries the step with another
+certificate and leaves `dist/` alone.
+
 **Signing `bwf.app`.** `build-pkg.sh` signs the app with the identity
-named in `BWF_MACOS_SIGN_IDENTITY`; for a release, the project's own
-certificate (section 9):
-
-```
-BWF_MACOS_SIGN_IDENTITY="Backup With Friends code signing" sh packaging/macos/build-pkg.sh
-```
-
-Run it in Terminal on the Mac's screen: over SSH `codesign` failed with
-`errSecInternalComponent` (the login keychain could not be used there). Without the
+named in `BWF_MACOS_SIGN_IDENTITY` (a name or a SHA-1 fingerprint);
+`release-macos.sh` passes the project's certificate by fingerprint.
+Named by fingerprint, `codesign` needs the certificate in a keychain it
+may use, not trusted. (In an ordinary login keychain it asks once to use
+the key, and over ssh it failed with `errSecInternalComponent`; the
+keychain `make-signing-cert.sh` makes avoids both.) Without the
 variable the app is signed ad-hoc, which needs no key: it works, but
 macOS forgets the user's answers about folders at each update. A fully
 unsigned app cannot reach a server on the local network at all (macOS
@@ -327,29 +342,44 @@ macOS certificate, and is done by hand, once, on the owner's machine.
 **Where keys must never be:** not in the repository, not in a
 Containerfile or build argument, not in an image layer, not in a log or a
 CI variable that is printed, not on the machine that runs the release
-script unless you are signing. Use a hardware token or the operating
+script unless you are signing (one exception for now: the backup of the
+macOS key below, until it is moved somewhere safe). Use a hardware token or the operating
 system's key store where you can. Sign the *finished* files from
 `dist/VERSION/`, then regenerate `SHA256SUMS` over the signed files
 (a signature changes a file's checksum) and sign `SHA256SUMS` itself.
 
 ### macOS: the project's own certificate (now)
 
-Make it once, on the Mac that builds the packages:
+Made once (2026-12-12), in the build account of the Mac that builds the
+packages, with `sh packaging/macos/make-signing-cert.sh`: "Backup With
+Friends code signing", self-signed, RSA 3072, valid for 20 years, SHA-1
+`82B394CC273D8802262E057143FB8BA8E9BE88E5`. The certificate is
+`packaging/macos/bwf-code-signing.pem`. The script needs no dialog and
+no typed password: it writes `~/.bwf-signing/` (the `.p12`, its random
+passphrase, the certificate, and the random password of the keychain)
+and a keychain of its own, `bwf-signing.keychain-db`, that `codesign`
+may use without asking. Nothing trusts the certificate, and users never
+install it.
 
-```
-sh packaging/macos/make-signing-cert.sh DIR
-```
+Where the key is, and nowhere else:
 
-It makes "Backup With Friends code signing", a self-signed code-signing
-certificate valid for 20 years, writes `DIR/bwf-code-signing.p12` (the
-key, encrypted with a passphrase you choose) and `DIR/bwf-code-signing.pem`
-(the certificate, public), imports the key into your login keychain and
-trusts the certificate for code signing on this Mac (macOS asks for your
-password). Users never install it. Keep the `.p12` and its passphrase
-offline, like any signing key: whoever has it can make an app that macOS
-treats as bwf, with the permissions users gave bwf. Keep using the same
-one: a new certificate makes every user answer macOS's questions again.
-The script's comments say how to import it on another Mac.
+- that keychain and `~/.bwf-signing/` in the build account on the Mac;
+- a copy of the `.p12` and its passphrase on the owner's Linux machine,
+  outside the repository, to be kept somewhere safe off both machines
+  as well (a backup);
+- the repository's Actions secrets `BWF_MACOS_SIGN_P12` (the `.p12`,
+  base64) and `BWF_MACOS_SIGN_P12_PASSPHRASE`, for a future release job
+  on a macOS runner. A secret cannot be read back, so it is not a
+  backup. They are repository secrets because environments need a paid
+  plan while the repository is private; once it is public, move them to
+  an environment that only release tags can use, with the owner as
+  reviewer.
+
+Whoever has the key can make an app that macOS treats as bwf, with the
+permissions users gave bwf. Keep using the same one: a new certificate
+makes every user answer macOS's questions again. A `.p12` from macOS's
+LibreSSL needs `-legacy` to be read by OpenSSL 3. The script's comments
+say how to put it on another Mac.
 
 Gatekeeper does not trust it (only Apple's certificates count), so users
 still confirm opening the installer. A Developer ID signature (below)

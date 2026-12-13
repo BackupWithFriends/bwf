@@ -19191,8 +19191,10 @@ refuses another). Steps, each commented in the script:
    the tray's ok icon), `Contents/Resources/` licences.
    Then (2026-12-12) sign the app, inside out and without `--deep`:
    each program in `Contents/MacOS`, then the bundle, with the identity
-   named in `BWF_MACOS_SIGN_IDENTITY` (the project's own certificate,
-   made once by `make-signing-cert.sh`), or ad-hoc (`-`) without it;
+   named in `BWF_MACOS_SIGN_IDENTITY` (for a release the project's own
+   certificate by SHA-1 fingerprint, made once by
+   `make-signing-cert.sh`; `scripts/release-macos.sh` refuses any other),
+   or ad-hoc (`-`) without it;
    `codesign --verify --strict`. The system package's helper `bwfd` and
    restic stay unsigned. See §27.11.2 for why.
 3. `pkgbuild --root` with `/Applications/bwf.app` and the symlinks

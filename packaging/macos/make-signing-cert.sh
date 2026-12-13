@@ -1,43 +1,52 @@
 #!/bin/sh
 # make-signing-cert.sh: makes the project's own code-signing
-# certificate, once, on the owner's Mac (docs/building.md §9). It is
-# not an Apple certificate: Gatekeeper still calls bwf an unidentified
-# developer. What it gives is a signature that stays the same from one
-# version to the next, so that macOS keeps the permissions a user gave
-# bwf.app (local network, Desktop, Documents, Photos) across updates.
-# Changing it later makes every user answer those questions again, so
-# it is made for 20 years and kept.
+# certificate, once, in the account on the Mac that builds releases
+# (docs/building.md §9). It is not an Apple certificate: Gatekeeper still
+# calls bwf an unidentified developer. What it gives is a signature that
+# stays the same from one version to the next, so that macOS keeps the
+# permissions a user gave bwf.app (local network, Desktop, Documents,
+# Photos) across updates. Changing it later makes every user answer
+# those questions again, so it is made for 20 years and kept.
 #
-# Usage: sh packaging/macos/make-signing-cert.sh DIR
+# Usage, as the build account (over ssh is fine; no dialog, no password
+# to type):
 #
-# Writes DIR/bwf-code-signing.p12 (the key and certificate, encrypted
-# with a passphrase you choose: keep it offline, as you would any
-# signing key; whoever has it can make an app that macOS treats as
-# bwf), imports it into your login keychain for codesign, and trusts
-# the certificate for code signing on this Mac only (macOS asks for
-# your password in a dialog). Users never install it.
+#	sh make-signing-cert.sh
 #
-# On another Mac, import and trust an existing one instead:
-#   security import bwf-code-signing.p12 -k ~/Library/Keychains/login.keychain-db -T /usr/bin/codesign
-#   security add-trusted-cert -r trustRoot -p codeSign -k ~/Library/Keychains/login.keychain-db bwf-code-signing.pem
+# It writes, in ~/.bwf-signing (0700):
+#   bwf-code-signing.p12         the key and certificate, encrypted
+#   p12-passphrase               the .p12's passphrase (random)
+#   bwf-code-signing.pem         the certificate (public: commit it as
+#                                packaging/macos/bwf-code-signing.pem)
+#   keychain-password            the password of the keychain below
+#                                (random)
+# and makes ~/Library/Keychains/bwf-signing.keychain-db holding the key,
+# with codesign allowed to use it without asking, on the account's
+# keychain search list. scripts/release-macos.sh unlocks it for a build
+# and locks it again. The certificate is not trusted anywhere: codesign
+# needs no trust when the identity is named by its SHA-1 fingerprint, and
+# users never install it.
 #
-# Then: BWF_MACOS_SIGN_IDENTITY="Backup With Friends code signing" sh packaging/macos/build-pkg.sh
+# Copy the .p12 and its passphrase somewhere safe off this Mac: whoever
+# has them can make an app that macOS treats as bwf, and losing them
+# costs every user the questions again. The passwords are given to
+# security(1) as arguments, so for those moments they are visible in
+# this Mac's process list.
+#
+# To put an existing .p12 on another Mac: put it and p12-passphrase in
+# ~/.bwf-signing, make a keychain-password file (openssl rand -base64
+# 32), and run the commands below from "Keychain" on.
 set -eu
 umask 077
-DIR=${1:?usage: make-signing-cert.sh DIR}
 NAME="Backup With Friends code signing"
-KC="$HOME/Library/Keychains/login.keychain-db"
-[ ! -e "$DIR/bwf-code-signing.p12" ] || { echo "$DIR/bwf-code-signing.p12 exists; keep using it (to put it in this Mac's keychain, see \"On another Mac\" at the top of this script)" >&2; exit 1; }
-# A second certificate of the same name would leave codesign choosing
-# between two identities, and a build signed by the new one would make
-# every user answer macOS's questions again.
-if security find-certificate -c "$NAME" "$KC" >/dev/null 2>&1; then
-	echo "your login keychain already has a certificate called \"$NAME\"; keep using it (or delete it in Keychain Access first)" >&2
-	exit 1
-fi
-mkdir -p "$DIR"
+DIR="$HOME/.bwf-signing"
+KC="$HOME/Library/Keychains/bwf-signing.keychain-db"
+[ ! -e "$DIR/bwf-code-signing.p12" ] || { echo "$DIR/bwf-code-signing.p12 exists; keep using it" >&2; exit 1; }
+[ ! -e "$KC" ] || { echo "$KC exists; keep using it" >&2; exit 1; }
+mkdir -p "$DIR" "$HOME/Library/Keychains"
+chmod 700 "$DIR"
 TMP=$(mktemp -d)
-trap 'rm -rf "$TMP"; [ ! -t 0 ] || stty echo' EXIT
+trap 'rm -rf "$TMP"' EXIT
 cat >"$TMP/cert.cnf" <<CNF
 [req]
 distinguished_name = dn
@@ -54,19 +63,25 @@ CNF
 # macOS's own openssl (LibreSSL) writes a .p12 the keychain can import.
 /usr/bin/openssl req -x509 -newkey rsa:3072 -nodes -days 7300 -config "$TMP/cert.cnf" \
 	-keyout "$TMP/key.pem" -out "$DIR/bwf-code-signing.pem" 2>/dev/null
-printf 'Choose a passphrase for the .p12 (you need it to import the key on another Mac): '
-[ ! -t 0 ] || stty -echo
-IFS= read -r P12PASS
-[ ! -t 0 ] || { stty echo; echo; }
-[ -n "$P12PASS" ] || { echo "no passphrase given" >&2; exit 1; }
-export P12PASS
+/usr/bin/openssl rand -base64 32 >"$DIR/p12-passphrase"
+/usr/bin/openssl rand -base64 32 >"$DIR/keychain-password"
 /usr/bin/openssl pkcs12 -export -inkey "$TMP/key.pem" -in "$DIR/bwf-code-signing.pem" \
-	-name "$NAME" -out "$DIR/bwf-code-signing.p12" -passout env:P12PASS
-# security import takes the passphrase only as an argument, so for that
-# moment it is visible in the process list of this Mac.
-security import "$DIR/bwf-code-signing.p12" -k "$KC" -P "$P12PASS" -T /usr/bin/codesign
-unset P12PASS
-echo "macOS now asks for your password to trust the certificate for code signing."
-security add-trusted-cert -r trustRoot -p codeSign -k "$KC" "$DIR/bwf-code-signing.pem"
-security find-identity -v -p codesigning "$KC" | grep "$NAME"
-echo "Done. Keep $DIR/bwf-code-signing.p12 and its passphrase offline; the certificate (.pem) is public."
+	-name "$NAME" -out "$DIR/bwf-code-signing.p12" -passout file:"$DIR/p12-passphrase"
+chmod 644 "$DIR/bwf-code-signing.pem"
+
+# Keychain
+P12PASS=$(cat "$DIR/p12-passphrase")
+KCPASS=$(cat "$DIR/keychain-password")
+security create-keychain -p "$KCPASS" "$KC"
+security set-keychain-settings "$KC" # no automatic locking
+security unlock-keychain -p "$KCPASS" "$KC"
+security import "$DIR/bwf-code-signing.p12" -k "$KC" -P "$P12PASS" -T /usr/bin/codesign >/dev/null
+# Lets codesign use the key without the "wants to access key" dialog.
+security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KCPASS" "$KC" >/dev/null
+# shellcheck disable=SC2046 # one keychain path per line, none with spaces
+security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"' | grep -v "^ *$KC\$")
+security lock-keychain "$KC"
+unset P12PASS KCPASS
+FP=$(/usr/bin/openssl x509 -in "$DIR/bwf-code-signing.pem" -noout -fingerprint -sha1 | sed 's/.*=//; s/://g')
+echo "Made \"$NAME\", SHA-1 $FP, in $KC."
+echo "Commit $DIR/bwf-code-signing.pem as packaging/macos/bwf-code-signing.pem; keep the .p12 and p12-passphrase safe off this Mac."

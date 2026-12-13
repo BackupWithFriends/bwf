@@ -24,25 +24,30 @@ the system package there (`test/macsvc/macos-service.sh`).
 | `com.backupwithfriends.bwfd.plist` | The LaunchDaemon (`internal/launchd.DaemonPlist("root")`, byte for byte; `test/packaging` checks it). |
 | `com.backupwithfriends.bwf-tray.system.plist` | The tray's LaunchAgent in `/Library/LaunchAgents`, for every account: `--socket /var/run/bwf/bwfd.sock`, no `--start-bwfd`. |
 | `uninstall-system.sh` | System install: stops and removes the LaunchDaemon, the firewall entry, every account's tray and its agent, the programs; keeps the data and the logs. Installed as `/Library/PrivilegedHelperTools/com.backupwithfriends.bwf/uninstall.sh`. |
-| `make-signing-cert.sh` | Makes the project's own code-signing certificate, once, on the owner's Mac: the key in a passphrase-protected `.p12` kept offline, imported into the login keychain and trusted there for code signing. `build-pkg.sh` signs `bwf.app` with it. |
+| `make-signing-cert.sh` | Makes the project's own code-signing certificate, once, in the build account on the Mac that builds releases: the key in a `.p12` with a random passphrase and in a keychain of its own that `codesign` may use without asking. No trust, no dialog. |
+| `bwf-code-signing.pem` | That certificate (public). `scripts/release-macos.sh` signs with it by fingerprint and refuses a build signed by any other. |
 | `sign-and-notarize.sh` | For the owner once an Apple Developer ID exists: signs, notarizes and staples both packages. Not run by the release. |
 
 ## Building
 
-On a Mac with the Xcode command line tools and the Go version named in
-`BUILD.env`:
+A release: from the Linux machine, after `scripts/release.sh`,
+`scripts/release-macos.sh MAC dist/VERSION` (docs/building.md §8). It
+runs the steps below over ssh in the Mac's build account, signed with
+the project's certificate.
+
+By hand, on a Mac with the Xcode command line tools and the Go version
+named in `BUILD.env`:
 
 ```sh
 tar -xzf bwf-VERSION-macos-inputs.tar.gz
 cd bwf-VERSION-macos-inputs
-BWF_MACOS_SIGN_IDENTITY="Backup With Friends code signing" sh packaging/macos/build-pkg.sh
+sh packaging/macos/build-pkg.sh
 ```
 
-Run it in Terminal on the Mac's screen (over SSH `codesign` failed with
-`errSecInternalComponent`). Without `BWF_MACOS_SIGN_IDENTITY`
-the app is signed ad-hoc: it works, but macOS asks the user for the
-folders again after each update. A fully unsigned app cannot reach a
-server on the local network (docs/building.md §8).
+Without `BWF_MACOS_SIGN_IDENTITY` the app is signed ad-hoc: it works,
+but macOS asks the user for the folders again after each update. A
+fully unsigned app cannot reach a server on the local network
+(docs/building.md §8).
 
 The packages are in `out/`. They are not Developer ID signed: macOS refuses to open
 them with a double click; right-click one, choose Open, and confirm

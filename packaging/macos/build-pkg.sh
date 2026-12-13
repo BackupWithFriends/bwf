@@ -13,11 +13,12 @@
 #
 # Usage, in the unpacked bwf-VERSION-macos-inputs directory:
 #
-#	[BWF_MACOS_SIGN_IDENTITY=NAME] sh packaging/macos/build-pkg.sh
+#	[BWF_MACOS_SIGN_IDENTITY=ID] sh packaging/macos/build-pkg.sh
 #
-# bwf.app is signed with the code-signing identity NAME from the
-# keychain: the project's own certificate for a release
-# (make-signing-cert.sh), so that macOS keeps the user's permissions
+# bwf.app is signed with the code-signing identity ID (a name or a SHA-1
+# fingerprint) from the keychain: for a release, the project's own
+# certificate, by fingerprint (scripts/release-macos.sh does this; the
+# keychain comes from make-signing-cert.sh), so that macOS keeps the user's permissions
 # (local network, folders) across updates. Without it, ad-hoc: the app
 # works, but macOS asks for the folders again after each update. A
 # fully unsigned app cannot reach the local network at all (macOS 26
