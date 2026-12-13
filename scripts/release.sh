@@ -607,8 +607,15 @@ step_deb() {
 			"$DEBVERSION" "$DEBVERSION" "$(LC_ALL=C date -u -R -d "@$SOURCE_DATE_EPOCH")" | gzip -n -9 >"$r/usr/share/doc/bwf/changelog.gz"
 		touch -h -d "@$SOURCE_DATE_EPOCH" "$r/usr/share/doc/bwf/changelog.gz"
 		install -d -m 0755 "$r/DEBIAN"
+		# Installed-Size as dpkg-gencontrol counts it: each file's size in
+		# KiB, rounded up, and 1 for anything else. Not du, whose blocks
+		# depend on the filesystem the build runs on (0.1.0's two builds
+		# differed in this field alone).
+		local size
+		size=$(find "$r" -mindepth 1 -path "$r/DEBIAN" -prune -o -printf '%y %s\n' |
+			awk '$1 == "f" { s += int(($2 + 1023) / 1024); next } { s += 1 } END { print s + 0 }')
 		sed -e "s/@DEBVERSION@/$DEBVERSION/" -e "s/@ARCH@/$a/" \
-			-e "s/@SIZE@/$(du -sk --exclude=DEBIAN "$r" | cut -f1)/" "$WORK/src/packaging/deb/control.in" >"$r/DEBIAN/control"
+			-e "s/@SIZE@/$size/" "$WORK/src/packaging/deb/control.in" >"$r/DEBIAN/control"
 		install -m 0755 "$WORK/src/packaging/deb/postinst" "$WORK/src/packaging/deb/prerm" "$WORK/src/packaging/deb/postrm" "$r/DEBIAN/"
 		find "$r/DEBIAN" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
 		ctr deb --network=none -v "$d:/w$RW" -e SOURCE_DATE_EPOCH -e SKIP_LINT="$SKIP_LINT" \
