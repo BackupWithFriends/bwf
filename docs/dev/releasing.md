@@ -19,11 +19,12 @@ publishes nothing.
    a meeting point.
 2. `CHANGELOG.md`: change `[0.1.0] - not yet released` to the date, and add a
    fresh `[Unreleased]` section above it.
-3. `README.md` says "Status: version 1 is in release preparation ... No
-   binaries or images are published yet". Change it to point at the download
-   place chosen in section 5. The site's "Where it stands" list
-   (`deploy/site/index.html`, `#status`) says "Next: version 0.1.0" and that
-   the source "will be published with the first release"; update both.
+3. Merge the branch `release-0.1.0` (`git merge release-0.1.0`): it holds
+   the release text, ready since 2026-12-12: the README and the user guide
+   point at the GitHub releases page and the image
+   `ghcr.io/backupwithfriends/bwf`, and the site gets its download section
+   (section 6, with the GitHub address) and a "Where it stands" list that
+   says 0.1.0 is out. Check the site's file names against `ls dist/0.1.0`.
 4. The working tree is clean (`git status`): the script builds from the git
    tree of HEAD and says `.dirty` otherwise.
 5. Check whether upstream wireguard-go has fixed the netstack shutdown race
