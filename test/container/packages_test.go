@@ -343,13 +343,16 @@ func testPackage(t *testing.T, k pkgKind) {
 		t.Errorf("Secret with the drop-in: %+v", run)
 	}
 	s.must("install -d -o bwf -g bwf /srv/restore")
-	bwf("restore", "Home", "--target", "/srv/restore/data", "--wait")
+	// --force: this container stands in for a real machine, where the
+	// container check (contracts, target_not_mounted) does not apply; here
+	// bwfd sees the container and would refuse an unmounted target.
+	bwf("restore", "Home", "--target", "/srv/restore/data", "--force", "--wait")
 	sums := "find . -type f -exec sha256sum {} + | sort"
 	if a, b := s.must("cd /srv/data && "+sums), s.must("cd /srv/restore/data/data && "+sums); a != b {
 		t.Errorf("restored files differ:\n%s\n---\n%s", a, b)
 	}
-	aliceHome := s.must("getent passwd alice | cut -d: -f6") // under /home (ProtectHome=read-only)
-	if r := s.as("alice", "", "bwf", "restore", "Home", "--target", aliceHome+"/restored", "--wait"); r.err == nil ||
+	aliceHome := s.must("getent passwd alice | cut -d: -f6") // under /home (ProtectHome=read-only); --force as above
+	if r := s.as("alice", "", "bwf", "restore", "Home", "--target", aliceHome+"/restored", "--force", "--wait"); r.err == nil ||
 		!strings.Contains(strings.ToLower(r.stdout+r.stderr), "read-only file system") {
 		t.Errorf("a restore under /home: %v %s %s", r.err, r.stdout, r.stderr)
 	}

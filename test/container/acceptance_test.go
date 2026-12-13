@@ -84,7 +84,7 @@ type subst struct {
 	rvURL   string // added to docker run: -e BWF_RENDEZVOUS=URL (servers)
 	// Host networking only (two servers and a meeting point on one machine;
 	// a server on its own machine needs none of these):
-	env     []string          // added -e variables (BWF_UDP_PORT=0, BWF_WEB=ADDR:8420)
+	env     []string          // added -e variables (BWF_UDP_PORT=0, BWF_WEB=ADDR:PORT)
 	rvArgs  map[string]string // meeting point argument replacements (--http ADDR:8080)
 	rvExtra []string          // added meeting point arguments (--echo-ports 0,0)
 }
@@ -816,8 +816,9 @@ func checkEncrypted(t *testing.T, b *box, setID, marker string, srcNames []strin
 // TestAcceptanceHostNetwork: the guide's host-networking commands for both
 // servers and the meeting point. Two servers and a meeting point share this host's
 // network here, so (docs/dev/testing.md) the servers get BWF_UDP_PORT=0 and
-// BWF_WEB=ADDR:8420 with a loopback address of their own from
-// internal/testnet, and one added command, bwf settings --forwarder-bind
+// BWF_WEB=ADDR:PORT with a loopback address of their own from
+// internal/testnet and a free port (not 8420: a program of the host may
+// listen on *:8420, which a 127.x.y.z:8420 would meet), and one added command, bwf settings --forwarder-bind
 // ADDR (no variable sets the forwarder's address). A server alone on its
 // machine needs none of these. Steps: pair, the set, its mirror.
 //
@@ -863,7 +864,7 @@ func TestAcceptanceHostNetwork(t *testing.T) {
 	for _, bx := range w.boxes {
 		addr := testnet.Addr(t)
 		s := subst{image: boxImage, b: bx, src: src, restore: restoreFolder(t), rvURL: rvURL,
-			env: []string{"BWF_UDP_PORT=0", "BWF_WEB=" + addr + ":8420"}}
+			env: []string{"BWF_UDP_PORT=0", "BWF_WEB=" + freeTCPAddr(t, addr)}}
 		w.startBox(g, gRunHost, s)
 		must(t, time.Minute, "", "docker", "exec", bx.name, "bwf", "settings", "--forwarder-bind", addr)
 		subs = append(subs, s)
@@ -875,6 +876,19 @@ func TestAcceptanceHostNetwork(t *testing.T) {
 	if l := w.logs(); strings.Contains(l, "address already in use") {
 		t.Errorf("a listener met an address in use:\n%s", l)
 	}
+}
+
+// freeTCPAddr is ip with a TCP port that is free on it now (the kernel's
+// pick, released at once for the container to take).
+func freeTCPAddr(t *testing.T, ip string) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", net.JoinHostPort(ip, "0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	ln.Close()
+	return addr
 }
 
 // outboundAddr is the address this host sends from to the internet: the
