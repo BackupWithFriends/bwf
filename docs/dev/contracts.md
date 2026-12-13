@@ -17410,12 +17410,11 @@ In order, after the Host allow-list (§20.4 item 2, unchanged):
    means the scheme's default port (80 or 443): browsers leave the
    default port out, so a UI on `:443` or `127.0.0.1:80` receives
    `Host: 127.0.0.1` for its link `https://127.0.0.1:443/...`.
-5. **Peer (Linux only, §26.9.2):** the connection's remote and local
+5. **Peer (Linux, and macOS since 2026-12-12; §26.9.2):** the connection's remote and local
    addresses are loopback, and the kernel's table of TCP sockets shows
    the client socket owned by the same user id as `bwfd`; else refused
-   without consuming, and logged and recorded as below. On other
-   operating systems this step only checks that the remote address is
-   loopback. (As built: a remote or local address that is not loopback
+   without consuming, and logged and recorded as below. On Windows
+   this step only checks that the remote address is loopback. (As built: a remote or local address that is not loopback
    is refused with the logged reason `not_loopback` on every system,
    before the table is read.)
 6. **Consume:** under the store's lock, look up SHA-256 of the token;
@@ -17555,7 +17554,7 @@ The link is only as safe as the socket that mints it. As built
 
 | Threat | Answer |
 |---|---|
-| Another account reads the URL from a process's command line (`xdg-open URL`, the browser's own argv) and redeems it first | **Linux** shows every process's arguments to every account (`/proc/PID/cmdline`, unless `hidepid`). So on Linux the web UI checks the peer (§26.8.3 step 5): it reads `/proc/net/tcp` and `/proc/net/tcp6` (its own network namespace), finds the client socket whose local address is the request's remote address and whose remote address is the request's local address, in state `01` (established), IPv4-mapped forms included, addresses in the kernel's byte order, and compares its `uid` column with the user id of the account that asked for the link: the local API caller's, read from its unix socket with `SO_PEERCRED` when the link is made (`os.Getuid()` only when that is unknown; amended 2026-12-08, because `bwfd` may run as a service account of its own, as on a box under systemd `DynamicUser`, while the tray and the browser run as the person's account). No match, another uid, or an unreadable table refuses the link (fail closed) **without consuming it**, so the owner's own browser still signs in. **macOS** refuses another account's process arguments to a non-root caller (`KERN_PROCARGS2`); **Windows** does not let a standard account open another account's processes to read their command line. Both are relied on, not verified on those systems in this work (known gap); an administrator or root can read them, and can read the data directory anyway |
+| Another account reads the URL from a process's command line (`xdg-open URL`, the browser's own argv) and redeems it first | **Linux** shows every process's arguments to every account (`/proc/PID/cmdline`, unless `hidepid`). So on Linux the web UI checks the peer (§26.8.3 step 5): it reads `/proc/net/tcp` and `/proc/net/tcp6` (its own network namespace), finds the client socket whose local address is the request's remote address and whose remote address is the request's local address, in state `01` (established), IPv4-mapped forms included, addresses in the kernel's byte order, and compares its `uid` column with the user id of the account that asked for the link: the local API caller's, read from its unix socket with `SO_PEERCRED` when the link is made (`os.Getuid()` only when that is unknown; amended 2026-12-08, because `bwfd` may run as a service account of its own, as on a box under systemd `DynamicUser`, while the tray and the browser run as the person's account). No match, another uid, or an unreadable table refuses the link (fail closed) **without consuming it**, so the owner's own browser still signs in. **macOS** (amended 2026-12-12): on macOS 26 a standard account does see another account's process arguments (`ps -axww`), against what this table first assumed, so macOS runs the same check: the table is the sysctl `net.inet.tcp.pcblist64` (an `xinpgen`, one `xtcpcb64` per socket, a closing `xinpgen`; the owner is `xi_socket.so_uid`, state `TCPS_ESTABLISHED`; the offsets are from the SDK headers, checked by the compiler to be the same for arm64 and x86_64, and each record's own length is used to step), and the requesting account is read with `LOCAL_PEERCRED`. Measured on macOS 26 (Intel): the requesting account's `curl` and Safari accepted; another standard account's and root's refused, with `bwfd` as that user and as root. **Windows** does not let a standard account open another account's processes to read their command line; that is relied on, not verified (known gap); an administrator can read them, and can read the data directory anyway |
 | Replay: the URL is in the browser's history, a crash-restore, a screenshot | Single use: the first successful exchange deletes it; 60 s lifetime; voided at restart, password change and logout-all |
 | A web page makes the browser load a link URL (an `<img>`, a redirect, a link) | A page cannot mint a link (only the socket can) and cannot learn one (it is in no page, log or `Referer`), so it can neither burn the owner's link nor sign a browser in to a session of its choosing. A subresource load (`Sec-Fetch-Mode` not `navigate`) is refused without consuming anyway |
 | Guessing | 256 bits; stored hashed; looked up by hash |
@@ -19887,7 +19886,9 @@ each can be changed):
    deferred:** the 2026-12-08 decision deferred them "to M8, where they
    can be tested on real machines"; there is no Mac or Windows machine
    here, so M8 does not build them. Until then those systems rely on
-   hiding other accounts' process arguments (unchanged).
+   hiding other accounts' process arguments (unchanged). *(Amended
+   2026-12-12: built and measured for macOS, §26.9.2; Windows stays
+   deferred.)*
 4. **No read-everything capability by default** (§27.5.4): the box
    reads what the account `bwf` may read; whole-system backups need the
    documented drop-in, which also makes every `bwf` group member able to
@@ -20787,7 +20788,7 @@ exists is a sign-in link, and can never make a grant.
 | A setup link minted in S0 is used after the password was set (with the token, or `bwf web password`) | Every password set voids every link and grant; a race that slips past the void still meets `UpdateAdmin`'s check (`303 /login`, nothing changed) |
 | Who can mint a setup link | Only a caller of the local API socket. That caller can already read the setup token (`bwf web token`) and set the password (`bwf web password`): nothing new |
 | Someone on the LAN, while a box is in S0 and its UI listens on every address | The link's origin is loopback and the peer must be loopback (§26.8.3); a LAN client still needs the setup token, whose path and rate limits are unchanged |
-| Another account on the same computer redeems the link first | Linux: refused by the account check (§26.9.2), without spending the link. macOS and Windows: as §26.9.2, relying on hidden process arguments (known gap). **The stake is higher in S0:** the other account would choose the admin password instead of only getting a session. Residual for the owner (§28.11) |
+| Another account on the same computer redeems the link first | Linux and macOS (since 2026-12-12): refused by the account check (§26.9.2), without spending the link. Windows: as §26.9.2, relying on hidden process arguments (known gap). **The stake is higher in S0:** the other account would choose the admin password instead of only getting a session. Residual for the owner (§28.11) |
 | The grant is stolen | It lives in an anonymous session: a 256-bit random cookie, `HttpOnly`, `SameSite=Strict`, loopback only. The post needs the session's CSRF token. It lasts 10 minutes and one successful use |
 | The destination becomes an open redirect, or is changed in transit | It comes only from the socket caller, is stored server-side with the link's hash, is checked by `ValidLinkNext` (paths of this UI only), and is not in the URL |
 | Logs | The setup link's URL, its token and the grant are never logged; the log lines name only the event and `from` |
@@ -22252,7 +22253,8 @@ a slice corrects a note if the slice is built differently:
    account check stops it. This is as unverified as §26.9.2, and the
    setup token path remains. Options: accept (proposed: the tray starts
    the browser at once, and the window is 60 s); or refuse setup links
-   off Linux until the account checks exist there.
+   off Linux until the account checks exist there. *(2026-12-12: macOS
+   has the account check now; this item is about Windows only.)*
 2. **Exit status 3** stops the tray's launcher until "Start bwf"
    (§28.1.2). This is proposed because repeating a start that cannot
    succeed only fills the log.

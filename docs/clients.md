@@ -287,12 +287,11 @@ says what to do. The other items:
 - **Open bwf** opens the client's web page **already signed in**: the
   tray asks `bwfd` for a one-time sign-in link and opens it in your
   default browser. The link works once, for one minute, and only from
-  this computer; on Linux also only in a browser of the account that
-  asked for it (yours, when you click Open bwf).
-  (On macOS and Windows another account on the computer could use the
-  link if it got hold of it: those systems are relied on to hide one
-  account's programs and their arguments from another, which has not
-  been checked.) Otherwise you get the password page. Before the first
+  this computer; on Linux and macOS also only in a browser of the
+  account that asked for it (yours, when you click Open bwf).
+  (On Windows another account on the computer could use the link if it
+  got hold of it: Windows is relied on to hide one account's programs
+  and their arguments from another, which has not been checked.) Otherwise you get the password page. Before the first
   password is set, the link leads to a page where you only choose the
   password; that page works for 10 minutes;
 - **Notifications** (a tick, on by default) lets the tray tell you about

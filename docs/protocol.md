@@ -1271,19 +1271,19 @@ socket.
   a network address gets no link. The request's scheme and `Host`,
   port included (no port means the scheme's default, 80 or 443), must
   equal that origin, and the connection must come from loopback.
-- **Bound to this account (Linux):** process arguments are readable by
-  every account on Linux, so another account could read the link from
+- **Bound to this account (Linux and macOS):** process arguments are
+  readable by every account on Linux, and on macOS too, so another account could read the link from
   the opener's command line. The web UI therefore looks up the
   browser's connection in the kernel's TCP table (`/proc/net/tcp`,
-  `/proc/net/tcp6`) and accepts the link only when that socket belongs
+  `/proc/net/tcp6`; on macOS the sysctl `net.inet.tcp.pcblist64`) and accepts the link only when that socket belongs
   to the account that asked for the link: the user id of the local API
-  caller, read from its socket (`SO_PEERCRED`). That is right also when
+  caller, read from its socket (`SO_PEERCRED`; `LOCAL_PEERCRED` on macOS). That is right also when
   `bwfd` runs as a service account of its own while the person's tray
   and browser run as theirs, and on a box installed from a package,
 where every member of the group `bwf` may open the socket
 (`/run/bwf/bwfd.sock`, mode 0660): each member's link works only in
 that member's own browser. Anything else (another uid, no match, an
-  unreadable table) refuses it. macOS and Windows hide another account's
+  unreadable table) refuses it. Windows hides another account's
   process arguments from a standard account; that is relied on, not
   verified here.
 - **Refusals never spend the link:** a wrong origin, a request that is

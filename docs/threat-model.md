@@ -273,13 +273,13 @@ through a backup set and a restore (§27.5.4, §27.18 item 4): give the
 group only to people who may.
 
 **The sign-in link** ("Open bwf", `bwf web open`) is bound to the account
-that asked for it, on Linux: the web server looks up the browser's
+that asked for it, on Linux and macOS: the web server looks up the browser's
 connection in the kernel's TCP table and accepts the link only when it
 belongs to the same user id as the caller of the socket (protocol §12.5,
 §26.9.2). Another account that reads the link from a process list cannot
-use it, and the refusal does not spend it. **Residuals:** on macOS and
-Windows this account check does not exist yet; those systems are relied on to hide one account's
-program arguments from another, which has not been verified there
+use it, and the refusal does not spend it. **Residuals:** on Windows
+this account check does not exist yet; Windows is relied on to hide one
+account's program arguments from another, which has not been verified
 (protocol §12.5, §27.18 item 3). In Docker the link is always refused
 (the browser's connection is not inside the container) and you sign in
 with the password (protocol §12.5).
@@ -297,7 +297,7 @@ password, bound to its own cookie. The kind of link is fixed when it is
 made: a link made after a password exists only signs in, and can never
 set or replace a password. Setting any password voids every link. Someone
 on the network still needs the setup token. **Residual, higher in this
-state:** on macOS and Windows, where the account check does not exist
+state:** on Windows, where the account check does not exist
 yet, another account that got hold of the link first could choose the
 first admin password, not only open a session. If that happens, your
 own link is refused as expired or used, and you are never asked to
@@ -386,8 +386,8 @@ connection who is calling (§35.4):
   close it.
 - **The sign-in link** ("Open bwf") is made only for administrators in a
   system install. Its binding to the caller's account (the browser's
-  connection must belong to the same account) exists on Linux only
-  (§26.8): on Windows and macOS an administrator's link could be used by
+  connection must belong to the same account) exists on Linux and
+  macOS (§26.8): on Windows an administrator's link could be used by
   another account's browser that got the link within its 60 seconds,
   from the program arguments of the browser it was given to. The web UI's
   password login is unchanged: whoever knows the password.

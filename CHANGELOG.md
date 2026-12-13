@@ -40,6 +40,13 @@ minor version may change things that a patch version would not).
   Apple one), so macOS keeps the permissions a user gave bwf (local
   network, Desktop, Documents, Photos) across updates.
 
+### Security
+- macOS: the one-time sign-in link ("Open bwf", `bwf web open`) now works
+  only in a browser of the account that asked for it, as on Linux.
+  macOS 26 shows other accounts' program arguments, so another account
+  could otherwise have used a link it saw (before a password exists, to
+  choose the admin password).
+
 ### Changed
 - macOS: bwf needs macOS 13 (Ventura) or later, the oldest Go 1.27
   supports.
@@ -125,8 +132,8 @@ The installers are not signed (see Known limits).
 - The Windows installer and the macOS package are **not signed**: Windows
   SmartScreen and macOS Gatekeeper will warn. See `docs/building.md`, section 9.
 - bwf has not run on an Apple silicon Mac yet (only on Intel).
-- On macOS and Windows, the one-time sign-in link is not yet tied to the
-  account that asked for it (it is on Linux).
+- On Windows, the one-time sign-in link is not yet tied to the account
+  that asked for it (it is on Linux and macOS).
 - The checksums file is not signed yet.
 - The sign-in link does not work for a server in Docker (the browser's
   connection does not come from inside the container); use the password.

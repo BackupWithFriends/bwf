@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux || darwin
 
 package web
 
@@ -7,15 +7,18 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"runtime"
 	"testing"
 )
 
 // TestSamePeerAccountReal: a real loopback connection made by this test
-// process is found in the kernel's table with this process's uid, from
+// process is found in the kernel's table (Linux /proc, macOS pcblist64) with this process's uid, from
 // the server's point of view (remote = the client's end).
 func TestSamePeerAccountReal(t *testing.T) {
-	if _, err := os.Stat("/proc/net/tcp"); err != nil {
-		t.Skip("no /proc/net/tcp:", err)
+	if runtime.GOOS == "linux" {
+		if _, err := os.Stat("/proc/net/tcp"); err != nil {
+			t.Skip("no /proc/net/tcp:", err)
+		}
 	}
 	for _, network := range []string{"tcp4", "tcp6"} {
 		addr := "127.0.0.1:0"
