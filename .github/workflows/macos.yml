@@ -28,8 +28,10 @@ on:
       - 'internal/state/lock_unix_test.go'
       - 'internal/daemon/socketgid_unix.go'
       - 'internal/diskfree/diskfree_unix.go'
-      - 'internal/web/peer_other.go'
-      - 'internal/daemon/peercred_other.go'
+      # The sign-in link's account check reads the socket table on macOS.
+      - 'internal/web/peer_pcb.go'
+      - 'internal/web/peer_pcb_test.go'
+      - 'internal/web/peer_real_test.go'
       - 'internal/tray/**'
       - 'cmd/bwf-tray/**'
       # bwfd's log under launchd, and the LaunchDaemon's property list.
@@ -54,8 +56,10 @@ on:
       - 'internal/state/lock_unix_test.go'
       - 'internal/daemon/socketgid_unix.go'
       - 'internal/diskfree/diskfree_unix.go'
-      - 'internal/web/peer_other.go'
-      - 'internal/daemon/peercred_other.go'
+      # The sign-in link's account check reads the socket table on macOS.
+      - 'internal/web/peer_pcb.go'
+      - 'internal/web/peer_pcb_test.go'
+      - 'internal/web/peer_real_test.go'
       - 'internal/tray/**'
       - 'cmd/bwf-tray/**'
       - 'cmd/bwfd/launchdlog*.go'
