@@ -11,6 +11,11 @@ minor version may change things that a patch version would not).
 - The Docker images carry `org.opencontainers.image.source`, the
   repository's address, so the GitHub container registry links them to it.
 
+### Fixed
+- The `.deb` packages are reproducible again: their `Installed-Size` came
+  from the build machine's filesystem blocks, so a rebuild elsewhere
+  differed in that field (the files inside were always identical).
+
 ## [0.1.0] - 2026-12-12
 
 The first release. Downloads, with their checksums, are on the
