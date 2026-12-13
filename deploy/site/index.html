@@ -32,44 +32,90 @@
 
 <main id="main">
 <section class="hero wrap">
-  <p class="status"><span class="dot" aria-hidden="true"></span>In testing. Not released yet: please do not trust it with your only copy.</p>
+  <p class="status"><span class="dot" aria-hidden="true"></span>Version 0.1.0 is out. It is new: keep another copy too.</p>
   <h1>Keep your backups at a friend's house. Keep theirs at yours.</h1>
   <p class="lede">A backup in your own home does not survive a fire, a flood or a burglary. Backup With Friends sends an encrypted copy to someone you trust, and keeps theirs in return. No cloud account, no monthly bill, no port forwarding.</p>
   <p class="lede">Your clients back up to your server; your server keeps a copy at a friend's server.</p>
   <p class="cta"><a class="button" href="#how">See how it works</a> <a class="button ghost" href="#fit">Is it for me?</a></p>
 
   <figure class="diagram">
-    <svg viewBox="0 0 640 268" role="img" aria-labelledby="dg-t dg-d">
+    <svg viewBox="0 0 720 328" role="img" aria-labelledby="dg-t dg-d">
       <title id="dg-t">Two homes, each backing up to the other</title>
-      <desc id="dg-d">Your home has a server and a client, such as a laptop. The client backs up to your server. Your server and your friend's server are joined by an encrypted tunnel and each keeps the other's backups. A small meeting point on the internet only helps the two servers find each other; your data never passes through it.</desc>
+      <desc id="dg-d">Each home has a server, and clients such as a laptop and a phone that back up to it. Your server and your friend's server are joined by an encrypted tunnel, and each keeps the other's backups. A small meeting point on the internet only helps the two servers find each other; your data never passes through it.</desc>
       <defs>
-        <marker id="arr-g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="head-g"/></marker>
-        <marker id="arr-a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="head-a"/></marker>
+        <marker id="arr-g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="head-g"/></marker>
+        <marker id="arr-a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="head-a"/></marker>
       </defs>
-      <g class="rv">
-        <rect x="130" y="8" width="380" height="40" rx="8"/>
-        <text x="320" y="33" text-anchor="middle"><tspan class="label">meeting point</tspan><tspan class="small hint" dx="8">helps the servers find each other</tspan></text>
-        <path d="M200 48 L160 108 M440 48 L480 108" class="dash"/>
-      </g>
+
+      <path d="M16 302 H294 M426 302 H704" class="ground"/>
+
       <g class="home you">
-        <path d="M40 120 L130 70 L220 120 V240 H40 Z"/>
-        <text x="130" y="148" text-anchor="middle" class="label">Your home</text>
-        <rect x="112" y="168" width="60" height="42" rx="6" class="box"/>
-        <text x="142" y="194" text-anchor="middle" class="small">server</text>
-        <rect x="58" y="180" width="36" height="24" rx="3" class="laptop"/>
-        <path d="M52 208 H100" class="laptop-base"/>
-        <path d="M98 192 H110" class="flow" marker-end="url(#arr-g)"/>
+        <rect x="206" y="94" width="20" height="40" class="chimney"/>
+        <path d="M44 148 V302 H266 V148" class="walls"/>
+        <path d="M26 154 L155 82 L284 154 Z" class="roof"/>
+        <text x="155" y="138" text-anchor="middle" class="label">Your home</text>
+        <g class="laptop">
+          <rect x="62" y="182" width="58" height="38" rx="4" class="screen"/>
+          <path d="M54 226 H128 L122 232 H60 Z" class="base"/>
+        </g>
+        <rect x="80" y="246" width="22" height="38" rx="4" class="phone"/>
+        <g class="server">
+          <rect x="176" y="186" width="58" height="92" rx="7" class="case"/>
+          <rect x="186" y="200" width="38" height="9" rx="2" class="bay"/>
+          <rect x="186" y="216" width="38" height="9" rx="2" class="bay"/>
+          <rect x="186" y="232" width="38" height="9" rx="2" class="bay"/>
+          <circle cx="192" cy="262" r="3" class="led"/>
+          <circle cx="203" cy="262" r="3" class="led dim"/>
+        </g>
+        <text x="205" y="294" text-anchor="middle" class="small">server</text>
+        <path d="M130 206 H168" class="flow" marker-end="url(#arr-g)"/>
+        <path d="M108 264 C 140 264, 150 252, 168 250" class="flow" marker-end="url(#arr-g)"/>
       </g>
+
       <g class="home friend">
-        <path d="M420 120 L510 70 L600 120 V240 H420 Z"/>
-        <text x="510" y="148" text-anchor="middle" class="label">Friend's home</text>
-        <rect x="480" y="168" width="60" height="42" rx="6" class="box"/>
-        <text x="510" y="194" text-anchor="middle" class="small">server</text>
+        <rect x="494" y="94" width="20" height="40" class="chimney"/>
+        <path d="M454 148 V302 H676 V148" class="walls"/>
+        <path d="M436 154 L565 82 L694 154 Z" class="roof"/>
+        <text x="565" y="138" text-anchor="middle" class="label">Friend's home</text>
+        <g class="laptop">
+          <rect x="600" y="182" width="58" height="38" rx="4" class="screen"/>
+          <path d="M592 226 H666 L660 232 H598 Z" class="base"/>
+        </g>
+        <rect x="618" y="246" width="22" height="38" rx="4" class="phone"/>
+        <g class="server">
+          <rect x="486" y="186" width="58" height="92" rx="7" class="case"/>
+          <rect x="496" y="200" width="38" height="9" rx="2" class="bay"/>
+          <rect x="496" y="216" width="38" height="9" rx="2" class="bay"/>
+          <rect x="496" y="232" width="38" height="9" rx="2" class="bay"/>
+          <circle cx="502" cy="262" r="3" class="led"/>
+          <circle cx="513" cy="262" r="3" class="led dim"/>
+        </g>
+        <text x="515" y="294" text-anchor="middle" class="small">server</text>
+        <path d="M590 206 H552" class="flow" marker-end="url(#arr-a)"/>
+        <path d="M612 264 C 580 264, 570 252, 552 250" class="flow" marker-end="url(#arr-a)"/>
       </g>
-      <path d="M174 180 C 300 140, 340 140, 476 180" class="tunnel" marker-end="url(#arr-g)"/>
-      <path d="M478 200 C 340 240, 300 240, 176 200" class="tunnel back" marker-end="url(#arr-a)"/>
-      <text x="320" y="130" text-anchor="middle" class="small tl">your backups, encrypted</text>
-      <text x="320" y="260" text-anchor="middle" class="small tl">their backups, encrypted</text>
+
+      <g class="rv">
+        <path d="M300 62 L212 180 M420 62 L508 180" class="dash"/>
+        <rect x="236" y="8" width="248" height="54" rx="27" class="pill"/>
+        <circle cx="266" cy="35" r="12" class="globe"/>
+        <path d="M254 35 H278 M266 23 C 259 29, 259 41, 266 47 M266 23 C 273 29, 273 41, 266 47" class="globe-lines"/>
+        <text x="288" y="31" class="label">meeting point</text>
+        <text x="288" y="50" class="small hint">only introduces the servers</text>
+      </g>
+
+      <path d="M238 210 C 320 150, 400 150, 482 210" class="tunnel" marker-end="url(#arr-g)"/>
+      <path d="M238 210 C 320 150, 400 150, 482 210" class="pulse"/>
+      <path d="M482 256 C 400 302, 320 302, 238 256" class="tunnel back" marker-end="url(#arr-a)"/>
+      <path d="M482 256 C 400 302, 320 302, 238 256" class="pulse"/>
+      <text x="360" y="150" text-anchor="middle" class="small tl">your backups, encrypted</text>
+      <text x="360" y="320" text-anchor="middle" class="small tl">their backups, encrypted</text>
+
+      <g class="lock">
+        <circle cx="360" cy="233" r="22" class="badge"/>
+        <path d="M353 231 V225 A7 7 0 0 1 367 225 V231" class="shackle"/>
+        <rect x="349" y="230" width="22" height="16" rx="3" class="body"/>
+      </g>
     </svg>
   </figure>
 </section>

@@ -63,28 +63,47 @@ h1 { font-size: clamp(1.75rem, 5vw, 2.4rem); line-height: 1.15; margin: .9rem 0 
 
 /* Diagram */
 .diagram { margin: 0; }
-.diagram svg { width: 100%; height: auto; display: block; }
+.diagram svg { width: 100%; height: auto; display: block; overflow: visible; }
 .diagram text { fill: var(--ink); font-family: inherit; font-size: 15px; }
 .diagram .small { font-size: 13px; fill: var(--muted); }
 .diagram .label { font-weight: 700; }
-.diagram .home path:first-child { fill: var(--band); stroke: var(--line); stroke-width: 2; }
-.diagram .you .box { fill: none; stroke: var(--green); stroke-width: 2.5; }
-.diagram .friend .box { fill: none; stroke: var(--amber-soft); stroke-width: 2.5; }
-.diagram .laptop { fill: none; stroke: var(--green); stroke-width: 2; }
-.diagram .laptop-base, .diagram .flow { stroke: var(--green); stroke-width: 2; fill: none; }
-.diagram .tunnel { fill: none; stroke: var(--green); stroke-width: 3; }
+.diagram .ground { stroke: var(--line); stroke-width: 3; stroke-linecap: round; }
+.diagram .walls, .diagram .roof, .diagram .chimney { fill: var(--band); stroke: var(--line); stroke-width: 2; stroke-linejoin: round; }
+.diagram .roof { fill: color-mix(in srgb, var(--band) 70%, var(--line)); }
+.diagram .case { fill: var(--paper); stroke-width: 2.5; }
+.diagram .bay { fill: var(--line); }
+.diagram .you .case, .diagram .you .screen, .diagram .you .phone { stroke: var(--green); }
+.diagram .friend .case, .diagram .friend .screen, .diagram .friend .phone { stroke: var(--amber-soft); }
+.diagram .you .led { fill: var(--green); }
+.diagram .friend .led { fill: var(--amber-soft); }
+.diagram .led.dim { opacity: .45; }
+.diagram .screen, .diagram .phone { fill: var(--paper); stroke-width: 2; }
+.diagram .you .base { fill: var(--green); }
+.diagram .friend .base { fill: var(--amber-soft); }
+.diagram .flow { stroke-width: 2; fill: none; }
+.diagram .you .flow { stroke: var(--green); }
+.diagram .friend .flow { stroke: var(--amber-soft); }
+.diagram .tunnel { fill: none; stroke: var(--green); stroke-width: 4; stroke-linecap: round; }
 .diagram .tunnel.back { stroke: var(--amber-soft); }
-.diagram .rv rect { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 4 4; }
+.diagram .pulse { fill: none; stroke: var(--paper); stroke-width: 2; stroke-linecap: round; stroke-dasharray: 1 16; opacity: .9; animation: dg-flow 1.4s linear infinite; }
+@keyframes dg-flow { to { stroke-dashoffset: -17; } }
+@media (prefers-reduced-motion: reduce) { .diagram .pulse { animation: none; } }
 .diagram .head-g { fill: var(--green); }
 .diagram .head-a { fill: var(--amber-soft); }
-.diagram .rv .label { font-weight: 700; }
+.diagram .pill { fill: var(--paper); stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 4 4; }
+.diagram .globe { fill: none; stroke: var(--muted); stroke-width: 1.5; }
+.diagram .globe-lines { fill: none; stroke: var(--muted); stroke-width: 1.2; }
 .diagram .dash { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 3 5; fill: none; }
+.diagram .badge { fill: var(--paper); stroke: var(--line); stroke-width: 2; }
+.diagram .lock .body { fill: var(--green); }
+.diagram .lock .shackle { fill: none; stroke: var(--green); stroke-width: 3; stroke-linecap: round; }
 
 @media (max-width: 36rem) {
-  .diagram text { font-size: 22px; }
-  .diagram .small { font-size: 19px; }
+  .diagram text { font-size: 26px; }
+  .diagram .small { font-size: 22px; }
   .diagram .hint { display: none; }
-  .diagram .tl { font-size: 16px; }
+  .diagram .rv .label { transform: translateY(10px); }
+  .diagram .tl { font-size: 20px; }
   nav { flex-wrap: nowrap; overflow-x: auto; width: 100%; padding-bottom: .15rem; }
   nav a { white-space: nowrap; }
 }
