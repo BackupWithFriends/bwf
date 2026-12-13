@@ -34,6 +34,25 @@ func TestNotMounted(t *testing.T) {
 			t.Errorf("%s: mounted folders %v, want %v", c.path, got, want)
 		}
 	}
+	// A host folder that is itself on tmpfs (a /tmp in RAM) bound at
+	// /restore, as podman shows it, counts as mounted; the container's own
+	// fresh tmpfs (root "/") and the runtime's files do not.
+	tmpfsHost := strings.Join([]string{
+		`2141 2921 0:52 /scratch/r /restore rw,nosuid,nodev - tmpfs tmpfs rw,inode64`,
+		`2142 2921 0:52 /scratch/p /srv/photos ro,nosuid,nodev - tmpfs tmpfs rw,inode64`,
+		`2143 2921 0:77 /containers/x/userdata/hosts /etc/hosts rw,nosuid,nodev - tmpfs tmpfs rw`,
+		`2150 2921 0:80 / /scratchpad rw,nosuid,nodev - tmpfs tmpfs rw`,
+		`2921 2164 0:263 / / rw,nodev,relatime - overlay overlay rw`,
+	}, "\n") + "\n"
+	tenv := PlaceEnv{GOOS: "linux", DataDir: "/data", InContainer: true,
+		MountInfo: func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(tmpfsHost)), nil }}
+	if not, _ := NotMounted(tenv, "/restore/photos"); not {
+		t.Error("a host folder on tmpfs bound at /restore: refused")
+	}
+	if not, got := NotMounted(tenv, "/scratchpad/r"); !not || !slices.Equal(got, []string{"/restore"}) {
+		t.Errorf("the container's own tmpfs: not mounted %v, folders %v; want true, [/restore]", not, got)
+	}
+
 	// Outside a container, or with no readable mounts, nothing is said.
 	env.InContainer = false
 	if not, _ := NotMounted(env, "/restore/x"); not {

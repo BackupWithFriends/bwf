@@ -236,9 +236,14 @@ func parseMountInfo(r io.Reader) []mount {
 		if len(f) < 7 || sep < 6 || sep+1 >= len(f) {
 			continue
 		}
-		point, fstype := unescapeMount(f[4]), f[sep+1]
+		root, point, fstype := unescapeMount(f[3]), unescapeMount(f[4]), f[sep+1]
 		m := mount{point: point, fstype: fstype, ro: slices.Contains(strings.Split(f[5], ","), "ro")}
-		m.bind = !virtualFS[fstype] && !strings.HasPrefix(fstype, "fuse.snap") && !skipMountPoint(point)
+		// A folder of the host bound into a container keeps the host's
+		// file system type, tmpfs too when the host's folder is on one
+		// (a /tmp in RAM): its root (field 4) is then that folder, where
+		// a container's own fresh tmpfs has the root "/".
+		hostTmpfs := fstype == "tmpfs" && root != "/"
+		m.bind = (!virtualFS[fstype] || hostTmpfs) && !strings.HasPrefix(fstype, "fuse.snap") && !skipMountPoint(point)
 		out = append(out, m)
 	}
 	return out
