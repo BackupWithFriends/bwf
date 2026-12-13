@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -105,7 +107,8 @@ func TestSizesAPI(t *testing.T) {
 	}
 }
 
-// TestPresetsAPI: the four presets in order, on both roles, and the keep
+// TestPresetsAPI: the presets in order, on both roles (no Docker one on a
+// Windows or macOS client), and the keep
 // presets with Standard equal to a new set's default retention.
 func TestPresetsAPI(t *testing.T) {
 	t.Parallel()
@@ -123,7 +126,12 @@ func TestPresetsAPI(t *testing.T) {
 				t.Errorf("preset %s has a null list", p.ID)
 			}
 		}
-		if strings.Join(ids, ",") != strings.Join(localapi.PresetNames, ",") {
+		want := localapi.PresetNames
+		if b.d.isDevice() && (runtime.GOOS == "windows" || runtime.GOOS == "darwin") {
+			// Docker Desktop's volumes are out of a client's reach there.
+			want = slices.DeleteFunc(slices.Clone(want), func(n string) bool { return n == localapi.PresetDocker })
+		}
+		if strings.Join(ids, ",") != strings.Join(want, ",") {
 			t.Errorf("presets %v", ids)
 		}
 	}
