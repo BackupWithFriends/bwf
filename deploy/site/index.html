@@ -41,7 +41,7 @@
   <figure class="diagram">
     <svg viewBox="0 0 720 328" role="img" aria-labelledby="dg-t dg-d">
       <title id="dg-t">Two homes, each backing up to the other</title>
-      <desc id="dg-d">Each home has a server, and clients such as a laptop and a phone that back up to it. Your server and your friend's server are joined by an encrypted tunnel, and each keeps the other's backups. A small meeting point on the internet only helps the two servers find each other; your data never passes through it.</desc>
+      <desc id="dg-d">Each home has a server, and clients, laptops and desktop computers, that back up to it. Your server and your friend's server are joined by an encrypted tunnel, and each keeps the other's backups. A small meeting point on the internet only helps the two servers find each other; your data never passes through it.</desc>
       <defs>
         <marker id="arr-g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="head-g"/></marker>
         <marker id="arr-a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="head-a"/></marker>
@@ -58,7 +58,10 @@
           <rect x="62" y="182" width="58" height="38" rx="4" class="screen"/>
           <path d="M54 226 H128 L122 232 H60 Z" class="base"/>
         </g>
-        <rect x="80" y="246" width="22" height="38" rx="4" class="phone"/>
+        <g class="desktop">
+          <rect x="66" y="242" width="48" height="32" rx="3" class="screen"/>
+          <path d="M90 274 V282 M78 284 H102" class="stand"/>
+        </g>
         <g class="server">
           <rect x="176" y="186" width="58" height="92" rx="7" class="case"/>
           <rect x="186" y="200" width="38" height="9" rx="2" class="bay"/>
@@ -69,7 +72,7 @@
         </g>
         <text x="205" y="294" text-anchor="middle" class="small">server</text>
         <path d="M130 206 H168" class="flow" marker-end="url(#arr-g)"/>
-        <path d="M108 264 C 140 264, 150 252, 168 250" class="flow" marker-end="url(#arr-g)"/>
+        <path d="M120 258 C 144 258, 152 252, 168 250" class="flow" marker-end="url(#arr-g)"/>
       </g>
 
       <g class="home friend">
@@ -81,7 +84,10 @@
           <rect x="600" y="182" width="58" height="38" rx="4" class="screen"/>
           <path d="M592 226 H666 L660 232 H598 Z" class="base"/>
         </g>
-        <rect x="618" y="246" width="22" height="38" rx="4" class="phone"/>
+        <g class="desktop">
+          <rect x="606" y="242" width="48" height="32" rx="3" class="screen"/>
+          <path d="M630 274 V282 M618 284 H642" class="stand"/>
+        </g>
         <g class="server">
           <rect x="486" y="186" width="58" height="92" rx="7" class="case"/>
           <rect x="496" y="200" width="38" height="9" rx="2" class="bay"/>
@@ -92,7 +98,7 @@
         </g>
         <text x="515" y="294" text-anchor="middle" class="small">server</text>
         <path d="M590 206 H552" class="flow" marker-end="url(#arr-a)"/>
-        <path d="M612 264 C 580 264, 570 252, 552 250" class="flow" marker-end="url(#arr-a)"/>
+        <path d="M600 258 C 576 258, 568 252, 552 250" class="flow" marker-end="url(#arr-a)"/>
       </g>
 
       <g class="rv">

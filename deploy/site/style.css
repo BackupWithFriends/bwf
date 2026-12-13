@@ -72,12 +72,13 @@ h1 { font-size: clamp(1.75rem, 5vw, 2.4rem); line-height: 1.15; margin: .9rem 0 
 .diagram .roof { fill: color-mix(in srgb, var(--band) 70%, var(--line)); }
 .diagram .case { fill: var(--paper); stroke-width: 2.5; }
 .diagram .bay { fill: var(--line); }
-.diagram .you .case, .diagram .you .screen, .diagram .you .phone { stroke: var(--green); }
-.diagram .friend .case, .diagram .friend .screen, .diagram .friend .phone { stroke: var(--amber-soft); }
+.diagram .you .case, .diagram .you .screen, .diagram .you .stand { stroke: var(--green); }
+.diagram .friend .case, .diagram .friend .screen, .diagram .friend .stand { stroke: var(--amber-soft); }
 .diagram .you .led { fill: var(--green); }
 .diagram .friend .led { fill: var(--amber-soft); }
 .diagram .led.dim { opacity: .45; }
-.diagram .screen, .diagram .phone { fill: var(--paper); stroke-width: 2; }
+.diagram .screen { fill: var(--paper); stroke-width: 2; }
+.diagram .stand { fill: none; stroke-width: 3; stroke-linecap: round; }
 .diagram .you .base { fill: var(--green); }
 .diagram .friend .base { fill: var(--amber-soft); }
 .diagram .flow { stroke-width: 2; fill: none; }
