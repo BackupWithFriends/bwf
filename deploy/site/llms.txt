@@ -1,0 +1,49 @@
+# Backup With Friends
+
+> Backup With Friends (bwf) keeps an encrypted copy of your backups at a friend's house, and theirs at yours. Your clients (laptops and desktops) back up to your own always-on server (a NAS, a home server, a Raspberry Pi, an old PC); your server keeps a copy on a friend's server. Free software under the MIT licence; version 0.1.0 is the first release.
+
+Key facts:
+
+- Two programs do the work: `bwfd`, the daemon, and `bwf`, the command line. `bwf` covers everything the web page does, and `--json` gives machine-readable output. `bwf-tray` is the tray icon on clients.
+- Backups use restic, which is bundled. Data is encrypted on your server before it leaves, so a friend stores ciphertext only.
+- Two servers pair with a one-time invite, and their owners compare six words by phone. They then talk over an encrypted WireGuard tunnel. A small public meeting point (`bwf-rendezvous`) only helps them find each other; it sees no backups and no keys.
+- Deletion on a friend's server is held for a time (30 days by default), so ransomware on your server cannot wipe the friend's copy.
+- A recovery sheet of 42 words rebuilds a lost server from a friend's copy.
+- Clients connect to their home server with a one-time connection code. Their backups on the server are append-only.
+- Phones are not supported.
+
+## Guides for AI agents and scripts
+
+Step-by-step tasks for an agent operating bwf on a person's behalf, written from the source. Read the overview first.
+
+- [Overview for agents](https://backupwithfriends.com/docs/guides/agents/): how to run `bwf`, general rules, handling secrets, and what an agent must never do without the person
+- [01. Set up a server](https://backupwithfriends.com/docs/guides/agents/01-set-up-a-server/): from a fresh install to ready to pair
+- [02. Send an invite](https://backupwithfriends.com/docs/guides/agents/02-send-an-invite/): make a one-time invite for a friend's server
+- [03. Accept an invite](https://backupwithfriends.com/docs/guides/agents/03-accept-an-invite/): pair with a friend's server
+- [04. Connect a client: the server's part](https://backupwithfriends.com/docs/guides/agents/04-connect-a-client-from-the-server/): make a connection code
+- [05. Connect a client: the client's part](https://backupwithfriends.com/docs/guides/agents/05-connect-a-client-from-the-client/): use the code on a laptop or desktop
+- [06. Edit backups on a server](https://backupwithfriends.com/docs/guides/agents/06-edit-backups-on-a-server/): backup sets, friends, schedule and retention
+- [07. Edit backups on a client](https://backupwithfriends.com/docs/guides/agents/07-edit-backups-on-a-client/): folders, exclusions and schedule
+- [08. Trigger a backup](https://backupwithfriends.com/docs/guides/agents/08-trigger-a-backup/): start one and check that friends hold the copy
+- [09. Trigger a restore](https://backupwithfriends.com/docs/guides/agents/09-trigger-a-restore/): restore into a new or empty folder
+
+## Documentation
+
+- [User guide](https://backupwithfriends.com/docs/user-guide/): installing, pairing, backups, restore and recovery
+- [Clients](https://backupwithfriends.com/docs/clients/): laptops and desktops that back up to your server
+- [NAS](https://backupwithfriends.com/docs/nas/): running the server on a NAS
+- [Self-hosting](https://backupwithfriends.com/docs/self-hosting/): running your own meeting point
+- [Threat model](https://backupwithfriends.com/docs/threat-model/): what bwf protects against, and what it does not
+- [Guides for people](https://backupwithfriends.com/docs/guides/human/): the same nine tasks, written for a person
+
+## Downloads
+
+- [Releases](https://github.com/BackupWithFriends/bwf/releases): packages for Linux (`.deb`, `.rpm`), Windows (`.msi`) and macOS (`.pkg`), program archives, `SHA256SUMS` to check them
+- [Docker image](https://github.com/BackupWithFriends/bwf/pkgs/container/bwf): `ghcr.io/backupwithfriends/bwf`
+
+## Optional
+
+- [Agent skill file](https://raw.githubusercontent.com/BackupWithFriends/bwf/main/docs/guides/agents/SKILL.md): the agent guides' entry point as a skill, in Markdown
+- [Protocol](https://backupwithfriends.com/docs/protocol/): the wire protocol between servers, clients and the meeting point
+- [Building](https://backupwithfriends.com/docs/building/): reproducible builds and the release files
+- [Source code](https://github.com/BackupWithFriends/bwf): the repository, with the docs as Markdown under `docs/`
