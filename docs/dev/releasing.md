@@ -129,8 +129,32 @@ open items for signing it.
 
 ## 5. What to upload, and where
 
-Where to publish is not decided (see the open items). Whatever the place,
-upload these, and keep the names:
+On GitHub (owner decision 2026-12-12): the files as a GitHub Release of the
+tag, the two images also in the GitHub container registry. After the tag
+is pushed (section 2), from the Linux machine:
+
+```sh
+scripts/publish-release.sh dist/0.1.0
+```
+
+It checks the directory (`BUILDINFO.txt` says `result: ok`, `SHA256SUMS`
+matches and covers both macOS packages, the tag on GitHub is the commit
+the files were built from) and makes a **draft** release `v0.1.0` with
+every file and the `CHANGELOG.md` section as its text. Read the draft on
+GitHub; publish it there or with `gh release edit v0.1.0 --draft=false`.
+Then the images, which are public at once:
+
+```sh
+gh auth refresh -s write:packages   # once
+scripts/publish-release.sh --images dist/0.1.0
+```
+
+With `--images` it does only that part, and only for a published release.
+It copies `images/bwf-0.1.0.oci.tar` and `images/bwf-rendezvous-0.1.0.oci.tar`
+(both architectures) to `ghcr.io/backupwithfriends/bwf` and
+`ghcr.io/backupwithfriends/bwf-rendezvous` as `0.1.0` and `latest`. Make
+both packages public in the organization's package settings the first
+time (a new package starts private). The files:
 
 | What | Files |
 |---|---|
@@ -145,9 +169,8 @@ upload these, and keep the names:
 | Checks | `SHA256SUMS` (and its signature, if any), `BUILDINFO.txt` |
 
 (Take the exact names from `ls dist/0.1.0`; the table is from
-docs/building.md.) The docker archives are for `docker load -i`; a registry
-is a separate decision, because pushing the images there is a different kind
-of publication from a file download. Then push the tag.
+docs/building.md.) A release's files have flat names: `images/` and
+`macos/` are not kept, and every name is unique already.
 
 ## 6. The site: download links
 
@@ -155,7 +178,7 @@ of publication from a file download. Then push the tag.
 "How it works, Clients, Safety, Questions, Status", and it names the install
 ways only in the "Run a server" step. A section to paste in after
 `#status` (and a nav link `<a href="#download">Download</a>`), with
-`BASE` replaced by the place chosen in section 5, and the file names checked
+`BASE` replaced by `https://github.com/BackupWithFriends/bwf/releases/download/v0.1.0`, and the file names checked
 against the release directory:
 
 ```html
@@ -244,11 +267,8 @@ can still send on.
 These are decisions, not instructions. Costs and rules are what was known
 when this page was written; check each before deciding.
 
-1. **Where the files are published.** There is no remote and no download
-   place in the repository, DECISIONS.md or the site. Options: a GitHub
-   Release (free, holds files up to 2 GB each, gives the checksum and tag a
-   page), the project's own web server (`deploy/` already deploys the site),
-   or both. A container registry for the images is separate.
+1. **Where the files are published.** *Decided (owner, 2026-12-12): on
+   GitHub (section 5).*
 2. **Windows code signing (Authenticode).** *Backlog (owner, 2026-12-11): releases ship unsigned until a certificate or signing service is arranged.* Unsigned MSIs show a SmartScreen
    warning ("Windows protected your PC") and, for a new file, may need "More
    info, Run anyway". Facts: a certificate from a recognised authority is
@@ -295,8 +315,9 @@ when this page was written; check each before deciding.
    and `debsigs` sign single files (docs/building.md section 9); a signed
    repository is how people normally install and update. None exists. The
    first release is files to download.
-6. **Docker registry.** Whether and where to push the images, and the tag
-   names (`0.1.0`, and whether `latest` follows). Sign by digest if so.
+6. **Docker registry.** *Decided with item 1: the GitHub container
+   registry, `VERSION` and `latest` (section 5).* Signing the images by
+   digest stays open with item 4.
 7. **Before the repository goes public:** move the repository secrets
    `BWF_MACOS_SIGN_P12` and `BWF_MACOS_SIGN_P12_PASSPHRASE` into an
    environment that only release tags can use, with the owner as reviewer
