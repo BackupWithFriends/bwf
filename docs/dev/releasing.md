@@ -86,17 +86,22 @@ commit is the tag's; `cd dist/0.1.0 && sha256sum -c SHA256SUMS` passes.
 Load one image and run `bwfd --version` and `bwf version`; install the
 `.deb` or `.rpm` in a clean container or machine.
 
-### The macOS package (needs a Mac)
+### The macOS packages (on the Mac VM)
 
-`dist/0.1.0/macos/bwf-0.1.0-macos-inputs.tar.gz` holds what a Mac needs. On
-the Mac, with the Xcode command line tools and Go 1.27.4: unpack it and run
-`packaging/macos/build-pkg.sh` (docs/building.md section 8). It writes
-`bwf-0.1.0-macos-user.pkg` and `bwf-0.1.0-macos-system.pkg`. CI's
-`macos-service` job (`macos.yml`) builds both on a GitHub macOS runner
-and installs the system one there; nobody has run them on a person's Mac
-yet. The packages are unsigned unless section 6 is done. Copy both `.pkg`
-files into the release directory before the checksums are made (section
-4).
+From the same Linux machine, after `release.sh`:
+
+```sh
+scripts/release-macos.sh --port PORT bwfbuild@MAC dist/0.1.0
+```
+
+It builds `bwf-0.1.0-macos-user.pkg` and `bwf-0.1.0-macos-system.pkg`
+over ssh in the build account of the owner's macOS VM, signs `bwf.app`
+with the project's certificate (it refuses any other), checks the
+packages for the Mac's names, copies them into `dist/0.1.0/macos/` and
+rewrites `SHA256SUMS` (docs/building.md section 8). The packages
+themselves are not Apple-signed (open item 3). Then install the user
+package on the VM, and on an Apple silicon Mac if one is at hand (none
+has run bwf yet).
 
 ### Windows
 
@@ -109,7 +114,7 @@ runner.
 ## 4. Checksums
 
 `SHA256SUMS` made by the script covers every file in `dist/0.1.0/` at that
-time. Files added afterwards (the macOS `.pkg`) or replaced afterwards (any
+time. `release-macos.sh` remakes it after adding the macOS packages. Files replaced afterwards (any
 signed file: a signature changes a file's checksum) need the file made
 again, in the same format, with the same sort order:
 
@@ -119,8 +124,7 @@ find . -type f ! -name SHA256SUMS ! -name BUILDINFO.txt | sed 's|^\./||' | LC_AL
 sha256sum -c SHA256SUMS
 ```
 
-`release.sh --only checksums` also remakes it from what is in the
-directory. `SHA256SUMS` is the only integrity check there is today: see the
+`SHA256SUMS` is the only integrity check there is today: see the
 open items for signing it.
 
 ## 5. What to upload, and where
@@ -293,5 +297,10 @@ when this page was written; check each before deciding.
    first release is files to download.
 6. **Docker registry.** Whether and where to push the images, and the tag
    names (`0.1.0`, and whether `latest` follows). Sign by digest if so.
-7. **The macOS package has not been built on a Mac.** The scripts are
-   written to be read; the first run is part of this release.
+7. **Before the repository goes public:** move the repository secrets
+   `BWF_MACOS_SIGN_P12` and `BWF_MACOS_SIGN_P12_PASSPHRASE` into an
+   environment that only release tags can use, with the owner as reviewer
+   (environments need a paid plan while the repository is private), and
+   check that no workflow uses `pull_request_target`. Move the backup of
+   the macOS signing key off the machine that builds (docs/building.md
+   section 9).

@@ -31,12 +31,20 @@ minor version may change things that a patch version would not).
   and Start asking for their password; other accounts see the status only.
   Removed with `sudo sh
   /Library/PrivilegedHelperTools/com.backupwithfriends.bwf/uninstall.sh`,
-  which keeps the data. Built on a Mac; a CI job installs it on a macOS
-  runner; not yet tried by hand on a real Mac.
+  which keeps the data. Installed, used and removed on macOS 26 (Intel, a
+  virtual machine); a CI job installs it on a macOS runner.
 - `bwf service account [NAME]` (macOS system install, with sudo): the account
   `bwfd` runs as, root by default. Not on Windows yet.
 
+- macOS: `bwf.app` is signed with the project's own certificate (not an
+  Apple one), so macOS keeps the permissions a user gave bwf (local
+  network, Desktop, Documents, Photos) across updates.
+
 ### Changed
+- macOS: bwf needs macOS 13 (Ventura) or later, the oldest Go 1.27
+  supports.
+- macOS: `bwf doctor`'s Full Disk Access advice names the place
+  System Settings shows `bwfd`.
 - The per-user Windows installer is now `bwf-VERSION-windows-amd64-user.msi`
   (the same installer, renamed). Each Windows installer refuses to install
   while it sees the other.
@@ -116,7 +124,9 @@ The installers are not signed (see Known limits).
 ### Known limits
 - The Windows installer and the macOS package are **not signed**: Windows
   SmartScreen and macOS Gatekeeper will warn. See `docs/building.md`, section 9.
-- The macOS packaging scripts have not been run on a Mac yet.
+- bwf has not run on an Apple silicon Mac yet (only on Intel).
+- On macOS and Windows, the one-time sign-in link is not yet tied to the
+  account that asked for it (it is on Linux).
 - The checksums file is not signed yet.
 - The sign-in link does not work for a server in Docker (the browser's
   connection does not come from inside the container); use the password.
