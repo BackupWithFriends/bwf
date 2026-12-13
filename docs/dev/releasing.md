@@ -210,8 +210,8 @@ shutdown race is patched in-tree".
 pin is bumped:
 
 - https://github.com/WireGuard/wireguard-go/pull/134 and
-  https://github.com/WireGuard/wireguard-go/pull/85 (both open as of
-  2026-12-10);
+  https://github.com/WireGuard/wireguard-go/pull/85 (both open, and
+  upstream's newest commit still the pinned one, as of 2026-12-12);
 - the history of `tun/netstack/tun.go`:
   https://git.zx2c4.com/wireguard-go/log/tun/netstack/tun.go
 
