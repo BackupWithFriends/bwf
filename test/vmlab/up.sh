@@ -39,7 +39,8 @@ create_networks() {
       esac > "$STAGE/$n.xml"
       virsh net-define "$STAGE/$n.xml" >/dev/null
     fi
-    virsh net-autostart "$n" >/dev/null
+    # nothing in the lab starts with the host: power.sh up brings it back
+    virsh net-autostart --disable "$n" >/dev/null
     [[ $(virsh net-info "$n") =~ Active:\ +yes ]] || virsh net-start "$n" >/dev/null
   done
 }
@@ -144,7 +145,6 @@ create_vm() {
       --disk "vol=$POOL/$disk,bus=virtio" \
       --disk "vol=$POOL/$seed,device=cdrom" \
       "${nets[@]}" >/dev/null
-    virsh autostart "$vm" >/dev/null || true
   else
     [[ $(virsh domstate "$vm") == running ]] || virsh start "$vm" >/dev/null
   fi
@@ -202,7 +202,7 @@ PROV
 mkdir -p "$STAGE"
 [[ -r $SSH_PUBKEY_FILE ]] || { echo "missing $SSH_PUBKEY_FILE" >&2; exit 1; }
 create_networks
-for vm in "${VMS[@]}"; do create_vm "$vm"; done
+for vm in "${VMS[@]}"; do create_vm "$vm"; virsh autostart --disable "$vm" >/dev/null; done
 write_ssh_config
 for vm in bwf-rv bwf-router-a bwf-router-b; do wait_ssh "$vm"; log "$vm ssh up"; done
 [[ $PROVISION == 1 ]] || exit 0
